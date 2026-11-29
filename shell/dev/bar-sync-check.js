@@ -45,9 +45,11 @@ const field = (page, form) => page.evaluate((f) => document.querySelector(`${f} 
 const transcript = (page) => page.evaluate(async () => (await importShim("./ui/dictation.ts")).speech.value.text);
 const query = (page) => page.evaluate(async () => (await importShim("./state.ts")).query.value);
 
+/** Both pages' bar state as one line, for a timed-out wait (what the failing predicate saw). */
+let snap = async () => "";
 async function waitFor(fails, what, f, ms = 4000) {
   for (const t0 = Date.now(); Date.now() - t0 < ms; await sleep(30)) if (await f()) return true;
-  fails.push(`timed out: ${what}`);
+  fails.push(`timed out: ${what} (${await snap().catch((e) => String(e))})`);
   return false;
 }
 
@@ -84,6 +86,10 @@ const setQuery = (page, v) => page.evaluate(async (x) => ((await importShim("./s
 
 export async function barSyncCheck(home, pull, host) {
   const fails = [];
+  snap = async () => {
+    const side = async (page, form) => ({ q: await query(page), f: await field(page, form), t: await transcript(page), mic: await page.evaluate((x) => !!document.querySelector(`${x} .mic.on`), form), open: await page.evaluate(() => window.__speechMock?.open) });
+    return JSON.stringify({ home: await side(home, HOME), pull: await side(pull, PULL), host: { ...host.v, busy: host.busy } });
+  };
   await home.waitForSelector(`${HOME} .mic`);
   await pull.waitForSelector(`${PULL} textarea`);
   await pull.evaluate(async () => ((await importShim("./state.ts")).drawer.value = 1));
@@ -95,7 +101,9 @@ export async function barSyncCheck(home, pull, host) {
   await waitFor(fails, "home's dictation words in the launcher's field", async () => (await homeMicOn(home)) && (await field(pull, PULL)) === "weather how much battery is left");
   if (!(await pull.evaluate((f) => !!document.querySelector(`${f} .send.shown`), PULL))) fails.push("the launcher's send hidden while home dictates");
   await home.evaluate(async () => (await importShim("./bridge.ts")).powos.speech.stop());
-  await waitFor(fails, "home's dictation over, its words in both fields", async () => !(await homeMicOn(home)) && (await query(home)) === "weather how much battery is left" && (await field(pull, PULL)) === "weather how much battery is left");
+  // ...and the host has home's last write (its words, not hearing): a send before it lands races home's own write.
+  const kept = (text) => host.busy === 0 && host.v?.text === text && !host.v.hearing;
+  await waitFor(fails, "home's dictation over, its words in both fields", async () => kept("weather how much battery is left") && !(await homeMicOn(home)) && (await query(home)) === "weather how much battery is left" && (await field(pull, PULL)) === "weather how much battery is left");
   // 3. Send in the launcher: both empty.
   await submitPull(pull);
   await waitFor(fails, "send in the launcher clears both", async () => host.busy === 0 && (await query(pull)) === "" && (await query(home)) === "" && (await field(home, HOME)) === "");

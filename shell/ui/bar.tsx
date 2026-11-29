@@ -8,7 +8,7 @@
  */
 import { memo, sameContent } from "./memo.ts";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "preact/hooks";
-import { computed } from "@preact/signals";
+import { computed, effect } from "@preact/signals";
 import type { Ref } from "preact";
 import { GrowField } from "./grow.tsx";
 import { Icon } from "./icons.tsx";
@@ -455,8 +455,32 @@ function submit(role: BarRole) {
   // In a chat, Enter sends the next message - never opens a search hit.
   const best = pullKind.value === "apps" && !chatting.value ? searchResults.value[0] : null;
   if (best) openSearchResult(best);
-  else if (searchPending.value) return;
+  else if (searchPending.value) afterSearch(role);
   else askHere(query.value);
+}
+
+/** The text a send waits on (afterSearch), "" none. */
+let sendAfter = "";
+/**
+ * A send while the search for the pill's text is still out (its debounce, a source not answered: at most its 1.8 s race)
+ * runs once it settles - the best hit, else asking PowOS AI - as long as the text is still the one sent. It was dropped:
+ * a send right after a dictation's last words or a fast Enter did nothing (bar-sync, 11-29: the launcher's send landed
+ * while its search for home's dictated words was pending, every few runs). One wait at a time; a new text cancels it.
+ */
+function afterSearch(role: BarRole) {
+  const text = query.peek();
+  if (sendAfter === text) return;
+  sendAfter = text;
+  const stop = effect(() => {
+    const now = query.value;
+    if (now === text && searchPending.value) return;
+    queueMicrotask(() => {
+      stop();
+      if (sendAfter !== text) return;
+      sendAfter = "";
+      if (now === text) submit(role);
+    });
+  });
 }
 
 /**

@@ -3,7 +3,7 @@
  * (Android's, the app's Speech.kt) - what it hears, where the words go (a MicTarget), and how a dictation ends.
  * Continuous: pauses don't end it; a tap's ends after ~4 s with nothing heard (or the next tap), a hold's when let go.
  */
-import { computed, signal } from "@preact/signals";
+import { batch, computed, signal } from "@preact/signals";
 import { powos } from "../bridge.ts";
 import { tick } from "./haptics.ts";
 
@@ -137,14 +137,16 @@ export function finish(...targets: MicTarget[]): Promise<void> | null {
     end: (text) => {
       clearTimeout(timer);
       finished = null;
-      finishing.value = null;
-      if (pending === p) {
+      // One step: the field has the whole text as the mic shows off (never the typed text between).
+      batch(() => {
+        finishing.value = null;
+        if (pending !== p) return;
         pending = null;
         speech.value = { ...speech.value, listening: false };
         // Timed out: the recognizer never ended - let it go.
         if (text === undefined) (logEnd("send: final words timed out"), powos.speech.cancel());
         p.target.heard(join(p.typed, text?.trim() ? text : speech.value.text || partial), false);
-      }
+      });
       resolve();
     },
   };
@@ -230,8 +232,7 @@ export function interrupt(target?: MicTarget, why = "interrupted") {
   if (!p || (target && p.target !== target)) return;
   const now = join(p.typed, speech.value.text);
   pending = null;
-  stopNow();
-  p.target.heard(now, false);
+  batch(() => (stopNow(), p.target.heard(now, false)));
 }
 
 /**
@@ -245,11 +246,24 @@ export function release(target?: MicTarget) {
   logEnd("released (push-to-talk)");
   const now = join(p.typed, speech.value.text);
   pending = null;
-  stopNow();
-  p.target.heard(now, !!now.trim());
+  batch(() => (stopNow(), p.target.heard(now, !!now.trim())));
 }
 
-powos.on("speech.state", (s: SpeechState) => (speech.value = s));
+/**
+ * The recognizer reports its end (speech.state, not listening) before its final result (speech.done, next): until that
+ * comes, this page's dictation still shows - its field keeps the heard words, not what was typed before them. Shown as
+ * ended, the field flashed back to the typed text between the two, and bar sync published that old text to the other
+ * window (bar-sync, 11-29: home's "weather" over the launcher's "weather how much battery is left" as its send landed).
+ * No speech.done within FINISH_MS: it ends as one with what was heard.
+ */
+let ending = 0;
+powos.on("speech.state", (s: SpeechState) => {
+  const p = pending;
+  if (s.listening || !p || finished || !speech.peek().listening) return void (speech.value = s);
+  speech.value = { ...s, listening: true };
+  clearTimeout(ending);
+  ending = window.setTimeout(() => pending === p && recognized(speech.peek().text), FINISH_MS);
+});
 // Another window's start ended this page's dictation (one in the app at a time, AO3): no speech.done comes for it.
 // What was heard stays in its field; nothing is sent.
 powos.on("speech.cancelled", ({ why }: { why: string }) => {
@@ -259,8 +273,10 @@ powos.on("speech.cancelled", ({ why }: { why: string }) => {
   logEnd(`cancelled by the host: ${why}`);
   const p = pending;
   pending = null;
-  speech.value = { ...speech.value, listening: false };
-  if (p) p.target.heard(join(p.typed, speech.value.text), false);
+  batch(() => {
+    speech.value = { ...speech.value, listening: false };
+    if (p) p.target.heard(join(p.typed, speech.value.text), false);
+  });
 });
 /**
  * The dictation ended by itself at once, nothing heard (the recognizer busy or refusing - not a stop of ours, which
@@ -290,15 +306,20 @@ function stillborn(text: string) {
   return true;
 }
 
-powos.on("speech.done", ({ text }: { text: string }) => {
+/** The recognition's end, its final [text]: one step - the field has the whole text as the mic shows off. */
+function recognized(text: string) {
+  clearTimeout(ending);
   if (finished) return finished.end(text);
   if (stillborn(text)) return;
   const p = pending;
   logEnd(`done by the recognizer (${text.length} chars)`);
   pending = null;
-  speech.value = { ...speech.value, listening: false };
-  if (p) p.target.heard(join(p.typed, text), p.send && !!text.trim());
-});
+  batch(() => {
+    speech.value = { ...speech.value, listening: false };
+    if (p) p.target.heard(join(p.typed, text), p.send && !!text.trim());
+  });
+}
+powos.on("speech.done", ({ text }: { text: string }) => recognized(text));
 // The page went away mid-dictation (the assist closed, an app came up over home): a release that never comes would
 // leave the recognizer listening until the native watchdog or cap. What's heard stays in the field; nothing is sent.
 // A grace first (VS1): the side button's panel re-attaches its warm page to a new window on every summoning, and the
