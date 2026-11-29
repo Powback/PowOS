@@ -37,11 +37,12 @@ cheap and safe first, behaviour-touching refactors last. None of these change wh
   apps/powos-progress (lib/progress.ts re-exports them, pages/main.tsx dropped its copy) import it, each keeping its own
   areaOf. No behaviour change; scoped gate (aiboard + areas) and test-powos-progress.sh pass.
 - [ ] **Put `ago` and the per-app `useApp` into `shell/ui/shared/` (the f179 lib).** Why:
-  `apps/{health,pet,powos-progress,sketch}/ui/lib/app.ts` are the same file apart from `DATABASE` and the doc comment.
-  `AREAS` is byte-identical in apps/powos-progress/ui/lib/progress.ts:50 and shell/ui/aiboard.tsx:393, and
-  progress.ts:54 carries a HACK that asks for this. `areaOf` and `ago` have three different versions. Files: those
-  files plus `apps/build.sh` (the `@powos/shared` alias exists). Risk: low for `app.ts`/`AREAS`/`byArea`. `areaOf`
-  and `ago` change behaviour, so pick one version and run a design check. Owner: powos-shell.
+  `apps/{health,pet,powos-progress,sketch}/ui/lib/app.ts` are the same file apart from `DATABASE`, the doc comment
+  and per-app Host/Props extras (health's `health` bridge, progress's `headed`). keyboard-ai and
+  lib/apps/templates/ui-only carry it too, and `powos app new` copies the template, so a shared useApp must keep
+  working for an app built outside the repo. `areaOf` and `ago` have three different versions. Files: those files
+  plus `apps/build.sh` (the `@powos/shared` alias exists). `areaOf` and `ago` change behaviour, so pick one version
+  and run a design check. Owner: powos-shell.
 - [x] **Run CI's shellcheck over every tracked .sh file, not only bin/, lib/, build/ and sources/ (142 of 773).** Why:
   tools/, targets/ and test/ are never linted. At error level today the only real finding was SC1087 (fixed
   bd11ae5e). The other 43 errors are SC2148: sourced or pushed snippets with no shebang (config/etc/profile.d/*,
