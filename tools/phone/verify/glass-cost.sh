@@ -36,7 +36,8 @@ glass_back() {
   for p in home shade; do ev "(window.__glass&&window.__glass.live&&(window.__glass.live.native(true),window.__glass.live.liquid(false)),'ok')" $p >/dev/null 2>&1; done
   sh_ "dumpsys SurfaceFlinger --timestats -disable -clear >/dev/null; [ -f $SAMP.pid ] && kill \$(cat $SAMP.pid) 2>/dev/null; rm -f $SAMP.pid" >/dev/null 2>&1
 }
-trap 'rc=$?; glass_back; (exit $rc); e2e_abort' EXIT
+on_exit() { local rc=$?; glass_back; (exit "$rc"); e2e_abort; }
+trap on_exit EXIT
 log "glass at start: native=${NAT0:-?}; modes $MODES"
 
 # mode <name>: the glass mode on home and the shade page (the shade's page exists while its window does: set again on
