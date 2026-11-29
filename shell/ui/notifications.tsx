@@ -109,6 +109,26 @@ const toggleCard = (key: string) => {
 };
 
 /**
+ * A card tapped on the lock face (the user, 11-29: "cant click notifications on the lockscreen to open them"): as stock's
+ * and iOS's, the tap asks for the unlock (the keyguard's PIN pad / fingerprint / face) and then runs the card's tap
+ * action (lock.openNotif: KeyguardManager.requestDismissKeyguard, then its PendingIntent - sent from behind the keyguard
+ * it started nothing the user saw). Its expand is the chevron (a long press stays Snooze). [lockOpening] is the card
+ * asked for: pressed at once, the face's hint "unlock to open" (lock.tsx), until the face shows again or a moment passes
+ * (the PIN pad backed out of).
+ */
+export const lockOpening = signal<string | null>(null);
+let lockOpeningTimer = 0;
+/** A card on the face can be opened: it has a tap action (an older host doesn't say: assumed it has). */
+const lockOpens = (n: PhoneNotification) => n.tappable !== false;
+export function openLocked(n: PhoneNotification) {
+  lockOpening.value = n.key;
+  clearTimeout(lockOpeningTimer);
+  lockOpeningTimer = window.setTimeout(() => lockOpening.value === n.key && (lockOpening.value = null), 4000);
+  // An older APK has no lock.openNotif: the unlock alone (the app from there is the user's).
+  powos.lock.openNotif(n.key).catch(() => powos.lock.unlock());
+}
+
+/**
  * Snooze, as stock's (board task snooze-a-notification): a card slid part way shows a clock beside it, or a long press
  * opens the choices - 15 min, 1 h, 2 h, tomorrow morning - in the shade and on the lock face. Android takes it out and
  * posts it again then (notifications.snooze, NotificationListenerService.snoozeNotification). Optimistic: the card
@@ -243,13 +263,13 @@ interface CardProps {
   /** One of the singles: its app's small icon beside its name (SmallIcon). */
   small?: boolean;
   /**
-   * On the lock face (lock.tsx): the same card and the same tap to expand/fold, but nothing that acts for a locked
-   * phone - no icon that opens the app, no actions, no reply, no slide to dismiss (opening stays behind the unlock).
+   * On the lock face (lock.tsx): the same card, but nothing that acts for a locked phone - no icon that opens the app,
+   * no actions, no reply, no slide to dismiss; a tap opens it behind the unlock (openLocked), its chevron expands it.
    */
   locked?: boolean;
 }
 
-type Drag = { x: number; y: number; t: number; dx: number; base: number; sideways: boolean | null; long: boolean; timer: number };
+type Drag = { x: number; y: number; t: number; dx: number; base: number; sideways: boolean | null; long: boolean; timer: number; at: number };
 
 /** Held still for [LONG_MS] (a snoozable card): its Snooze choices, and the finger's lift does nothing more. */
 function holdForMenu(n: PhoneNotification, d: Drag) {
@@ -297,6 +317,19 @@ function usePeek(n: PhoneNotification, el: { current: HTMLDivElement | null }, d
 }
 
 /**
+ * A tap on a lock-face card, held [ms]: held still past [LONG_MS] (no Snooze for it) it was a long press - nothing
+ * (stock's; the input's clock); with a tap action it opens behind the unlock (lockOpening; its chevron expands it);
+ * nothing to open, it expands.
+ */
+function tapLocked(n: PhoneNotification, card: HTMLElement, ms: number) {
+  if (ms >= LONG_MS) return;
+  if (!lockOpens(n)) return toggleCard(n.key);
+  // Pressed on the spring (the touch's own "none" off).
+  card.style.transition = "";
+  openLocked(n);
+}
+
+/**
  * A card's touch: slid sideways (a clearable one, never [locked]) it's dismissed - or, let go part way, it rests out with
  * its Snooze clock beside it; held still, its Snooze choices; a tap toggles it expanded (or puts a slid one back).
  */
@@ -321,7 +354,7 @@ function useCardGesture(n: PhoneNotification, locked = false) {
   };
   const handlers = {
     onPointerDown: (e: PointerEvent) => {
-      drag.current = { x: e.clientX, y: e.clientY, t: performance.now(), dx: 0, base: peeked * PEEK_PX, sideways: null, long: false, timer: 0 };
+      drag.current = { x: e.clientX, y: e.clientY, t: performance.now(), dx: 0, base: peeked * PEEK_PX, sideways: null, long: false, timer: 0, at: e.timeStamp };
       holdForMenu(n, drag.current);
       el.current!.style.transition = "none";
     },
@@ -338,6 +371,7 @@ function useCardGesture(n: PhoneNotification, locked = false) {
       if (d.sideways) release(d);
       else if (d.sideways == null && Math.hypot(e.clientX - d.x, e.clientY - d.y) <= SLOP) {
         if (peeked) snoozePeek.value = null;
+        else if (locked) tapLocked(n, el.current!, e.timeStamp - d.at);
         else toggleCard(n.key);
       }
     },
@@ -379,7 +413,7 @@ export function Card({ n, name, more = 0, class: cls = "", small = false, locked
   const icon = notifIconSrc(n);
   const picture = (n as GroupedNotification).picture;
   return (
-    <div ref={el} class={`notif tile ${cls}${open ? " expanded" : ""}`} aria-expanded={open} {...handlers}>
+    <div ref={el} class={`notif tile ${cls}${open ? " expanded" : ""}${locked ? opening(n) : ""}`} aria-expanded={open} {...handlers}>
       <div class="notif-head">
         {/* PowOS's own (its app isn't in the drawer, no icon from the host): PowOS's mark; another without one: none. */}
         {/* The icon opens the app (a tap on the body only expands it). */}
@@ -405,6 +439,7 @@ export function Card({ n, name, more = 0, class: cls = "", small = false, locked
         <span class="notif-app">{name ?? n.app}</span>
         {more > 0 && <span class="notif-more">+{more}</span>}
         <span class="notif-time muted">{ago(n.time)}</span>
+        {locked && <ExpandChevron n={n} open={open} />}
       </div>
       {/* PowOS's own: the sender is the group's name already ("PowOS · coder") - not again as its title. */}
       {n.title && !titleIsName(n, name) && <div class="notif-title">{n.title}</div>}
@@ -416,6 +451,26 @@ export function Card({ n, name, more = 0, class: cls = "", small = false, locked
       <CardFoot n={n} peeked={peeked} locked={locked} open={open} />
       {!locked && replying.value?.key === n.key && <Reply n={n} index={replying.value.index} />}
     </div>
+  );
+}
+
+/** A lock-face card's class while it waits on the unlock (lockOpening). */
+const opening = (n: PhoneNotification) => (lockOpening.value === n.key ? " opening" : "");
+
+/** Locked, a tap on the card opens it (behind the unlock): expanding is this chevron's (stock's). Nothing to open: none. */
+function ExpandChevron({ n, open }: { n: PhoneNotification; open: boolean }) {
+  if (!lockOpens(n)) return null;
+  return (
+    <button
+      type="button"
+      class="notif-expand"
+      aria-label={open ? "collapse" : "expand"}
+      aria-expanded={open}
+      onPointerDown={(e) => e.stopPropagation()}
+      onClick={(e) => (e.stopPropagation(), toggleCard(n.key))}
+    >
+      <Icon name={open ? "chevronUp" : "chevronDown"} size={18} />
+    </button>
   );
 }
 

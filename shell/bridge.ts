@@ -341,6 +341,7 @@ function native(host: NonNullable<Window["PowosHost"]>): Bridge {
       glance: () => call<LockGlanceState>("lock.glance"), // detect: no glance until the APK has it
       locked: () => call<boolean>("lock.locked"), // detect: an older APK rejects - the face's edit stays in Settings
       open: (key) => call("lock.open", key), // detect: an older APK rejects - the corner falls back to unlock + launch
+      openNotif: (key) => call("lock.openNotif", key), // detect: an older APK rejects - the card falls back to the unlock alone
     },
     standby: {
       exit: () => call("standby.exit"),
@@ -970,6 +971,7 @@ function mock(): Bridge {
         // A phone unlocked by its face / a trusted device, the keyguard still up: the face's long press edits it.
         locked: async () => false,
         open: async (key: string) => console.log("[mock] unlock, then open", key),
+        openNotif: async (key: string) => console.log("[mock] unlock, then open the notification", key),
       };
     })(),
     standby: { exit: async () => console.log("[mock] standby exit") },

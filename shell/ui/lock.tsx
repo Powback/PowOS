@@ -16,7 +16,10 @@
  * dismiss): a tap on a card expands it in place - its whole text, its picture - and a tap again folds it; a group's
  * "+N more" unfolds the rest and its head folds it again (the user, 11-24: "Update installed · 18 changes ... and 14
  * more" couldn't be opened). The face takes the finger only once it moves (SLOP): it used to capture every touch at
- * pointerdown, so no tap ever reached a card. Opening the app is still the unlock's.
+ * pointerdown, so no tap ever reached a card. Since 11-29 (the user: "cant click notifications on the lockscreen to open
+ * them") a tap on a card with a tap action opens it as stock's does - the unlock asked first (lock.openNotif), the card
+ * pressed and the hint "unlock to open" at once - and its chevron expands it; a card with nothing to open still expands
+ * on a tap.
  *
  * What's playing is the shade's media card (media.tsx MediaCard, locked) under the date, as stock's lock screen
  * player: play/pause, skip, seek and the app's own actions without unlocking; the app itself after the unlock. Several
@@ -42,7 +45,7 @@ import { powos } from "../bridge.ts";
 import { useMinuteClock } from "./time.ts";
 import type { Battery, NotificationList } from "../types.ts";
 import { chargeLine } from "./charge.ts";
-import { foldAll, grouped, snoozing, Stack, unsnoozed, type Group, type GroupedNotification } from "./notifications.tsx";
+import { foldAll, grouped, lockOpening, snoozing, Stack, unsnoozed, type Group, type GroupedNotification } from "./notifications.tsx";
 import { arrive, leave } from "./notifmotion.ts";
 import { focusDigest, focusOn, splitHeld } from "./focus.ts";
 import { signal } from "@preact/signals";
@@ -300,8 +303,9 @@ export function Lock() {
       setEditing(false);
       loadLockFace();
       lift(0, false);
-      // Folded again, as a shut shade starts (notifications.tsx).
+      // Folded again, as a shut shade starts (notifications.tsx); no card waiting on the unlock (its PIN pad backed out of).
       foldAll();
+      lockOpening.value = null;
       // Painting again (a frame after being shown): from here the swipe is answered.
       requestAnimationFrame(() => void powos.lock.mark("ready"));
       powos.system.battery().then(setBattery);
@@ -405,7 +409,8 @@ export function Lock() {
       {/* How it charges, as the stock lock screen says it: "Super fast charging · 1 h until full" (charge.ts). */}
       <div class="lock-foot">
         {charge && <div class="lock-charge">{charge}</div>}
-        <div class="lock-hint muted">{hint ?? sensorHint(sensor)}</div>
+        {/* A card tapped (notifications.tsx openLocked): said at once while the keyguard's unlock comes up. */}
+        <div class="lock-hint muted">{hint ?? (lockOpening.value ? "unlock to open" : sensorHint(sensor))}</div>
       </div>
       <LockFingerprint s={sensor} />
       {!editing && <LockShortcuts hint={setHint} />}

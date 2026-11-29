@@ -3064,6 +3064,12 @@ html[data-mode="lock"][data-lockwall="black"] { background: color-mix(in srgb, b
 .lock-notes[data-scrolls] { overflow-y: auto; overscroll-behavior: contain; touch-action: pan-y; }
 .lock-notes[data-scrolls] .notif { touch-action: pan-y; }
 .lock .notif-group-head { color: var(--color-foreground); }
+/* A card's expand on the face (notifications.tsx Card, locked: a tap on the card opens it behind the unlock). */
+.lock-note .notif-expand { flex: none; display: grid; place-items: center; width: 32px; height: 32px; margin: -7px -8px -7px 2px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--color-muted); }
+.lock-note .notif-expand:active { background: var(--soft-fill); }
+.lock-note.in-group .notif-title { padding-right: 72px; }
+/* Tapped: pressed while the keyguard's unlock comes up (lockOpening; the hint says "unlock to open"). */
+.lock .lock-note.opening { transform: scale(0.97); opacity: 0.85; transition: transform var(--spring-fast-ms) var(--spring-fast), opacity var(--spring-fast-ms) var(--spring-fast); }
 /*
  * K3: the cards wear THE backdrop (theme.css --backdrop-tint / --backdrop-blur-native), as home's widgets and the open
  * shade do - one tint, one compositor radius, no veil, no sheen - not the plain .tile reference fill at home's 140.

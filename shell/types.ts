@@ -1284,6 +1284,8 @@ export interface Bridge {
     locked(): Promise<boolean>;
     /** Asks for the unlock, then opens the app [key] (a corner shortcut set to an app). */
     open(key: string): Promise<void>;
+    /** Asks for the unlock, then runs notification [key]'s tap action (a card tapped on the face). */
+    openNotif(key: string): Promise<void>;
   };
   /** StandBy (index.html?mode=standby, the "when charging" screensaver PowosDozeService): "standby.dark" (boolean) follows the room's light. */
   standby: {

@@ -377,7 +377,8 @@ const LOCK_GROUP =
   ` const list = { available: true, items: [own(1, '18 changes\\n' + lines), own(2, '3 changes'), own(3, '2 changes'), own(4, '1 change'), own(5, '5 changes'), { key: 'lxm', app: 'Mail', pkg: 'dev.mail', title: 'Your order has shipped', text: 'It arrives Thursday.', time: now - 30000, icon: ${ICON("#c5221f")}, clearable: true, conversation: false }] };` +
   " (await U('./bridge.ts')).powos.notifications.list = async () => list; E.emit('notifications.changed', list); await sleep(900);";
 const LOCK_TAP_CARD =
-  " { const c = document.querySelector('.lock-notes .notif:has(.notif-text.lines)'); const b = c.getBoundingClientRect(); const ev = (t) => c.dispatchEvent(new PointerEvent(t, { bubbles: true, clientX: b.left + 40, clientY: b.top + 12, pointerId: 3, isPrimary: true })); ev('pointerdown'); ev('pointerup'); await sleep(900); }";
+  // Its chevron: a tap on the card itself opens it behind the unlock (gate LX2).
+  " document.querySelector('.lock-notes .notif:has(.notif-text.lines) .notif-expand').click(); await sleep(900);";
 const LOCK_TAP_MORE = " document.querySelector('.lock-notes .notif-show-more').click(); await sleep(900);";
 /**
  * What's playing on the lock face (lock.tsx LockMedia): [sessions] as the host sends them (media.changed), with the

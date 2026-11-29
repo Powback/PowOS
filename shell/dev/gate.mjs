@@ -10165,17 +10165,24 @@ async function lockCardsScene() {
  *    when it's taller than its room); a tap again folds it;
  *  - a tap on "+2 more" unfolds the group (5 cards shown); a tap on its head folds it again;
  *  - no tap asked the unlock or opened an app; a swipe up starting on a card still unlocks.
+ * LX2 (the user, 11-29: "cant click notifications on the lockscreen to open them"): a card with a tap action opens on a
+ * tap, as stock's - so its expand is its chevron (LX1 taps that); the tap on the mail's card asks lock.openNotif (the
+ * unlock, then its PendingIntent), never notifications.open behind the keyguard, and shows it at once (the card pressed,
+ * the hint "unlock to open"); it doesn't expand. A long press on a card opens nothing - no notification, not the face's
+ * editor (lock.locked answers false: the editor would open if the press reached the face).
  */
 const LX_LINES = Array.from({ length: 18 }, (_, i) => `Change ${i + 1}: something got better`).join("\n");
 /** LX1's list: five updates from one sender (one has 18 lines) and one mail; the host's list() answers it too. */
 function lxSetup(lines) {
   const now = Date.now();
   const { powos } = window.__gwBridge;
-  window.__lx = { unlock: 0, open: 0 };
+  window.__lx = { unlock: 0, open: 0, openNotif: [] };
   powos.lock.unlock = async () => void window.__lx.unlock++;
+  powos.lock.openNotif = async (key) => void window.__lx.openNotif.push(key);
+  powos.lock.locked = async () => false;
   powos.notifications.open = async () => void window.__lx.open++;
-  const own = (i, text) => ({ key: `gate.lx.u${i}`, app: "PowOS", pkg: "com.powos.app", title: "Update installed", text, time: now - i * 60000, clearable: true });
-  const mail = { key: "gate.lx.mail", app: "Mail", pkg: "dev.gate.mail", title: "Your order has shipped", text: "It arrives Thursday.", time: now - 30000, icon: "./icons/powos.svg", clearable: true };
+  const own = (i, text) => ({ key: `gate.lx.u${i}`, app: "PowOS", pkg: "com.powos.app", title: "Update installed", text, time: now - i * 60000, clearable: true, tappable: true });
+  const mail = { key: "gate.lx.mail", app: "Mail", pkg: "dev.gate.mail", title: "Your order has shipped", text: "It arrives Thursday.", time: now - 30000, icon: "./icons/powos.svg", clearable: true, tappable: true };
   const list = { available: true, items: [own(1, `18 changes\n${lines}`), own(2, "3 changes"), own(3, "2 changes"), own(4, "1 change"), own(5, "5 changes"), mail] };
   powos.notifications.list = async () => list;
   window.__mockEvents.emit("notifications.changed", list);
@@ -10191,7 +10198,18 @@ function lxCard() {
   const text = card?.querySelector(".notif-text");
   if (!text) return { cardAt: null };
   const lh = parseFloat(getComputedStyle(text).lineHeight) || 16;
-  return { expanded: card.getAttribute("aria-expanded") === "true", clamped: text.scrollHeight > text.clientHeight + 2, lines: Math.round(text.clientHeight / lh), cardAt: lxAt(card.querySelector(".notif-title") ?? card) };
+  return { expanded: card.getAttribute("aria-expanded") === "true", clamped: text.scrollHeight > text.clientHeight + 2, lines: Math.round(text.clientHeight / lh), cardAt: lxAt(card.querySelector(".notif-title") ?? card), expandAt: lxAt(card.querySelector(".notif-expand")) };
+}
+/** The mail's card (LX2): where to tap its text, expanded, pressed (opening), and the face's hint and editor. */
+function lxMail() {
+  const card = [...document.querySelectorAll(".lock-notes .notif")].find((c) => c.querySelector(".notif-title")?.textContent === "Your order has shipped");
+  return {
+    mailAt: lxAt(card?.querySelector(".notif-text") ?? card),
+    mailExpanded: card?.getAttribute("aria-expanded") === "true",
+    mailOpening: !!card?.classList.contains("opening"),
+    hint: document.querySelector(".lock-hint")?.textContent ?? "",
+    editing: !!document.querySelector(".lock-edit"),
+  };
 }
 /** The face's group: open, its "+N more", how many of its cards are laid out, where its head and "+N more" are. */
 function lxGroup() {
@@ -10212,7 +10230,7 @@ function lxGroup() {
 function lxState() {
   const notes = document.querySelector(".lock-notes");
   const reach = !!notes && (notes.scrollHeight <= notes.clientHeight + 1 || notes.hasAttribute("data-scrolls"));
-  return { reach, lx: window.__lx, ...lxGroup(), ...lxCard() };
+  return { reach, lx: window.__lx, ...lxGroup(), ...lxCard(), ...lxMail() };
 }
 /** LX1's driver on [r]'s page: a real finger (fingerOf), the state read (lxState), a wait for a state. */
 async function lxDriver(r) {
@@ -10220,7 +10238,7 @@ async function lxDriver(r) {
   await r.page.evaluate(async () => (window.__gwBridge = await window.__gw.mod("./bridge.ts")));
   await r.page.evaluate(lxSetup, LX_LINES);
   // Its helpers as the page's globals (an evaluated function carries no closure).
-  await r.page.evaluate([lxAt, lxCard, lxGroup].map(String).join("\n"));
+  await r.page.evaluate([lxAt, lxCard, lxGroup, lxMail].map(String).join("\n"));
   const st = () => r.page.evaluate(lxState);
   // The state wanted, then the list at rest (a fold's spring moves what's under it: a tap mid-way lands beside it).
   const until = async (ok, ms = 3000) => {
@@ -10233,21 +10251,48 @@ async function lxDriver(r) {
   };
   return { f, st, until };
 }
-/** LX1, the update's card: a tap expands it whole, a tap again folds it. */
+/** LX1, the update's card: a tap on its chevron expands it whole, a tap again folds it (a tap on the card opens: LX2). */
 async function lxCardSteps({ f, until }, label, fails) {
-  let s = await until((x) => x.stack && x.cardAt && x.more);
+  let s = await until((x) => x.stack && x.expandAt && x.more);
   if (!s.stack) return void fails.push(`LX1 ${label}: the lock face shows no group (the shade's .notif-stack): 5 updates of one sender aren't grouped as in the shade`);
   if (s.more !== "+2 more") fails.push(`LX1 ${label}: the group of 5 doesn't show 3 and "+2 more" (${s.more})`);
   if (!s.cardAt) return void fails.push(`LX1 ${label}: no card for the update (its 18 lines)`);
   if (!s.clamped) fails.push(`LX1 ${label}: folded, the update's 18 lines aren't clamped (nothing to expand)`);
-  await f.tap(s.cardAt);
-  s = await until((x) => x.expanded && !x.clamped);
-  if (!s.expanded) return void fails.push(`LX1 ${label}: a tap on the update's card didn't expand it`);
+  if (!s.expandAt) return void fails.push(`LX1 ${label}: the update's card has no expand chevron (.notif-expand) - a tap on the card opens it`);
+  await lxExpandSteps({ f, until }, s.expandAt, label, fails);
+}
+/** LX1, the chevron at [at]: a tap expands the update whole, a tap again folds it; neither opens it. */
+async function lxExpandSteps({ f, until }, at, label, fails) {
+  await f.tap(at);
+  let s = await until((x) => x.expanded && !x.clamped);
+  if (!s.expanded) return void fails.push(`LX1 ${label}: a tap on the update's chevron didn't expand it`);
   if (s.clamped || s.lines < 18) fails.push(`LX1 ${label}: expanded, the update's text is still cut (${s.lines} lines shown of 19)`);
   if (!s.reach) fails.push(`LX1 ${label}: expanded, the list overflows the face and doesn't scroll (the rest unreachable)`);
-  await f.tap(s.cardAt);
+  await f.tap(at);
   s = await until((x) => !x.expanded);
-  if (s.expanded) fails.push(`LX1 ${label}: a tap again on the expanded card didn't fold it`);
+  if (s.expanded) fails.push(`LX1 ${label}: a tap again on the chevron didn't fold it`);
+  if (s.lx.openNotif.length) fails.push(`LX1 ${label}: a tap on a card's chevron opened it (${s.lx.openNotif})`);
+}
+/** LX2: a long press on the mail's card opens nothing (nor the face's editor); a tap opens it behind the unlock, at once seen. */
+async function lxOpenSteps({ f, until }, label, fails) {
+  let s = await until((x) => x.mailAt);
+  if (!s.mailAt) return void fails.push(`LX2 ${label}: no mail card on the face`);
+  const [x, y] = s.mailAt;
+  const t0 = Date.now() / 1000;
+  const down = f.touch("touchStart", [{ x, y }], t0);
+  await f.wait(800);
+  await Promise.all([down, f.touch("touchEnd", [], t0 + 0.8)]);
+  s = await until((v) => v.editing || v.lx.openNotif.length > 0, 600);
+  if (s.editing) fails.push(`LX2 ${label}: a long press on a notification card opened the face's editor`);
+  if (s.lx.openNotif.length) fails.push(`LX2 ${label}: a long press on a notification card opened it (${s.lx.openNotif})`);
+  if (s.editing) await f.tap([x, 40]);
+  const before = s.lx.openNotif.length;
+  await f.tap(s.mailAt);
+  s = await until((v) => v.lx.openNotif.length > before && v.mailOpening && v.hint === "unlock to open", 1500);
+  if (s.lx.openNotif.at(-1) !== "gate.lx.mail") return void fails.push(`LX2 ${label}: a tap on the mail's card didn't ask the unlock-then-open (lock.openNotif: ${JSON.stringify(s.lx.openNotif)}) - the user's "cant click notifications on the lockscreen to open them"`);
+  if (!s.mailOpening) fails.push(`LX2 ${label}: tapped, the mail's card shows no pressed state (.opening) while the unlock comes up`);
+  if (s.hint !== "unlock to open") fails.push(`LX2 ${label}: tapped, the face's hint isn't "unlock to open" (${JSON.stringify(s.hint)})`);
+  if (s.mailExpanded) fails.push(`LX2 ${label}: a tap on the mail's card expanded it instead of opening it`);
 }
 /** LX1, the group: "+2 more" unfolds it (5 cards), a tap on its head folds it (3). */
 async function lxGroupSteps({ f, until }, label, fails) {
@@ -10274,9 +10319,12 @@ async function lockExpandScene(r, label) {
   const fails = [];
   await lxCardSteps(d, label, fails);
   await lxGroupSteps(d, label, fails);
-  const s = await d.st();
+  let s = await d.st();
   if (s.lx.unlock) fails.push(`LX1 ${label}: a tap asked the unlock (${s.lx.unlock}x) - a tap is the card's, the swipe is the face's`);
-  if (s.lx.open) fails.push(`LX1 ${label}: a tap on the locked face opened an app (opening stays behind the unlock)`);
+  if (s.lx.openNotif.length) fails.push(`LX1 ${label}: expanding / unfolding opened a notification (${s.lx.openNotif})`);
+  await lxOpenSteps(d, label, fails);
+  s = await d.st();
+  if (s.lx.open) fails.push(`LX1 ${label}: the locked face called notifications.open (its PendingIntent behind the keyguard) - opening is lock.openNotif's, after the unlock`);
   await lxSwipeStep(d, label, fails);
   console.log(`     lock-expand-${label}: ${JSON.stringify({ ...(await d.st()), cardAt: undefined, moreAt: undefined, headAt: undefined })}`);
   return fails;
