@@ -88,8 +88,20 @@ internal class GlassBlur(
     /** The wallpaper live, for the liquid layer to bend: made with it. */
     private var backdrop: WallpaperBackdrop? = null
 
+    /**
+     * The cached-backdrop lens ("b.lens"; docs/research/glass-cost.md, OFF by default): 0 off, 1 blurred once at 1/8,
+     * 2 sharp 1/4; its look; failed for good (no backdrop, the shader): the live blur stays.
+     */
+    private var lensMode = 0
+    private var lensLook = LiquidGlass.Look(0f, 0f, 0f, 0f)
+    private var lensFailed = false
+    private val lensOn get() = lensMode != 0 && !lensFailed
+
+    /** The lens draws these surfaces now (its picture came): the window's own blur regions for them go. */
+    private val lensDrawing get() = lensOn && liquid?.hasLens == true
+
     /** Android's wallpaper changed: what's behind home is something else - captured again. */
-    private val pictureChanged: () -> Unit = { if (liquidOn) backdrop?.burst() }
+    private val pictureChanged: () -> Unit = { if (liquidOn || lensOn) backdrop?.burst() }
 
     private val blurListener = Consumer<Boolean> { on -> compositorBlurs = on; update() }
 
@@ -153,6 +165,7 @@ internal class GlassBlur(
     fun allowLiquid(on: Boolean) =
         main.post {
             liquidAllowed = on
+            backdrop?.rims = liquidOn
             if (on && regions.isNotEmpty()) set(regions, -1) else liquid?.set(emptyList())
         }
 
@@ -163,6 +176,7 @@ internal class GlassBlur(
         main.post {
             look = l
             liquid?.look(l)
+            backdrop?.rims = liquidOn
             // On again: the wallpaper may have changed while it was off.
             if (liquidOn) backdrop?.burst()
             if (regions.isNotEmpty()) set(regions, -1)
@@ -170,6 +184,29 @@ internal class GlassBlur(
     }
 
     private val liquidOn get() = liquidAllowed && !look.off
+
+    /**
+     * "b.lens <dpr> <0|1|2> <band> <refraction> <rim> <dispersion>" (CSS px): the lens on (blurred / sharp) or off. On,
+     * the window's regions stay until its first picture is drawn; off, they come back on the next set.
+     */
+    fun lensCommand(rest: String) {
+        val t = rest.trim().split(' ').map { it.toFloat() }
+        val mode = t[1].toInt().coerceIn(0, 2)
+        val l = LiquidGlass.Look(t[2] * t[0], t[3] * t[0], t[4], t[5])
+        main.post {
+            lensMode = mode
+            lensLook = l
+            liquid?.lens(if (lensOn) mode else 0, l)
+            backdrop?.lens = if (lensOn) mode else 0
+            if (lensOn) backdrop?.burst()
+            if (regions.isNotEmpty()) set(regions, -1)
+        }
+    }
+
+    /** The lens's picture came (or the lens broke): the regions again, with or without the window's blur. */
+    private fun lensChanged() {
+        if (regions.isNotEmpty()) set(regions, -1)
+    }
 
     /** The liquid layer: under the page, the page's size, made the first time it's wanted. */
     private fun liquidView(): LiquidGlass? {
@@ -185,28 +222,47 @@ internal class GlassBlur(
                 return null
             }
         l.neverFocus()
+        l.onBroken = {
+            lensFailed = true
+            l.lens(0, lensLook)
+            lensChanged()
+        }
         parent.addView(l, parent.indexOfChild(view), android.view.ViewGroup.LayoutParams(android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT))
         l.look(look)
-        val b =
-            WallpaperBackdrop(
-                display = { view.display?.displayId ?: 0 },
-                window = { methods?.let { m -> runCatching { m.viewRoot.invoke(view)?.let { m.surface.invoke(it) as SurfaceControl? } }.getOrNull() } },
-                size = { android.graphics.Rect(0, 0, view.rootView.width.coerceAtLeast(1), view.rootView.height.coerceAtLeast(1)) },
-                frame = { sharp, soft -> l.frame(sharp, soft) },
-                // No live wallpaper to bend: no liquid glass (never a stale picture of it) - the plain blur stays.
-                failed = {
-                    liquidAllowed = false
-                    l.set(emptyList())
-                },
-            )
-        // Only while liquid edges are on: off (the style, the theme, the page), nothing is captured at all.
-        l.onShown = { if (liquidOn) b.burst() }
+        l.lens(if (lensOn) lensMode else 0, lensLook)
+        val b = backdropFor(l)
+        b.rims = liquidOn
+        b.lens = if (lensOn) lensMode else 0
+        // Only while liquid edges or the lens are on: off (the style, the theme, the page), nothing is captured at all.
+        l.onShown = { if (liquidOn || lensOn) b.burst() }
         ShellWallpaper.onChange.add(pictureChanged)
         liquid = l
         backdrop = b
         b.burst()
         return l
     }
+
+    /** The live wallpaper for [l] to bend (the rims) or draw (the lens). */
+    private fun backdropFor(l: LiquidGlass) =
+        WallpaperBackdrop(
+            display = { view.display?.displayId ?: 0 },
+            window = { methods?.let { m -> runCatching { m.viewRoot.invoke(view)?.let { m.surface.invoke(it) as SurfaceControl? } }.getOrNull() } },
+            size = { android.graphics.Rect(0, 0, view.rootView.width.coerceAtLeast(1), view.rootView.height.coerceAtLeast(1)) },
+            frame = { sharp, soft -> l.frame(sharp, soft) },
+            // No live wallpaper to bend: no liquid glass (never a stale picture of it) - the plain blur stays.
+            failed = {
+                liquidAllowed = false
+                lensFailed = true
+                l.lens(0, lensLook)
+                l.set(emptyList())
+                lensChanged()
+            },
+            lensFrame = { pic ->
+                val first = !l.hasLens
+                l.lensFrame(pic)
+                if (first) lensChanged()
+            },
+        )
 
     /**
      * Home's glass at rest ([RestGlass]): the compositor's blur rendered once and drawn under the page while nothing
@@ -231,7 +287,7 @@ internal class GlassBlur(
 
     /** Whether the regions on the window now can go still: nothing over or under them but the wallpaper. */
     private fun restable(): Boolean =
-        on && whole < 1f && regions.isNotEmpty() && regions.none { it.under } && !(liquidOn && liquid != null) && holes().isEmpty() &&
+        on && whole < 1f && regions.isNotEmpty() && regions.none { it.under } && !(liquidOn && liquid != null) && !lensOn && holes().isEmpty() &&
             rest?.dead != true &&
             runCatching { Settings.Global.getInt(view.context.contentResolver, "powos_glass_rest", 1) == 1 }.getOrDefault(true)
 
@@ -554,9 +610,12 @@ internal class GlassBlur(
             val enc = { r: Region -> next.getOrPut(r) { encoded[r] ?: c!!.encode(r) } }
             val clear = regions.filter { r -> holes.none { h -> RectF.intersects(h, RectF(r.l, r.t, r.r, r.b)) } }
             val shownUnder = clear.filter { it.under }.map { r -> enc(r.moved(at[0].toFloat(), at[1].toFloat())) }.toTypedArray()
+            // The lens drawing (its picture here): no blur regions on the window for its surfaces - the point of it.
+            // Those under web windows keep theirs (the lens draws in this window's buffer, over the windows).
+            val lensing = lensDrawing
             val shown =
                 clear
-                    .filter { !it.under }
+                    .filter { !it.under && !lensing }
                     .map { r -> enc(r.moved(at[0].toFloat(), at[1].toFloat())) }
                     .let { list ->
                         if (whole < 1f) list else listOf(enc(Region(0f, 0f, view.rootView.width.toFloat(), view.rootView.height.toFloat(), 0f, 0f, 0f, 0f, 1f, whole))) + list
@@ -602,6 +661,11 @@ internal class GlassBlur(
 
     /** The liquid rims of [kept] (the regions on this window's surface), drawn by a view in this window. */
     private fun setRims(kept: List<Region>) {
+        // The lens: every surface whole, from its own picture (the bars painted out of it), never the rims.
+        if (lensOn && kept.isNotEmpty()) {
+            liquidView()?.set(kept.map { LiquidGlass.Rim(it.l, it.t, it.r, it.b, it.tl, it.tr, it.br, it.bl, it.alpha) })
+            return
+        }
         // Not over the system bars: the backdrop may be the display's capture (WallpaperBackdrop DISPLAY), the bars
         // in it - a rim there would bend the status icons or the gesture bar into the glass.
         val bars = view.rootWindowInsets?.getInsets(android.view.WindowInsets.Type.systemBars())

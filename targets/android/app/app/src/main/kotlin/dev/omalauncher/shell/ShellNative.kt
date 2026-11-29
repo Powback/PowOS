@@ -45,6 +45,8 @@ import android.widget.FrameLayout
  *   b.rest 1|0                         home still (the rest glass: [RestGlass], no live regions) / moving again
  *   b.lag <frames>                     test knob: when the regions apply (-1 at once, 0 on the next draw, n later)
  *   b.liquid <dpr> <band> <refraction> <rim> <dispersion>   liquid glass's look (theme.css --liquid-*): [LiquidGlass]
+ *   b.lens <dpr> <0|1|2> <band> <refraction> <rim> <dispersion>   the cached-backdrop lens (off / blurred once at 1/8 /
+ *                                      sharp 1/4): each surface drawn whole by [LiquidGlass], no compositor blur regions
  *   w.f <id> <dpr> <n> <window...>     web windows' frames and bodies, measured on the page's frame <id>: their layers
  *                                      placed on the draw that shows it, as "b.f" ([WebWindows.frameCommand])
  *   w.area <dpr> <l> <t> <r> <b>       where web windows may be (above the dock and bar) ([WebWindows.areaCommand])
@@ -203,6 +205,7 @@ class ShellNative(
                 "w.f" -> windowFrame?.invoke(rest, false)
                 "b.lag" -> glass?.let { it.lag = rest.trim().toInt() }
                 "b.liquid" -> glass?.liquidCommand(rest)
+                "b.lens" -> glass?.lensCommand(rest)
                 "s.draw" -> {
                     val id = rest.substringBefore(' ').toInt()
                     synchronized(tiles) { tiles[id] }?.draw(rest.substringAfter(' '))

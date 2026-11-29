@@ -39,7 +39,27 @@ internal class WallpaperBackdrop(
     private val frame: (sharp: Bitmap, soft: Bitmap) -> Unit,
     /** It can't (no permission, no such call, nothing comes back): the liquid glass goes. */
     private val failed: () -> Unit,
+    /** The lens's picture (main thread): made once per wallpaper change - [lens]. */
+    private val lensFrame: (Bitmap) -> Unit = {},
 ) {
+    /** The liquid rims want their two copies ([frame]): only while they're on. */
+    @Volatile var rims = true
+
+    /**
+     * The lens (docs/research/glass-cost.md): 0 none; 1 one copy at [LENS_BLUR_SCALE] blurred once on the CPU
+     * ([LENS_BLUR_R]); 2 one plain copy at [LENS_SHARP_SCALE]. Captured at [LENS_FPS] within a burst, and handed on
+     * only when its pixels differ from the last one's: a still wallpaper is blurred once per change, never per frame.
+     * (PowOS sets no wallpaper scroll offsets - home's pages don't move the wallpaper - so no offset to follow.)
+     */
+    @Volatile var lens = 0
+        set(v) {
+            if (v != field) lastLens = 0L
+            field = v
+        }
+
+    /** The last lens picture's fingerprint (its size, mode and pixels): the same picture is not made again. */
+    private var lastLens = 0L
+
     private val thread = HandlerThread("powos-backdrop").apply { start() }
     private val worker = Handler(thread.looper)
     private val main = Handler(Looper.getMainLooper())
@@ -74,7 +94,8 @@ internal class WallpaperBackdrop(
                 val t0 = SystemClock.uptimeMillis()
                 backoff = 0
                 capture()
-                val wait = maxOf(backoff, 1000L / FPS - (SystemClock.uptimeMillis() - t0))
+                val fps = if (rims) FPS else LENS_FPS
+                val wait = maxOf(backoff, 1000L / fps - (SystemClock.uptimeMillis() - t0))
                 worker.postDelayed(this, wait.coerceAtLeast(0))
             }
         }
@@ -96,24 +117,77 @@ internal class WallpaperBackdrop(
         try {
             val m = methods ?: error("no capture calls")
             val id = display()
-            val sharp = shot(m, id, SHARP) ?: return
-            val soft = shot(m, id, SOFT) ?: return
-            // The mirror can come back all black (OxygenOS 16: the wallpaper's mirror renders nothing): the display then.
-            if (way == Way.MIRROR && black(soft.copy(Bitmap.Config.ARGB_8888, false))) {
-                Log.w(TAG, "the wallpaper's mirror came back black: capturing the display without home instead")
-                mirror?.release()
-                mirror = null
-                way = Way.DISPLAY
-                return
-            }
-            if (!logged) {
-                logged = true
-                Log.i(TAG, "live wallpaper backdrop ($way): ${sharp.width}x${sharp.height} (+${soft.width}x${soft.height}), display $id")
-            }
-            main.post { frame(sharp, soft) }
+            if (rims) captureRims(m, id)
+            val mode = lens
+            if (mode != 0) captureLens(m, id, mode)
         } catch (e: Throwable) {
             give(e.toString(), e)
         }
+    }
+
+    /** The lens's one picture, made only when the wallpaper differs from the last one's. On the worker. */
+    private fun captureLens(
+        m: Methods,
+        id: Int,
+        mode: Int,
+    ) {
+        val pic = lensShot(m, id, mode) ?: return
+        val px = IntArray(pic.width * pic.height)
+        pic.getPixels(px, 0, pic.width, 0, 0, pic.width, pic.height)
+        val print = (px.contentHashCode().toLong() shl 20) xor (pic.width.toLong() shl 8) xor (pic.height.toLong() shl 2) xor mode.toLong()
+        if (print == lastLens) return
+        lastLens = print
+        val t0 = SystemClock.uptimeMillis()
+        if (mode == 1) {
+            boxBlur(px, pic.width, pic.height, LENS_BLUR_R)
+            pic.setPixels(px, 0, pic.width, 0, 0, pic.width, pic.height)
+        }
+        Log.i(TAG, "lens picture ($way, ${if (mode == 1) "blurred" else "sharp"}): ${pic.width}x${pic.height} in ${SystemClock.uptimeMillis() - t0} ms")
+        main.post { if (lens == mode) lensFrame(pic) }
+    }
+
+    /** The wallpaper at the lens's size, as a plain bitmap, the bars painted out; null: none this time. */
+    private fun lensShot(
+        m: Methods,
+        id: Int,
+        mode: Int,
+    ): Bitmap? {
+        val scale = if (mode == 1) LENS_BLUR_SCALE else LENS_SHARP_SCALE
+        val raw = shot(m, id, scale) ?: return null
+        val pic = raw.copy(Bitmap.Config.ARGB_8888, true)
+        raw.recycle()
+        if (way == Way.MIRROR && black(pic)) {
+            Log.w(TAG, "the wallpaper's mirror came back black: capturing the display without home instead")
+            mirror?.release()
+            mirror = null
+            way = Way.DISPLAY
+            return null
+        }
+        // The display's capture has the bars in it: painted over, the lens never bends the status icons into a surface.
+        if (way == Way.DISPLAY) fillBars(pic, scale)
+        return pic
+    }
+
+    /** The liquid rims' two copies. On the worker. */
+    private fun captureRims(
+        m: Methods,
+        id: Int,
+    ) {
+        val sharp = shot(m, id, SHARP) ?: return
+        val soft = shot(m, id, SOFT) ?: return
+        // The mirror can come back all black (OxygenOS 16: the wallpaper's mirror renders nothing): the display then.
+        if (way == Way.MIRROR && black(soft.copy(Bitmap.Config.ARGB_8888, false))) {
+            Log.w(TAG, "the wallpaper's mirror came back black: capturing the display without home instead")
+            mirror?.release()
+            mirror = null
+            way = Way.DISPLAY
+            return
+        }
+        if (!logged) {
+            logged = true
+            Log.i(TAG, "live wallpaper backdrop ($way): ${sharp.width}x${sharp.height} (+${soft.width}x${soft.height}), display $id")
+        }
+        main.post { frame(sharp, soft) }
     }
 
     private fun give(
@@ -279,6 +353,74 @@ internal class WallpaperBackdrop(
         const val NO_ANSWER = -1001
         const val NO_MIRROR = -1002
         const val NO_WINDOW = -1003
+
+        /** The lens's copies (1/8 blurred, 1/4 sharp), its blur (box radius in the copy's px, 3 passes ~ a Gaussian), its rate. */
+        const val LENS_BLUR_SCALE = 1f / 8f
+        const val LENS_SHARP_SCALE = 1f / 4f
+        const val LENS_BLUR_R = 6
+        const val LENS_FPS = 4
+
+        /**
+         * [px] (w x h, ARGB) blurred in place: three box passes each way of radius [r] (clamped at the edges), close to
+         * a Gaussian of sigma ~ r. Once per wallpaper change, on a 1/8 copy (~300 x 300): a few ms.
+         */
+        fun boxBlur(
+            px: IntArray,
+            w: Int,
+            h: Int,
+            r: Int,
+        ) {
+            if (r < 1 || w < 2 || h < 2) return
+            val tmp = IntArray(px.size)
+            // Each pass blurs along rows and writes its result transposed: two passes are one blur each way.
+            val across = BoxPass(w, h, r)
+            val down = BoxPass(h, w, r)
+            repeat(3) {
+                across.run(px, tmp)
+                down.run(tmp, px)
+            }
+        }
+
+        /** One box pass of radius [r] along the rows of a [w] x [h] picture, written transposed (h x w). */
+        private class BoxPass(
+            val w: Int,
+            val h: Int,
+            val r: Int,
+        ) {
+            fun run(
+                src: IntArray,
+                dst: IntArray,
+            ) {
+                for (y in 0 until h) row(src, dst, y)
+            }
+
+            private fun row(
+                src: IntArray,
+                dst: IntArray,
+                y: Int,
+            ) {
+                val div = 2 * r + 1
+                val base = y * w
+                val sum = IntArray(4)
+                for (i in -r..r) add(sum, src[base + i.coerceIn(0, w - 1)], 1)
+                for (x in 0 until w) {
+                    dst[x * h + y] = (sum[0] / div shl 24) or (sum[1] / div shl 16) or (sum[2] / div shl 8) or (sum[3] / div)
+                    add(sum, src[base + (x - r).coerceIn(0, w - 1)], -1)
+                    add(sum, src[base + (x + r + 1).coerceIn(0, w - 1)], 1)
+                }
+            }
+
+            private fun add(
+                sum: IntArray,
+                c: Int,
+                sign: Int,
+            ) {
+                sum[0] += sign * (c ushr 24)
+                sum[1] += sign * (c shr 16 and 0xff)
+                sum[2] += sign * (c shr 8 and 0xff)
+                sum[3] += sign * (c and 0xff)
+            }
+        }
 
         /** The two sizes captured: lightly blurred by the scaling (the edge's), and as soft as the inside's blur. */
         const val SHARP = 0.25f

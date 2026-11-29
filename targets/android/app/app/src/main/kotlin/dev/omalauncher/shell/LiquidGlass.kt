@@ -28,6 +28,11 @@ import androidx.annotation.RequiresApi
  * the blur's transaction rides on. Nothing is drawn while nothing moves (a view isn't drawn again unless invalidated).
  * Tuned by the theme (theme.css --liquid-*: band, refraction, rim, dispersion; the page sends them, "b.liquid"), off
  * with Style glass.liquid or a refraction and rim of 0.
+ *
+ * The lens ("b.lens", [lens]; docs/research/glass-cost.md method a/c, OFF by default - for measurement and review):
+ * each surface drawn WHOLE by one AGSL pass ([LENS]) from one cached copy of the wallpaper ([lensFrame]: blurred once
+ * at 1/8, or a plain 1/4 copy), refracted near the rim, R/G/B apart, a specular rim from a fixed light. The compositor
+ * blurs nothing under these surfaces then ([GlassBlur] sends it no regions for them); the page's tint draws over it.
  */
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
 internal class LiquidGlass(
@@ -60,6 +65,16 @@ internal class LiquidGlass(
     private var look = Look(0f, 0f, 0f, 0f)
     private val shader = RuntimeShader(AGSL)
     private val paint = Paint().apply { shader = this@LiquidGlass.shader }
+
+    /** The lens: 0 off (the rims, if any), 1 the blurred 1/8 copy, 2 the sharp 1/4 one; its look (band, refraction...). */
+    private var lensMode = 0
+    private var lensLook = Look(0f, 0f, 0f, 0f)
+    private val lensShader = RuntimeShader(LENS)
+    private val lensPaint = Paint().apply { shader = this@LiquidGlass.lensShader }
+    private var lensPicture: Bitmap? = null
+
+    /** A lens picture is here: the lens draws (and the compositor's regions for these surfaces can go). */
+    val hasLens get() = lensMode != 0 && lensPicture != null && !broken
 
     /** The wallpaper as it is now, two ways (the edge's sharper copy, the inside's soft one). */
     private var light: Bitmap? = null
@@ -98,6 +113,27 @@ internal class LiquidGlass(
         invalidate()
     }
 
+    /** The lens on ([mode] 1 blurred, 2 sharp) or off (0: its picture dropped, the rims as before). */
+    fun lens(
+        mode: Int,
+        look: Look,
+    ) {
+        if (mode != lensMode) lensPicture = null
+        lensMode = mode
+        lensLook = look
+        invalidate()
+    }
+
+    /** The lens's picture of the wallpaper (made once per wallpaper change, [WallpaperBackdrop]), stretched over this view. */
+    fun lensFrame(picture: Bitmap) {
+        val w = width
+        val h = height
+        if (w <= 0 || h <= 0 || lensMode == 0) return
+        lensPicture = picture
+        lensShader.setInputShader("glass", scaled(picture, w, h))
+        invalidate()
+    }
+
     /** Home shown again, or another screen (an unlock, a fold): the wallpaper may have changed - [WallpaperBackdrop]. */
     var onShown: (() -> Unit)? = null
 
@@ -124,12 +160,40 @@ internal class LiquidGlass(
     private var broken = false
 
     override fun onDraw(canvas: Canvas) {
-        if (broken || look.off || light == null || heavy == null || rims.isEmpty()) return
+        if (broken || rims.isEmpty()) return
+        if (lensMode != 0) {
+            if (lensPicture == null) return
+            try {
+                drawLens(canvas)
+            } catch (e: RuntimeException) {
+                Log.w(TAG, "lens failed: the plain blur stays", e)
+                broken = true
+                onBroken?.invoke()
+            }
+            return
+        }
+        if (look.off || light == null || heavy == null) return
         try {
             drawRims(canvas)
         } catch (e: RuntimeException) {
             Log.w(TAG, "liquid glass failed: the plain blur stays", e)
             broken = true
+        }
+    }
+
+    /** The shader failed: [GlassBlur] gives the compositor its regions back. */
+    var onBroken: (() -> Unit)? = null
+
+    /** Every surface whole, one pass each over its own box. */
+    private fun drawLens(canvas: Canvas) {
+        val l = lensLook
+        lensShader.setFloatUniform("look", l.band.coerceAtLeast(1f), l.refraction, l.rim, l.dispersion)
+        for (r in rims) {
+            if (r.alpha < 0.01f) continue
+            lensShader.setFloatUniform("box", r.l, r.t, r.r, r.b)
+            lensShader.setFloatUniform("radii", r.tl, r.tr, r.br, r.bl)
+            lensShader.setFloatUniform("alpha", r.alpha)
+            canvas.drawRect(r.l, r.t, r.r, r.b, lensPaint)
         }
     }
 
@@ -207,6 +271,50 @@ half4 main(float2 p) {
     float glow = exp(-max(-d, 0.0) / (band * 0.35)) * 0.25;
     col += half(look.z * (line + glow) * (0.35 + 0.65 * facing * facing));
     float a = (1.0 - smoothstep(0.55, 1.0, depth)) * (1.0 - smoothstep(-0.5, 0.5, d)) * alpha;
+    return half4(col * half(a), half(a));
+}
+"""
+
+        /**
+         * The lens, per pixel of the whole surface: the rounded box's signed distance and normal; the cached picture
+         * read moved along the normal - most at the rim, none in the flat middle (a convex lens's edge) - R, G and B at
+         * slightly different offsets (dispersion); a thin specular line plus a soft inner glow, brightest facing a
+         * fixed light at the top left; antialiased at the edge, opaque inside (the page's tint over it). 3 texture
+         * reads, 5 SDF evaluations.
+         */
+        const val LENS = """
+uniform shader glass;
+uniform float4 box;    // l, t, r, b
+uniform float4 radii;  // tl, tr, br, bl
+uniform float4 look;   // band, refraction, rim, dispersion
+uniform float alpha;
+
+float sdBox(float2 p) {
+    float2 c = (box.xy + box.zw) * 0.5;
+    float2 h = (box.zw - box.xy) * 0.5;
+    float2 q = p - c;
+    float r = q.x < 0.0 ? (q.y < 0.0 ? radii.x : radii.w) : (q.y < 0.0 ? radii.y : radii.z);
+    r = min(r, min(h.x, h.y));
+    float2 d = abs(q) - h + r;
+    return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0) - r;
+}
+
+half4 main(float2 p) {
+    float d = sdBox(p);
+    if (d > 0.5) return half4(0.0);
+    float depth = clamp(-d / look.x, 0.0, 1.0);
+    float2 n = normalize(float2(sdBox(p + float2(1.0, 0.0)) - sdBox(p - float2(1.0, 0.0)),
+                                sdBox(p + float2(0.0, 1.0)) - sdBox(p - float2(0.0, 1.0))) + 1e-5);
+    float k = 1.0 - depth;
+    k = k * k;
+    float2 off = -n * k * look.y;
+    float s = look.w;
+    half3 col = half3(glass.eval(p + off * (1.0 + s)).r, glass.eval(p + off).g, glass.eval(p + off * (1.0 - s)).b);
+    float facing = clamp(dot(n, normalize(float2(-0.55, -0.85))), 0.0, 1.0);
+    float line = exp(-max(-d, 0.0) / 1.6);
+    float glow = exp(-max(-d, 0.0) / (look.x * 0.35)) * 0.25;
+    col += half(look.z * (line + glow) * (0.35 + 0.65 * facing * facing));
+    float a = (1.0 - smoothstep(-0.5, 0.5, d)) * alpha;
     return half4(col * half(a), half(a));
 }
 """

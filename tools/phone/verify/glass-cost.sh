@@ -6,7 +6,10 @@
 #              css     - `__glass.live.native(false)` on home + shade (the page's pre-blurred picture) and the shade
 #                        window's own blur at 0 (powos.shade.blur(0)), so SurfaceFlinger blurs nothing
 #              liquid  - live + LiquidGlass.kt's AGSL rims (`__glass.live.liquid(true)`; OFF by default since 10-21)
-#              lens    - (only with a host that has it) the cached-backdrop lens, no compositor blur on home
+#              lens    - the cached-backdrop lens (`__glass.live.lens(true)`: the wallpaper blurred ONCE at 1/8, each
+#                        surface drawn whole by LiquidGlass.kt's lens shader), no compositor blur on home's surfaces;
+#                        an older host without "b.lens" keeps the live blur (the state's `lens` says what was asked)
+#              lens-sharp - the same lens on a plain 1/4 copy, no blur at all (method c)
 #   scenarios  idle    - home at rest IDLE_S (8) s
 #              pages   - home's page changed by state.ts (page 0 <-> 1, the real slide), PAGE_REPS (6) times, 1.2 s apart
 #              shade   - the shade opened by the bridge's shade.open, held 1.5 s, put away (Back), SHADE_REPS (3) times
@@ -16,7 +19,7 @@
 # in $OUT/glass-cost.json; one screencap per mode on home and over the shade in $OUT (pulled by the Mac).
 # Restores everything it set: the page, native/liquid per page, the shade's blur (it re-sends its own on open), timestats
 # off. Only while the user is idle (e2e's gate; a real touch aborts, exit 3).
-#   glass-cost.sh [--modes live,css,liquid] [--only idle|pages|shade] [--round R]
+#   glass-cost.sh [--modes live,css,liquid,lens,lens-sharp] [--only idle|pages|shade] [--round R]
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/e2e-lib.sh"
 MODES=live,css,liquid; ONLY=; ARGS=()
@@ -33,7 +36,7 @@ result() { echo "RESULT: $*" | tee -a "$OUT/log.txt"; }
 # Everything set back, also on an abort: native + liquid as the page had them, timestats off, the sampler killed.
 NAT0=$(ev 'String(window.__glass&&window.__glass.live?window.__glass.live.state.native:"")')
 glass_back() {
-  for p in home shade; do ev "(window.__glass&&window.__glass.live&&(window.__glass.live.native(true),window.__glass.live.liquid(false)),'ok')" $p >/dev/null 2>&1; done
+  for p in home shade; do ev "(window.__glass&&window.__glass.live&&(window.__glass.live.native(true),window.__glass.live.liquid(false),window.__glass.live.lens&&window.__glass.live.lens(false)),'ok')" $p >/dev/null 2>&1; done
   sh_ "dumpsys SurfaceFlinger --timestats -disable -clear >/dev/null; [ -f $SAMP.pid ] && kill \$(cat $SAMP.pid) 2>/dev/null; rm -f $SAMP.pid" >/dev/null 2>&1
 }
 on_exit() { local rc=$?; glass_back; (exit "$rc"); e2e_abort; }
@@ -45,14 +48,21 @@ log "glass at start: native=${NAT0:-?}; modes $MODES"
 mode() {
   local js
   case $1 in
-    live) js="window.__glass.live.native(true),window.__glass.live.liquid(false)" ;;
-    css) js="window.__glass.live.native(false),window.__glass.live.liquid(false)" ;;
-    liquid) js="window.__glass.live.native(true),window.__glass.live.liquid(true)" ;;
-    lens) js="window.__glass.live.native(true),window.__glass.live.liquid(false),window.__glass.live.lens?window.__glass.live.lens(true):'nolens'" ;;
+    live) js="window.__glass.live.native(true),window.__glass.live.liquid(false),$LENS(false)" ;;
+    css) js="window.__glass.live.native(false),window.__glass.live.liquid(false),$LENS(false)" ;;
+    liquid) js="window.__glass.live.native(true),window.__glass.live.liquid(true),$LENS(false)" ;;
+    lens) js="window.__glass.live.native(true),window.__glass.live.liquid(false),$LENS(true)" ;;
+    lens-sharp) js="window.__glass.live.native(true),window.__glass.live.liquid(false),$LENS('sharp')" ;;
+    *) fail "unknown mode $1"; return 1 ;;
   esac
   MODEJS="(window.__glass&&window.__glass.live?($js,JSON.stringify(window.__glass.live.state)):'no __glass')"
-  log "mode $1: home $(ev "$MODEJS")"; sleep 1.5
+  log "mode $1: home $(ev "$MODEJS")"
+  # The lens's backdrop captures in a short burst after it's turned on (WallpaperBackdrop: 4/s for 3 s, the picture
+  # made only on a change): let it finish before measuring.
+  case $1 in lens*) sleep 3.5 ;; *) sleep 1.5 ;; esac
 }
+# The page's lens switch; a page without it says 'nolens' (an old shell).
+LENS="(window.__glass.live.lens||(()=>'nolens'))"
 shade_open() {
   hcall shade.open "[]" "()=>'ok'" >/dev/null; sleep 0.6
   ev "$MODEJS" shade >/dev/null

@@ -32,14 +32,16 @@ pixel from a low-resolution texture.
 |---|---|---|
 | live blur (default) | `GlassBlur.kt` (SurfaceFlinger `setBlurRegions`), `nativeglass.ts` | SF's RenderEngine blurs everything below home inside each region (Kawase, multi-pass) whenever SF composes with GPU: when home's regions are present, every frame the screen changes |
 | liquid rims | `LiquidGlass.kt` (AGSL, OFF by default since 10-21: user "looks weird") | AGSL on a band along each surface's edge, sampling `light`/`heavy` copies of a wallpaper capture (`WallpaperBackdrop.kt`); runs **on top of** the live blur, so it adds cost |
+| lens (11-29, OFF by default) | `LiquidGlass.kt` LENS shader + `WallpaperBackdrop.kt` lens copy, `GlassBlur.kt` (`b.lens`), page `__glass.live.lens(true\|"sharp"\|false)` | one AGSL pass per surface, whole surface, 3 texture reads from one cached wallpaper copy; no SF blur region for home's surfaces (those under a web window keep theirs) |
 | still picture (fallback) | `glass.ts` (`__glass.live.native(false)`, Style `glass.live-blur` off) | the page paints a pre-blurred copy of the wallpaper, no compositor blur |
 
 ## Measurement harness
 
 `tools/phone/verify/glass-cost.sh` (queue job, phone only, no touch: the bridge and CDP only):
 
-- modes: `live` (compositor regions), `css` (page picture, shade window blur 0), `liquid` (live + AGSL rims);
-  `lens` is reserved for the cached-backdrop lens once a host has it.
+- modes: `live` (compositor regions), `css` (page picture, shade window blur 0), `liquid` (live + AGSL rims),
+  `lens` (method a), `lens-sharp` (method c). On a host without `b.lens` the lens modes measure the live blur: the
+  logged state says `lens` as asked, so read the logcat line `PowosBackdrop: lens picture` to be sure it drew.
 - scenarios: `idle` (8 s at rest), `pages` (home's page changed by `state.ts` 6 times, the real slide),
   `shade` (bridge `shade.open`, 1.5 s, Back; 3 times).
 - per cell: kgsl `gpu_busy_percentage` + `gpuclk` and battery `current_now`/`voltage_now` every 200 ms,
@@ -72,6 +74,27 @@ frames, RenderEngine p50/p95 ms, app frame p50/p95 ms, janky.
   with a smaller radius (AOSP's RenderEngine blur is already Kawase on a downscaled buffer; OxygenOS's may differ). Measure radius vs cost instead.
 - **(c) Lens only, no blur.** (a) without the blur step, sampling a 1/4-res copy: how much "glass" refraction,
   dispersion and specular alone give.
+
+## The lens host mode (built 11-29)
+
+Selectable only (the user turned the liquid rims off on 10-21, "looks weird"): live blur stays the default, the rims and
+the still picture are untouched.
+
+- Page: `nativeglass.ts` sends `b.lens <dpr> <0|1|2> <band> <refraction> <rim> <dispersion>` (the `--liquid-*` theme
+  tokens) once the host said `b.backdrop live`; `__glass.live.lens(true)` = blurred, `("sharp")`, `(false)`.
+- Backdrop: `WallpaperBackdrop` captures ONE copy (1/8 for `lens`, 1/4 for `lens-sharp`) in its existing bursts (home
+  shown, wallpaper set, size change) at 4/s, fingerprints its pixels and makes the picture only when it differs: a
+  still wallpaper is blurred once (3 box passes, r=6 at 1/8, ~ a Gaussian sigma 6, ~50 px at full size) per change,
+  never per frame. PowOS sets no wallpaper scroll offsets, so there is no offset to follow. Display captures get the bars
+  painted out (`fillBars`). A video wallpaper only updates the lens at 4/s during a burst.
+- Draw: `LiquidGlass` LENS shader per surface, the whole rounded rect: SDF, normal from 4 more SDF taps, offset
+  `-n * (1-depth)^2 * refraction` inside `band` from the rim, R/G/B read at `off*(1+s)`, `off`, `off*(1-s)`, specular
+  line + inner glow lit from the top left; antialiased edge, the region's alpha. The page's tint draws over it.
+- `GlassBlur`: while the lens has its picture, home's window gets no blur regions for its surfaces (regions under a web
+  window stay on the under layer: the lens draws in home's buffer, which is above the windows). Until the first
+  picture, and on any failure (no backdrop, the shader), the live regions stay. No rest glass in lens mode.
+- Gate: the headless gate renders the page against the mock bridge; the lens is drawn by the Android host (AGSL), so no
+  gate/shot scene can show it. Its pictures come from the device run below.
 
 ## Next
 

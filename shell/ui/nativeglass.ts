@@ -82,6 +82,15 @@ export const nativeGlass = signal(false);
 // OFF by default (2026-10-21 08:53): the user found the refraction "a bit broken, looks weird" (smears, fringes,
 // seams) - "less is more". Calm plain frost until the design agent signs off on a reviewed contact sheet.
 const liquidWanted = signal(false);
+/**
+ * The lens (docs/research/glass-cost.md method a/c; OFF by default, for measurement and the user's review only - the
+ * liquid rims were turned off on 10-21): the host draws each surface whole from a copy of the wallpaper made once
+ * (blurred at 1/8 - "blur" - or a plain 1/4 copy - "sharp"), refracted at the rim, and sends the compositor no blur
+ * regions for home's surfaces. `__glass.live.lens(true|"sharp"|false)` from CDP.
+ */
+type Lens = "off" | "blur" | "sharp";
+const lensWanted = signal<Lens>("off");
+const LENS_CODE: Record<Lens, number> = { off: 0, blur: 1, sharp: 2 };
 const liveBackdrop = signal(false);
 fromNative.add((text) => {
   if (text === "b.backdrop live") liveBackdrop.value = true;
@@ -99,9 +108,13 @@ function sendLook() {
   };
   const on = liquidWanted.value && liveBackdrop.value;
   send(`b.liquid ${devicePixelRatio} ${on ? n("--liquid-band", 14) : 0} ${n("--liquid-refraction", 9)} ${n("--liquid-rim", 0.5)} ${n("--liquid-dispersion", 0.25)}`);
+  // The lens: its own word, so an older host (no "b.lens") ignores it and keeps the live blur. Same theme tokens.
+  const lens = liveBackdrop.value ? LENS_CODE[lensWanted.value] : 0;
+  send(`b.lens ${devicePixelRatio} ${lens} ${n("--liquid-band", 14)} ${n("--liquid-refraction", 9)} ${n("--liquid-rim", 0.5)} ${n("--liquid-dispersion", 0.25)}`);
 }
 powos.on("theme.changed", () => setTimeout(sendLook, 0));
 liquidWanted.subscribe(() => sendLook());
+lensWanted.subscribe(() => sendLook());
 
 /**
  * The host binds "b.f <id> ..." regions to the draw that shows page frame <id> ("b.sync 1", GlassBlur.frameCommand).
@@ -975,8 +988,10 @@ for (const ev of ["theme.changed", "system.insets", "recents.begin", "recents.dr
 export const debug = {
   native: (on: boolean) => void (wanted.value = on),
   liquid: (on: boolean) => void (liquidWanted.value = on),
-  get state(): { native: boolean; host: boolean; port: boolean; last: string } {
-    return { native: nativeGlass.value, host: hostBlurs.value, port: !!native.value, last };
+  /** The cached-backdrop lens (true: blurred once at 1/8, "sharp": a 1/4 copy, false: the live blur). */
+  lens: (on: boolean | "sharp") => void (lensWanted.value = on === "sharp" ? "sharp" : on ? "blur" : "off"),
+  get state(): { native: boolean; host: boolean; port: boolean; backdrop: boolean; lens: Lens; last: string } {
+    return { native: nativeGlass.value, host: hostBlurs.value, port: !!native.value, backdrop: liveBackdrop.value, lens: lensWanted.value, last };
   },
   measure,
   /** This frame's regions as sent (computed during a drawer drag) and whether a drag is being computed. */
