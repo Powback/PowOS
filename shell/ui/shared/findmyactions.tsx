@@ -15,11 +15,11 @@ import { optimistic } from "./pending.tsx";
 const S: Record<string, Record<string, string | number>> = {
   wrap: { display: "flex", flexDirection: "column", gap: "6px", marginTop: "8px" },
   row: { display: "flex", flexWrap: "wrap", alignItems: "center", gap: "8px" },
-  btn: { font: "inherit", fontSize: "14px", padding: "6px 14px", minHeight: "32px", borderRadius: "16px", border: 0, background: "var(--control-fill, var(--soft-fill, rgba(127,127,127,.18)))", color: "inherit", cursor: "pointer" },
-  on: { background: "var(--color-accent, #4a8cff)", color: "var(--color-on-accent, #fff)" },
+  btn: { font: "inherit", fontSize: "14px", padding: "6px 14px", minHeight: "32px", borderRadius: "16px", border: 0, background: "var(--control-fill, var(--soft-fill))", color: "inherit", cursor: "pointer" },
+  on: { background: "var(--color-accent)", color: "var(--color-background)" },
   note: { fontSize: "var(--text-small, 13px)", color: "var(--color-muted)", overflowWrap: "anywhere" },
-  error: { fontSize: "var(--text-small, 13px)", color: "var(--status-stalled, #d08a2b)", overflowWrap: "anywhere" },
-  link: { fontSize: "14px", color: "var(--color-accent, inherit)" },
+  error: { fontSize: "var(--text-small, 13px)", color: "var(--status-stalled)", overflowWrap: "anywhere" },
+  link: { fontSize: "14px", color: "var(--color-accent)" },
 };
 
 /** The phone's own ring stops by itself after 5 min (FindMy.RING_MAX_S): the button follows. */
