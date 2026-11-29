@@ -32,7 +32,11 @@ cheap and safe first, behaviour-touching refactors last. None of these change wh
   refuses a new pasted copy (8d04c699). Left for later, each a behaviour change to judge one by one: the `sh_` forks
   (`</dev/null`, perl alarm, e2e-lib's sess_sh), the 16 other hcall forks, the per-script chk/fail/pass/log and the
   other `*-lib.sh` files.
-- [ ] **Put `AREAS`, `byArea`, `ago` and the per-app `useApp` into `shell/ui/shared/` (the f179 lib).** Why:
+- [x] **Put `AREAS` and `byArea` into `shell/ui/shared/` (the f179 lib).** Done (2f40fbff): `shell/ui/shared/areas.ts`
+  (`@powos/shared/areas`) holds AREAS, OTHER and a generic `byArea(rows, areaOf)`; shell/ui/aiboard.tsx and
+  apps/powos-progress (lib/progress.ts re-exports them, pages/main.tsx dropped its copy) import it, each keeping its own
+  areaOf. No behaviour change; scoped gate (aiboard + areas) and test-powos-progress.sh pass.
+- [ ] **Put `ago` and the per-app `useApp` into `shell/ui/shared/` (the f179 lib).** Why:
   `apps/{health,pet,powos-progress,sketch}/ui/lib/app.ts` are the same file apart from `DATABASE` and the doc comment.
   `AREAS` is byte-identical in apps/powos-progress/ui/lib/progress.ts:50 and shell/ui/aiboard.tsx:393, and
   progress.ts:54 carries a HACK that asks for this. `areaOf` and `ago` have three different versions. Files: those
