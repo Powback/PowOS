@@ -11,6 +11,7 @@ import { useEffect, useState } from "preact/hooks";
 import { signal } from "@preact/signals";
 import { powos } from "../bridge.ts";
 import { ago } from "./time.ts";
+import { AREAS, OTHER, byArea } from "./shared/areas.ts";
 import { boardState, useAgents, type BoardCheck } from "../agents.ts";
 import { DbConnection as AgentsDb } from "../vendor/powos-agents.js";
 import { checkAlive, useDb, useRows } from "../apps/stdb.ts";
@@ -398,10 +399,9 @@ const GROUPS: { key: Group; name: string; folded?: boolean }[] = [
   { key: "free", name: "Waiting for an agent", folded: true },
 ];
 /**
- * The areas inside each group (but Needs you), in this order - the board's project names (the CLI's AREAS, `task set
- * --project`); the board's old "PowOS · ..." projects that name one area map to it, anything else is "Other".
+ * The areas inside each group (but Needs you), in this order (shared/areas.ts AREAS, the CLI's `task set --project`);
+ * the board's old "PowOS · ..." projects that name one area map to it, anything else is "Other".
  */
-const AREAS = ["Windows", "Home & launcher", "Shade & lock", "Games", "Performance", "Kernel & system", "AI page", "Apps", "Agents & tooling"];
 const OLD_AREAS: Record<string, string> = {
   "PowOS · kernel": "Kernel & system",
   "PowOS · games": "Games",
@@ -410,7 +410,6 @@ const OLD_AREAS: Record<string, string> = {
   "PowOS · apps platform": "Apps",
   "PowOS · AI": "Agents & tooling",
 };
-const OTHER = "Other";
 const areaOf = (w: WorkRow) => (AREAS.includes(w.project) ? w.project : OLD_AREAS[w.project] ?? OTHER);
 
 /** Rows an area shows before "N more". */
@@ -724,13 +723,6 @@ function AreaList({ name, rows, g, opened, tap }: { name: string; rows: WorkRow[
   );
 }
 
-/** [rows] by area, in AREAS order, Other last (each keeps its newest-first order). */
-function byArea(rows: WorkRow[]): [string, WorkRow[]][] {
-  const m = new Map<string, WorkRow[]>([...AREAS, OTHER].map((a) => [a, []]));
-  for (const w of rows) m.get(areaOf(w))!.push(w);
-  return [...m].filter(([, r]) => r.length);
-}
-
 /** One group: its name and count (a tap folds it), its rows by area (Needs you: flat, every row). */
 function GroupList({ name, rows, g, folded, opened, tap }: { name: string; rows: WorkRow[]; g: Group; folded?: boolean; opened: string | null; tap: (id: string) => void }) {
   const [open, setOpen] = useState(!folded);
@@ -743,7 +735,7 @@ function GroupList({ name, rows, g, folded, opened, tap }: { name: string; rows:
         <span class="ai-group-caret">{open ? "▾" : "▸"}</span>
       </button>
       {open && g === "you" && rows.map((w) => <WorkLine key={w.id} w={w} g={g} open={opened === w.id} onTap={() => tap(w.id)} />)}
-      {open && g !== "you" && byArea(rows).map(([a, r]) => <AreaList key={a} name={a} rows={r} g={g} opened={opened} tap={tap} />)}
+      {open && g !== "you" && byArea(rows, areaOf).map(([a, r]) => <AreaList key={a} name={a} rows={r} g={g} opened={opened} tap={tap} />)}
     </div>
   );
 }

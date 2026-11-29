@@ -6,6 +6,7 @@
  * - the work board: the powos-agents module's `work` table, read-only, on the same subscription the PowOS AI page
  *   uses (one socket per database for the whole shell, shell/apps/stdb.ts). This app never writes it.
  */
+import { AREAS, OTHER, byArea } from "@powos/shared/areas";
 import { useApp, type Host } from "./app";
 
 export type ItemState = "works" | "partly" | "broken" | "untested";
@@ -50,9 +51,8 @@ export const LANES: { key: Lane; name: string }[] = [
 /** Parked (the board's statuses backlog / stale, 11-25): not open work - never counted, folded at the board's foot. */
 export const isParked = (w: WorkRow) => w.status === "backlog" || w.status === "stale";
 
-/** The board's areas, in the AI page's order (lib/ai/agents/powos-agents-cli AREAS). */
-export const AREAS = ["Windows", "Home & launcher", "Shade & lock", "Games", "Performance", "Kernel & system", "AI page", "Apps", "Agents & tooling"];
-export const OTHER = "Other";
+/** The board's areas, in the AI page's order (@powos/shared/areas, shared with the AI page's board). */
+export { AREAS, OTHER, byArea };
 export const areaOf = (w: WorkRow) => (AREAS.includes(w.project) ? w.project : OTHER);
 
 /**

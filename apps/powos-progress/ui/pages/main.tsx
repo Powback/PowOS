@@ -7,7 +7,7 @@
 import { useEffect, useState } from "preact/hooks";
 import type { Props } from "../lib/app";
 import {
-  AREAS, LANES, OTHER, STATE_COLOR, STATE_NAME, age, areaOf, byAge, clock, doneToday, hackLine, isP0, isParked, laneOf, taskIds,
+  LANES, STATE_COLOR, STATE_NAME, age, areaOf, byAge, byArea, clock, doneToday, hackLine, isP0, isParked, laneOf, taskIds,
   takeFocus, useProgress, type Hack, type Item, type Lane, type WorkRow,
 } from "../lib/progress";
 
@@ -75,8 +75,6 @@ function HackRow({ h, byId }: { h: Hack; byId: Map<string, WorkRow> }) {
     </div>
   );
 }
-
-const byArea = (ws: WorkRow[]) => [...AREAS, OTHER].map((a) => [a, ws.filter((w) => areaOf(w) === a)] as const).filter(([, l]) => l.length);
 
 type P = ReturnType<typeof useProgress>;
 type Open = Record<string, boolean>;
@@ -166,7 +164,7 @@ function Board({ lanes, open, toggle, focus }: { lanes: Map<Lane, WorkRow[]>; op
         if (!ws.length) return null;
         return (
           <Section key={l.key} title={l.name} count={String(ws.length)} open={!!open[l.key]} toggle={() => toggle(l.key)}>
-            {byArea(ws).map(([area, list]) => (
+            {byArea(ws, areaOf).map(([area, list]) => (
               <div key={area} style={S.group}>
                 <div style={S.groupName}>{area}</div>
                 {list.map((w) => <TaskLine key={w.id} w={w} focus={focus} />)}
