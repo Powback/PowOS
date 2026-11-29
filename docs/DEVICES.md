@@ -406,3 +406,17 @@ DUMP-guarded `FindMy$Command` receiver) answers three Find-my actions, all from 
 Who may ask is pairing (the per-peer token above); device identity stays PowAuth's realm. Phone check:
 `tools/phone/verify/find-my.sh` (rings at 5% for a few seconds, stops it, locates).
 
+**Through the account, unpaired too** (the user, 11-29: "we should probably have that functionality on the devices
+app"). Every signed-in Android device of the account gets **Ring** / **Stop ringing** / **Locate** in the AI page's
+Devices tab and on the Devices app's signed-in cards, paired or not - never on this device's own row, a test device
+(kind `test`) or a desktop (no Find my there yet). Transport: `devices/FindMyRemote.kt` seals `{op, id}` with the
+account's drop key (the Drops envelope, aad `powos.drop/1/findmy`) and the realm carries it as a drop of kind
+`findmy` (PowStation `enroll/powos-enroll.py`: one target, never the sender, <= 4 KB, memory only, 5 min). The
+target's `DropInbox` looks for findmy drops every 15 s with the screen on and every 30 s with it off, takes each off
+the realm before running it (once), runs `FindMy.kt` and sends `{op: answer, re, ok, result|error}` back the same
+way. The asker (bridge `devices.findMy`, its own thread) waits up to 25 s (ring) / 40 s (locate); no answer yet ->
+`{pending}`, and the page says it rings / answers when it next checks in. Authorization is the account (realm tokens
++ the drop key), no new token. A realm without the `findmy` kind refuses with "kind: clip or send", shown as "your
+PowStation doesn't carry Find my yet". It is a poll (the DropInbox.kt row of REMOTE-POWOS.md's HACK registry), so
+Doze stretches it on a phone left still for long; the real fix is a realm push that wakes the app. UI: `shell/ui/shared/findmyactions.tsx` (both pages), pure parts `shared/findmy.ts`.
+

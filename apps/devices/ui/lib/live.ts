@@ -4,7 +4,8 @@
  * did it, rolled back with the device's own words when it refused.
  */
 import { useEffect, useRef, useState } from "preact/hooks";
-import { act, DeviceError, expected, status as fetchStatus, waker, type Cap, type Device, type Net, type Place, type Status } from "./devices";
+import type { Place } from "@powos/shared/findmy";
+import { act, DeviceError, expected, status as fetchStatus, waker, type Cap, type Device, type Net, type Status } from "./devices";
 
 export type Live = { s?: Status; err?: string; auth?: boolean; at: number };
 export type Pending = { action: Cap; expect: Partial<Status>; error?: string; busy?: string[] };

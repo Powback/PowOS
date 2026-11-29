@@ -167,7 +167,7 @@ object Drops {
         tooBig(kind, item.body.size.toLong())?.let { return Sent.No(it) }
         val (realm, token) = PowStation.credentials(c) ?: return Sent.No("this device hasn't joined a PowStation (Settings > powstation)")
         val key = key(c) ?: return Sent.No("PowStation isn't reachable")
-        val path = "/v1/account/drop?kind=$kind" + if (kind == "send") "&to=${java.net.URLEncoder.encode(to, "UTF-8")}" else ""
+        val path = "/v1/account/drop?kind=$kind" + if (kind != "clip") "&to=${java.net.URLEncoder.encode(to, "UTF-8")}" else ""
         val (st, r) = json(Req("POST", realm + path, seal(key, kind, item), "application/octet-stream"), token) ?: return Sent.No("PowStation isn't reachable")
         if (st == 401) forget(c)
         return if (st == 200) Sent.Ok(r.optString("id")) else Sent.No(r.optString("error_description").ifBlank { "PowStation answered $st" })

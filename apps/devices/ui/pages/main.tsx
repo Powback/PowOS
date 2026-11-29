@@ -7,7 +7,8 @@
  * On a device enrolled as an approver, lib/join.tsx: new devices asking to join (Approve / Deny) and Revoke per device.
  */
 import { useState } from "preact/hooks";
-import { act, forget, load, mapsUrl, placeWords, realmAgentOf, save, type Cap, type Device, type Host, type Status } from "../lib/devices";
+import { mapsUrl, placeWords } from "@powos/shared/findmy";
+import { act, forget, load, realmAgentOf, save, type Cap, type Device, type Host, type Status } from "../lib/devices";
 import { canWake, useActions, useLive, type Found, type Live, type Pending } from "../lib/live";
 import { AddDevice } from "../lib/add";
 import { ThisPhone } from "../lib/thisphone";

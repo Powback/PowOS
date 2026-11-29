@@ -474,8 +474,7 @@ class ShellBridge(
         if (method.startsWith("health.")) return callHealth(id, method, args)
         if (method == "ai.verdict") return callVerdict(id, args)
         if (method in OFF_MAIN) return callOffMain(id, method, args)
-        if (method in LOOKUPS) return callOffMain(id, method, args, lookups)
-        if (method in REALM) return callOffMain(id, method, args, realmIo)
+        offMainPool(method)?.let { return callOffMain(id, method, args, it) }
         main.post {
             MainStallWatch.call = method
             try {
@@ -497,6 +496,15 @@ class ShellBridge(
      * answer posted back to the main thread: the same results, without disk reads and writes on the UI thread - the
      * thread the WebView draws on (a slow flash write there is a page frame lost).
      */
+    /** The thread a call that mustn't run on the main one goes to besides [fileIo]: lookups, the hub, Find my. */
+    private fun offMainPool(method: String): java.util.concurrent.Executor? =
+        when (method) {
+            in LOOKUPS -> lookups
+            in REALM -> realmIo
+            "devices.findMy" -> findIo
+            else -> null
+        }
+
     private fun callOffMain(
         id: Int,
         method: String,
@@ -893,6 +901,14 @@ class ShellBridge(
             // "Continue on..." (ui/handoff.tsx, devices/Handoff.kt): the devices a card can go to, and its handoff.
             "devices.handoffTargets" -> dev.omalauncher.devices.Handoff.targets(context)
             "devices.handoff" -> dev.omalauncher.devices.Handoff.send(context, a.getString(0), a.getJSONObject(1))
+            // Ring / Stop ringing / Locate another device of the account through the realm (devices/FindMyRemote.kt).
+            "devices.findMy" ->
+                dev.omalauncher.devices.FindMyRemote.ask(
+                    context,
+                    a.getString(0),
+                    a.getString(1),
+                    a.optJSONObject(2)?.takeIf { it.has("volume") }?.optDouble("volume"),
+                )
             "privacy.list" -> privacyList()
             "privacy.open" -> openPermissions(a.getString(0))
             "notifications.list" -> notificationList()
@@ -2390,6 +2406,9 @@ class ShellBridge(
         /** The hub's network calls (devices.realm: up to 10 s on a slow LAN), on their own thread: never the UI's, nor a lookup's. */
         private val REALM = setOf("devices.realm", "devices.handoffTargets", "devices.handoff")
         private val realmIo = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "shell-realm").apply { isDaemon = true } }
+
+        /** Find my asks (devices.findMy): each waits up to 40 s for the other device's answer, so never on [realmIo]. */
+        private val findIo = java.util.concurrent.Executors.newCachedThreadPool { r -> Thread(r, "shell-findmy").apply { isDaemon = true } }
 
         /** One thread for them all, so a page's set then get stay in that order. */
         private val fileIo = java.util.concurrent.Executors.newSingleThreadExecutor { r -> Thread(r, "shell-store").apply { isDaemon = true } }

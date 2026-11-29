@@ -4,7 +4,9 @@
  * /v1/devices) lists them through this phone's own enrollment (devices/PowStation.kt "devices.realm" - its token never
  * reaches the page): a row each with its kind, name, "This device", online / last seen and its account sync
  * (powos-account-sync's last round, reported to the realm). Rename this device; an approver removes another one through
- * the realm's revoke (a confirm in the row, then optimistic with rollback). Removed devices fold under "Removed".
+ * the realm's revoke (a confirm in the row, then optimistic with rollback). Ring / Stop ringing / Locate another phone
+ * through the account (shared/findmyactions.tsx, devices/FindMyRemote.kt; the user 11-29), never this device's own
+ * row. Removed devices fold under "Removed".
  * Pure parts: devicesview.ts. Installed & running per host (units.tsx) stays under it.
  */
 import { useEffect, useRef, useState } from "preact/hooks";
@@ -16,6 +18,7 @@ import { Icon } from "./icons.tsx";
 import { optimistic } from "./pending.tsx";
 import { Reveal } from "./reveal.tsx";
 import { MissingApps } from "./shared/missingapps.tsx";
+import { FindMyActions } from "./shared/findmyactions.tsx";
 import { devicesView, kindIcon, presence, relAgo, syncLine, whatIs, withDevice, type AccountDevice } from "./devicesview.ts";
 
 /** What the tab knows: the list as last seen (shown at once when the page comes back), and how the last read went. */
@@ -204,6 +207,7 @@ function DeviceRow({ d, now, approver, failed }: { d: AccountDevice; now: number
         <span class="dv-main">
           {editing ? <NameEdit d={d} done={(n) => (setEditing(false), n && rename(d, n, failed))} /> : <Name d={d} />}
           <Sub d={d} now={now} />
+          <FindMyActions d={d} ask={thisDevice.findMy} />
         </span>
         {!editing && <Action d={d} removable={removable} edit={() => setEditing(true)} ask={() => setSure(true)} />}
       </div>

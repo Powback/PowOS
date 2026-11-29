@@ -4,11 +4,12 @@
  * own enrollment (host.thisDevice.realm "devices" - PowStation.kt on a phone; the token never reaches the page), read
  * when the page opens and every 30 s while it shows. A paired device (lib/devices.ts, its controls) draws its own card;
  * every other signed-in device gets a card here with its presence, its account sync and which apps it misses
- * (@powos/shared/missingapps). The pure parts are @powos/shared/devicesview, the tab's own.
+ * (@powos/shared/missingapps), and Ring / Locate through the account even unpaired (@powos/shared/findmyactions). The pure parts are @powos/shared/devicesview, the tab's own.
  */
 import { useEffect, useState } from "preact/hooks";
 import { devicesView, presence, syncLine, whatIs, type AccountDevice } from "@powos/shared/devicesview";
 import { MissingApps } from "@powos/shared/missingapps";
+import { FindMyActions } from "@powos/shared/findmyactions";
 import type { ThisDevice } from "./devices";
 import { S } from "./ui";
 
@@ -57,6 +58,7 @@ export function AccountCard({ d, td }: { d: AccountDevice; td?: ThisDevice }) {
             {line}
           </div>
           {missing && <MissingApps d={d} known={td?.known?.() ?? {}} label={sync} />}
+          <FindMyActions d={d} ask={td?.findMy} />
         </div>
       </div>
     </div>

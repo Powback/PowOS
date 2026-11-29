@@ -8,6 +8,7 @@
  * no secret), and the ones on this network that say they're PowOS (mDNS _powos._tcp with a dev=<port>) not yet
  * paired. docs/research/device-ecosystem.md D3: the paired list moves to the fleet's registry with enrollment.
  */
+import type { FindMyAsk } from "@powos/shared/findmy";
 export interface Net {
   fetch(app: string, url: string, init?: { method?: string; headers?: Record<string, string>; body?: string | object; capture?: { secret: string; path: string } }): Promise<{
     status: number;
@@ -33,6 +34,8 @@ export interface ThisDevice {
   realm?(op: RealmOp, body?: object): Promise<any>;
   /** This device's PowOS apps by id (name, icon URL), for the missing-apps lists. Missing on older shells. */
   known?(): Record<string, { name: string; icon?: string }>;
+  /** Ring / Stop ringing / Locate a signed-in device through the account (devices/FindMyRemote.kt). Missing on older shells. */
+  findMy?: FindMyAsk;
 }
 export type RealmOp = "state" | "pending" | "devices" | "approve" | "revoke";
 export interface Host {
@@ -240,22 +243,6 @@ export function expected(s: Status | undefined, action: Cap): Partial<Status> {
   return {};
 }
 
-/** Where a device said it is ("locate"): the phone's fused location, fresh or its last known one. */
-export interface Place { lat: number; lon: number; accuracy_m: number | null; at: number; age_s: number; provider?: string; fresh?: boolean }
-
-const ago = (s: number) => (s < 90 ? "just now" : s < 5400 ? `${Math.round(s / 60)} min ago` : s < 129600 ? `${Math.round(s / 3600)} h ago` : `${Math.round(s / 86400)} days ago`);
-
-/**
- * "59.91273, 10.74609 · within 12 m · 3 min ago": the age the device reported (its own clock, never compared with
- * ours) plus [sinceS], the seconds since its answer came.
- */
-export function placeWords(p: Place, sinceS = 0): string {
-  const age = p.age_s + Math.max(0, sinceS);
-  return [`${p.lat.toFixed(5)}, ${p.lon.toFixed(5)}`, p.accuracy_m != null && `within ${Math.round(p.accuracy_m)} m`, ago(age)].filter(Boolean).join(" · ");
-}
-
-/** A maps link for [p] (Google Maps' universal URL: the Maps app on a phone, the web elsewhere). */
-export const mapsUrl = (p: Place) => `https://www.google.com/maps/search/?api=1&query=${p.lat},${p.lon}`;
 
 /** A paired device that can wake [target] (on, has "wake", and the target's NIC is known), or null. */
 export function waker(target: Device, list: Device[], live: Record<string, Status | undefined>): Device | null {

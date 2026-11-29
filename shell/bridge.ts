@@ -304,6 +304,7 @@ function native(host: NonNullable<Window["PowosHost"]>): Bridge {
       allowLock: () => call<LockAccess>("devices.lockAllow"), // detect
       stopLock: () => call<LockAccess>("devices.lockStop"), // detect
       realm: (op, body) => call<any>("devices.realm", op, body ?? null), // detect
+      findMy: (to, op, opts) => call<any>("devices.findMy", to, op, opts ?? null), // detect
       handoffTargets: () => call<HandoffTarget[]>("devices.handoffTargets"), // detect
       handoff: (to, what) => call<{ ok: boolean; why?: string }>("devices.handoff", to, what), // detect
     },

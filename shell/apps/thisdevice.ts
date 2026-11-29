@@ -7,6 +7,7 @@ import { powos } from "../bridge.ts";
 import { importLayout, type LayoutExport } from "../homeimport.ts";
 import { apps, dock, setDock } from "../state.ts";
 import type { KnownApps } from "../ui/shared/devicesview.ts";
+import type { FindMyAsk } from "../ui/shared/findmy.ts";
 import { PREFIX } from "./pages.ts";
 import type { LockAccess } from "../types.ts";
 
@@ -28,6 +29,8 @@ export interface ThisDevice {
   /** This device's PowOS apps by app id (name, icon URL): the missing-apps lists name and draw the ones it has. */
   known(): KnownApps;
   realm(op: "state" | "pending" | "devices" | "approve" | "revoke" | "rename", body?: object): Promise<any>;
+  /** Ring / Stop ringing / Locate another device of the account through the realm (devices/FindMyRemote.kt). */
+  findMy: FindMyAsk;
 }
 
 const none = () => Promise.reject(new Error("this PowOS app can't do that yet"));
@@ -37,6 +40,7 @@ export const thisDevice: ThisDevice = {
   allowLock: () => powos.devices?.allowLock() ?? none(),
   stopLock: () => powos.devices?.stopLock() ?? none(),
   realm: (op, body) => powos.devices?.realm(op, body) ?? none(),
+  findMy: (to, op) => powos.devices?.findMy?.(to, op) ?? none(),
   known: () =>
     Object.fromEntries(apps.value.filter((a) => a.key.startsWith(PREFIX)).map((a) => [a.key.slice(PREFIX.length), { name: a.label, icon: a.icon }])),
   onLock: (on) => powos.on("devices.lock", (s) => on(s as LockAccess)),

@@ -18162,7 +18162,7 @@ async function settleDevices(r) {
 async function settleDevicesAccount(r, label) {
   try {
     await r.page.evaluate(() => new Promise((ok) => (window.importShim ? ok() : addEventListener("load", ok))));
-    await r.page.evaluate([dvWait, dvSleep, dvFails, dvAccountMount, dvAccountOpen].map((f) => `window.${f.name} = ${f}`).join(";\n"));
+    await r.page.evaluate([dvWait, dvSleep, dvFails, dvAccountMount, dvAccountOpen, dvAccountFindMy].map((f) => `window.${f.name} = ${f}`).join(";\n"));
     r.problems.push(...(await r.page.evaluate(dvAccount)));
     await r.page.screenshot({ path: `/cache/devices-account-${label}.png` }).catch(() => {});
   } catch (e) {
@@ -18187,10 +18187,30 @@ async function dvAccount() {
     [!/No devices yet/.test(root.textContent), "says No devices yet while the account lists three"],
     [toggle?.textContent.trim() === "3 apps missing", `the S25's toggle: "${toggle?.textContent}"`],
   ]);
+  out.push(...(await dvAccountFindMy(root)));
   if (!toggle) return out;
   toggle.click();
   await dvSleep(500);
   return out.concat(dvAccountOpen(root, toggle));
+}
+
+/** Ring / Locate on the signed-in, unpaired S25 (the user, 11-29) - never on this device's card or the desktop. */
+async function dvAccountFindMy(root) {
+  const ringOn = [...root.querySelectorAll("[data-account-device] [data-findmy-ring]")].map((e) => e.closest("[data-account-device]").dataset.accountDevice).join();
+  const ring = root.querySelector('[data-account-device="s25"] [data-findmy-ring]');
+  ring?.click();
+  await dvSleep(30);
+  const at = ring?.textContent.trim();
+  root.querySelector('[data-account-device="s25"] [data-findmy-locate]')?.click();
+  await dvSleep(400);
+  const place = root.querySelector('[data-account-device="s25"] [data-findmy-place]')?.textContent ?? "";
+  ring?.click();
+  await dvSleep(200);
+  return dvFails([
+    [ringOn === "s25", `Ring on the account cards: "${ringOn}", want s25 only`],
+    [at === "Stop ringing", `Ring on the S25: "${at}" right after, not Stop ringing at once`],
+    [/^59\.91273, 10\.74609/.test(place), `Locate on the S25: "${place}"`],
+  ]);
 }
 
 /** The S25's opened list: by name, the app this device has with its icon, how each gets there, on the page. */
@@ -18228,6 +18248,8 @@ async function dvAccountMount() {
     known: () => ({ "local.shopping": { name: "Shopping list", icon } }),
     onLock: () => () => {},
     lock: async () => ({ available: false }),
+    // Find my through the account (FindMyRemote.kt): the unpaired S25 rings and is located without pairing.
+    findMy: async (to, op) => (await dvSleep(100), op === "locate" ? { ok: true, result: { lat: 59.912734, lon: 10.746091, accuracy_m: 12, at: now, age_s: 30 } } : { ok: true }),
   };
   const host = { net: { fetch: async () => new Response("{}", { status: 404 }), mdns: async () => [], forget: async () => {} }, thisDevice };
   const mod = await window.importShim("./_app/local.devices/pages/main.js");

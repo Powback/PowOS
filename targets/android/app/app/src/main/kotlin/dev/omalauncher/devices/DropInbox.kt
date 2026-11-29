@@ -26,12 +26,14 @@ import java.io.File
  * sent here waits in the realm (sealed, [Drops]); this polls for it while the screen is on, opens it, keeps it in the
  * app's cache and shows a notification - Open (a link, a file in the app that takes it) and Save (Downloads) or Copy
  * (text). The realm's copy goes once it is here. Also keeps the share sheet's "Send to <device>" targets current
- * (sharing shortcuts, one per device of the account; [SendToDeviceActivity]).
+ * (sharing shortcuts, one per device of the account; [SendToDeviceActivity]), and answers Find my from the account's
+ * other devices ([FindMyRemote]; screen on or off).
  */
 object DropInbox {
     private const val TAG = "PowosDrops"
     private const val CHANNEL = "drops"
     private const val POLL_MS = 15_000L
+    private const val DARK_MS = 30_000L // screen off: Find my only
     private const val AWAY_MS = 120_000L // not joined / PowStation not reachable
     private const val SHORTCUTS_MS = 3_600_000L
     const val ACTION = "dev.omalauncher.devices.DROP"
@@ -52,7 +54,12 @@ object DropInbox {
     /** One poll; how long until the next. */
     private fun round(app: Context): Long {
         val pm = app.getSystemService(PowerManager::class.java)
-        if (PowStation.credentials(app) == null || pm?.isInteractive == false) return POLL_MS
+        if (PowStation.credentials(app) == null) return POLL_MS
+        // Find my (FindMyRemote): looked for with the screen off too - a lost phone is a phone nobody looks at.
+        // HACK: a plain poll, so Doze stretches it on a phone left still for long (minutes, then up to hours in deep
+        // Doze). Real fix: the realm pushes (a held connection / UnifiedPush) and wakes the app for a findmy drop.
+        runCatching { FindMyRemote.poll(app) }.onFailure { Log.w(TAG, "findmy: $it") }
+        if (pm?.isInteractive == false) return DARK_MS
         if (System.currentTimeMillis() - shortcutsAt > SHORTCUTS_MS) {
             Drops.devices(app)?.let { publishTargets(app, it) }
             shortcutsAt = System.currentTimeMillis()

@@ -1188,6 +1188,12 @@ export interface Bridge {
      * the realm's answer; a refusal rejects with the realm's words. Off the main thread (network).
      */
     realm(op: "state" | "pending" | "devices" | "approve" | "revoke" | "rename", body?: object): Promise<any>;
+    /**
+     * Find my on another device of the account through the realm (devices/FindMyRemote.kt): ring / ring_stop /
+     * locate [to] (its id) -> {ok, result} (locate: a Place) or {pending} when it hasn't answered yet; rejects with why.
+     * Waits up to 40 s for the answer, on its own thread. Missing on an older APK.
+     */
+    findMy?(to: string, op: "ring" | "ring_stop" | "locate", opts?: { volume?: number }): Promise<{ ok: true; result?: unknown } | { pending: true; id?: string }>;
     /** "Continue on...": the account's other devices (not test ones) a card can go to (devices/Handoff.kt). */
     handoffTargets?(): Promise<HandoffTarget[]>;
     /**

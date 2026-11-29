@@ -2,7 +2,8 @@
 // is what lists the owner's devices over the WireGuard VPN (mDNS is link-local). node --test shell/test/devices-discover.test.ts
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { discover, expected, mapsUrl, placeWords, realmAgentOf, type Device, type Enrolled, type Net, type Status } from "../../apps/devices/ui/lib/devices.ts";
+import { discover, expected, realmAgentOf, type Device, type Enrolled, type Net, type Status } from "../../apps/devices/ui/lib/devices.ts";
+import { mapsUrl, placeWords } from "../ui/shared/findmy.ts";
 
 const mdnsNet = (rows: { name: string; host: string; port: number; txt: Record<string, string> }[] | Error): Net => ({
   fetch: async () => ({ status: 500, json: () => ({}) as any }),

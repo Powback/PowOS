@@ -23,6 +23,13 @@ function mockRealm(approver) {
     if (m.refuse) throw new Error("the hub (powstation.pow) isn't reachable");
     return op === "rename" ? { device: { ...list[3], name: body.name } } : { revoked: true };
   };
+  // Find my through the account (devices.findMy, FindMyRemote.kt's answers): refused, or rung / located.
+  m.findMy = async (to, op) => {
+    m.calls.push(["findMy", { to, op }]);
+    await sleep(150);
+    if (m.refuse) throw new Error("your PowStation doesn't carry Find my yet - it needs its update");
+    return op === "locate" ? { ok: true, result: { lat: 59.912734, lon: 10.746091, accuracy_m: 12, at: now, age_s: 30, fresh: true } } : { ok: true, result: { ringing: op === "ring" } };
+  };
   return m;
 }
 
@@ -35,7 +42,7 @@ async function open(m) {
   const S = await importShim("./state.ts");
   const B = (await importShim("./bridge.ts")).powos;
   const D = await importShim("./ui/aidevices.tsx");
-  B.devices = { ...(B.devices || {}), realm: m.realm };
+  B.devices = { ...(B.devices || {}), realm: m.realm, findMy: m.findMy };
   D.account.value = { state: "loading", list: [], approver: false, at: 0 };
   S.aiScreen.value = "chat";
   S.page.value = -1;
@@ -136,12 +143,68 @@ function removed(m, refuse) {
   return ok ? [] : [`remove ${refuse ? "refused: not back with a reason" : "kept: not revoked through the realm"} ("${errorShown()}")`];
 }
 
+/**
+ * Ring / Locate (the user, 11-29): only on the other phone - never this device's own row, never the desktop (no Find
+ * my there); Ring turns into Stop ringing at once and back with why when refused; Locate shows Locating… at once, then
+ * where it is with a maps link.
+ */
+async function findMyFails(m) {
+  const offered = ["fold", "s25", "desk"].filter(ringOf);
+  if (offered.join() !== "s25") return [`Ring offered on ${offered.join(", ") || "nothing"}, want s25 only`];
+  return [...(await ringFails(m)), ...(await locateFails())];
+}
+
+const ringOf = (id) => rowOf(id)?.querySelector("[data-findmy-ring]");
+const asked = (m, op) => m.calls.some(([c, b]) => c === "findMy" && b.to === "s25" && b.op === op);
+
+/** One tap on the S25's ring button: what it says at once, after it settled, and the error shown. */
+async function ringClick(m, refuse) {
+  m.refuse = refuse;
+  ringOf("s25").click();
+  await sleep(40);
+  const at = text(ringOf("s25"));
+  await sleep(400);
+  return [at, text(ringOf("s25")), text(rowOf("s25")?.querySelector("[data-findmy-error]"))];
+}
+
+/** Ring refused (rolled back with why), Ring kept, then Stop ringing: [want at once, want after, error test, asked]. */
+async function ringFails(m) {
+  const steps = [
+    ["ring refused", true, "Stop ringing", "Ring", (e) => /Couldn't ring Galaxy S25: .*update/.test(e), () => true],
+    ["ring kept", false, "Stop ringing", "Stop ringing", (e) => !e, () => asked(m, "ring")],
+    ["stop ringing", false, "Ring", "Ring", (e) => !e, () => asked(m, "ring_stop")],
+  ];
+  const fails = [];
+  for (const [what, refuse, wantAt, wantAfter, errOk, wasAsked] of steps) {
+    const [at, after, err] = await ringClick(m, refuse);
+    const ok = at === wantAt && after === wantAfter && errOk(err) && wasAsked();
+    if (!ok) fails.push(`${what}: "${at}" at once, "${after}" after ("${err}")`);
+  }
+  return fails;
+}
+
+/** Locate: Locating… at once, then where with a maps link, inside the page. */
+async function locateFails() {
+  rowOf("s25").querySelector("[data-findmy-locate]").click();
+  await sleep(40);
+  const locating = text(rowOf("s25").querySelector("[data-findmy-locate]"));
+  await sleep(400);
+  const place = text(rowOf("s25").querySelector("[data-findmy-place]"));
+  const maps = rowOf("s25").querySelector("[data-findmy-place] a")?.getAttribute("href") ?? "";
+  const fails = [];
+  if (locating !== "Locating…" || !/^59\.91273, 10\.74609 · within 12 m · just now/.test(place) || !maps.includes("59.912734,10.746091"))
+    fails.push(`locate: "${locating}" at once, then "${place}" (${maps})`);
+  if (rowOf("s25").getBoundingClientRect().right > innerWidth + 1) fails.push("the row with Find my runs off the page");
+  return fails;
+}
+
 /** The list, then rename and remove (each once refused, once kept), then a non-approver's list (no Remove). */
 export async function aiDevicesCheck() {
   const m = mockRealm(true);
   const S = await open(m);
   const fails = listFails();
   fails.push(...(await missingFails()));
+  fails.push(...(await findMyFails(m)));
   for (const refuse of [true, false]) fails.push(...(await renameFails(m, refuse)));
   for (const refuse of [true, false]) fails.push(...(await removeFails(m, refuse)));
   await open(mockRealm(false));
