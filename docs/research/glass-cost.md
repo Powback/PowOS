@@ -95,6 +95,9 @@ the still picture are untouched.
   picture, and on any failure (no backdrop, the shader), the live regions stay. No rest glass in lens mode.
 - Gate: the headless gate renders the page against the mock bridge; the lens is drawn by the Android host (AGSL), so no
   gate/shot scene can show it. Its pictures come from the device run below.
+- Device run queued 11-29: `20261129-194655-89976-glass-cost` (`glass-cost.sh --modes live,lens,lens-sharp,css`,
+  waits for the ship of 69543593). Screenshots go to `docs/research/glass-cost/` (home-<mode>.png, shade-<mode>.png)
+  once it has run; the table above gets its numbers from the same run.
 
 ## Next
 
