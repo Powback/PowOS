@@ -2,13 +2,14 @@
  * Status-bar FPS meter + tap-to-record perf trace. Off by default (store "perf.meter" = {on:true}).
  * Stable by construction: the component renders its DOM once and is then only touched imperatively (a text node and a
  * canvas), never re-rendered per frame; fixed width + tabular digits; the rAF loop does no allocation (ring buffers);
- * text updates at 4 Hz from a 1 s window, the sparkline at 10 Hz on its own 2D canvas.
+ * home's frames come as samples (the host's FrameMetrics, ~2/s) and redraw the text (only when the number changes) and
+ * the sparkline as they come; the bar's own loop (text 3 Hz, sparkline 10 Hz) only while home isn't reporting or recording.
  * Asleep while the main shell says it is idle ({idle} samples, fpssample.ts): no rAF loop, no redraws - the bar's own
  * loop was a frame every vsync for a meter showing a home that drew nothing (10-30, the idle WebView load).
  */
 import { useEffect, useRef } from "preact/hooks";
 import { powos } from "../bridge.ts";
-import { m as main, mring, MRING, mainFresh, onSample, beginMain, endMain } from "./fpsmain.ts";
+import { m as main, mring, MRING, FRESH_MS, mainFresh, onSample, beginMain, endMain } from "./fpsmain.ts";
 import { loafEntry, type Loaf } from "./loaf.ts";
 import { rendersSummary } from "./renderscan.ts";
 import type { FrontPresents, NativePerf } from "../types.ts";
@@ -236,15 +237,29 @@ function followGame() {
   if (enabled && !document.hidden && main.gone && !rec) startGame(); else stopGame();
 }
 
-/** Home idle (and no recording): the meter shows 0 and its loop sleeps until home samples again. */
+/**
+ * The bar's own rAF loop runs only while home isn't reporting (an older home page, or none) or a recording runs. Home's
+ * samples (the host's FrameMetrics, HomeFrames.kt; or an older home's rAF sampler) redraw the meter as they come - at most
+ * ~2-4/s, never per frame: the loop here was a second main-thread frame every vsync during home's slides and its graph a
+ * status-bar repaint 15/s (84 extra SF frames per 6 swipes, docs/research/swipe-jank.md). Home idle: the meter shows 0.
+ */
+let staleTimer = 0;
+/** The bar's own loop is what measures: a recording, or home not reporting (gone = home away, a game's rate instead). */
+const ownLoop = () => rec || (!main.gone && !mainFresh());
 function follow() {
   followGame();
   if (!enabled || document.hidden) return;
-  if ((!main.idle && !main.gone) || rec) return start();
-  if (!raf) return;
-  stopLoop();
-  if (ui?.ctx) drawGraph(ui.cv, ui.ctx);
-  if (ui) drawText(ui);
+  clearTimeout(staleTimer);
+  if (ownLoop()) return start();
+  if (raf) stopLoop();
+  redraw();
+  // Home stopped reporting mid-motion (its page gone): fall back to the bar's own frames once its samples are stale.
+  if (!main.idle && !main.gone) staleTimer = window.setTimeout(follow, FRESH_MS + 50);
+}
+function redraw() {
+  if (!ui) return;
+  if (ui.ctx) drawGraph(ui.cv, ui.ctx);
+  drawText(ui);
 }
 
 function start() {
@@ -420,7 +435,8 @@ async function endRecord() {
   recT = new Float32Array(0); recDt = new Float32Array(0);
   await saveAndSend(full, sum, recSource);
   busy = false;
-  if (ui && !raf) drawText(ui); // the loop may sleep (home idle): clear the SEND label
+  follow(); // the recording's own loop ends unless home isn't reporting
+  if (ui) drawText(ui); // clear the SEND label
 }
 
 async function toggleRecord() {

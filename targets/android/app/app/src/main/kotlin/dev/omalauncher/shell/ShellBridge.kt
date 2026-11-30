@@ -660,6 +660,9 @@ class ShellBridge(
                     trace?.let { "/run/powos-app/powos-ai-shared/${it.name}" } ?: (WebTrace.error ?: "not traced"),
                 )
             }
+            // The fps meter's frames from home's window (HomeFrames: FrameMetrics, no page rAF), to the other windows as
+            // "perf.sample" at most 2/s. Home's page asks while the meter is on and it is visible; false stops it.
+            "perf.frames" -> if (a.optBoolean(0, false)) HomeFrames.start(homeWindow()) { broadcast("perf.sample", it, except = this) } else HomeFrames.stop().let { true }
             // The PowOS window in front (a game): its presents since its consumer started, for the meter's rate; null = none.
             "perf.front" -> andro.marchy.PowosWindowActivity.frontPresents()?.let { p ->
                 JSONObject().put("id", p[0]).put("presented", p[1]).put("undrawn", p[2]).put("at", System.currentTimeMillis())

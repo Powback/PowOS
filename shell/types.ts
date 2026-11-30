@@ -780,7 +780,8 @@ export interface Bridge {
   bar?: { publish(v: BarInput): Promise<BarInput | null>; get(): Promise<BarInput | null> };
   perf?: { save(json: string): Promise<string | null>; /** Main shell frame sample to the other windows (hosts from before it: absent). */ publish?(json: string): Promise<unknown>;
     /** The host's main-thread blocks while recording (true: started; the trace section on stop). Older hosts: absent. */ native?(on: boolean): Promise<NativePerf | true | null>;
-    /** The front PowOS window's presents (null: none in front); hosts from before it reject it. */ front?(): Promise<FrontPresents | null> };
+    /** The front PowOS window's presents (null: none in front); hosts from before it reject it. */ front?(): Promise<FrontPresents | null>;
+    /** Home's frames from its window (FrameMetrics) to the bar's meter as "perf.sample", at most 2/s; hosts from before it reject it. */ frames?(on: boolean): Promise<boolean> };
   chrome: {
     state(): Promise<ChromeState>;
     ready(): Promise<void>;

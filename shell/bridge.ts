@@ -214,7 +214,7 @@ function native(host: NonNullable<Window["PowosHost"]>): Bridge {
       set: (name, value) => call("store.set", name, value),
     },
     bar: { publish: (v) => call<BarInput | null>("bar.publish", v), get: () => call<BarInput | null>("bar.get") },
-    perf: { save: (json) => call<string | null>("perf.save", json), publish: (json) => call("perf.publish", json), native: (on) => call<NativePerf | true | null>("perf.native", on), front: () => call<FrontPresents | null>("perf.front") },
+    perf: { save: (json) => call<string | null>("perf.save", json), publish: (json) => call("perf.publish", json), native: (on) => call<NativePerf | true | null>("perf.native", on), front: () => call<FrontPresents | null>("perf.front"), frames: (on) => call<boolean>("perf.frames", on) },
     ai: {
       chat: () => call<Chat>("ai.chat"),
       send: (text, recents = true) => call("ai.send", text, recents),
@@ -794,7 +794,7 @@ function mock(): Bridge {
     },
     // A stand-in that answers after a tool call, as a streamed turn does.
     bar: mockBar(),
-    perf: { publish: async () => {}, front: async () => null, native: async (on) => (on ? true : { thresholdMs: 50, blocks: [], frameGaps: [] }), save: async (json) => (console.log("[mock] perf.save", json.length), "/run/powos-app/powos-ai-shared/perf-mock.json") },
+    perf: { publish: async () => {}, front: async () => null, frames: async () => false, native: async (on) => (on ? true : { thresholdMs: 50, blocks: [], frameGaps: [] }), save: async (json) => (console.log("[mock] perf.save", json.length), "/run/powos-app/powos-ai-shared/perf-mock.json") },
     ai: {
       chat: async () => chat,
       send: async function send(text: string): Promise<void> {
