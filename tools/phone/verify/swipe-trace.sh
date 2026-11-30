@@ -1,5 +1,5 @@
 #!/bin/bash
-# lanes: phone
+# lanes: emu phone
 # swipe-trace.sh (research docs/research/swipe-jank.md; glass-cost 11-30: home's page switches miss 35-50% of SF frames
 # in every glass mode, so the cost is the page's): what every WebView page does while home's page is switched by
 # state.ts (page 0 <-> 1, the real slide), PAGE_REPS (6) times, 1.2 s apart - the glass-cost `pages` scenario - with no
