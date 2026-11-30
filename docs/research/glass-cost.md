@@ -3,8 +3,9 @@
 User ask (11-29): "experiment with better methods for blurring etc, it's quite expensive with blur, how does liquid
 glass work? uv remapping on color bands".
 
-Status (11-30): measured on the phone (run `e2e-glass-cost-1130-1732`). Conclusion: glass is not the bottleneck; the
-swipe jank is the page's own per-frame work (see "Measured" and `docs/research/swipe-jank.md`). Live blur stays the default.
+Status (11-30): measured on the phone (run `e2e-glass-cost-1130-1732`), then corrected: those runs had the verify
+pill's blur forcing GPU composition. With it fixed, home's live regions cost ~1/3 of SF frames in a page swipe; see
+"Correction" and `docs/research/swipe-jank.md`.
 
 ## How Apple's Liquid Glass works
 
@@ -83,7 +84,16 @@ The earlier run (11-29 19:36, `20261129-193642-70178-glass-cost.log`, before the
 Screenshots (same run, scaled to 1242 px): `glass-cost/home-{live,lens,lens-sharp,css}.png`,
 `glass-cost/shade-{live,lens,lens-sharp,css}.png`.
 
-### Conclusion
+### Correction (11-30 19:30): the measuring pill blurred
+
+Every row above was measured with the verify status pill blurring over home (`VerifyRun.kt`, fixed in bf577eb7): its
+blur region made SF GPU-compose every frame in every mode, css included (`GPU-composed` = frames in every row). With
+the pill solid, pages: live 94/282 missed, css 36/249; meter off live 87/242, css 8/182 (`swipe-jank.md`). So home's
+live blur regions DO cost ~1/3 of the SF frames in a swipe. Lens, re-measured (meter off): 13/185 missed vs live
+94/240 - lens takes that cost away (`swipe-jank.md`); a lens default waits on the screenshots' review. The conclusion
+below is superseded where it says glass isn't the cost.
+
+### Conclusion (as first read, before the correction)
 
 - **Glass is not the bottleneck.** The GPU never left its lowest clock (220 MHz) in any cell, busy 0.2-10%; SF's
   RenderEngine p95 is 6-9 ms in every mode. No method changes the frame picture: page switches miss 35-50% of SF
