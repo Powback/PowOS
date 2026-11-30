@@ -80,4 +80,14 @@ the lens takes the SF-side jank of a swipe away; what's left is the page's own (
       for their look (10-21). Coordinator/user decision.
 - [ ] The page's own jank (gfxinfo 23-41% janky in every mode): HWUI framestats of HomeShell, the css picture's raster,
       nativeglass's per-frame rAF during a lens slide (it has no SF regions to send then).
-- [ ] The fps meter's sampler asks a rAF every vsync while anything moves: take frame times from the host instead.
+- [x] The fps meter's sampler asks a rAF every vsync while anything moves: take frame times from the host instead.
+      453ee5d7: `HomeFrames.kt` (bridge `perf.frames`) reads home's window FrameMetrics (intended vsync per drawn frame)
+      and sends `perf.sample` {fps, dts} at most every 500 ms, {idle} once after 1.5 s quiet; home's page only switches
+      it on/off (meter on + visible; the rAF loop stays as the fallback for an older host). The bar's own rAF loop runs
+      only while home isn't reporting or a recording runs; it redraws on a sample (text only when the number changes).
+      Phone, meter ON, live/pages, 6 switches (before = swipe-trace 1130-1924 / glass-cost bf577eb7; after = 1130-1956 /
+      1130-1958): home rAF requests 563 (fpssample) + 195 (nativeglass) -> 0 + 196, rAF/s 78 -> 22, BeginFrames/s
+      171 -> 64, Commit 28.5 -> 10.0 ms/s, FireAnimationFrame 25.8 -> 8.6 ms/s, script 38.4 -> 31.5 ms/s; status bar
+      rAF 512 -> 0, frames/s 8.6 -> 2, paints/s 17.2 -> 4, script 18.9 -> 4.4 ms/s. glass-cost live/pages: app
+      frames/janky 270/66 -> 204/42 (meter off was 197/45), SF frames 282 -> 237 (meter off 242), SF missed 94 -> 101
+      (33% -> 43%; meter off 36%, noise +-5 points): the SF misses left are the live blur regions (cause 2), not the meter.
