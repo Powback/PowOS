@@ -43,7 +43,7 @@ done
 install -m 644 "$HERE/voiceagent.env" "$CONF/voiceagent.env"
 if [[ ! -s "$CONF/secrets.env" ]]; then
     # The LiteLLM provider refuses to start with an empty key, even while unused (DEFAULT_LLM_PROVIDER=vllm).
-    echo "missing $CONF/secrets.env (mode 600): LITELLM_API_KEY=<the LiteLLM key>" >&2
+    echo "missing $CONF/secrets.env (mode 600): LITELLM_API_KEY=<llm.pow's key, PowStation LLM_ROUTER_MASTER_KEY>" >&2
     exit 1
 fi
 chmod 600 "$CONF/secrets.env"

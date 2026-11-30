@@ -12,6 +12,9 @@ Wants=voice-stt.service voice-tts.service voice-llm.service voice-llm-gateway.se
 ContainerName=voice-agent
 Image=localhost/voiceagent-backend:latest
 Network=voice.network
+# Pi-hole as the upstream resolver: the box's own resolver doesn't know .pow names (llm.pow, claude-auth.pow), and
+# podman's DNS still answers the voice containers' names first and forwards the rest here.
+DNS=192.168.50.100
 PublishPort=9000:9000
 # The shared model cache and /logs are host dirs; like the GPU units, no SELinux relabel of a shared dir.
 SecurityLabelDisable=true
