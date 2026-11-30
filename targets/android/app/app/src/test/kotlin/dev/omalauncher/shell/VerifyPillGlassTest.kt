@@ -30,4 +30,10 @@ class VerifyPillGlassTest {
         // A window check (ww-resize) measures SF's composition: the pill's blur would make it all CLIENT.
         assertFalse(VerifyRun.glassOver(homeInFront = true, webGame = null, webWindow = true))
     }
+
+    @Test
+    fun noGlassWhileACheckRuns() {
+        // A running check measures (glass-cost, swipe-trace): the pill's blur made every SF frame CLIENT (11-30).
+        assertFalse(VerifyRun.glassOver(homeInFront = true, webGame = null, checkRunning = true))
+    }
 }

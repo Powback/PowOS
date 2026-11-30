@@ -431,7 +431,7 @@ object VerifyRun {
          */
         private fun glass() {
             if (!added) return
-            val on = glassOver(WebWindowLaunch.homeInFront, runCatching { WebWindows.frontGame() }.getOrNull(), runCatching { WebWindows.anyShown() }.getOrDefault(false))
+            val on = glassOver(WebWindowLaunch.homeInFront, runCatching { WebWindows.frontGame() }.getOrNull(), runCatching { WebWindows.anyShown() }.getOrDefault(false), kind == Kind.RUN)
             if (on == glass) return
             glass = on
             blur.set(if (on) 1f else 0f)
@@ -467,11 +467,15 @@ object VerifyRun {
      * Nor while any web window is up ([webWindow]): 11-10 09:34 ww-resize, with home's own regions off for the drag
      * (RJ2), SF still GPU-composed 87/88 display frames, the pill the one blur owner left - every window check's
      * composition was the pill's.
+     * Nor while a check runs at all ([checkRunning]): 11-30 glass-cost/swipe-trace over home's own page had every SF
+     * frame CLIENT in every glass mode, the css mode (no home regions) included, and 163 of 255 janky frames
+     * `sfLongGpu` - the pill's blur, the measuring instrument again. Glass only while checks wait or are paused.
      */
     internal fun glassOver(
         homeInFront: Boolean,
         webGame: String?,
         webWindow: Boolean = false,
-    ): Boolean = homeInFront && webGame == null && !webWindow
+        checkRunning: Boolean = false,
+    ): Boolean = homeInFront && webGame == null && !webWindow && !checkRunning
     private val INK = Color.argb(222, 255, 255, 255)
 }
