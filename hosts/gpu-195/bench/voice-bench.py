@@ -9,6 +9,8 @@ Runs inside the voiceagent-backend image (it has httpx, websockets, numpy), on t
   bargein  ask for a long story; 0.6 s into its audio, speak over it: expects interrupt + the new turn answered
   merge    "Remind me to buy milk and" + a 380 ms pause + "eggs tomorrow": expects ONE turn with both halves
   wake     asleep: plain speech gets no reply, "Hey Luna, what time is it?" wakes it and gets one
+  backchannel  (BACKCHANNEL_ENABLED) a story sentence + a pause: expects a listener cue ~450 ms into the pause;
+           going on 0.8 s in (inside the 1.2 s hold) expects ONE turn with both halves; then a question, no cue
 
 The test utterance is synthesized by the TTS unit itself ("Hey Luna, what time is it?"), resampled to 16 kHz.
 Prints one line per measurement plus a JSON summary. Env: STT, TTS, LLM, WS override the URLs.
@@ -319,6 +321,51 @@ def bench_wake(c):
     asyncio.run(session(lambda ws, *_: ws.send(json.dumps({"type": "wake"}))))
 
 
+def bench_backchannel(c):
+    story = say_pcm(c, "So yesterday my dad got really sick and we had to drive him to the hospital.")
+    more = say_pcm(c, "Luckily he is doing a lot better now.")
+    ask = utterance(c)
+    marks = {}
+
+    async def script(ws, send_audio, silence, events):
+        marks["story_end"] = await send_audio(story, tail=0.0)
+        await silence(0.8)                                   # past the cue (0.45 s), inside the hold (1.2 s)
+        await send_audio(more, lead=0.0, tail=0.0)
+        def replied():                                       # the merged turn's reply, played out
+            a = next((t for t, k, _ in events if k == "audio" and t > marks["story_end"]), None)
+            return a is not None and any(k == "state" and d.get("phase") == "listening" and t > a
+                                         for t, k, d in events)
+        end = time.perf_counter() + 30
+        while time.perf_counter() < end and not replied():
+            await silence(0.1)
+        await silence(1.0)
+        marks["ask"] = time.perf_counter()
+        marks["ask_end"] = await send_audio(ask, lead=0.0, tail=0.0)
+        end = time.perf_counter() + 15
+        while time.perf_counter() < end and not any(k == "audio" and t > marks["ask_end"] for t, k, _ in events):
+            await silence(0.1)
+        await silence(1.0)
+
+    ev = asyncio.run(session(script))
+    sync = next((d for _, k, d in ev if k == "config_sync"), {})
+    cues = [(t, d.get("text"), len(d.get("audio") or "")) for t, k, d in ev if k == "backchannel"]
+    se, ask = marks.get("story_end", 0), marks.get("ask", 0)
+    story_cue = next(((t, txt, n) for t, txt, n in cues if se < t < ask), None)
+    ask_cues = [txt for t, txt, _ in cues if t >= ask]
+    story_turns, ask_turns = [f for f in finals(ev, se) if f not in finals(ev, ask)], finals(ev, ask)
+    merged = len(story_turns) == 1 and "hospital" in story_turns[0].lower() and "better" in story_turns[0].lower()
+    ok = bool(story_cue) and story_cue[2] > 1000 and merged and not ask_cues and len(ask_turns) == 1
+    OUT["backchannel"] = {
+        "ok": ok, "enabled": sync.get("enable_backchannel"),
+        "cue": story_cue[1] if story_cue else None,
+        "cue_after_end_of_speech_ms": ms(story_cue[0] - se) if story_cue else None,
+        "story_turns": story_turns, "cues_on_question": ask_cues, "question_turns": ask_turns,
+    }
+    print(f"backchannel: {'OK' if ok else 'FAIL'}; enabled={sync.get('enable_backchannel')}; cue "
+          f"{OUT['backchannel']['cue']!r} {OUT['backchannel']['cue_after_end_of_speech_ms']} ms after end of speech; "
+          f"story turns {story_turns}; cues on the question {ask_cues}")
+
+
 def bench_ws(pcm):
     rs = [asyncio.run(ws_once(pcm)) for _ in range(N)]
     for k in ("transcript", "first_token", "first_audio"):
@@ -347,6 +394,8 @@ def main():
             bench_merge(c)
         if what in ("wake", "all"):
             bench_wake(c)
+        if what in ("backchannel", "all"):
+            bench_backchannel(c)
     print(json.dumps(OUT))
 
 
