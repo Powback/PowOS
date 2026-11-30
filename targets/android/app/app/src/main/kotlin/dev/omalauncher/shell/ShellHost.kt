@@ -194,7 +194,16 @@ class ShellHost(
     private val styleWatch =
         native.glass?.let { glass ->
             kotlinx.coroutines.MainScope().also { scope ->
-                scope.launch { androidx.compose.runtime.snapshotFlow { runtime.style.style[dev.omalauncher.theme.Style.LIVE_BLUR] }.collect { glass.allow(it) } }
+                // Style.GLASS_METHOD "simple" is the live blur off too; the page picks the lens from "b.method".
+                scope.launch {
+                    androidx.compose.runtime.snapshotFlow {
+                        val s = runtime.style.style
+                        s[dev.omalauncher.theme.Style.LIVE_BLUR] to s[dev.omalauncher.theme.Style.GLASS_METHOD]
+                    }.collect { (live, method) ->
+                        glass.method(method)
+                        glass.allow(live && method != "simple")
+                    }
+                }
                 scope.launch { androidx.compose.runtime.snapshotFlow { runtime.style.style[dev.omalauncher.theme.Style.LIQUID_GLASS] }.collect { glass.allowLiquid(it) } }
             }
         }

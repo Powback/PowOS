@@ -48,6 +48,8 @@ import type { App, ApiActionRef, Automation, AutomationAction, AutomationTrigger
 import { DAYS, actionWords, automations, automationsHere, automationsLine, blankAutomation, lastRanLine, loadAutomations, saveAutomations, triggerWords } from "./automations.ts";
 import { validDockAlign } from "./dockalign.ts";
 import { UI_FONTS, uiFont } from "./uifont.ts";
+import { type GlassMethod, glassMethod } from "./nativeglass.ts";
+import { optimistic } from "./pending.tsx";
 import { ALIGNS, alignChoice, anchorPull, type AlignMode, type AlignSurface } from "./align.ts";
 
 /** "icon colours" options after "the apps'": theme hues, the accent. */
@@ -217,6 +219,43 @@ function AlignOption({ label, surface, mode }: { label: string; surface: AlignSu
   return (
     <Option label={label}>
       <Segmented options={ALIGNS} picked={ALIGNS.indexOf(choice.value)} onPick={(i) => (choice.value = ALIGNS[i])} />
+    </Option>
+  );
+}
+
+/**
+ * How the glass is drawn (the user 12-01: "let me toggle blur method in the settings"): the host's Style.GLASS_METHOD,
+ * the modes nativeglass.ts already has. Optimistic: this page switches at once, the host is told after (and tells every
+ * page); a refusal puts the old one back with why.
+ */
+const GLASS_CHOICES: [GlassMethod, string, string][] = [
+  ["live", "live blur", "blurs what's behind each surface live, as it moves (the default)"],
+  ["lens", "lens", "a copy of the wallpaper blurred once, with a lens edge: smoother when swiping pages"],
+  ["lens-sharp", "lens (sharp)", "the lens over a sharper copy of the wallpaper: smoothest on swipes"],
+  ["simple", "simple", "one pre-blurred picture of the wallpaper, no live blur"],
+];
+function GlassOption() {
+  const [failed, setFailed] = useState("");
+  const pick = (m: GlassMethod) => {
+    const was = glassMethod.value;
+    if (m === was) return;
+    optimistic(
+      () => (setFailed(""), (glassMethod.value = m)),
+      () => act("style", "glass", m),
+      (e) => ((glassMethod.value = was), setFailed(`Couldn't switch the glass: ${e instanceof Error ? e.message : String(e)}`)),
+    ).catch(() => {});
+  };
+  const now = GLASS_CHOICES.find(([m]) => m === glassMethod.value) ?? GLASS_CHOICES[0];
+  return (
+    <Option label="glass">
+      <span class="scr-chips" role="radiogroup" aria-label="glass">
+        {GLASS_CHOICES.map(([m, label]) => (
+          <button type="button" key={m} role="radio" aria-checked={m === now[0]} data-glass={m} class={`scr-chip ${m === now[0] ? "on" : ""}`} onClick={() => pick(m)}>
+            {label}
+          </button>
+        ))}
+      </span>
+      <div class={`scr-sub ${failed ? "" : "muted"} scr-glass-note`}>{failed || now[2]}</div>
     </Option>
   );
 }
@@ -726,6 +765,7 @@ function StyleScreen() {
         <Option label="icon colours">
           <Segmented options={["the apps'", "theme hues", "accent"]} picked={TINTS.indexOf(iconTint.value) + 1} onPick={(i) => (iconTint.value = TINTS[i - 1] ?? "")} />
         </Option>
+        {s.glass != null && <GlassOption />}
         {s.flags.map((f) => (
           <Option key={f.key} label={f.label}>
             <Segmented options={[f.on, f.off]} picked={f.value ? 0 : 1} onPick={(i) => act("style", "flag", [f.key, i === 0])} />

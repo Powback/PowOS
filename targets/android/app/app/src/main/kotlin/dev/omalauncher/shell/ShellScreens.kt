@@ -194,6 +194,7 @@ class ShellScreens(
             "style.addImage" -> pickImage()
             "style.liveWallpaper" -> start(runtime.themes.liveWallpaperIntent())
             "style.flag" -> flag(arg as JSONArray)
+            "style.glass" -> text.takeIf { it in Style.GLASS_METHODS }?.let { m -> runtime.style.update { it.with(Style.GLASS_METHOD, m) } } ?: error("no glass method $text")
             "style.font" -> runtime.style.update { it.with(Style.TERMINAL_FONT, text) }
             "style.text" -> runtime.style.update { it.with(Style.TERMINAL_TEXT, (arg as Number).toDouble()) }
             "themes.install" -> installTheme(text)
@@ -471,7 +472,7 @@ class ShellScreens(
         flag(Style.MONOCHROME_ICONS, "icons", "monochrome", "colored")
         flag(Style.THEMED_ICONS, "icon colors", "theme", "original")
         if (RootedGuest.enabled) flag(Style.SYSTEM_THEME, "system colors", "theme", "own")
-        flag(Style.LIVE_BLUR, "glass", "live blur", "still picture")
+        // The glass is a choice of four now ("glass": Style.GLASS_METHOD), not this flag's two.
         flag(Style.LIQUID_GLASS, "glass edges", "liquid", "plain")
         return JSONObject()
             .put("current", current?.name ?: JSONObject.NULL)
@@ -486,6 +487,7 @@ class ShellScreens(
             .put("backgrounds", backgrounds)
             .put("liveWallpaper", store.liveWallpaperActive)
             .put("flags", flags)
+            .put("glass", style.style[Style.GLASS_METHOD].takeIf { it in Style.GLASS_METHODS } ?: Style.GLASS_METHOD.default)
             .put(
                 "terminal",
                 if (!(runtime.bootstrap.isInstalled || runtime.powosSession)) {

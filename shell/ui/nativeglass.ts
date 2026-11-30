@@ -83,13 +83,33 @@ export const nativeGlass = signal(false);
 // seams) - "less is more". Calm plain frost until the design agent signs off on a reviewed contact sheet.
 const liquidWanted = signal(false);
 /**
- * The lens (docs/research/glass-cost.md method a/c; OFF by default, for measurement and the user's review only - the
- * liquid rims were turned off on 10-21): the host draws each surface whole from a copy of the wallpaper made once
+ * The lens (docs/research/glass-cost.md method a/c; off by default, picked in Settings > style > glass - [glassMethod] -
+ * or from CDP for measurement): the host draws each surface whole from a copy of the wallpaper made once
  * (blurred at 1/8 - "blur" - or a plain 1/4 copy - "sharp"), refracted at the rim, and sends the compositor no blur
  * regions for home's surfaces. `__glass.live.lens(true|"sharp"|false)` from CDP.
  */
 type Lens = "off" | "blur" | "sharp";
 const lensWanted = signal<Lens>("off");
+/**
+ * The glass method the user picked (Settings > style > glass; the user 12-01: "let me toggle blur method"): the host's
+ * Style.GLASS_METHOD, said on every page's hello and on each change ("b.method <m>", GlassBlur.method) - home, the
+ * shade, the status windows each switch at once, no restart. "live" the compositor's regions (the default), "lens" /
+ * "lens-sharp" the host's lens (b.lens 1/2: smoother on page swipes, docs/research/glass-cost.md), "simple" the
+ * page's pre-blurred picture (the host also stops blurring for it: b.state 0). Only picks among the host's modes.
+ * Cached in localStorage so a reload starts in the right mode before the host's hello answer.
+ */
+export type GlassMethod = "live" | "lens" | "lens-sharp" | "simple";
+export const GLASS_METHODS: GlassMethod[] = ["live", "lens", "lens-sharp", "simple"];
+const METHOD_KEY = "powos.glass.method";
+const asMethod = (v: string | null | undefined): GlassMethod | null => (GLASS_METHODS as string[]).includes(v ?? "") ? (v as GlassMethod) : null;
+function cachedMethod(): GlassMethod {
+  try {
+    return asMethod(localStorage.getItem(METHOD_KEY)) ?? "live";
+  } catch {
+    return "live";
+  }
+}
+export const glassMethod = signal<GlassMethod>(cachedMethod());
 const LENS_CODE: Record<Lens, number> = { off: 0, blur: 1, sharp: 2 };
 const liveBackdrop = signal(false);
 fromNative.add((text) => {
@@ -127,7 +147,7 @@ fromNative.add((text) => {
 });
 
 function update() {
-  const on = OVER_WALLPAPER.has(mode) && hostBlurs.value && wanted.value && !!native.value;
+  const on = OVER_WALLPAPER.has(mode) && hostBlurs.value && wanted.value && glassMethod.value !== "simple" && !!native.value;
   if (on === nativeGlass.value) return;
   nativeGlass.value = on;
   root.classList.toggle("glass-native", on);
@@ -149,6 +169,22 @@ native.subscribe((p) => {
   update();
 });
 wanted.subscribe(update);
+fromNative.add((text) => {
+  const m = text.startsWith("b.method ") ? asMethod(text.slice(9).trim()) : null;
+  if (m) glassMethod.value = m;
+});
+// Another page of this app picked it (the settings over home; the shade's own page): at once, before the host says so.
+addEventListener("storage", (e) => {
+  const m = e.key === METHOD_KEY ? asMethod(e.newValue) : null;
+  if (m) glassMethod.value = m;
+});
+glassMethod.subscribe((m) => {
+  try {
+    localStorage.setItem(METHOD_KEY, m);
+  } catch {}
+  lensWanted.value = m === "lens" ? "blur" : m === "lens-sharp" ? "sharp" : "off";
+  update();
+});
 
 // ---- where the surfaces are -------------------------------------------------------------------------------------------
 
@@ -990,8 +1026,8 @@ export const debug = {
   liquid: (on: boolean) => void (liquidWanted.value = on),
   /** The cached-backdrop lens (true: blurred once at 1/8, "sharp": a 1/4 copy, false: the live blur). */
   lens: (on: boolean | "sharp") => void (lensWanted.value = on === "sharp" ? "sharp" : on ? "blur" : "off"),
-  get state(): { native: boolean; host: boolean; port: boolean; backdrop: boolean; lens: Lens; last: string } {
-    return { native: nativeGlass.value, host: hostBlurs.value, port: !!native.value, backdrop: liveBackdrop.value, lens: lensWanted.value, last };
+  get state(): { native: boolean; host: boolean; port: boolean; backdrop: boolean; lens: Lens; method: GlassMethod; last: string } {
+    return { native: nativeGlass.value, host: hostBlurs.value, port: !!native.value, backdrop: liveBackdrop.value, lens: lensWanted.value, method: glassMethod.value, last };
   },
   measure,
   /** This frame's regions as sent (computed during a drawer drag) and whether a drag is being computed. */

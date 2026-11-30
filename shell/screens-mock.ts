@@ -121,6 +121,11 @@ export function mockScreens(events: Emitter): Bridge["screens"] {
         const [key, on] = arg as [string, boolean];
         state.style.flags = state.style.flags.map((f: { key: string }) => (f.key === key ? { ...f, value: on } : f));
         changed("style");
+      } else if (name === "style" && action === "glass") {
+        // The gate's rollback case (dev/glass-method-check.js) makes the host refuse it.
+        if ((window as unknown as { __glassRefuse?: boolean }).__glassRefuse) throw new Error("refused");
+        state.style.glass = arg;
+        changed("style");
       } else if (name === "style" && action === "background") {
         state.style.background = arg;
         changed("style");
@@ -188,6 +193,7 @@ function sampleState(f: Fixture): Record<string, any> {
       background: "1-kanagawa.jpg",
       backgrounds: ["1-kanagawa.jpg", "2-wave.jpg"].map((n, i) => ({ name: n, image: svg(f.backgrounds[i], f.backgroundInk, n) })),
       liveWallpaper: false,
+      glass: "live",
       flags: [
         { key: "icons.monochrome", label: "icons", on: "monochrome", off: "colored", value: false },
         { key: "icons.themed", label: "icon colors", on: "theme", off: "original", value: true },

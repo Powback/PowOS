@@ -148,3 +148,8 @@ the still picture are untouched.
 2. ~~Build `lens` mode (a)/(c), measure it.~~ Built 11-29, measured 11-30.
 3. ~~Ship the cheaper one as default.~~ Decided 11-30: none of the methods changes frame misses or jank, the GPU idles
    at its lowest clock in all of them; live blur stays the default, lens stays selectable.
+4. ~~A user-facing switch.~~ 12-01 (the user: "let me toggle blur method in the settings"): Settings > style > glass -
+   live blur (default) / lens / lens (sharp) / simple. One style key, `glass.method` (Style.GLASS_METHOD, style.toml
+   `[glass] method`); the host says it to every page ("b.method <m>", GlassBlur.method, again on each hello) and
+   nativeglass.ts picks the existing mode (b.lens 1/2/0; simple = the host's blur off + the page's picture). Gate
+   `glass-method`; device read-only check `tools/phone/verify/glass-method.sh` (stored value vs `__glass.live.state`).

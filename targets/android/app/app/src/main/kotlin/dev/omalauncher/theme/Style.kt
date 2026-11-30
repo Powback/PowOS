@@ -157,6 +157,16 @@ class Style(
 
         val LIVE_BLUR = Setting.Flag("glass.live-blur", true, "Glass blurred live by the display compositor (what's behind each surface, as it moves); false draws one pre-blurred copy of the wallpaper in the page. Off by itself where Android turns window blurs off (battery saver).")
 
+        /**
+         * How the glass is drawn (Settings > style > glass, the user 12-01: "let me toggle blur method"): "live" - the
+         * compositor's blur regions (GlassBlur); "lens" / "lens-sharp" - the host's lens (LiquidGlass.lens: a copy of
+         * the wallpaper blurred once at 1/8, or a plain 1/4 one), smoother on page swipes (docs/research/glass-cost.md);
+         * "simple" - no live blur, the page's pre-blurred picture (as [LIVE_BLUR] off). The pages read it from the host
+         * ("b.method", GlassBlur.method) and pick the mode themselves (ui/nativeglass.ts).
+         */
+        val GLASS_METHOD = Setting.Text("glass.method", "live", "How the glass is drawn: \"live\" (the compositor blurs what's behind, as it moves), \"lens\" (a copy of the wallpaper blurred once, smoother on swipes), \"lens-sharp\" (the same, a sharper copy), \"simple\" (one pre-blurred picture in the page, no live blur).")
+        val GLASS_METHODS = listOf("live", "lens", "lens-sharp", "simple")
+
         val LIQUID_GLASS = Setting.Flag("glass.liquid", true, "With live blur: the glass's edges bend what's behind them like a lens, with a bright rim (theme.css --liquid-*); false leaves the plain blur.")
 
         val CORNER_SCALE = Setting.Number("corners.scale", 0.0, 0.0..2.0, "Multiplies every frame's corner radius: 0 square (Omarchy), 0.5 soft, 1 round like stock Android.")
@@ -206,7 +216,7 @@ object StyleFile {
         with(Style) {
             listOf(THEME, BACKGROUND, TRANSPARENT, APP_TILES, RECENT_APPS, GAPS_IN, GAPS_OUT, TILE_BORDER_WIDTH, TILE_BORDER, TILE_BORDER_FOCUSED) +
                 listOf(SCREEN_GAPS_OUT, SCREEN_BORDER_WIDTH, THEMED_ICONS, MONOCHROME_ICONS, CORNER_SCALE, SYSTEM_THEME) +
-                STATUS_BAR.all + NAVIGATION_BAR.all + listOf(TERMINAL_FONT, TERMINAL_TEXT)
+                STATUS_BAR.all + NAVIGATION_BAR.all + listOf(TERMINAL_FONT, TERMINAL_TEXT, GLASS_METHOD)
         }
 
     private val byKey = ALL.associateBy { it.key }

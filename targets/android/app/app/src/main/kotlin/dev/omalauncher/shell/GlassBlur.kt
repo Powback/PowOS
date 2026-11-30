@@ -162,6 +162,16 @@ internal class GlassBlur(
         update()
     }
 
+    /** Style.GLASS_METHOD, told to the page ("b.method live|lens|lens-sharp|simple") now and on each reload ([hello]). */
+    private var method = "live"
+
+    fun method(m: String) =
+        main.post {
+            if (m == method) return@post
+            method = m
+            state("b.method $m")
+        }
+
     fun allowLiquid(on: Boolean) =
         main.post {
             liquidAllowed = on
@@ -376,6 +386,7 @@ internal class GlassBlur(
             // This host bends the live wallpaper (WallpaperBackdrop), never a stale picture of it: the page may ask
             // for liquid edges.
             state("b.backdrop live")
+            state("b.method $method")
             // This host binds "b.f" regions to the draw showing their page frame: the page may send them. Only with
             // Settings.Global powos_glass_sync = 1 (default 0, the page then never sends "b.f" and keeps "b.r" as
             // before): it ships off until the coordinator turns it on on the phone for the device acceptance (a 60 fps

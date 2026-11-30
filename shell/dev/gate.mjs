@@ -17630,6 +17630,19 @@ try {
     for (const [name, url, where] of [["folded-launcher-home", "index.html", "home"], ["folded-launcher-pull", "index.html?mode=pull", "pull"]])
       runs.push(open(browser, `${ORIGIN}/${url}`, `align-${name}`, dockOpensView.folded).then((r) => whenReady(r, () => r.page.evaluate(async (w, n) => (await importShim("./dev/align-check.js")).alignOpensAtStart(w, n), where, name))));
   }
+  // GM1 (dev/glass-method-check.js; the user 12-01: "let me toggle blur method in the settings"): Settings > style >
+  // glass sends the host's own mode at once (b.lens 1/2/0, simple = the CSS glass), a refusal rolls back, and after a
+  // reload the stored method holds and the host's hello brings the same b.lens.
+  if (process.env.SHELL_PAGES !== "0")
+    runs.push(open(browser, `${ORIGIN}/index.html`, "glass-method").then((r) => whenReady(r, async () => {
+      const { fails, state } = await r.page.evaluate(async () => (await importShim("./dev/glass-method-check.js")).glassMethodSwitch());
+      await r.page.evaluate(() => document.querySelector('[data-setting="glass"]')?.scrollIntoView({ block: "center" }));
+      await r.page.screenshot({ path: "/cache/glass-method.png" });
+      if (fails.length || state?.method !== "lens-sharp") return fails.length ? fails : [`glass-method: ended on ${state?.method}, not lens-sharp`];
+      await r.page.reload();
+      await r.page.waitForFunction(() => window.__powosAlive === true, { timeout: READY_MS, polling: 50 });
+      return (await r.page.evaluate(async () => (await importShim("./dev/glass-method-check.js")).glassReloaded("lens-sharp", 2))).fails;
+    })));
   // SA1-SA3 (dev/align-check.js anchorPulls; ask-1a198007bff): "open where the finger starts" - off as before, on the
   // shade's content around where the pull began (top, middle, near the foot; the left and the right half), folded and unfolded.
   if (process.env.SHELL_PAGES !== "0")
