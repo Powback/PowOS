@@ -183,7 +183,7 @@ if (cmd === "idle") {
   // layer tree id -> frame (SetLayerTreeId), for the compositor's frames
   const treeOf = new Map<number, string>();
   for (const e of trace) if (e.name === "SetLayerTreeId") treeOf.set(e.args?.data?.layerTreeId, e.args?.data?.frame);
-  const frameOf = (e: any) => e.args?.data?.frame ?? e.args?.frame ?? (e.args?.layerTreeId != null ? treeOf.get(e.args.layerTreeId) : undefined) ?? treeOf.get(e.args?.data?.layerTreeId);
+  const frameOf = (e: any) => e.args?.data?.frame ?? e.args?.beginData?.frame ?? e.args?.frame ?? (e.args?.layerTreeId != null ? treeOf.get(e.args.layerTreeId) : undefined) ?? treeOf.get(e.args?.data?.layerTreeId);
   const out = [];
   for (const { p, s, frame, before } of sessions) {
     const after = (await s.send("Performance.getMetrics")).result.metrics;
@@ -207,7 +207,23 @@ if (cmd === "idle") {
       timers.set(k, (timers.get(k) ?? 0) + 1);
     }
     const per = (n: number) => +(n / secs).toFixed(2);
+    // Where the page's main-thread time went (swipe-jank 11-30): the complete events' duration by name (style recalc,
+    // layout, paint, script ...) and the scripts by function, ms per second of the window.
+    const msBy = new Map<string, number>();
+    const fnBy = new Map<string, number>();
+    for (const e of mine) {
+      if (e.ph !== "X" || !e.dur) continue;
+      msBy.set(e.name, (msBy.get(e.name) ?? 0) + e.dur / 1000);
+      if (e.name === "FunctionCall" || e.name === "EventDispatch" || e.name === "TimerFire" || e.name === "FireAnimationFrame") {
+        const d = e.args?.data ?? {};
+        const k = `${e.name} ${d.type ?? ""}${d.functionName ?? ""}@${String(d.url ?? "").replace(/^.*shell\.powos\//, "")}:${d.lineNumber ?? ""}`;
+        fnBy.set(k, (fnBy.get(k) ?? 0) + e.dur / 1000);
+      }
+    }
+    const topMs = (m: Map<string, number>, n: number) => [...m].sort((a, b) => b[1] - a[1]).slice(0, n).map(([k, v]) => [k, per(v)]);
     out.push({
+      msPerSec: topMs(msBy, 12),
+      scriptsMsPerSec: topMs(fnBy, 10),
       page: short(p.url),
       hidden: await s.eval("document.hidden"),
       perSec: {

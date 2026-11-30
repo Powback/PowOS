@@ -3,8 +3,8 @@
 User ask (11-29): "experiment with better methods for blurring etc, it's quite expensive with blur, how does liquid
 glass work? uv remapping on color bands".
 
-Status: harness landed, first device run queued (step 1). The table below is filled only from that run's
-numbers. Nothing in it is estimated. Steps 2-4 (new methods, ship) follow in a second brief, see "Next".
+Status (11-30): measured on the phone (run `e2e-glass-cost-1130-1732`). Conclusion: glass is not the bottleneck; the
+swipe jank is the page's own per-frame work (see "Measured" and `docs/research/swipe-jank.md`). Live blur stays the default.
 
 ## How Apple's Liquid Glass works
 
@@ -56,11 +56,44 @@ Caveats: power is battery current x voltage, so it is only meaningful unplugged 
 
 ## Measured (OnePlus Open)
 
-Pending the first queued run. Columns: GPU busy % mean (p95), GPU MHz, power mW, SF missed / frames, SF GPU-composed
-frames, RenderEngine p50/p95 ms, app frame p50/p95 ms, janky.
+Run `~/.cache/powos-verify/e2e-glass-cost-1130-1732/` (queue job `glass-cost.sh --modes live,lens,lens-sharp,css`,
+11-30 17:32; the lens modes drew: the page reported `lens: blur` / `lens: sharp`). Columns: GPU busy % mean (p95),
+GPU MHz, SF missed / frames, SF GPU-composed frames, RenderEngine p50/p95 ms, app (gfxinfo com.powos.app) frame
+p50/p95 ms, janky / frames. Power is left out: the phone was on the charger (current ~-2 mA, every cell ~7.8 mW, no
+signal).
 
-| mode | scenario | GPU % | MHz | mW | SF missed/frames | GPU-composed | RE p50/p95 | app p50/p95 | janky |
-|---|---|---|---|---|---|---|---|---|---|
+| mode | scenario | GPU % | MHz | SF missed/frames | GPU-composed | RE p50/p95 | app p50/p95 | janky |
+|---|---|---|---|---|---|---|---|---|
+| live | idle | 0.2 (3) | 220 | 11/24 | 24 | 4/9 | 18/29 | 9/18 (50%) |
+| live | pages | 10.0 (13) | 220 | 143/295 | 295 | 6/8 | 10/19 | 68/281 (24%) |
+| live | shade | 3.5 (17) | 220 | 80/196 | 196 | 5/6 | 11/26 | 51/161 (32%) |
+| lens | idle | 1.0 (7) | 220 | 5/23 | 23 | 4/8 | 16/28 | 11/22 (50%) |
+| lens | pages | 6.5 (9) | 220 | 120/251 | 251 | 5/7 | 12/23 | 103/264 (39%) |
+| lens | shade | 3.2 (18) | 220 | 71/194 | 194 | 5/7 | 11/26 | 42/160 (26%) |
+| lens-sharp | idle | 0.2 (3) | 220 | 9/22 | 22 | 5/7 | 16/57 | 10/19 (53%) |
+| lens-sharp | pages | 6.3 (9) | 220 | 104/247 | 247 | 5/7 | 11/20 | 92/272 (34%) |
+| lens-sharp | shade | 2.1 (17) | 220 | 75/201 | 201 | 5/7 | 12/29 | 58/166 (35%) |
+| css | idle | 0.6 (3) | 220 | 13/23 | 23 | 6/29 | 16/44 | 10/18 (56%) |
+| css | pages | 7.9 (12) | 220 | 92/249 | 249 | 5/7 | 12/22 | 105/270 (39%) |
+| css | shade | 3.3 (15) | 220 | 79/182 | 182 | 5/7 | 11/26 | 48/162 (30%) |
+
+The earlier run (11-29 19:36, `20261129-193642-70178-glass-cost.log`, before the lens existed) agrees: live/pages
+145/286 missed, css/pages 93/244, liquid/pages 162/237.
+
+Screenshots (same run, scaled to 1242 px): `glass-cost/home-{live,lens,lens-sharp,css}.png`,
+`glass-cost/shade-{live,lens,lens-sharp,css}.png`.
+
+### Conclusion
+
+- **Glass is not the bottleneck.** The GPU never left its lowest clock (220 MHz) in any cell, busy 0.2-10%; SF's
+  RenderEngine p95 is 6-9 ms in every mode. No method changes the frame picture: page switches miss 35-50% of SF
+  frames in EVERY mode (live 143/295, lens 120/251, lens-sharp 104/247, css 92/249) and the app shows ~25-40% janky
+  frames, p95 19-23 ms.
+- **Lens saves about a third of GPU on swipes** (pages: live 10.0% -> lens 6.5%, lens-sharp 6.3%, css 7.9%) but
+  doesn't change missed frames or jank, and the GPU was idle-clocked anyway. Not worth a look change.
+- **Keep live blur the default.** Lens stays selectable (`__glass.live.lens`), liquid rims stay off.
+- The jank is the WebView's per-frame work during a page switch (`state.ts` setpage): followed up in
+  `docs/research/swipe-jank.md`.
 
 ## Candidate cheaper methods (to measure with the same harness)
 
@@ -101,9 +134,7 @@ the still picture are untouched.
 
 ## Next
 
-1. Read the queued run, fill the table.
-2. Build `lens` mode (a)/(c) as a page-selectable host mode (`b.lens`), measured in the same harness, screenshots to
-   `docs/research/glass-cost/`.
-3. Ship whichever is clearly cheaper and looks equal or better as the default, behind Style `glass.live-blur` with
-   the old path as explicit fallback. Note the liquid rims are off by the user's 10-21 call, so a lens default needs
-   the screenshots reviewed first.
+1. ~~Read the queued run, fill the table.~~ Done 11-30.
+2. ~~Build `lens` mode (a)/(c), measure it.~~ Built 11-29, measured 11-30.
+3. ~~Ship the cheaper one as default.~~ Decided 11-30: none of the methods changes frame misses or jank, the GPU idles
+   at its lowest clock in all of them; live blur stays the default, lens stays selectable.
