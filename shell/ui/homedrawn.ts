@@ -58,10 +58,13 @@ export function homeBlank(): string {
   // hid a blank screen (11-02 21:55, RT1: "I rotated my phone and know it's in a bad state" - only the status bar
   // showed, home's DOM on the AI page, nothing reported, and the user rebooted).
   if (page.value < 0) return aiPageOff(sw, sh);
+  // The dock (or the bar, which the dock's search face replaces on some layouts) inside the screen's own box: drawn.
+  // Checked BEFORE covered(): its layered() is two elementFromPoint hit tests, ~8 ms of home's main thread on the phone
+  // (swipe-trace 11-30: 6.3 ms/s self in a page-switch profile, from this 3 s check) - a dropped frame whenever it
+  // landed in a swipe, and only ever needed to excuse a dock that is off the screen. Same verdict, the hit test only then.
+  if (onScreen(".home .dock:not(.dock-tray), .home .bar", Math.min(vw, sw), Math.min(vh, sh))) return "";
   if (covered()) return "";
-  // The dock (or the bar, which the dock's search face replaces on some layouts) inside the screen's own box.
-  if (!onScreen(".home .dock:not(.dock-tray), .home .bar", Math.min(vw, sw), Math.min(vh, sh))) return `neither the dock nor the bar on the ${sw}x${sh} screen`;
-  return "";
+  return `neither the dock nor the bar on the ${sw}x${sh} screen`;
 }
 
 const rect = (q: string) => {

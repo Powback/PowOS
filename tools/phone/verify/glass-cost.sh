@@ -19,6 +19,9 @@
 # in $OUT/glass-cost.json; one screencap per mode on home and over the shade in $OUT (pulled by the Mac).
 # Restores everything it set: the page, native/liquid per page, the shade's blur (it re-sends its own on open), timestats
 # off. Only while the user is idle (e2e's gate; a real touch aborts, exit 3).
+# METER=off (swipe-jank 11-30): the status bar's fps meter (store perf.meter) off while measuring, put back after - with it
+# on, home's sampler (fpssample.ts) asks a rAF every vsync while anything moves (a main frame, style recalc and commit
+# each frame) and the bar repaints its graph: the meter's own cost is in every number. Rows are named "<mode>-nometer".
 #   glass-cost.sh [--modes live,css,liquid,lens,lens-sharp] [--only idle|pages|shade] [--round R]
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/e2e-lib.sh"
@@ -35,13 +38,21 @@ SCN=glass-cost.json; : > "$OUT/$SCN.lines"
 result() { echo "RESULT: $*" | tee -a "$OUT/log.txt"; }
 # Everything set back, also on an abort: native + liquid as the page had them, timestats off, the sampler killed.
 NAT0=$(ev 'String(window.__glass&&window.__glass.live?window.__glass.live.state.native:"")')
+METER0=
 glass_back() {
+  [ -n "$METER0" ] && { ev "importShim('./bridge.ts').then(b=>b.powos.store.set('perf.meter',$METER0)).then(()=>'ok')" >/dev/null 2>&1; log "perf.meter back to $METER0"; METER0=; }
   for p in home shade; do ev "(window.__glass&&window.__glass.live&&(window.__glass.live.native(true),window.__glass.live.liquid(false),window.__glass.live.lens&&window.__glass.live.lens(false)),'ok')" $p >/dev/null 2>&1; done
   sh_ "dumpsys SurfaceFlinger --timestats -disable -clear >/dev/null; [ -f $SAMP.pid ] && kill \$(cat $SAMP.pid) 2>/dev/null; rm -f $SAMP.pid" >/dev/null 2>&1
 }
 on_exit() { local rc=$?; glass_back; (exit "$rc"); e2e_abort; }
 trap on_exit EXIT
 log "glass at start: native=${NAT0:-?}; modes $MODES"
+TAG=
+if [ "${METER:-}" = off ]; then
+  METER0=$(ev 'importShim("./bridge.ts").then(b=>b.powos.store.get("perf.meter")).then(v=>JSON.stringify(v??null))')
+  case $METER0 in null|\{*) ev "importShim('./bridge.ts').then(b=>b.powos.store.set('perf.meter',{on:false})).then(()=>'ok')" >/dev/null; TAG=-nometer; log "perf.meter off for the run (was $METER0)"; sleep 1 ;;
+    *) log "perf.meter unreadable ($METER0) - left as it is"; METER0= ;; esac
+fi
 
 # mode <name>: the glass mode on home and the shade page (the shade's page exists while its window does: set again on
 # each open, in shade_open).
@@ -91,16 +102,16 @@ meas_off() {
   echo "$line" >> "$OUT/$SCN.lines"
   result "$(python3 -I -c 'import json,sys;d=json.loads(sys.argv[1]);print(d["text"])' "$line")"
 }
-sc_idle() { meas_on; sleep "$IDLE_S"; meas_off "$M" idle; }
+sc_idle() { meas_on; sleep "$IDLE_S"; meas_off "$M$TAG" idle; }
 sc_pages() {
   local i; meas_on
   for i in $(seq 1 "$PAGE_REPS"); do chk "pages$i"; setpage $((i % 2)); sleep 0.2; done
-  meas_off "$M" pages; setpage "$PAGE0"
+  meas_off "$M$TAG" pages; setpage "$PAGE0"
 }
 sc_shade() {
   local i; meas_on
   for i in $(seq 1 "$SHADE_REPS"); do chk "shade$i"; shade_open; shade_shut "rep $i"; [ "$(shadeup)" = up ] && sh_ "input keyevent 4"; sleep 0.8; done
-  meas_off "$M" shade
+  meas_off "$M$TAG" shade
 }
 shot() { sh_ "screencap -p /data/local/tmp/glass-cost.png; chmod 644 /data/local/tmp/glass-cost.png"; "$A" exec-out "cat /data/local/tmp/glass-cost.png" > "$OUT/$1.png" 2>/dev/null; log "screencap $OUT/$1.png ($(wc -c < "$OUT/$1.png" | tr -d ' ') bytes)"; }
 
