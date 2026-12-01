@@ -89,6 +89,10 @@ class ShellNet(
             val out =
                 try {
                     handle(r)
+                } catch (e: SecurityException) {
+                    // Out of the app's declared scope: logged, so a device check sees it (verify/lights-s25.sh).
+                    Log.w(TAG, e.message ?: "refused")
+                    JSONObject().put("error", e.message ?: e.toString())
                 } catch (e: Exception) {
                     JSONObject().put("error", e.message ?: e.toString())
                 }
