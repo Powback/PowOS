@@ -52,3 +52,8 @@ docs/REMOTE-POWOS.md merge=union
 docs/*.md                merge=union
 docs/research/*.md       merge=union
 test/tier1/test-*.sh     merge=union
+# Plan files carry checkboxes - a union merge could keep both [ ] and [x]; they take the normal merge.
+docs/PLAN.md merge=text
+docs/*PLAN*.md merge=text
+docs/VOICE.md merge=text
+docs/AI-BRAINS.md merge=text
