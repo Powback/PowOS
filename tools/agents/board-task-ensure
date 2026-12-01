@@ -12,7 +12,7 @@
 set -uo pipefail
 id=${1:-}; shift || true
 [[ $id =~ ^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$ ]] || { echo "board-task-ensure: bad task id: ${id:-(none)}" >&2; exit 2; }
-title= note=
+title='' note=''
 while [ $# -gt 0 ]; do case "$1" in
   --title) title=${2:-}; shift 2 ;; --note) note=${2:-}; shift 2 ;;
   *) echo "board-task-ensure: unknown option $1" >&2; exit 2 ;; esac; done
@@ -25,7 +25,7 @@ try: d=json.loads(sys.argv[1])
 except Exception: sys.exit(1)
 print(next((t.get("status") or "open" for t in d if t.get("id") == sys.argv[2]), ""))' "$out" "$id") ||
   { echo "board-task-ensure: board answered no JSON" >&2; exit 4; }
-if [ "$st" = done ]; then
+if [ "$st" = "done" ]; then
   echo "board-task-ensure: board task '$id' is done. If it isn't, reopen it first - powos agents task set $id --status working --step \"reopened: <why>\"" >&2
   exit 3
 fi
