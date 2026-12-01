@@ -183,7 +183,7 @@ if [ $committed = 1 ]; then
   sha=$(git rev-parse --short HEAD)
   tmpwt=$(mktemp -d "${TMPDIR:-/tmp}/powos-land.XXXXXX")/wt
   git worktree add -q --detach "$tmpwt" HEAD || { echo "land.sh: couldn't make the detached landing copy" >&2; exit 3; }
-  cd "$tmpwt"
+  cd "$tmpwt" || exit 3
   echo "land: --committed: ${#unl[@]} unlanded commit(s) up to $sha, ${#paths[@]} path(s) - landing from a detached copy, this tree untouched"
 fi
 
@@ -362,7 +362,7 @@ echo "land: pushed $final_sha $final_subj"
 # tracked changes, HEAD not moved meanwhile) onto the new tip; a dirty one keeps its branch - the next land rebases it.
 if [ $committed = 1 ]; then
   echo "$orig" > "$markf"
-  cd "$top"
+  cd "$top" || exit 3
   if [ "$(git rev-parse HEAD)" = "$orig" ] && [ -z "$(git status --porcelain --untracked-files=no 2>/dev/null)" ]; then
     git rebase -q "$REMOTE/$BASE" >/dev/null 2>&1 && echo "land: this clean worktree rebased onto the landed tip" || git rebase --abort >/dev/null 2>&1
   else
