@@ -8,7 +8,8 @@
 #         llm-pool is an external prerequisite owned by local-llm-stack/hosts/gpu-195; never deployed here
 #   CPU:  voice-agent (VoiceAgent backend, /ws) + voice-web (Astro UI)
 #   GPU1 extras for VoiceAgent: voice-tts-velvet (VelvetVoice TTS, resident, :8890), voice-vibevoice (VibeVoice-ASR
-#         with diarization, loaded on demand and freed after 10 min idle, :8003)
+#         with diarization, loaded on demand and freed after 10 min idle, :8003), voice-stt-granite (English STT,
+#         Granite Speech 470M CTC, :8004), voice-stt-nb (Norwegian STT, BuzzASR whisper fine-tune, :8005)
 #
 # Everything is a rootless podman quadlet (~/.config/containers/systemd -> systemd --user, linger on, so it starts at
 # boot) and a registered unit (units/gpu-195/*.json -> powos units). GPUs come from CDI: the image's
@@ -39,7 +40,7 @@ mkdir -p "$QUADLETS" "$CONF" /var/lib/powos/models/{hf,torch,vllm} /var/lib/powo
 # GPU0 wake-room lease lock: voice-llm-gateway and local-llm-stack's llm-pool flock it (same path in its installer).
 [[ -e "$GPU_LEASE_DIR/gpu0-wake-room.lock" ]] || : > "$GPU_LEASE_DIR/gpu0-wake-room.lock"
 # Explicit ownership list: adding a quadlet must not silently adopt an external service.
-for unit in voice.network voice-stt.container voice-tts.container voice-llm.container stt-batch.container voice-llm-gateway.container voice-agent.container voice-web.container voice-tts-velvet.container voice-vibevoice.container; do
+for unit in voice.network voice-stt.container voice-tts.container voice-llm.container stt-batch.container voice-llm-gateway.container voice-agent.container voice-web.container voice-tts-velvet.container voice-vibevoice.container voice-stt-granite.container voice-stt-nb.container; do
     install -m 644 "$HERE/quadlets/$unit" "$QUADLETS/"
 done
 install -m 644 "$HERE/voiceagent.env" "$CONF/voiceagent.env"
@@ -59,6 +60,8 @@ if [[ "${1:-}" != "--no-build" ]]; then
     podman build -t localhost/voice-tts-velvet:latest "$VA/services/velvetvoice"
     podman build -t localhost/voice-vibevoice:latest --build-arg TORCH_INDEX=https://download.pytorch.org/whl/cu128 \
         --build-arg EXTRA_PIP=bitsandbytes "$VA/services/vibeVoice"
+    podman build -t localhost/voice-stt-granite:latest "$VA/services/granite-speech"
+    podman build -t localhost/voice-stt-nb:latest "$VA/services/whisper-fast"
 fi
 # VelvetVoice runs offline (HF_HUB_OFFLINE=1): fetch its small bundle (266 MB) once.
 mkdir -p /var/lib/powos/models/velvetvoice
@@ -79,6 +82,12 @@ if [[ ! -d /var/lib/powos/models/hf/hub/models--microsoft--VibeVoice-ASR-HF/snap
     podman run --rm --security-opt label=disable -v /var/lib/powos/models/hf:/root/.cache/huggingface \
         localhost/voice-vibevoice:latest python -c 'from huggingface_hub import snapshot_download as d; d("microsoft/VibeVoice-ASR-HF")'
 fi
-systemctl --user start voice-tts-velvet.service voice-vibevoice.service
+# voice-stt-granite runs offline from the shared HF cache; voice-stt-nb needs its CTranslate2 conversion.
+if [[ ! -d /var/lib/powos/models/hf/hub/models--ibm-granite--granite-speech-5.0-470m-turboctc/snapshots ]]; then
+    podman run --rm --security-opt label=disable -v /var/lib/powos/models/hf:/root/.cache/huggingface \
+        localhost/voice-stt-granite:latest python -c 'from huggingface_hub import snapshot_download as d; d("ibm-granite/granite-speech-5.0-470m-turboctc")'
+fi
+"$HERE/ct2-convert.sh" BuzzASR/norwegian
+systemctl --user start voice-tts-velvet.service voice-vibevoice.service voice-stt-granite.service voice-stt-nb.service
 systemctl --user restart voice-agent.service voice-web.service
-echo "voice path up: http://voiceagent.pow (Traefik on .100), backend :9000, stt :8000, tts :8880, llm :8100; velvet tts :8890; vibevoice :8003; stt.pow :8001; llm-gpu.pow :9292"
+echo "voice path up: http://voiceagent.pow (Traefik on .100), backend :9000, stt :8000, tts :8880, llm :8100; velvet tts :8890; vibevoice :8003; stt granite :8004; stt nb :8005; stt.pow :8001; llm-gpu.pow :9292"

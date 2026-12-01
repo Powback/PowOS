@@ -1,0 +1,51 @@
+{
+  "id": "voice-stt-granite",
+  "name": "Voice STT English (Granite Speech 470M CTC)",
+  "kind": "container",
+  "host": "gpu195",
+  "hostNote": "gpu-195 (192.168.50.195, Bazzite 44 nvidia-open, 2x RTX 3090)",
+  "owner": "system:voice",
+  "purpose": "English speech to text for VoiceAgent (also fr/de/es/pt/it/ja, not Norwegian): ibm-granite/granite-speech-5.0-470m-turboctc (VoiceAgent services/granite-speech), resident; OpenAI /v1/audio/transcriptions on :8004; FLEURS en WER 7.3 % at 27 ms median (whisper-large-v3-turbo 8.5 % at 84 ms)",
+  "installedBy": "hosts/gpu-195/install.sh (rootless podman quadlet, user powos, linger on)",
+  "image": "localhost/voice-stt-granite:latest",
+  "ports": [
+    "8004/tcp"
+  ],
+  "files": [
+    "/var/home/powos/.config/containers/systemd/voice-stt-granite.container",
+    "/var/lib/powos/models/hf/hub/models--ibm-granite--granite-speech-5.0-470m-turboctc"
+  ],
+  "processes": [
+    {
+      "systemd": "voice-stt-granite.service"
+    },
+    {
+      "container": "voice-stt-granite"
+    }
+  ],
+  "limits": {
+    "memory": "4g",
+    "memory_swap": "4g",
+    "cpus": 2,
+    "pids": 512
+  },
+  "autosleep": "never",
+  "gpu": "nvidia.com/gpu=GPU-1a118f88-9cb5-2316-ddda-1ea80ff0af37",
+  "vramBudget": "1.5g",
+  "vramMeasured": "1.25 GiB",
+  "health": "http://192.168.50.195:8004/health",
+  "remove": {
+    "stop": [
+      "systemctl --user stop voice-stt-granite.service"
+    ],
+    "commands": [
+      "rm -f /var/home/powos/.config/containers/systemd/voice-stt-granite.container",
+      "systemctl --user daemon-reload",
+      "podman rmi localhost/voice-stt-granite:latest"
+    ],
+    "keep": [
+      "/var/lib/powos/models/hf (shared HF cache; hf cache delete ibm-granite/granite-speech-5.0-470m-turboctc to drop the 1 GB of weights)"
+    ]
+  },
+  "vramNote": "GPU1 (PCI 02:00.0) beside the voice residents; llm-pool places its models around them by free memory (local-llm-stack llm-pool/pool-gpu.py)"
+}

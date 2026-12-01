@@ -1,0 +1,36 @@
+# gpu-195 voice: Norwegian (Bokmål) speech to text with BuzzASR/norwegian (MIT; Whisper large-v3 fine-tuned for
+# Norwegian, also keeps English), converted to CTranslate2 (hosts/gpu-195/ct2-convert.sh) and served by the same
+# whisper-fast code as voice-stt (VoiceAgent services/whisper-fast, image tag voice-stt-nb). Runs int8_float16:
+# 2.1 GiB resident on GPU1 instead of 4.1 GiB for float16, for +50 ms and +0.7 WER. FLEURS nb WER 12.2 % / CER 4.6 %
+# (float16 11.5 / 4.2) vs 81 % for whisper-large-v3-turbo (a repetition loop; 21.6 % without it); ~290 ms median per
+# 4-10 s clip; English WER 8.5 % (bench 2026-12-01). language accepts no / nb / nb-NO.
+# Unit: powos units show voice-stt-nb  (repo units/gpu-195/voice-stt-nb.json)
+[Unit]
+Description=PowOS voice - STT Norwegian (BuzzASR whisper-large-v3 fine-tune, GPU1)
+After=network-online.target
+Wants=network-online.target
+
+[Container]
+ContainerName=voice-stt-nb
+Image=localhost/voice-stt-nb:latest
+Network=voice.network
+PublishPort=8005:8000
+AddDevice=nvidia.com/gpu=GPU-1a118f88-9cb5-2316-ddda-1ea80ff0af37
+SecurityLabelDisable=true
+Volume=/var/lib/powos/models/ct2:/ct2:ro
+Environment=WHISPER__MODEL=/ct2/BuzzASR_norwegian
+Environment=WHISPER__INFERENCE_DEVICE=cuda
+Environment=WHISPER__COMPUTE_TYPE=int8_float16
+Environment=WHISPER_BEAM=1
+Environment=WHISPER_MIN_WINDOW=10
+Environment=OMP_NUM_THREADS=2
+Label=io.powos.unit=voice-stt-nb
+PodmanArgs=--memory=6g --memory-swap=6g --cpus=2 --pids-limit=512
+
+[Service]
+Restart=always
+RestartSec=5
+TimeoutStartSec=900
+
+[Install]
+WantedBy=default.target

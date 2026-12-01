@@ -1,0 +1,31 @@
+# gpu-195 voice: English speech to text with IBM Granite Speech 5.0 470M TurboCTC (Apache-2.0; also fr/de/es/pt/it/ja,
+# NOT Norwegian). Non-autoregressive CTC: ~27 ms for a 4-10 s clip on GPU1, FLEURS en WER 7.3 % (whisper-large-v3-turbo
+# 8.5 % at 84 ms; bench 2026-12-01). Same API as voice-stt: POST /v1/audio/transcriptions, GET /health. Resident
+# (~1.3 GiB). Code: VoiceAgent services/granite-speech; weights in the shared HF cache, offline at run time.
+# Unit: powos units show voice-stt-granite  (repo units/gpu-195/voice-stt-granite.json)
+[Unit]
+Description=PowOS voice - STT English (Granite Speech 470M CTC, GPU1)
+After=network-online.target
+Wants=network-online.target
+
+[Container]
+ContainerName=voice-stt-granite
+Image=localhost/voice-stt-granite:latest
+Network=voice.network
+PublishPort=8004:8004
+AddDevice=nvidia.com/gpu=GPU-1a118f88-9cb5-2316-ddda-1ea80ff0af37
+SecurityLabelDisable=true
+Volume=/var/lib/powos/models/hf:/root/.cache/huggingface
+Environment=HF_HUB_OFFLINE=1
+Environment=PORT=8004
+Environment=OMP_NUM_THREADS=2
+Label=io.powos.unit=voice-stt-granite
+PodmanArgs=--memory=4g --memory-swap=4g --cpus=2 --pids-limit=512
+
+[Service]
+Restart=always
+RestartSec=5
+TimeoutStartSec=900
+
+[Install]
+WantedBy=default.target
