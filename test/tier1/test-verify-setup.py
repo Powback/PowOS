@@ -32,6 +32,8 @@ class VerifySetup(unittest.TestCase):
                 (v / "window-lock.sh").write_text("window_lock() { :; }; wl_release() { echo released; }\n")
                 (v / "ww-lib.sh").write_text("")
                 (v / "game-lib.sh").write_text("game_gate() { :; }\n")
+                # The check sources ../su-quote.sh (su_q, 7a9386f6): the real one, next to the fake adb.sh.
+                (t / "su-quote.sh").write_text((VERIFY.parent / "su-quote.sh").read_text())
                 (t / "adb.sh").write_text('#!/bin/bash\ncase "$*" in *"dumpsys power"*) echo "$WAKE" ;; *"pgrep -u powos -x kwin_wayland"*) echo none ;; *) echo UNEXPECTED >&2; exit 99 ;; esac\n')
                 (t / "adb.sh").chmod(0o755)
                 (t / "user.sh").write_text("#!/bin/bash\necho none\n")
