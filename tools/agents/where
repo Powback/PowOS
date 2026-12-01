@@ -343,62 +343,78 @@ def is_hub(path):
                           "values/strings.xml", "detekt-baseline.xml", "complexity-baseline.json"))
 
 
-def rank(query, rev=None, n=8):
-    idx = open_index(rev)
+def prepared(idx):
+    """commits, tree, symbols and the commit-message df of an index, once per index (context calls rank ~10x)."""
+    if getattr(idx, "_prep", None) is None:
+        commits = idx.commits()
+        tree = idx.tree()
+        syms = idx.symbols(tree)
+        idx.save()
+        df = defaultdict(int)
+        for _, (_, _, ws, _) in commits:
+            for w in ws:
+                df[w] += 1
+        idx._prep = (commits, tree, syms, df)
+    return idx._prep
+
+
+def rank(query, rev=None, n=8, idx=None):
+    idx = idx or open_index(rev)
     qw = []
     for w in words(query):
         if w not in qw:
             qw.append(w)
     if not qw:
         return idx, [], []
-    commits = idx.commits()
-    tree = idx.tree()
-    syms = idx.symbols(tree)
-    idx.save()
+    commits, tree, syms, df = prepared(idx)
+    ncom = max(1, len(commits))
+
+    # Query word q matches indexed word w (match_strength > 0) only when q == w or one is a 3+-char prefix of the
+    # other, so w's matches are looked up by w's prefixes and in a prefix -> query words map: O(len(w)) per distinct
+    # word instead of O(query words). Long briefs (100+ words) made the old all-pairs scan ~10 s a call (12-01).
+    qset = set(qw)
+    qpre = defaultdict(list)
+    for q in qw:
+        for k in range(3, len(q)):
+            qpre[q[:k]].append(q)
+    mcache = {}
+
+    def matches(w):
+        m = mcache.get(w)
+        if m is None:
+            m = {}
+            if w in qset:
+                m[w] = 1.0
+            for k in range(3, len(w)):
+                q = w[:k]
+                if q in qset:
+                    m[q] = max(m.get(q, 0), 0.75 if k >= 4 else 0.5)
+            if len(w) >= 3:
+                for q in qpre.get(w, ()):
+                    m[q] = max(m.get(q, 0), 0.75 if len(w) >= 4 else 0.5)
+            m = mcache[w] = tuple(m.items())
+        return m
 
     # vocabulary -> idf over commit messages (common words like "shell" weigh less)
-    ncom = max(1, len(commits))
-    df = defaultdict(int)
-    for _, (_, _, ws, _) in commits:
-        for w in ws:
-            df[w] += 1
-    vocab_cache = {}
-
-    def expand(q):
-        if q not in vocab_cache:
-            vocab_cache[q] = {w: s for w in df if (s := match_strength(q, w)) > 0}
-        return vocab_cache[q]
-
+    best = {}
+    for w, d in df.items():
+        for q, s in matches(w):
+            key = s * 10 + d / ncom
+            if q not in best or key > best[q][0]:
+                best[q] = (key, w)
     idf = {}
     for q in qw:
-        best = max(expand(q).items(), key=lambda kv: kv[1] * 10 + df[kv[0]] / ncom, default=None)
-        d = df.get(q) or (df[best[0]] if best else 0)
+        d = df.get(q) or (df[best[q][1]] if q in best else 0)
         idf[q] = math.log((ncom + 1) / (d + 1)) + 0.5
     tot_idf = sum(idf.values())
-
-    memo = {q: {} for q in qw}
-
-    def strength(q, w):
-        m = memo[q]
-        s = m.get(w)
-        if s is None:
-            s = m[w] = match_strength(q, w)
-        return s
 
     def coverage(wordset):
         """-> (weighted fraction of the query words present, per-word strengths)."""
         got = {}
-        for q in qw:
-            if q in wordset:
-                got[q] = 1.0
-                continue
-            s = 0.0
-            for w in wordset:
-                t = strength(q, w)
-                if t > s:
-                    s = t
-            if s:
-                got[q] = s
+        for w in wordset:
+            for q, s in matches(w):
+                if s > got.get(q, 0):
+                    got[q] = s
         return sum(idf[q] * s for q, s in got.items()) / tot_idf, got
 
     # 1. history
@@ -531,11 +547,13 @@ def anchor(top, path, qw, rev):
 
 # ---------------------------------------------------------------- --files
 
-def covers(path, rev=None):
-    idx = open_index(rev)
-    commits = idx.commits()
-    tree = idx.tree()
-    idx.save()
+def covers(path, rev=None, idx=None):
+    idx = idx or open_index(rev)
+    if getattr(idx, "_prep", None) is not None:
+        commits, tree = idx._prep[:2]
+    else:
+        commits, tree = idx.commits(), idx.tree()
+        idx.save()
     out = []
     # gate scenes: shell/dev/gate-scope.map (first matching glob wins; none -> ALL)
     if path.startswith("shell/"):

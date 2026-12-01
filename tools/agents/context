@@ -76,9 +76,22 @@ def cap(s, ntok):
     return cut + f"\n  ... ({toks(s) - toks(cut)} more tok cut)\n"
 
 
+def _load_where():
+    """tools/agents/where as a module: one index load (two 7 MB pickles, ~0.7 s) for the whole pack instead of one per
+    `where` call - 17 subprocesses were 24 of the pack's 28 s CPU (12-01)."""
+    from importlib.machinery import SourceFileLoader
+    import importlib.util
+    path = os.path.join(HERE, 'where')
+    loader = SourceFileLoader('powos_where', path)
+    mod = importlib.util.module_from_spec(importlib.util.spec_from_loader('powos_where', loader))
+    loader.exec_module(mod)
+    return mod
+
+
 class Repo:
     def __init__(self, rev):
         self.rev = rev
+        self._widx = None
         self.sha = git('rev-parse', rev).strip()
         self.files = git('ls-tree', '-r', '--name-only', self.sha).split('\n')
         self.fileset = set(self.files)
@@ -86,6 +99,13 @@ class Repo:
         for f in self.files:
             self.by_base.setdefault(os.path.basename(f), []).append(f)
         self._blob = {}
+
+    @property
+    def widx(self):
+        if self._widx is None:
+            self.W = _load_where()
+            self._widx = self.W.open_index(None if self.rev == 'HEAD' else self.sha)
+        return self._widx
 
     def blob(self, path):
         if path not in self._blob:
@@ -127,6 +147,12 @@ def explicit_refs(repo, brief):
         if 0 < len(cands) <= 3:
             for c in cands:
                 add(c)
+    # extension-less executables named by path (tools/agents/context, lib/ai/agents/powos-agents-cli, bin/powos):
+    # exact repo paths only - the bare word "context" would match half the tree (12-01 miss)
+    for m in re.findall(r'(?<![\w/.-])((?:[\w.-]+/)+[\w-]+)(?![\w/-]|\.\w)', brief):
+        m = re.sub(r'^(?:~|/Users/[^/]+)/(?:pw/[^/]+|Projects/PowOS)/', '', m).lstrip('./')
+        if m in repo.fileset:
+            add(m)
     # directories the brief names (apps/devices, shell/ui/...) -> nothing by themselves; where handles them
     shas = []
     for m in re.findall(r'(?<![\w/.-])([0-9a-f]{7,12})(?![\w-])', brief):
@@ -178,21 +204,21 @@ def segments_of(ask):
 
 
 def where_hits(repo, query, n):
-    args = [os.path.join(HERE, 'where'), '--json', '-n', str(n)]
-    if repo.rev != 'HEAD':
-        args += ['--before', repo.sha]
     try:
-        r = subprocess.run(args + [query[:1500]], capture_output=True, text=True, timeout=60)
-        return [h for h in json.loads(r.stdout or '[]') if h.get('file') in repo.fileset]
-    except Exception:
+        idx = repo.widx
+        _, _, res = repo.W.rank(query[:1500], None if repo.rev == 'HEAD' else repo.sha, n, idx=idx)
+        return [h for h in res if h.get('file') in repo.fileset]
+    except Exception as e:
+        print(f"context: where failed: {e}", file=sys.stderr)
         return []
 
 
-def where_files(path):
+def where_files(repo, path):
     try:
-        r = subprocess.run([os.path.join(HERE, 'where'), '--files', path], capture_output=True, text=True, timeout=30)
-        return [ln for ln in r.stdout.split('\n') if ln.strip()]
-    except Exception:
+        res = repo.W.covers(path, None if repo.rev == 'HEAD' else repo.sha, idx=repo.widx)
+        return ["%-6s %s  (%s)" % r for r in res]
+    except Exception as e:
+        print(f"context: where --files failed: {e}", file=sys.stderr)
         return []
 
 
@@ -303,6 +329,8 @@ def hack_rows(repo, files):
 
 
 _BOARD = {}
+BOARD_TTL = int(os.environ.get('POWOS_CONTEXT_BOARD_TTL', '600'))
+CACHE_DIR = os.path.join(git('rev-parse', '--path-format=absolute', '--git-common-dir').strip() or '/tmp', 'powos-context')
 
 
 def board_task(task):
@@ -310,6 +338,24 @@ def board_task(task):
     task row and its checks are asked at once, and once per run."""
     if task in _BOARD:
         return _BOARD[task]
+    cf = os.path.join(CACHE_DIR, 'board-' + re.sub(r'[^\w.-]', '_', task) + '.json')
+    try:  # the board answers in ~10 s: a task read in the last BOARD_TTL s (the coordinator's own call) is reused
+        import time
+        if time.time() - os.path.getmtime(cf) < BOARD_TTL:
+            _BOARD[task] = tuple(json.load(open(cf)))
+            return _BOARD[task]
+    except (OSError, ValueError):
+        pass
+    _BOARD[task] = _board_fetch(task)
+    try:
+        os.makedirs(CACHE_DIR, exist_ok=True)
+        json.dump(list(_BOARD[task]), open(cf, 'w'))
+    except OSError:
+        pass
+    return _BOARD[task]
+
+
+def _board_fetch(task):
     from concurrent.futures import ThreadPoolExecutor
     powos = os.path.join(HERE, '..', '..', 'bin', 'powos')
     def ask(*args):
@@ -324,8 +370,7 @@ def board_task(task):
         rows = [t for t in (f1.result() or []) if isinstance(t, dict) and t.get('id') == task]
         checks = f2.result()
     if not rows:
-        _BOARD[task] = ('', '')
-        return _BOARD[task]
+        return ('', '')
     t = rows[0]
     out = [f"board task {t['id']}: {t.get('title', '')}  [{t.get('truth') or t.get('status')}; owner {t.get('owner') or '-'}]"]
     for k in ('step', 'note', 'why'):
@@ -338,8 +383,7 @@ def board_task(task):
     for c in (checks if isinstance(checks, list) else [])[-5:]:
         if isinstance(c, dict):
             out.append(f"  check {c.get('job', '')} {c.get('state', '')} {(c.get('line') or c.get('name') or '')[:160]}")
-    _BOARD[task] = ('\n'.join(out), f"{t.get('title', '')}. {t.get('step', '')}. {t.get('note', '')}")
-    return _BOARD[task]
+    return ('\n'.join(out), f"{t.get('title', '')}. {t.get('step', '')}. {t.get('note', '')}")
 
 
 # ---- assemble
@@ -372,9 +416,7 @@ def build(repo, brief, task, budget):
         if main:
             add(f, f'defines {x}')
     hits = where_hits(repo, ask, 12)
-    from concurrent.futures import ThreadPoolExecutor
-    with ThreadPoolExecutor(6) as ex:
-        seg_hits = list(ex.map(lambda q: where_hits(repo, q, 4), segments_of(ask)))
+    seg_hits = [where_hits(repo, q, 4) for q in segments_of(ask)]
     anchor = {}
     for h in hits:
         anchor.setdefault(h['file'], h['line'])
@@ -413,9 +455,7 @@ def build(repo, brief, task, budget):
                          '\n'.join(f"- {f} ({s:.1f})" for f, s in tog), 800))
 
     ch, seen = [], set()
-    from concurrent.futures import ThreadPoolExecutor
-    with ThreadPoolExecutor(8) as ex:
-        wf = list(ex.map(where_files, files[:8]))
+    wf = [where_files(repo, f) for f in files[:8]]
     for lst in wf:
         for ln in lst:
             if ln not in seen and not ln.startswith('#'):
@@ -508,7 +548,7 @@ def main():
     if not repo.sha:
         sys.exit(f"context: no such rev {a.rev}")
     key = hashlib.sha1(json.dumps([repo.sha, brief, a.task, a.budget, 3]).encode()).hexdigest()[:16]
-    cdir = os.path.join(git('rev-parse', '--path-format=absolute', '--git-common-dir').strip() or '/tmp', 'powos-context')
+    cdir = CACHE_DIR
     cfile = os.path.join(cdir, key + '.json')
     res = None
     if not a.no_cache and a.task is None and os.path.exists(cfile):
