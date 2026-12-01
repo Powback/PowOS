@@ -140,22 +140,25 @@ internal object VoiceProtocol {
         object Other : Msg()
     }
 
+    private val readers: Map<String, (JSONObject) -> Msg> =
+        mapOf(
+            "transcript" to { j -> Msg.Transcript(j.optString("text").trim(), j.optBoolean("final", false)) },
+            "llm_token" to { j -> Msg.Token(j.optString("token")) },
+            "state" to { j -> Msg.State(j.optString("phase")) },
+            "interrupt" to { _ -> Msg.Interrupt },
+            "backchannel" to { j ->
+                Msg.Backchannel(j.optString("text"), runCatching { java.util.Base64.getDecoder().decode(j.optString("audio")) }.getOrDefault(ByteArray(0)))
+            },
+            "tool_use" to { j -> Msg.ToolUse(j.optString("tool"), j.optString("event")) },
+            "dock" to { j -> Msg.Dock(j.optDouble("volume", 0.3).toFloat()) },
+            "undock" to { _ -> Msg.Dock(1f) },
+            "error" to { j -> Msg.Error(j.optString("code", "error"), j.optString("message").ifBlank { j.optString("code", "error") }) },
+        )
+
     fun parse(json: String): Msg =
         runCatching {
             val j = JSONObject(json)
-            when (j.optString("type")) {
-                "transcript" -> Msg.Transcript(j.optString("text").trim(), j.optBoolean("final", false))
-                "llm_token" -> Msg.Token(j.optString("token"))
-                "state" -> Msg.State(j.optString("phase"))
-                "interrupt" -> Msg.Interrupt
-                "backchannel" ->
-                    Msg.Backchannel(j.optString("text"), runCatching { java.util.Base64.getDecoder().decode(j.optString("audio")) }.getOrDefault(ByteArray(0)))
-                "tool_use" -> Msg.ToolUse(j.optString("tool"), j.optString("event"))
-                "dock" -> Msg.Dock(j.optDouble("volume", 0.3).toFloat())
-                "undock" -> Msg.Dock(1f)
-                "error" -> Msg.Error(j.optString("code", "error"), j.optString("message").ifBlank { j.optString("code", "error") })
-                else -> Msg.Other
-            }
+            readers[j.optString("type")]?.invoke(j) ?: Msg.Other
         }.getOrDefault(Msg.Other)
 
     /** A WAV's PCM: its data chunk and sample rate (16-bit mono assumed, as VoiceAgent's TTS sends); null if not a WAV. */
@@ -173,17 +176,20 @@ internal object VoiceProtocol {
             val id = String(b, off, 4)
             val len = bb.getInt(off + 4)
             val body = off + 8
+            if (id == "data") return Pcm(rate, b.copyOfRange(body, dataEnd(b.size, body, len)))
             if (id == "fmt " && body + 8 <= b.size) rate = bb.getInt(body + 4)
-            if (id == "data") {
-                // A streamed WAV's data length can be 0 / -1 (unknown): to the end.
-                val end = if (len <= 0 || body + len > b.size) b.size else body + len
-                return Pcm(rate, b.copyOfRange(body, end))
-            }
             if (len < 0) return null
             off = body + len + (len and 1)
         }
         return null
     }
+
+    /** A streamed WAV's data length can be 0 / -1 (unknown): to the end. */
+    private fun dataEnd(
+        size: Int,
+        body: Int,
+        len: Int,
+    ) = if (len <= 0 || body + len > size) size else body + len
 }
 
 /**
@@ -283,35 +289,44 @@ internal class VoicePlayer(
 
     private fun loop() {
         try {
-            while (running) {
-                val wav = queue.take()
-                val gen = generation
-                val pcm = VoiceProtocol.wav(wav) ?: continue
-                val t = streamTrack(pcm.rate) ?: continue
-                if (t.playState != AudioTrack.PLAYSTATE_PLAYING) t.play()
-                if (!playedAny) {
-                    playedAny = true
-                    onFirstAudio()
-                }
-                var off = 0
-                // Small writes: an interrupt lands within one (~20 ms), never after a whole sentence.
-                val step = pcm.rate / 50 * 2
-                while (off < pcm.data.size && gen == generation && running) {
-                    val n = t.write(pcm.data, off, minOf(step, pcm.data.size - off))
-                    if (n <= 0) break
-                    off += n
-                }
-                if (gen == generation && queue.isEmpty()) {
-                    // What's written still has to leave the buffer before "played".
-                    Thread.sleep((t.bufferSizeInFrames * 1000L / pcm.rate).coerceAtMost(300))
-                    if (gen == generation && queue.isEmpty()) onDrained()
-                }
-                if (gen != generation) playedAny = false
-            }
+            while (running) playOne(queue.take())
         } catch (_: InterruptedException) {
         } finally {
             track?.release()
             track = null
+        }
+    }
+
+    private fun playOne(wav: ByteArray) {
+        val gen = generation
+        val pcm = VoiceProtocol.wav(wav) ?: return
+        val t = streamTrack(pcm.rate) ?: return
+        if (t.playState != AudioTrack.PLAYSTATE_PLAYING) t.play()
+        if (!playedAny) {
+            playedAny = true
+            onFirstAudio()
+        }
+        write(t, pcm, gen)
+        if (gen == generation && queue.isEmpty()) {
+            // What's written still has to leave the buffer before "played".
+            Thread.sleep((t.bufferSizeInFrames * 1000L / pcm.rate).coerceAtMost(300))
+            if (gen == generation && queue.isEmpty()) onDrained()
+        }
+        if (gen != generation) playedAny = false
+    }
+
+    /** Small writes: an interrupt lands within one (~20 ms), never after a whole sentence. */
+    private fun write(
+        t: AudioTrack,
+        pcm: VoiceProtocol.Pcm,
+        gen: Int,
+    ) {
+        var off = 0
+        val step = pcm.rate / 50 * 2
+        while (off < pcm.data.size && gen == generation && running) {
+            val n = t.write(pcm.data, off, minOf(step, pcm.data.size - off))
+            if (n <= 0) return
+            off += n
         }
     }
 
@@ -410,6 +425,13 @@ internal class VoiceSession(
             }
             is VoiceProtocol.Msg.Token -> onEvent("voice.token", JSONObject().put("token", m.token))
             is VoiceProtocol.Msg.State -> state(m.phase)
+            else -> playback(m)
+        }
+    }
+
+    /** The messages about the reply's audio, tools and errors. */
+    private fun playback(m: VoiceProtocol.Msg) {
+        when (m) {
             VoiceProtocol.Msg.Interrupt -> {
                 player?.interrupt()
                 onEvent("voice.interrupt", JSONObject())
@@ -425,7 +447,7 @@ internal class VoiceSession(
                 Log.w(TAG, "server error ${m.code}: ${m.message}")
                 onEvent("voice.error", JSONObject().put("code", m.code).put("message", m.message))
             }
-            VoiceProtocol.Msg.Other -> {}
+            else -> {}
         }
     }
 
