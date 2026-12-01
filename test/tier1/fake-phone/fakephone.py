@@ -12,6 +12,10 @@ FakePhone(tmp) writes into tmp:
              localStorage, document) and printed as cdp.ts prints (JSON.stringify(v, null, 1)). The bridge's methods
              answer from state.json; args that aren't a JSON array are refused as the host refuses them
              ("cannot be converted to JSONArray"). state["cdp_fail"] = N: the next N calls are transport misses.
+  on         state["on"] = [{"when": "<command prefix>", "set": {...}}]: the phone's reaction to a check's own
+             action (a tap on a tile, a post): the first rule whose "when" starts the command line ("input tap 10 20",
+             "cmd notification post") is merged into the state (dicts deep, None deletes) and used up - so a shade page's
+             DOM (state["dom"][page][selector], elements' "children" the same) can change as the real one does.
   idle.sh    prints "idle=<state idle> screen=<state screen>".
   shot.sh    writes state["shot_png"] (a path) to the out file.
 """
@@ -58,6 +62,9 @@ elif me == "cmd" and a[:1] == ["dreams"]:
     elif a[1:2] == ["stop-dreaming"]: st["dream"] = None
     else: out.append(f"Unknown command: {a[1:2]}")
     save()
+elif me == "cmd" and a[:2] == ["notification", "unsnooze"]:
+    back = [n for n in st.get("snoozed", []) if n["key"] == a[2]]
+    st["snoozed"] = [n for n in st.get("snoozed", []) if n["key"] != a[2]]; st["notifs"] += back; save()
 elif me == "dumpsys":
     w = a[0] if a else ""
     if w == "dreams": out.append(f"  mCurrentDream={'DreamToken' + st['dream'] if st['dream'] else 'null'}")
@@ -65,7 +72,9 @@ elif me == "dumpsys":
     elif w == "media_session": out.append(f"    state=PlaybackState {{state={3 if st.get('playing') else 2}, position=0}}")
     elif w == "power": out.append(f"  mWakefulness={st['power']}")
     elif w == "activity": out.append(f"  mResumedActivity: ActivityRecord{{1 u0 {st['front']} t1}}" if st.get("front") else "")
-    elif w == "notification": out += [f"  NotificationRecord(key={n['key']}: tag={n['tag']} text={n['text']})" for n in st["notifs"]]
+    elif w == "notification":
+        out += [f"  NotificationRecord(key={n['key']}: tag={n['tag']} text={n['text']})" for n in st["notifs"]]
+        out += ["  Snoozed notifications:"] + [f"    {n['key']} tag={n['tag']}" for n in st.get("snoozed", [])]
 elif me == "settings":
     ns, key = a[1], a[2]
     if a[0] == "get": out.append(str(st["settings"][ns].get(key, "null")))
@@ -102,6 +111,15 @@ elif me == "cmd" and a[:1] == ["device_state"]:
     elif a[1:3] == ["state", "0"]: st["size"] = "1116x2484"
     elif a[1:3] == ["state", "reset"]: st["size"] = st.get("size0", "1116x2484")
     save()
+def merge(d, p):
+    for k, v in p.items():
+        if v is None: d.pop(k, None)
+        elif isinstance(v, dict) and isinstance(d.get(k), dict): merge(d[k], v)
+        else: d[k] = v
+line = " ".join([me] + a)
+for i, r in enumerate(st.get("on", [])):
+    if line.startswith(r["when"]):
+        st["on"].pop(i); merge(st, r.get("set", {})); save(); break
 if out: print("\n".join(out))
 '''
 
@@ -114,7 +132,7 @@ const [cmd, page, js] = process.argv.slice(2);
 if (st.cdp_fail > 0) { st.cdp_fail--; save(); console.log("cdp: adb: phone offline"); process.exit(2); }
 if (cmd !== "eval") process.exit(2);
 const methods = {
-  "notifications.list": () => ({ items: st.notifs.map(n => ({ key: n.key, pkg: n.pkg, title: n.title, text: n.text, time: 1, clearable: true })), snooze: true }),
+  "notifications.list": () => ({ items: st.notifs.map(n => ({ key: n.key, pkg: n.pkg, title: n.title, text: n.text, time: 1, clearable: true })), snooze: st.snooze !== false }),
   "notifications.dismiss": ([k]) => { st.notifs = st.notifs.filter(n => n.key !== k); return true; },
   "system.tool": ([name, a]) => {
     if (name === "timer_start") { st.timers[a.name] = a.seconds; return { ok: true }; }
@@ -133,6 +151,7 @@ const methods = {
   },
   "automations.next": ([t]) => fire(t.at),
   "qs.state": () => ({ dnd: !!st.dnd }),
+  "qs.toggle": ([k]) => { st[k] = !st[k]; return true; },
   "lock.sensor": () => st.sensor || { kind: "side", enrolled: true },
 };
 function fire(at) { const [h, m] = at.split(":").map(Number), d = new Date(); d.setHours(h, m, 0, 0); if (+d <= Date.now()) d.setDate(d.getDate() + 1); return +d; }
@@ -150,7 +169,8 @@ const window = {
     }, 5);
   } },
 };
-const els = sel => ((st.dom[page] || {})[sel] || []).map(e => ({ textContent: e.text || "", dataset: e.dataset || {},
+const els = (sel, from) => ((from || st.dom[page] || {})[sel] || []).map(e => ({ textContent: e.text || "", dataset: e.dataset || {},
+  querySelectorAll: s => els(s, e.children || {}), querySelector: s => els(s, e.children || {})[0] || null,
   getBoundingClientRect: () => { const [l, t, w, h] = e.rect || [0, 0, 0, 0]; return { left: l, top: t, width: w, height: h }; },
   scrollIntoView() {} }));
 const ls = st.local[page] = st.local[page] || {};

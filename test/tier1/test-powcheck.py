@@ -363,6 +363,84 @@ class Migrated(Base):
         self.assertIn(r.returncode, (3, 5), r.stdout + r.stderr)
         self.assertNotIn("FAIL", r.stdout)
 
+    # focus-modes.py: the shade as the fake page shows it, and how it reacts to the check's own taps/post ("on" rules).
+    TILE = {'[data-key="powos.focus"] button': [{"rect": [100, 200, 40, 40]}]}  # centre 120 220
+    CARDS = ".notif-items .notif:not(.notif-digest)"
+
+    def focus_rules(digest=True):
+        on = {"when": "input tap 120 220", "set": {"dnd": True, "local": {"shade": {"powos.focus.on": '{"id":"dnd","since":1}'}}}}
+        held = {"when": "cmd notification post", "set": {"dom": {"shade": {".notif-digest": [{"text": "1 held"}]}}}}
+        off = {"when": "input tap 120 220", "set": {"dnd": False, "local": {"shade": {"powos.focus.on": None}}, "dom": {"shade": {
+            ".notif-digest": [{"text": "1 while Do not disturb was on"}] if digest else [],
+            ".notif-digest button": [{"text": "Show", "rect": [300, 400, 80, 40]}] if digest else []}}}}
+        show = {"when": "input tap 340 420", "set": {"dom": {"shade": {
+            Migrated.CARDS: [{"text": "focus check held while the focus is on"}], ".notif-digest": [], ".notif-digest button": []}}}}
+        return [on, held, off, show] if digest else [on, off]
+
+    def test_focus_modes_pass_and_put_back(self):
+        self.f.set(dom={"shade": {**self.TILE, self.CARDS: []}}, on=Migrated.focus_rules(),
+                   local={"shade": {"powos.focus.digest": "[old]"}})
+        r = self.check("focus-modes.py")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("PASS: the focus tile turns a focus + Do not disturb on/off", r.stdout)
+        s = self.f.state()
+        self.assertEqual(s["on"], [])  # every reaction happened: both tile taps, the post, Show
+        self.assertEqual((s["notifs"], s["dnd"]), ([], False))  # its notification dismissed, Do not disturb as it was
+        self.assertEqual(s["local"]["shade"], {"powos.focus.digest": "[old]"})  # the stored digest back, no focus on
+        self.assertNotIn("SyntaxError", r.stdout)
+
+    def test_focus_modes_no_digest_fails_and_cleans_up(self):
+        self.f.set(dom={"shade": {**self.TILE, self.CARDS: []}}, on=Migrated.focus_rules(digest=False))
+        r = self.check("focus-modes.py")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("FAIL: no digest card counting it", r.stdout)
+        self.assertIn("FAIL: no Show on the digest card", r.stdout)
+        self.assertEqual((self.f.state()["notifs"], self.f.state()["dnd"]), ([], False))
+
+    def test_focus_modes_users_focus_is_env(self):
+        self.f.set(dom={"shade": self.TILE}, local={"shade": {"powos.focus.on": '{"id":"work","since":5}'}})
+        r = self.check("focus-modes.py")
+        self.assertEqual(r.returncode, 5, r.stdout + r.stderr)
+        self.assertIn("ENV: a focus is on already", r.stdout)
+        self.assertEqual(self.f.state()["local"]["shade"]["powos.focus.on"], '{"id":"work","since":5}')
+
+    # notif-snooze.py: the card shows once posted, a long press opens the choices, "15 min" snoozes it.
+    SNOOZE_KEY = "0|com.android.shell|1|powos-check-snooze|2000"
+    CARD = ".notif-panel.shown .notif.tile"
+
+    def snooze_rules(menu=True):
+        card = lambda kids: {"text": "Snooze check snooze check powos-check-snooze", "rect": [0, 500, 1000, 200],  # noqa: E731
+                             "children": {".notif-snooze button[role=menuitem]": kids}}
+        buttons = [{"text": t, "rect": [100 + 120 * i, 600, 100, 40]} for i, t in enumerate(["15 min", "1 h", "2 h", "Tomorrow"])]
+        post = {"when": "cmd notification post", "set": {"dom": {"shade": {Migrated.CARD: [card([])]}}}}
+        press = {"when": "input swipe 60 530 60 530 750", "set": {"dom": {"shade": {Migrated.CARD: [card(buttons)]}}}}
+        snooze = {"when": "input tap 150 620", "set": {"dom": {"shade": {Migrated.CARD: []}}, "notifs": [], "snoozed": [
+            {"key": Migrated.SNOOZE_KEY, "pkg": "com.android.shell", "title": "Snooze check", "text": "x", "tag": "powos-check-snooze"}]}}
+        return [post, press, snooze] if menu else [post]
+
+    def test_notif_snooze_pass_and_cleaned(self):
+        self.f.set(on=Migrated.snooze_rules())
+        r = self.check("notif-snooze.py")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("PASS: long press on the card -> 15 min / 1 h / 2 h / Tomorrow", r.stdout)
+        s = self.f.state()
+        self.assertEqual((s["on"], s["notifs"], s["snoozed"]), ([], [], []))  # unsnoozed, then dismissed
+        self.assertNotIn("SyntaxError", r.stdout)
+
+    def test_notif_snooze_no_menu_fails(self):
+        self.f.set(on=Migrated.snooze_rules(menu=False))
+        r = self.check("notif-snooze.py")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("didn't open the four Snooze choices", r.stdout)
+        self.assertEqual(self.f.state()["notifs"], [])
+
+    def test_notif_snooze_old_host_skips(self):
+        self.f.set(snooze=False)
+        r = self.check("notif-snooze.py")
+        self.assertEqual(r.returncode, 5, r.stdout + r.stderr)
+        self.assertIn("SKIP: this APK's notifications.list has no snooze", r.stdout)
+        self.assertEqual(self.f.state()["notifs"], [])
+
 
     # --- standby.py / aod.py: PowOS's screensaver (dream_start/stop/restore, settings put back exactly) ------------------
     USER = {"secure": {"screensaver_components": "com.google.android.deskclock/.Screensaver"},
