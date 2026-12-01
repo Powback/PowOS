@@ -1,0 +1,113 @@
+# Voice in PowOS — one voice layer, many surfaces, a chosen brain
+
+Status: plan (12-01). Owner: coordinator. Survey behind it: VoiceAgent repo + PowOS voice paths (12-01).
+
+## Where we are (measured / read, 12-01)
+
+- **VoiceAgent** (`~/Projects/VoiceAgent`, `VoiceAgentWeb/services/voice-agent/server.py`, FastAPI :9000) runs on gpu-195,
+  deployed by PowOS (`hosts/gpu-195/`, quadlets voice-agent / voice-web / voice-stt / voice-llm-gateway / voice-tts):
+  - STT: faster-whisper large-v3-turbo (GPU1). TTS: Kokoro (`bf_emma`, GPU1). LLM: Qwen3-8B-AWQ via voice-llm-gateway
+    (GPU0), or `litellm` → llm.pow per session.
+  - Silero VAD, adaptive end-of-speech (250–500 ms), speculative STT, merged pauses, barge-in (~325 ms), listener cues
+    (`backchannel.py`), wake words, speaker ID, recall (ChromaDB).
+  - `/ws` session modes `full` and `transcription_only`; server→client `transcript`, `llm_token`, `state`, `interrupt`,
+    `backchannel`, `tool_use`, `diarization`, `error`.
+  - End-of-speech → first audio: **671 ms** through Traefik (GPU-SERVERS-PLAN.md:262-275).
+- **PowOS uses only `transcription_only`**: dictation (`ui/GpuSpeech.kt`, `ui/VoiceSocket.kt`, `shell/ui/dictation.ts`),
+  engine "gpu" by default, no silent on-device fallback (ac5b2d72).
+- **Nothing in PowOS speaks.** No TTS in code; the assistant plan (POWAI-ASSISTANT.md:341) names Google TTS.
+- The assistant (power-button overlay, `assist/*`, `shell/ui/assist.tsx`) is dictation → a turn-based manager reply in text.
+- `/ws` has **no auth** → LAN/VPN only (`PowStation/config/traefik/dynamic/voiceagent.yml`).
+- VoiceAgent's tools live in its own `tools.py`, not PowOS's manager/App API.
+- Two STT backends for the same model: `voiceagent.pow/ws` (realtime) and `stt.pow` (batch).
+- VoiceAgent's README describes an older server.
+
+## The design
+
+### 1. One voice layer: VoiceAgent is the engine, PowOS owns the client
+
+- Every surface talks to VoiceAgent `/ws` through **one PowOS client**, `VoiceSession` (Kotlin, in the app; the shell gets
+  `powos.voice.*`). It replaces the transcription-only use of GpuSpeech and adds the rest of the protocol: audio
+  playback of TTS, `llm_token` streaming text, `state`, `interrupt` (stop playback at once), `backchannel`, `tool_use`.
+- Session modes from the client: `dictate` (= transcription_only), `converse` (= full), `command` (full, short, a
+  device-action brain, see §3).
+- `stt.pow` stays for **batch** only (voice notes, files, recordings); realtime always goes through `/ws`.
+- Offline / server down: a **visible** fallback, never silent (keeps ac5b2d72's intent) — the mic shows "on-device"
+  and uses Android SpeechRecognizer + Android TextToSpeech. A setting decides: ask / use on-device / error.
+
+### 2. Surfaces
+
+| Surface | Mode | What it does |
+|---|---|---|
+| Keyboard mic key (tap) | dictate | Text into the field, live partials, punctuation; voice edits ("delete that", "new line", "send"). |
+| Keyboard mic key (hold) / ✨ voice reply | dictate → drafts | The existing AI reply drafts (screenshot + voice, `reply_drafts.py`) take the spoken intent; drafts stay in the keys area. |
+| Search bar / launcher mic | dictate → search, or command | Plain words search; "open/turn on/play…" go to command. |
+| Power-button assistant | converse | Talks back (Kokoro), barge-in, listener cues; shows live transcript + tool steps. |
+| Voice mode (new) | converse | Full-screen/overlay conversation, hands-free, stays open; entered from the assistant ("keep talking"), a control-center tile, or the lock screen; later glasses/headset. |
+| Apps (App API) | command | "Reply to Anna on Discord I'm late" → App API actions through the manager. |
+
+### 3. Who answers: the brain
+
+Every converse/command session has a **brain**, picked per surface in Settings → voice, and switchable mid-conversation
+("ask Claude", "use the local one"):
+
+| Brain | What it is | Use for | Latency |
+|---|---|---|---|
+| **Local** | VoiceAgent's own LLM (Qwen3-8B on gpu-195) | chit-chat, quick facts, timers, simple Q&A, private | fastest (671 ms to audio) |
+| **Manager** | PowOS AI manager (the agents/App API, device + Linux side) | doing things: apps, settings, messages, files, devices, the board | slower; speaks a short "on it" from Local first |
+| **Claude** | Claude via claude-auth (the user's subscription), like PowOS AI chat | hard questions, writing, reasoning | slower; same filler pattern |
+| **Auto** (default proposal) | Local answers or routes: device intent → Manager, hard/long → Claude | everything | Local's speed when it can |
+
+How routing works: VoiceAgent's turn goes to the brain over one interface — VoiceAgent's `llm_providers` gets two new
+providers, `powos-manager` and `claude`, and its `tool_use` calls are **forwarded to the PowOS manager / App API** instead
+of VoiceAgent's own `tools.py` (one tool system). The conversation history lives in the PowOS AI conversation, so a
+voice chat shows up as a normal PowOS AI thread you can continue by typing (and the keyboard chat, 053100d9, is the
+same thread).
+
+### 4. Conversation feel
+
+- Targets: end of speech → first audio ≤ 700 ms (Local), ≤ 1.5 s to a spoken "on it" for Manager/Claude.
+- Barge-in stops audio within one frame on the phone (`interrupt` → stop AudioTrack), listener cues on by default.
+- On screen: one bubble per turn, live partial transcript, a state pill (listening / thinking / speaking / doing X),
+  tool steps as they run (pending-change rule: shown at once).
+- Wake word on the phone: off by default (battery); push-to-talk and "keep talking" first.
+
+### 5. Security, reach, ownership
+
+- **Auth**: `/ws` takes a PowAuth device identity on the handshake (the device token PowAuth already issues; VoiceAgent
+  verifies with PowAuth, stores nothing). Then a `voiceagent.powback.com` route with an Authelia **bypass for `/ws` only**
+  (own auth on the upgrade, the CLAUDE.md pattern) → voice works off-LAN.
+- **Ownership**: VoiceAgent repo = the voice server (pipeline, providers, protocol). PowOS = the client, surfaces,
+  routing to brains, deployment (`hosts/gpu-195`). The protocol gets a written spec in VoiceAgent (`docs/PROTOCOL.md`),
+  and its README is rewritten to what's deployed.
+- GPU: STT/TTS on GPU1 next to llm-pool — measure voice latency under pool load before Phase 2 ships.
+
+## Phases
+
+### Phase 1 — speak back + one client (first slice, this week)
+- [ ] `VoiceSession` client: full `/ws` protocol incl. TTS playback, `interrupt`, `state`, `llm_token`; dictation moves onto it (no behaviour change).
+- [ ] Assistant overlay uses `converse` with the **Local** brain: it talks back with Kokoro, barge-in works.
+- [ ] Voice-latency check on the phone (end of speech → first audio), recorded in GPU-SERVERS-PLAN.md.
+- [ ] VoiceAgent `docs/PROTOCOL.md` + README rewrite.
+
+### Phase 2 — brains
+- [ ] VoiceAgent providers `powos-manager` and `claude`; `tool_use` forwarded to the PowOS manager / App API.
+- [ ] Auto routing (Local decides; filler line while Manager/Claude work).
+- [ ] Voice turns land in the PowOS AI conversation; Settings → voice: brain per surface.
+
+### Phase 3 — surfaces
+- [ ] Keyboard: voice edits, hold-to-reply into the AI drafts, live partials in the field.
+- [ ] Voice mode screen (hands-free, tile, lock screen entry).
+- [ ] Launcher/search mic splits search vs command.
+
+### Phase 4 — reach and polish
+- [ ] PowAuth on `/ws` + `voiceagent.powback.com` with `/ws` bypass (needs the owner's OK: public route).
+- [ ] Visible on-device fallback (Android STT/TTS) when offline.
+- [ ] PowOS desktop: the same client in the desktop shell.
+- [ ] Glasses/headset, wake word (opt-in).
+
+## Open decisions (owner)
+1. Default brain: **Auto** (proposed) or Local / Manager / Claude.
+2. Public voice route (Phase 4): `voiceagent.powback.com` with PowAuth on `/ws`.
+3. Wake word on the phone: off (proposed) or opt-in.
+4. Voice/persona: keep `bf_emma` ("Luna") for PowOS, or a PowOS voice.
