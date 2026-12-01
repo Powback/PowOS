@@ -5,6 +5,10 @@ import android.content.Context
 import android.media.AudioFormat
 import android.media.AudioRecord
 import android.media.MediaRecorder
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.AudioEffect
+import android.media.audiofx.AutomaticGainControl
+import android.media.audiofx.NoiseSuppressor
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
@@ -303,17 +307,25 @@ internal interface PcmSource {
     fun start(onPcm: (ByteArray, Int) -> Unit)
 
     fun stop()
+
+    /** The recording's audio session id once it is open (a reply played on it is the echo canceller's reference), else 0. */
+    val session: Int get() = 0
 }
 
 /**
- * The mic (the voice-recognition source: Android's own tuning for speech). A conversation ([VoiceSession] converse)
- * records VOICE_COMMUNICATION instead: echo-cancelled, so its own reply on the speaker doesn't barge in on itself.
+ * The mic (the voice-recognition source: Android's own tuning for speech). A conversation ([VoiceSession] converse,
+ * [VoiceAudio.plan]) records VOICE_COMMUNICATION with [effects]: AcousticEchoCanceler + NoiseSuppressor (+ AGC) on
+ * the recording's [session], which the reply plays on - so its own reply on the speaker doesn't barge in on itself.
  */
 internal class MicSource(
     private val audioSource: Int = MediaRecorder.AudioSource.VOICE_RECOGNITION,
+    private val effects: Boolean = false,
 ) : PcmSource {
     @Volatile private var running = false
     private var thread: Thread? = null
+
+    @Volatile override var session = 0
+        private set
 
     @SuppressLint("MissingPermission")
     override fun start(onPcm: (ByteArray, Int) -> Unit) {
@@ -346,6 +358,8 @@ internal class MicSource(
             return
         }
         val buf = ByteArray(640)
+        val fx = if (effects) MicEffects.attach(rec.audioSessionId) else emptyList()
+        session = rec.audioSessionId
         try {
             rec.startRecording()
             while (running && turn.mine) {
@@ -353,6 +367,8 @@ internal class MicSource(
                 if (n > 0) onPcm(buf, n) else if (n < 0) break
             }
         } finally {
+            session = 0
+            fx.forEach { runCatching { it.release() } }
             runCatching { rec.stop() }
             rec.release()
         }
@@ -363,12 +379,40 @@ internal class MicSource(
     }
 }
 
+/**
+ * The platform's voice effects on a recording's session: echo canceller, noise suppressor, gain control - each one
+ * the device offers, enabled, and logged ("voice" tag: "mic effects: aec on, ns on, agc n/a") so a phone without a
+ * hardware AEC shows up in logcat. The VOICE_COMMUNICATION source often applies them in the HAL already; attaching
+ * them makes sure, and isAvailable says what the device has.
+ */
+internal object MicEffects {
+    fun attach(session: Int): List<AudioEffect> {
+        val got = mutableListOf<AudioEffect>()
+        val kinds: List<Triple<String, Boolean, () -> AudioEffect?>> =
+            listOf(
+                Triple("aec", AcousticEchoCanceler.isAvailable(), { AcousticEchoCanceler.create(session) }),
+                Triple("ns", NoiseSuppressor.isAvailable(), { NoiseSuppressor.create(session) }),
+                Triple("agc", AutomaticGainControl.isAvailable(), { AutomaticGainControl.create(session) }),
+            )
+        val said =
+            kinds.map { (name, available, create) ->
+                if (!available) return@map "$name n/a"
+                val e = runCatching { create() }.getOrNull() ?: return@map "$name failed"
+                val on = runCatching { e.setEnabled(true) == AudioEffect.SUCCESS && e.enabled }.getOrDefault(false)
+                got += e
+                "$name ${if (on) "on" else "off"}"
+            }
+        Log.i("voice", "mic effects (session $session): ${said.joinToString()}")
+        return got
+    }
+}
+
 /** A recorded WAV (16 kHz mono 16-bit), at the speed it was spoken, then silence: the tests' mic. */
 internal class FileSource(
     f: File,
 ) : PcmSource {
     // After the "data" chunk's header, wherever it is (afconvert's WAVs put a 4 KB FLLR chunk first; a plain one is 44).
-    private val pcm =
+    val pcm =
         f.readBytes().let { b ->
             val at = (12 until minOf(b.size - 8, 1 shl 16)).firstOrNull { b[it] == 'd'.code.toByte() && b[it + 1] == 'a'.code.toByte() && b[it + 2] == 't'.code.toByte() && b[it + 3] == 'a'.code.toByte() }
             b.copyOfRange(if (at != null) at + 8 else minOf(44, b.size), b.size)

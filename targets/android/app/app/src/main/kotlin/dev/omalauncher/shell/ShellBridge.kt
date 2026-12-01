@@ -903,6 +903,8 @@ class ShellBridge(
             "speech.cancel" -> speech.cancel()
             // Tests with recorded audio instead of the mic (GpuSpeech.kt SpeechEngines.test): logged, nothing reaches a page.
             "speech.test" -> dev.omalauncher.ui.SpeechEngines.test(context, a.getString(0), a.optString(1, "gpu"))
+            // A conversation hearing its own reply? (tools/phone/verify/voice-echo.sh): a recorded question, the real mic.
+            "voice.echoTest" -> dev.omalauncher.ui.VoiceEchoTest.run(context, a.getString(0), voiceSettings("converse", null))
             // A gesture past its commit threshold (the page's ui/haptics.ts): the system's touch feedback, on this page's view.
             "haptics.tick" -> dev.omalauncher.ui.Haptics.tick(web)
             "haptics.confirm" -> dev.omalauncher.ui.Haptics.confirm(web)

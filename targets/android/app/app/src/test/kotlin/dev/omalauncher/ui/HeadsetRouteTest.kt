@@ -1,6 +1,9 @@
 package dev.omalauncher.ui
 
+import android.media.AudioAttributes
 import android.media.AudioDeviceInfo
+import android.media.AudioManager
+import android.media.MediaRecorder
 import dev.omalauncher.assist.HeadsetVoiceActivity
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -29,6 +32,34 @@ class HeadsetRouteTest {
     @Test fun leAudioWinsOverSco() {
         assertEquals(le, HeadsetRoute.choose(listOf(earpiece, sco, speaker, le), useHeadset = true))
         assertEquals("Galaxy Buds2 (le-audio)", HeadsetRoute.label(le))
+    }
+
+    @Test fun conversationPlaysOnTheLoudspeakerNeverTheEarpiece() {
+        assertEquals(speaker, HeadsetRoute.output(listOf(earpiece, speaker), useHeadset = true))
+        assertEquals(speaker, HeadsetRoute.output(listOf(earpiece, speaker, le), useHeadset = false))
+        assertEquals(le, HeadsetRoute.output(listOf(earpiece, speaker, sco, le), useHeadset = true))
+        assertNull(HeadsetRoute.output(listOf(earpiece), useHeadset = true))
+    }
+
+    // User 12-01: "powos voice agent is missing the echo cancelling" - a conversation is one voice call.
+    @Test fun conversationIsAVoiceCallWithEchoCancelling() {
+        val p = VoiceAudio.plan(converse = true)
+        assertEquals(MediaRecorder.AudioSource.VOICE_COMMUNICATION, p.source)
+        assertTrue(p.effects)
+        assertEquals(AudioManager.MODE_IN_COMMUNICATION, p.audioMode)
+        assertEquals(AudioAttributes.USAGE_VOICE_COMMUNICATION, p.replyUsage)
+    }
+
+    @Test fun dictationKeepsRecognitionAndTheAudioMode() {
+        val p = VoiceAudio.plan(converse = false)
+        assertEquals(MediaRecorder.AudioSource.VOICE_RECOGNITION, p.source)
+        assertFalse(p.effects)
+        assertNull(p.audioMode)
+    }
+
+    @Test fun replyJoinsTheMicSessionOnceOpen() {
+        assertEquals(42, VoiceAudio.replySession(42))
+        assertEquals(AudioManager.AUDIO_SESSION_ID_GENERATE, VoiceAudio.replySession(0))
     }
 
     @Test fun settingOffKeepsThePhoneEvenWithAHeadset() {

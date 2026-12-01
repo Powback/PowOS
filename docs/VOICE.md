@@ -158,6 +158,18 @@ other style prefs), and every surface reads it live:
 The VoiceAgent server already takes most of these per session (`/ws` start message: mode, provider, voice, VAD,
 backchannel); the client sends the current settings on every session start, so changing one applies to the next turn.
 
+## Echo cancelling (user 12-01: "powos voice agent is missing the echo cancelling")
+
+A conversation is one voice call, so the platform AEC has the reply as its far-end reference (`ui/HeadsetRoute.kt`
+VoiceAudio + HeadsetRouter, `ui/GpuSpeech.kt` MicSource/MicEffects, `ui/VoiceSession.kt` VoicePlayer): the phone in
+MODE_IN_COMMUNICATION for the session (the previous mode restored), the mic VOICE_COMMUNICATION with
+AcousticEchoCanceler + NoiseSuppressor + AutomaticGainControl attached (each one's availability logged: `voice` tag,
+"mic effects"), the reply USAGE_VOICE_COMMUNICATION / CONTENT_TYPE_SPEECH on the mic's own audio session, routed to the
+headset or else the loudspeaker (never the call-mode earpiece). Before, the reply played as USAGE_ASSISTANT on its own
+session: no reference, and the agent barged in on its own voice. Dictation is unchanged (voice recognition, no call
+mode). VoiceAgent's server-side barge-in thresholds are unchanged. Check: `tools/phone/verify/voice-echo.sh` (no touch:
+a synthesized question via the pre-roll, the real mic, PASS = no interrupt and no transcript of the reply's words).
+
 ## Wake word and headsets (owner 12-01)
 
 "Use the voice agent natively by just saying its name, with and without a Bluetooth headset — but don't always record and

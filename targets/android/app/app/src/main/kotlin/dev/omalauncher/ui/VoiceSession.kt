@@ -4,7 +4,6 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
-import android.media.MediaRecorder
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -293,12 +292,14 @@ internal object VoiceProtocol {
 }
 
 /**
- * The reply's voice: one streaming AudioTrack (assistant usage, low-latency), chunks played back to back on its own
+ * The reply's voice: one streaming AudioTrack (voice-communication usage on the mic's audio session [micSession], so
+ * the platform echo canceller has the reply as its reference - [VoiceAudio]; low-latency), chunks played back to back on its own
  * thread; [interrupt] silences it at once (pause + flush: the hardware's buffer goes, not just the queue). Once the
  * queue has played, [onDrained] (the server's playback_complete). Listener cues play on a second track beside it.
  */
 internal class VoicePlayer(
     private val onFirstAudio: () -> Unit,
+    private val micSession: () -> Int = { 0 },
     private val onDrained: () -> Unit,
 ) {
     private val queue = LinkedBlockingQueue<ByteArray>()
@@ -311,12 +312,11 @@ internal class VoicePlayer(
 
     @Volatile private var volume = 1f
 
-    /**
-     * The reply's usage: assistant (the phone's speaker) or, routed to a headset (HeadsetRouter), voice communication -
-     * the usage that follows the communication device. A change takes the next chunk onto a new track.
-     */
-    @Volatile var usage = AudioAttributes.USAGE_ASSISTANT
-    private var trackUsage = 0
+    /** Voice communication: it follows the communication device (headset or loudspeaker, HeadsetRouter) and the AEC hears it. */
+    private val usage = VoiceAudio.plan(converse = true).replyUsage
+
+    /** The audio session the stream track was built on; the mic's opening (or reopening) moves the next chunk onto it. */
+    private var trackSession = -1
     private var playedAny = false
     private val thread = Thread({ loop() }, "voice-play").apply { isDaemon = true }
 
@@ -378,14 +378,16 @@ internal class VoicePlayer(
                 ).setTransferMode(mode)
                 .setBufferSizeInBytes(if (mode == AudioTrack.MODE_STATIC) bytes else maxOf(min, r / 10 * 2))
                 .setPerformanceMode(AudioTrack.PERFORMANCE_MODE_LOW_LATENCY)
+                .setSessionId(VoiceAudio.replySession(micSession()))
                 .build()
         }.onFailure { Log.w("voice", "no AudioTrack: ${it.message}") }.getOrNull()
 
     private fun streamTrack(r: Int): AudioTrack? {
-        if (track != null && rate == r && trackUsage == usage) return track
+        val s = micSession()
+        if (track != null && rate == r && trackSession == s) return track
         track?.release()
         rate = r
-        trackUsage = usage
+        trackSession = s
         track =
             newTrack(r, AudioTrack.MODE_STREAM, 0)?.also { t -> t.setVolume(volume) }
         return track
@@ -468,8 +470,7 @@ internal class VoiceSession(
     val mode: VoiceProtocol.Mode,
     private val settings: VoiceSettings,
     private val onEvent: (String, JSONObject) -> Unit,
-    private val source: PcmSource =
-        MicSource(if (mode == VoiceProtocol.Mode.CONVERSE) MediaRecorder.AudioSource.VOICE_COMMUNICATION else MediaRecorder.AudioSource.VOICE_RECOGNITION),
+    private val source: PcmSource = VoiceAudio.plan(mode == VoiceProtocol.Mode.CONVERSE).let { MicSource(it.source, it.effects) },
 ) {
     companion object {
         private const val TAG = "voice"
@@ -478,6 +479,7 @@ internal class VoiceSession(
         fun url(c: Context): String = VoiceProtocol.url.ifEmpty { OwnerConfig.read(c)["POWOS_VOICE_URL"].orEmpty() }
     }
 
+    private val audio = VoiceAudio.plan(mode == VoiceProtocol.Mode.CONVERSE)
     private val main = Handler(Looper.getMainLooper())
     private val io = Executors.newSingleThreadExecutor { Thread(it, "voice-ws").apply { isDaemon = true } }
 
@@ -491,7 +493,7 @@ internal class VoiceSession(
         }
     private val player: VoicePlayer? =
         if (mode == VoiceProtocol.Mode.CONVERSE) {
-            VoicePlayer({ main.post { firstAudio() } }) { send { ws.sendText(VoiceProtocol.PLAYBACK_COMPLETE) } }
+            VoicePlayer({ main.post { firstAudio() } }, { source.session }) { send { ws.sendText(VoiceProtocol.PLAYBACK_COMPLETE) } }
         } else {
             null
         }
@@ -499,13 +501,13 @@ internal class VoiceSession(
     private val toolRunner = Executors.newSingleThreadExecutor { Thread(it, "voice-tools").apply { isDaemon = true } }
     private val chunks = VoiceProtocol.Rechunker { f -> send { ws.send(f) } }
 
-    /** A conversation's mic + reply on a Bluetooth headset while one is connected (Settings > voice), else the phone. */
+    /**
+     * A conversation's mic + reply as a voice call (MODE_IN_COMMUNICATION, [VoiceAudio]): on a Bluetooth headset while
+     * one is connected (Settings > voice), else the phone's loudspeaker.
+     */
     private val router: HeadsetRouter? =
         if (mode == VoiceProtocol.Mode.CONVERSE) {
-            HeadsetRouter(context, settings.headsetMic) { headset, info ->
-                player?.usage = if (headset) AudioAttributes.USAGE_VOICE_COMMUNICATION else AudioAttributes.USAGE_ASSISTANT
-                onEvent("voice.route", info)
-            }
+            HeadsetRouter(context, settings.headsetMic, audio.audioMode) { _, info -> onEvent("voice.route", info) }
         } else {
             null
         }
