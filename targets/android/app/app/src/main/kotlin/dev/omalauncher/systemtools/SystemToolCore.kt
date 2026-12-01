@@ -47,35 +47,43 @@ object SystemToolCore {
 
     private val NUMBER_WORDS = listOf("zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve")
 
-    /** "8", "eight" -> 8; null when it's neither. */
-    private fun hourWord(w: String): Int? = w.toIntOrNull() ?: NUMBER_WORDS.indexOf(w).takeIf { it >= 0 }
+    /** Clock words that are a time on their own (minutes after midnight). */
+    private val SPECIAL = mapOf("noon" to 720, "midday" to 720, "midnight" to 0)
 
-    /** Spoken clock words -> (hour, minute): "quarter to eight" (7, 45), "half past 5", "ten past six", "noon",
-     *  "midnight", "eight" (bench 12-01: the brain passes the user's words through). null: not spoken words. */
-    private fun spoken(d: String): Pair<Int, Int>? {
-        when (d) {
-            "noon", "midday" -> return 12 to 0
-            "midnight" -> return 0 to 0
-        }
-        NUMBER_WORDS.indexOf(d).takeIf { it >= 0 }?.let { return it to 0 }
-        val m = Regex("(quarter|half|\\d{1,2}|[a-z]+)(?: minutes?)? (past|after|to|before) (\\w+)").matchEntire(d) ?: return null
-        val n = when (val x = m.groupValues[1]) { "quarter" -> 15; "half" -> 30; else -> hourWord(x) ?: if (x == "twenty") 20 else null } ?: return null
-        val h = if (m.groupValues[3] in listOf("noon", "midday")) 12 else if (m.groupValues[3] == "midnight") 0 else hourWord(m.groupValues[3]) ?: return null
-        val total = if (m.groupValues[2] in listOf("to", "before")) (h * 60 - n + 1440) % 1440 else h * 60 + n
-        return total / 60 to total % 60
+    /** "<n> past|to <hour>": "quarter to eight", "half past 5", "ten past six", "twenty to noon". */
+    private val PHRASE = Regex("(quarter|half|\\d{1,2}|[a-z]+)(?: minutes?)? (past|after|to|before) (\\w+)")
+
+    private val PART = mapOf("quarter" to 15, "half" to 30, "twenty" to 20)
+
+    /** "8", "eight", "noon" -> 8 / 8 / 12; null when it's none. */
+    private fun hourWord(w: String): Int? = w.toIntOrNull() ?: NUMBER_WORDS.indexOf(w).takeIf { it >= 0 } ?: SPECIAL[w]?.div(60)
+
+    /** Spoken clock words -> minutes after midnight: "quarter to eight" 465, "noon", "eight" (bench 12-01: the brain
+     *  passes the user's words through). null: not spoken words. */
+    private fun spoken(d: String): Int? = SPECIAL[d] ?: NUMBER_WORDS.indexOf(d).takeIf { it >= 0 }?.times(60) ?: phrase(d)
+
+    private fun phrase(d: String): Int? {
+        val (n, dir, hour) = PHRASE.matchEntire(d)?.destructured ?: return null
+        val off = PART[n] ?: hourWord(n) ?: return null
+        val h = hourWord(hour) ?: return null
+        return if (dir == "to" || dir == "before") (h * 60 - off + 1440) % 1440 else h * 60 + off
+    }
+
+    /** "7:30" / "730" / "7" -> (7, 30) / (7, 30) / (7, 0); null when it isn't digits. */
+    private fun digits(d: String): Pair<Int, Int>? {
+        val parts = if (':' in d) d.split(':') else if (d.length > 2) listOf(d.dropLast(2), d.takeLast(2)) else listOf(d, "0")
+        val h = parts.getOrNull(0)?.toIntOrNull() ?: return null
+        val m = parts.getOrNull(1)?.toIntOrNull() ?: return null
+        return h to m
     }
 
     /** "07:30", "7:30", "730", "7", "7 pm", "quarter to eight", "noon" -> minutes after midnight; null when it isn't a time of day. */
     fun minutes(s: String): Int? {
         val t = s.trim().lowercase().replace(Regex("\\s+"), " ").replace(Regex("\\b([ap])\\.?m\\.?$"), "$1m")
-        val pm = t.endsWith("pm")
-        val am = t.endsWith("am")
-        val d = t.removeSuffix("pm").removeSuffix("am").trim().removeSuffix("o'clock").removeSuffix("oclock").trim()
-        val words = spoken(d)
-        val parts = if (words != null) listOf("${words.first}", "${words.second}") else if (':' in d) d.split(':') else if (d.length > 2) listOf(d.dropLast(2), d.takeLast(2)) else listOf(d, "0")
-        val h = parts.getOrNull(0)?.toIntOrNull() ?: return null
-        val m = parts.getOrNull(1)?.toIntOrNull() ?: return null
-        val hour = if (pm && h < 12) h + 12 else if (am && h == 12) 0 else h
+        val half = listOf("am", "pm").firstOrNull { t.endsWith(it) }.orEmpty()
+        val d = t.removeSuffix(half).trim().removeSuffix("o'clock").removeSuffix("oclock").trim()
+        val (h, m) = spoken(d)?.let { it / 60 to it % 60 } ?: digits(d) ?: return null
+        val hour = if (half == "pm" && h < 12) h + 12 else if (half == "am" && h == 12) 0 else h
         return (hour * 60 + m).takeIf { hour in 0..23 && m in 0..59 }
     }
 
