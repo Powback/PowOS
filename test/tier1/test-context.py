@@ -15,9 +15,10 @@ import json, os, subprocess, sys
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 CTX = os.path.join(ROOT, "tools", "agents", "context")
 FIX = os.path.join(ROOT, "test", "tier1", "fixtures", "context")
-MIN_RECALL = 0.8
+MIN_RECALL = 0.95  # 12-01 context-v2: 19/19 on the 5 cases (was 0.8)
 MAX_TOK = 15000
 SHAPE_REV = "6b1b4248"  # "Find my device: Ring + Locate on every PowOS phone"
+HOP_REV = "2f272910"  # context-v2: one-hop + perf sections exist
 K = "targets/android/app/app/src/main/kotlin/dev/omalauncher/"
 
 
@@ -59,6 +60,15 @@ def main():
     check("cache: same pack twice", again == again2 and again.startswith("# Context pack"))
     rc, both, _ = run("--rev", SHAPE_REV, "--brief", "--no-cache", "-", inp=brief)
     check("--brief: brief then pack", both.startswith("PowOS agent.") and "# Context pack" in both)
+
+    hop = ("PowOS agent. `tools/agents/worktree.sh new x`.\n\n"
+           "USER ASK: make tools/agents/context faster, measure where the time goes.")
+    rc, pack, err = run("--rev", HOP_REV, "--no-cache", "-", inp=hop)
+    check("extension-less path (tools/agents/context)", "- tools/agents/context (" in pack, err[-300:])
+    check("one hop: script it runs (tools/agents/where)", "tools/agents/where  (names context" in pack)
+    check("one hop: bin/powos dispatch (powos-agents-cli)", "lib/ai/agents/powos-agents-cli" in pack)
+    check("perf brief -> perf tools", "## perf" in pack and "tools/phone/cdp.sh idle" in pack)
+    check("co-change counts (--full-diff)", "## together" in pack)
 
     cases = json.load(open(os.path.join(FIX, "cases.json")))
     recalls = []

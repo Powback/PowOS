@@ -134,3 +134,35 @@ glass-lens, sh-quote, focus-digest, auto-fire) score 83% and are the tier-1 gate
 
 Next levers (not done): one-hop expansion of the top 3 files' imports/callers; a "measure first" brief gets the
 perf tools (shell/dev/perf, tools/phone/cdp.ts) by kind; use the remaining ~8k budget for second-ring files.
+
+## Trend
+
+| date | change | replay --replay 10 recall | max pack | s / pack | replay wall | tier-1 cases |
+|---|---|---|---|---|---|---|
+| 12-01 a0d0cb11 | first cut (table above) | 73% (42/57) | 7.0k | ~25 | 3-10 min | 83% |
+| 12-01 context-v2, before | same tool, 10 most recent agents then | 68% (43/64) | 7.0k | 26.5 (own brief) | 4:01 | 83% |
+| 12-01 context-v2, after | below | 79% (44/60) | 7.6k | 7.4 (4 at once; 3.5 alone, HEAD) | 0:32 | 100% (19/19) |
+
+The window moved by two agents between before and after (context-v2 and auto-land in, sh-quote and focus-digest2
+out), so per-agent: glass-lens 4/6 -> 6/6 (WallpaperBackdrop.kt, ShellNative.kt: co-change), swipe-jank 1/5 -> 2/5
+(cdp.ts: perf section), devices 13/17 -> 14/17, this brief 3/3 (tools/agents/context, extension-less).
+
+What changed (context-v2):
+- **Hot spot**: `where`'s query matching was all-pairs (query words x every word of every commit/symbol): a 1500-char
+  brief took 22 s per `where`, and the pack ran 9 of them + 8 `where --files` as subprocesses (24 of 28 s CPU). Now
+  `where` is imported once (one index load), query words match through a prefix map, and ranks score only commits /
+  paths sharing a word with the query (inverted indexes, built once per index). Same output (byte-compared JSON).
+  `defined_in` was one ERE `git grep` per identifier over a `--rev` tree (~1.5 s each): now one `-F -w` grep.
+- **Co-change was always empty**: `git log -- <file> --name-only` lists only that file; `--full-diff` fixed both
+  `together` and the new ranking.
+- **Extension-less executables** named by path (`tools/agents/context`, `bin/powos`) resolve; named-file order is
+  the brief's order; files of a commit the brief names go after them.
+- **one hop** section: TS imports/importers (relative specifiers), Kotlin classes used/using (targets/android class
+  map), `source`/`.` scripts, paths a script names + sibling scripts it runs by name + the lib/ program behind each
+  `powos <sub>` (bin/powos dispatch); round-robin over the top 6 files, ranked by co-change.
+- **perf** section: a brief that says measure/profile/perf/fps/jank/trace gets the measuring tools with one-line usage.
+- Board reads cached 10 min (`POWOS_CONTEXT_BOARD_TTL`), negatives too; replay runs 4 packs at once.
+
+Still missed: settings briefs (shell/screens.ts, ShellScreens.kt - "Settings >" doesn't reach the screens
+registry through `where`), open-ended cleanup picks, and the full-ask `where` query on long briefs returns generic
+refactor commits (the per-sentence queries carry the recall).
