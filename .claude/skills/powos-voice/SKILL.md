@@ -12,6 +12,8 @@ Its duplicate pool sources and manifest are reference-only. The topology below i
 ## Quick recipe
 - Find code fast: `tools/agents/where "<what>"` first (top files + line + why, ~1 s; `--files <path>` lists its tests/gate
   scenes/verify scripts), never a wide grep/sed/cat sweep.
+- No `## Context pack` in your brief? One call gets it: `tools/agents/context "<brief>"` (or `--task <id>`; or Read
+  the `.powos-context.md` worktree.sh new printed): files + lines, tests/verify scripts, this recipe, history, rules.
 - Files: `targets/android/app/.../ui/{Speech,GpuSpeech}.kt`, `shell/ui/dictation.ts`, `WhisperJunk.kt`; GPU servers:
   `hosts/gpu-195/{install.sh,bench/*.py}`, `units/<host>/*.json`, `docs/GPU-SERVERS-PLAN.md`.
 - Build: dictation is Kotlin - `tools/phone/compile-check.sh` before pushing. GPU servers: deploy .195 with

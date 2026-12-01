@@ -1,0 +1,11 @@
+PowOS agent. Repo ~/Projects/PowOS. `tools/agents/worktree.sh new glass-lens`; load the powos-shell skill; find code with `tools/agents/where`. Land with `tools/agents/land.sh` (requests a ship). Never `git stash`. Don't watch CI. No Co-Authored-By. Device runs only via tools/phone/verify/queue.sh. ~25 min, hand back by ~150k ctx.
+
+Context: docs/research/glass-cost.md (90fa5472/214bb74d) + harness tools/phone/verify/glass-cost.sh (modes live/css/liquid/lens; `lens` reports `nolens` until a host has it). The user turned the liquid rims off on 10-21 ("looks weird"), so this mode is NOT made default — it must be selectable for measurement and the user's visual review only.
+
+JOB — add the `lens` host mode:
+1. Page sends `b.lens` via `__glass.live.lens(on)` (shell/ui/nativeglass.ts, glass.ts).
+2. In lens mode: `WallpaperBackdrop` produces a wallpaper copy blurred ONCE at 1/8 res (re-made only when the wallpaper or its scroll offset changes, not per frame); `LiquidGlass.kt` draws the WHOLE glass surface (not just the rim band) from that cached texture in one AGSL pass: SDF of the rounded rect → normal near the rim → refraction offset; per-channel (R/G/B) dispersion offsets; specular rim from a fixed light; theme tint stays the page's. `GlassBlur` sends NO home blur regions in this mode.
+3. Variant `lens-sharp` (method c): same lens, no blur, reading a 1/4-res copy.
+4. Keep live blur the default; old paths untouched. Gate scenes green; add a gate/shot scene of lens and lens-sharp if the mock can render AGSL — else note it.
+5. Queue `tools/phone/verify/glass-cost.sh --modes live,lens,lens-sharp,css` (extend the harness for lens-sharp) on task glass-cost; copy its screenshots into docs/research/glass-cost/ when it has run (or leave the queue id in the doc).
+Report commits, what's verified, queue id.

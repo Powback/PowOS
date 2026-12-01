@@ -1,0 +1,82 @@
+#!/usr/bin/env python3
+"""tools/agents/context: the context pack for a brief.
+
+1. Shape (fixed rev, synthetic brief): every pack has the rules block, files the brief names by path, basename or
+   bare script name, the where hits, the tests/verify scripts covering them, and stays under its token budget;
+   `--budget` is honoured; a second run is served from the cache (same bytes).
+2. Recall (real briefs, test/tier1/fixtures/context/cases.json): each case is a past agent's brief replayed as of
+   origin/main when that agent started (`--rev`: tree, history and `where --before`), so the agent's own fix never
+   leaks in. Expected = the files that agent edited which existed then. Fails below MIN_RECALL mean recall or over
+   MAX_TOK pack size. Made with `tools/agents/context-audit.py --replay` (12-01).
+Needs the repo's git history: skips in a checkout without it (the tier-1 job image copies the working tree only).
+"""
+import json, os, subprocess, sys
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+CTX = os.path.join(ROOT, "tools", "agents", "context")
+FIX = os.path.join(ROOT, "test", "tier1", "fixtures", "context")
+MIN_RECALL = 0.8
+MAX_TOK = 15000
+SHAPE_REV = "6b1b4248"  # "Find my device: Ring + Locate on every PowOS phone"
+K = "targets/android/app/app/src/main/kotlin/dev/omalauncher/"
+
+
+def run(*args, inp=None):
+    r = subprocess.run([sys.executable, CTX, *args], input=inp, capture_output=True, text=True, cwd=ROOT, timeout=300)
+    return r.returncode, r.stdout, r.stderr
+
+
+def main():
+    os.chdir(ROOT)
+    if subprocess.run(["git", "cat-file", "-e", SHAPE_REV + "^{commit}"], capture_output=True).returncode != 0:
+        print("  SKIP test-context: no git history here (tier-1 image copies the tree only)")
+        print("== Results: 0 passed, 0 failed ==")
+        return 0
+    passed = failed = 0
+
+    def check(name, ok, detail=""):
+        nonlocal passed, failed
+        print("  %s %s%s" % ("PASS" if ok else "FAIL", name, (": " + detail) if detail and not ok else ""))
+        passed += ok
+        failed += not ok
+
+    brief = ("PowOS agent. Repo ~/Projects/PowOS. `tools/agents/worktree.sh new x`. Never `git stash`.\n\n"
+             "USER ASK: the Devices app should ring and locate a lost phone. Start in FindMy.kt and "
+             "apps/devices/ui/lib/live.ts; the check is find-my, run it with the queue.")
+    rc, pack, err = run("--rev", SHAPE_REV, "--no-cache", "-", inp=brief)
+    check("exit 0", rc == 0, err[-300:])
+    check("rules block", "## Rules" in pack and "land.sh" in pack)
+    check("basename ref (FindMy.kt)", K + "devices/FindMy.kt" in pack)
+    check("path ref (live.ts)", "apps/devices/ui/lib/live.ts" in pack)
+    check("bare script name (find-my)", "tools/phone/verify/find-my.sh" in pack)
+    check("boilerplate refs dropped (worktree.sh not a file hit)", "- tools/agents/worktree.sh (" not in pack)
+    check("under budget", len(pack) // 4 <= MAX_TOK, "%d tok" % (len(pack) // 4))
+    rc, small, _ = run("--rev", SHAPE_REV, "--no-cache", "--budget", "2000", "-", inp=brief)
+    check("--budget 2000 honoured", len(small) // 4 <= 2100 and "## Rules" in small, "%d tok" % (len(small) // 4))
+    run("--rev", SHAPE_REV, "-", inp=brief)
+    rc, again, _ = run("--rev", SHAPE_REV, "-", inp=brief)
+    rc2, again2, _ = run("--rev", SHAPE_REV, "-", inp=brief)
+    check("cache: same pack twice", again == again2 and again.startswith("# Context pack"))
+    rc, both, _ = run("--rev", SHAPE_REV, "--brief", "--no-cache", "-", inp=brief)
+    check("--brief: brief then pack", both.startswith("PowOS agent.") and "# Context pack" in both)
+
+    cases = json.load(open(os.path.join(FIX, "cases.json")))
+    recalls = []
+    for c in cases:
+        b = open(os.path.join(FIX, c["brief"])).read()
+        rc, pack, err = run("--rev", c["rev"], "-", inp=b)
+        got = [f for f in c["expect"] if f in pack]
+        r = len(got) / len(c["expect"])
+        recalls.append(r)
+        tok = len(pack) // 4
+        print("  %-14s recall %d/%d  %5d tok  missing: %s" % (c["name"], len(got), len(c["expect"]), tok,
+                                                            ", ".join(f for f in c["expect"] if f not in got) or "-"))
+        check("%s under %d tok" % (c["name"], MAX_TOK), rc == 0 and tok <= MAX_TOK, "%d tok rc %d" % (tok, rc))
+    mean = sum(recalls) / max(1, len(recalls))
+    check("mean recall >= %.0f%%" % (MIN_RECALL * 100), mean >= MIN_RECALL, "%.0f%%" % (mean * 100))
+    print("== Results: %d passed, %d failed ==" % (passed, failed))
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

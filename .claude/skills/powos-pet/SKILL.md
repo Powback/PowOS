@@ -6,6 +6,8 @@ description: Load when changing or debugging the PowOS pet (shell/ui/pet*.tsx, p
 ## Quick recipe
 - Find code fast: `tools/agents/where "<what>"` first (top files + line + why, ~1 s; `--files <path>` lists its tests/gate
   scenes/verify scripts), never a wide grep/sed/cat sweep.
+- No `## Context pack` in your brief? One call gets it: `tools/agents/context "<brief>"` (or `--task <id>`; or Read
+  the `.powos-context.md` worktree.sh new printed): files + lines, tests/verify scripts, this recipe, history, rules.
 - Files: `shell/ui/pet.tsx`, `petbody.tsx`, `pet.css`, `apps/pet` (SpacetimeDB module `local-pet`), `lib/apps/powos-pet`
   (CLI), `system/PetOverlay.kt`; movement: `shell/ui/{petphys,petai,petmove,petperch}.ts`.
 - Build/regen bindings after a schema change: `apps/vendor.sh pet`; publish: `apps/install.sh pet publish --note "..."`

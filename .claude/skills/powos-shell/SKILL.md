@@ -6,6 +6,8 @@ description: Use before any visual change on the PowOS phone shell - design lang
 ## Quick recipe
 - Find code fast: `tools/agents/where "<what>"` first (top files + line + why, ~1 s; `--files <path>` lists its tests/gate
   scenes/verify scripts), never a wide grep/sed/cat sweep.
+- No `## Context pack` in your brief? One call gets it: `tools/agents/context "<brief>"` (or `--task <id>`; or Read
+  the `.powos-context.md` worktree.sh new printed): files + lines, tests/verify scripts, this recipe, history, rules.
 - Files: `shell/theme.css`/`shell/ui/shell.css` (tokens, frost/CC/shade), `shell/ui/{shade,control,pending,drawer,
   gesture,owl,bridge,quicktools,pull}.tsx`/`.ts`, `shell/apps/native.ts`, native: `targets/android/app/.../shell/
   {GlassBlur,Frost,ShellHost}.kt`, `.../system/{EdgeGestures,OverlayHost,QuickToolsHost,PullHost,GestureMonitor}.kt`.

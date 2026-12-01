@@ -3,7 +3,8 @@
 Budgets: 5 min, ~30 tool calls, 150k context. At 4 min land what works and hand back.
 
 Fast path
-- (a) Your brief names files+lines: open those first, no exploration. (b) First edit within ~3 calls.
+- (a) Your brief names files+lines (or has a `## Context pack`): open those first, no exploration. No pack? One call:
+  `tools/agents/context "<brief>"` (or `--task <id>`) - files+lines, tests, skill recipe, history, rules (~5k tok). (b) First edit within ~3 calls.
 - (c) Use the check commands the brief gives (gate defaults to affected scenes).
 - (d) Waits go through `tools/agents/wait.sh <pid|file-pattern|"cmd"> [max_s<=110]` (blocks once, prints PASS/FAIL).
 

@@ -1,0 +1,540 @@
+#!/usr/bin/env python3
+"""tools/agents/context: ONE context pack for an agent task, instead of ~18 orientation calls before the first edit.
+
+  tools/agents/context "<brief text>"            pack for a brief (or `-` = read the brief from stdin)
+  tools/agents/context --task <board-id>         pack for a board task (its title/step/note are the brief)
+  tools/agents/context --brief -  < brief.txt    coordinator mode: prints the brief, then the pack under it, ready
+                                                 to paste as the agent's prompt (no rules block twice)
+  tools/agents/context --rev <sha> ...           as of <sha> (tree, history, `where --before`): replays/evals
+  tools/agents/context --out FILE ...            also write the pack to FILE (worktree.sh new: <wt>/.powos-context.md)
+  --budget N (tokens, default 15000)  --no-cache  --json (sections as JSON)
+
+WHY (docs/research/agent-context-gathering.md, 79 agents 11-26..12-01): median 18 calls / 19k result tokens / 155 s
+before the first edit; 37% of read tokens were files never edited nor cited (ShellBridge.kt, gate.mjs, types.ts,
+bridge.ts, AndroidManifest.xml lead); 34/79 agents re-read the bridge triplet, 27 read queue.sh/base.sh/a verify
+script, 25 re-read process scripts (worktree.sh, land.sh, handbook), 482 raw greps vs 81 `where` calls.
+
+The pack (in priority order, each section capped, total <= --budget):
+  rules        the standard rules block (worktree, land.sh, git stash, CI, queue) - what agents re-read land.sh for
+  task         the board task (+ step, note, commits one line each, latest check verdicts)
+  files        files the brief names + `where` hits, each with line anchor, matching lines, and its outline
+  together     files usually changed together with those (git history) - the triplets/tests/docs edits drag in
+  checks       tests, gate scenes and verify scripts that cover the files (`where --files`), + how to queue one
+  bridge       bridge calls those files use, with their ShellBridge.kt / bridge.ts / types.ts lines
+  skill        the owning skill's "Quick recipe" (the skill whose SKILL.md names the most pack files)
+  history      recent commits touching the files (one line each)
+  hacks        HACK registry rows (docs/REMOTE-POWOS.md section 4) for those files
+Cache: <git-common-dir>/powos-context/<key>.md, key = rev + args + brief (a new HEAD is a new pack). Stdlib only.
+Eval: tools/agents/context-audit.py --replay 5 (recall of files the agents edited); test/tier1/test-context.sh.
+"""
+import argparse, hashlib, json, os, re, subprocess, sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+GIT = next((g for g in ("/Library/Developer/CommandLineTools/usr/bin/git",
+                        "/Applications/Xcode.app/Contents/Developer/usr/bin/git") if os.access(g, os.X_OK)), "git")
+CHARS_PER_TOK = 4
+
+RULES = """\
+## Rules (standard; you don't need to re-read land.sh/worktree.sh/the handbook for these)
+- Work in your own worktree: `tools/agents/worktree.sh new <name>` (~/pw/<name>, branch agent/<name>); never edit
+  ~/Projects/PowOS or another agent's tree. Never `git stash`. No Co-Authored-By. Don't watch CI.
+- Find code with `tools/agents/where "<what>"` (`--files <path>` = its tests/gate scenes/verify scripts), never a
+  wide grep. Read area skills with Read on `.claude/skills/<name>/SKILL.md` (the Skill tool doesn't load them).
+- Land with ONE call, then end your turn: `tools/agents/land.sh "msg" -- <paths> [--task <id> --step "..."]
+  [--no-ship | --ship "note"] [--queue <check args>]` (commits your paths, rebases once, pushes, moves the task).
+- Phone/emulator only through the queue: `tools/phone/verify/queue.sh add [--dev emu|phone|auto] <task> <script>
+  [args]`; a queued check runs ORIGIN's copy of the script (land a script change first). Never touch the phone,
+  Steam or games directly outside a verify job.
+- Every `HACK:` comment needs a row in docs/REMOTE-POWOS.md section 4 in the same commit (test-hack-registry).
+- Friction: `bin/powos friction add --kind <refused|broken-tool|flaky-check|unclear-rule|slow|other> "..."`.
+- Hand back <=400 words: done, left, next command, Friction & missing info, Time line; by ~120k context.
+"""
+
+BOILER = re.compile(r'(PowOS agent|Repo ~|[Dd]evice (runs|actions)|[Nn]o device|worktree\.sh|land\.sh|git stash|watch CI|Co-Authored|ctx\b|hand back|'
+                    r'~\d+ ?min|tools/agents/where|Follow "|one job)', re.I)
+STOP = set("""the a an of to and in on for with is it its as at by be or from this that into via not no when then
+than so but if do does did make makes made use uses used get gets one two all any each every only also just still
+should would could must can will was were are been has have had our your their there here what which who how why
+user ask asks agent agents task tasks file files code fix fixes need needs never always new old like same other
+more most some very now today""".split())
+
+
+def git(*args, check=False):
+    r = subprocess.run([GIT, *args], capture_output=True, text=True, errors='replace', close_fds=False)
+    return r.stdout if (r.returncode == 0 or not check) else ''
+
+
+def toks(s):
+    return len(s) // CHARS_PER_TOK
+
+
+def cap(s, ntok):
+    lim = ntok * CHARS_PER_TOK
+    if len(s) <= lim:
+        return s
+    cut = s[:lim].rsplit('\n', 1)[0]
+    return cut + f"\n  ... ({toks(s) - toks(cut)} more tok cut)\n"
+
+
+class Repo:
+    def __init__(self, rev):
+        self.rev = rev
+        self.sha = git('rev-parse', rev).strip()
+        self.files = git('ls-tree', '-r', '--name-only', self.sha).split('\n')
+        self.fileset = set(self.files)
+        self.by_base = {}
+        for f in self.files:
+            self.by_base.setdefault(os.path.basename(f), []).append(f)
+        self._blob = {}
+
+    def blob(self, path):
+        if path not in self._blob:
+            self._blob[path] = git('show', f'{self.sha}:{path}') if path in self.fileset else ''
+        return self._blob[path]
+
+
+# ---- brief -> query, explicit references
+
+def ask_text(brief):
+    """The part of the brief that says what to do: drop the standard-rules lines."""
+    keep = [ln for ln in re.split(r'(?<=[.!?])\s+|\n', brief) if ln.strip() and not BOILER.search(ln)]
+    return ' '.join(keep)
+
+
+def words(text):
+    out = []
+    for w in re.findall(r'[A-Za-z][A-Za-z0-9_]{2,}', text):
+        lw = w.lower()
+        if lw not in STOP and lw not in out:
+            out.append(lw)
+    return out
+
+
+def explicit_refs(repo, brief):
+    """Paths, basenames and commit shas the brief names -> repo files (in order)."""
+    out = []
+    def add(f):
+        if f in repo.fileset and f not in out:
+            out.append(f)
+    for m in re.findall(r'[\w.\-/]*[\w-]+\.(?:tsx?|mjs|js|kt|java|sh|py|md|css|json|rs|xml|toml|service|owl)\b', brief):
+        m = re.sub(r'^(?:~|/Users/[^/]+)/(?:pw/[^/]+|Projects/PowOS)/', '', m).lstrip('./')
+        if m in repo.fileset:
+            add(m)
+            continue
+        cands = repo.by_base.get(os.path.basename(m), [])
+        if '/' in m:
+            cands = [c for c in cands if c.endswith(m)] or cands
+        if 0 < len(cands) <= 3:
+            for c in cands:
+                add(c)
+    # directories the brief names (apps/devices, shell/ui/...) -> nothing by themselves; where handles them
+    shas = []
+    for m in re.findall(r'(?<![\w/.-])([0-9a-f]{7,12})(?![\w-])', brief):
+        if re.search(r'[a-f]', m) and re.search(r'\d', m):
+            shas.append(m)
+    for s in shas[:8]:
+        if subprocess.run([GIT, 'merge-base', '--is-ancestor', s, repo.sha], capture_output=True).returncode != 0:
+            continue  # unknown, or newer than --rev (a replay must not see the answer)
+        for f in git('show', '--format=', '--name-only', s).split('\n')[:12]:
+            add(f)
+    return out, shas
+
+
+def defined_in(repo, idents):
+    """Files that DEFINE the brief's identifiers (`sh_`, `setPage`, `FindMy`): what agents grep for first."""
+    out = []
+    for x in idents[:10]:
+        e = re.escape(x)
+        pat = (rf'^\s*(export\s+)?(async\s+)?(function\s+{e}\b|(const|let|class|interface|type)\s+{e}\b)|'
+               rf'^\s*{e}\s*\(\)|^\s*function\s+{e}\b|^\s*(def|class)\s+{e}\b|'
+               rf'\b(fun|class|object|interface)\s+{e}\b')
+        found = [ln.split(':', 2)[1] for ln in git('grep', '-l', '-E', pat, repo.sha).split('\n') if ln.count(':') >= 1]
+        found = [f for f in found if not f.startswith(('docs/', 'targets/web/third_party/'))]
+        if 0 < len(found) <= 20:  # <= 4: detailed files; more (sh_ in 15 verify scripts): the one-line list
+            out += [(f, x, len(found) <= 4) for f in found if f not in [o[0] for o in out]]
+    return out
+
+
+def stem_refs(repo, text):
+    """Bare tool/script names in the brief (`shell-pitfalls`, `glass-cost`, `homedrawn`) -> their files."""
+    stems = {}
+    for f in repo.files:
+        b = os.path.basename(f)
+        st = b.rsplit('.', 1)[0] if '.' in b[1:] else b
+        if len(st) >= 6 and ('-' in st or '_' in st):
+            stems.setdefault(st, []).append(f)
+    out = []
+    for w in set(re.findall(r'[\w-]{6,}', text)):
+        c = stems.get(w)
+        if c and len(c) <= 3:
+            out += [f for f in c if f not in out]
+    return out
+
+
+def segments_of(ask):
+    """The ask in pieces (numbered steps, sentences of 6+ words) - one `where` per piece finds multi-part work."""
+    parts = [p.strip() for p in re.split(r'(?:^|\s)\d\.\s|(?<=[.;:!?])\s+|\n', ask) if len(p.split()) >= 6]
+    return parts[:8]
+
+
+def where_hits(repo, query, n):
+    args = [os.path.join(HERE, 'where'), '--json', '-n', str(n)]
+    if repo.rev != 'HEAD':
+        args += ['--before', repo.sha]
+    try:
+        r = subprocess.run(args + [query[:1500]], capture_output=True, text=True, timeout=60)
+        return [h for h in json.loads(r.stdout or '[]') if h.get('file') in repo.fileset]
+    except Exception:
+        return []
+
+
+def where_files(path):
+    try:
+        r = subprocess.run([os.path.join(HERE, 'where'), '--files', path], capture_output=True, text=True, timeout=30)
+        return [ln for ln in r.stdout.split('\n') if ln.strip()]
+    except Exception:
+        return []
+
+
+# ---- per-file detail
+
+SYM = [
+    (r'\.(tsx?|mjs|js)$', r'^\s*export\s+(?:default\s+)?(?:async\s+)?(?:function\*?|const|let|class|interface|type|enum)\s+(\w+)'),
+    (r'\.(kt|java)$', r'^\s*(?:(?:private|internal|public|override|suspend|inline|data|sealed|abstract|open|enum)\s+)*(?:fun|class|object|interface)\s+(?:<[^>]*>\s*)?([\w.]+)'),
+    (r'\.py$', r'^(?:def|class)\s+(\w+)'),
+    (r'(\.sh|^[^.]*)$', r'^(\w[\w-]*)\s*\(\)\s*\{'),
+    (r'\.md$', r'^#{1,3}\s+(.+)'),
+    (r'\.rs$', r'^\s*(?:pub\s+)?(?:fn|struct|enum|trait|impl)\s+(\w+)'),
+]
+
+
+def outline(path, text, kw, limit=14):
+    pat = next((p for fp, p in SYM if re.search(fp, path)), None)
+    if not pat:
+        return []
+    syms = []
+    for i, ln in enumerate(text.split('\n'), 1):
+        m = re.match(pat, ln)
+        if m:
+            name = m.group(1)[:60]
+            score = sum(1 for k in kw if k in name.lower())
+            syms.append((score, i, name))
+    if len(syms) > limit:  # keep the ones matching the brief, then the first ones, back in file order
+        top = sorted(syms, key=lambda s: (-s[0], s[1]))[:limit]
+        syms = sorted(top, key=lambda s: s[1])
+    return [f"{n}:{i}" for _, i, n in syms]
+
+
+def matching_lines(text, idents, kw, limit=6):
+    """Lines that mention the brief's identifiers (backticked/camelCase words) or, failing that, 2+ of its words."""
+    hits = []
+    lines = text.split('\n')
+    for i, ln in enumerate(lines, 1):
+        low = ln.lower()
+        if any(x in ln for x in idents) or (len(kw) > 1 and sum(1 for k in kw if k in low) >= 3):
+            hits.append(f"    {i}: {ln.strip()[:150]}")
+            if len(hits) >= limit:
+                break
+    return hits
+
+
+def cochanged(repo, files, exclude, limit=10):
+    """Files most often in the same commits as `files` (last 40 commits each, sweeps damped)."""
+    score = {}
+    for f in files[:6]:
+        log = git('log', '-n', '40', '--format=@%h', '--name-only', repo.sha, '--', f)
+        for block in log.split('@')[1:]:
+            names = [x for x in block.split('\n')[1:] if x.strip()]
+            if not names or len(names) > 25:
+                continue
+            for x in names:
+                if x not in exclude and x in repo.fileset:
+                    score[x] = score.get(x, 0) + 1.0 / len(names) ** 0.5
+    return sorted(score.items(), key=lambda kv: -kv[1])[:limit]
+
+
+def bridge_lines(repo, files):
+    names = []
+    for f in files:
+        for m in re.findall(r'call(?:<[^>]*>)?\(\s*["\']([\w.]+)["\']', repo.blob(f)):
+            if m not in names:
+                names.append(m)
+    out = []
+    if not names:
+        return out
+    targets = ['shell/bridge.ts', 'shell/types.ts',
+               next((f for f in repo.by_base.get('ShellBridge.kt', [])), '')]
+    for t in [t for t in targets if t]:
+        lines = repo.blob(t).split('\n')
+        for n in names[:12]:
+            short = n.split('.')[-1]
+            for i, ln in enumerate(lines, 1):
+                if f'"{n}"' in ln or (t.endswith('types.ts') and re.search(rf'\b{re.escape(short)}\??\s*[(:]', ln)):
+                    out.append(f"  {t}:{i}  {ln.strip()[:140]}")
+                    break
+    return out
+
+
+def skill_quick(repo, files):
+    best, bs = None, 0
+    for f in repo.files:
+        m = re.match(r'\.claude/skills/([\w-]+)/SKILL\.md$', f)
+        if not m:
+            continue
+        text = repo.blob(f)
+        s = sum(2 if p in text else (1 if os.path.basename(p) in text else 0) for p in files[:12])
+        if s > bs:
+            best, bs = f, s
+    if not best:
+        return '', ''
+    text = repo.blob(best)
+    m = re.search(r'^## Quick recipe\n(.*?)(?=^## )', text, re.M | re.S)
+    return best, (m.group(1).strip() if m else '\n'.join(text.split('\n')[:30]))
+
+
+def hack_rows(repo, files):
+    doc = repo.blob('docs/REMOTE-POWOS.md')
+    m = re.search(r'^## 4\. HACK registry\n(.*?)(?=^## )', doc, re.M | re.S)
+    if not m:
+        return []
+    bases = {os.path.basename(f) for f in files}
+    return [ln.strip()[:240] for ln in m.group(1).split('\n')
+            if ln.startswith('|') and any(b in ln for b in bases)][:10]
+
+
+_BOARD = {}
+
+
+def board_task(task):
+    """The board task's lines + its text as a brief. The board answers in ~10 s (bin/powos reaches the phone), so the
+    task row and its checks are asked at once, and once per run."""
+    if task in _BOARD:
+        return _BOARD[task]
+    from concurrent.futures import ThreadPoolExecutor
+    powos = os.path.join(HERE, '..', '..', 'bin', 'powos')
+    def ask(*args):
+        try:
+            r = subprocess.run([powos, 'agents', *args], capture_output=True, text=True, timeout=25)
+            return json.loads(r.stdout or '[]')
+        except Exception:
+            return []
+    with ThreadPoolExecutor(2) as ex:
+        f1 = ex.submit(ask, 'task', 'list', '--all', '--json', '--id', task)
+        f2 = ex.submit(ask, 'check', 'list', task, '--json')
+        rows = [t for t in (f1.result() or []) if isinstance(t, dict) and t.get('id') == task]
+        checks = f2.result()
+    if not rows:
+        _BOARD[task] = ('', '')
+        return _BOARD[task]
+    t = rows[0]
+    out = [f"board task {t['id']}: {t.get('title', '')}  [{t.get('truth') or t.get('status')}; owner {t.get('owner') or '-'}]"]
+    for k in ('step', 'note', 'why'):
+        if t.get(k):
+            out.append(f"  {k}: {t[k][:400]}")
+    for c in (t.get('commits') or '').replace(',', ' ').split()[:6]:
+        line = git('log', '-1', '--format=%h %ad %s', '--date=format:%m-%d', c).strip()
+        if line:
+            out.append(f"  commit {line[:150]}")
+    for c in (checks if isinstance(checks, list) else [])[-5:]:
+        if isinstance(c, dict):
+            out.append(f"  check {c.get('job', '')} {c.get('state', '')} {(c.get('line') or c.get('name') or '')[:160]}")
+    _BOARD[task] = ('\n'.join(out), f"{t.get('title', '')}. {t.get('step', '')}. {t.get('note', '')}")
+    return _BOARD[task]
+
+
+# ---- assemble
+
+def build(repo, brief, task, budget):
+    sections = []  # (name, text, token cap)
+    ttext = ''
+    if task:
+        ttext, tbrief = board_task(task)
+        brief = (brief + '\n' + tbrief) if brief else tbrief
+    ask = ask_text(brief)
+    kw = words(ask)[:40]
+    idents = [x for x in re.findall(r'`([^`\s]{4,60})`', brief) if not re.search(r'[/ ]', x)]
+    idents += [x for x in re.findall(r'\b([a-z]+[A-Z]\w{3,}|[A-Z][a-z]+[A-Z]\w{2,})\b', ask) if x not in idents]
+    idents = [x for x in idents if not x.endswith(('.sh', '.kt', '.ts', '.tsx', '.md', '.py'))][:12]
+
+    refs, shas = explicit_refs(repo, ask)
+    files, why = [], {}
+    def add(f, w):
+        if f not in files:
+            files.append(f); why[f] = w
+        elif w.startswith('where') and 'where' not in why[f]:
+            why[f] += '; ' + w
+    for f in refs:
+        add(f, 'named in the brief')
+    for f in stem_refs(repo, ask):
+        add(f, 'named in the brief (by name)')
+    defs = defined_in(repo, idents)
+    for f, x, main in defs:
+        if main:
+            add(f, f'defines {x}')
+    hits = where_hits(repo, ask, 12)
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(6) as ex:
+        seg_hits = list(ex.map(lambda q: where_hits(repo, q, 4), segments_of(ask)))
+    anchor = {}
+    for h in hits:
+        anchor.setdefault(h['file'], h['line'])
+        add(h['file'], f"where {h['score']}: {h['why'][:110]}")
+    extra = []  # per-piece hits + identifiers defined in many files: one line each, after the detailed files
+    for f, x, main in defs:
+        if not main and f not in files:
+            extra.append(f); why[f] = f'defines {x}'
+    for hs in seg_hits:
+        for h in hs:
+            anchor.setdefault(h['file'], h['line'])
+            if h['file'] not in files and h['file'] not in extra:
+                extra.append(h['file']); why[h['file']] = f"where (part): {h['why'][:90]}"
+    files = files[:16]
+    extra = [f for f in extra if f not in files][:28]
+
+    # files section: line anchor, brief-matching lines, outline
+    fl = []
+    for f in files:
+        text = repo.blob(f)
+        n = text.count('\n')
+        fl.append(f"- {f} ({n} lines){'  @' + str(anchor[f]) if f in anchor else ''}  - {why[f]}")
+        ml = matching_lines(text, idents, kw)
+        fl += ml
+        ol = outline(f, text, kw, 10 if ml else 14)
+        if ol:
+            fl.append('    outline: ' + ', '.join(ol))
+    if extra:
+        fl.append('also (where, per part of the brief):')
+        fl += [f"- {f}{':' + str(anchor[f]) if f in anchor else ''}  {why[f]}" for f in extra]
+    sections.append(('files', '\n'.join(fl), 7000))
+
+    tog = cochanged(repo, files, set(files), 16)
+    if tog:
+        sections.append(('together', 'usually changed in the same commits as the files above (weight):\n' +
+                         '\n'.join(f"- {f} ({s:.1f})" for f, s in tog), 800))
+
+    ch, seen = [], set()
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(8) as ex:
+        wf = list(ex.map(where_files, files[:8]))
+    for lst in wf:
+        for ln in lst:
+            if ln not in seen and not ln.startswith('#'):
+                seen.add(ln); ch.append(ln)
+    if ch:
+        ch = ch[:24] + ['how to run: shell scenes `shell/dev/gate.sh <scene-regex>`; tier1 `tools/agents/tier1.sh '
+                        '<test>`; phone/emu `tools/phone/verify/queue.sh add --dev auto <task> tools/phone/verify/<x>.sh`']
+        sections.append(('checks', '\n'.join(ch), 1200))
+
+    # The hubs (bridge.ts, types.ts, ShellBridge.kt, gate.mjs, the manifest): 22-34 of 79 agents read them in 100-line
+    # windows looking for one entry, 13-16 never edited them. Their lines that match the brief, so no window is needed.
+    hub = []
+    kotlin_shell = next(iter(repo.by_base.get('ShellBridge.kt', [])), '')
+    manifest = next((f for f in repo.by_base.get('AndroidManifest.xml', []) if '/app/src/main/' in f), '')
+    terms = [x for x in idents] + [k for k in kw if len(k) >= 5][:20]
+    for h in ['shell/bridge.ts', 'shell/types.ts', kotlin_shell, 'shell/dev/gate.mjs', manifest]:
+        if not h or h in files:
+            continue
+        lines = repo.blob(h).split('\n')
+        got = []
+        for i, ln in enumerate(lines, 1):
+            low = ln.lower()
+            if any(t in ln for t in idents) or sum(1 for t in terms if t in low) >= 2:
+                got.append(f"    {i}: {ln.strip()[:140]}")
+            if len(got) >= 6:
+                break
+        hub.append(f"- {h} ({len(lines)} lines){'' if got else ': nothing matching the brief'}")
+        hub += got
+    if hub:
+        sections.append(('hubs', 'shared hubs a change often crosses (bridge call = bridge.ts + types.ts + ShellBridge.kt; '
+                         'gate scene = gate.mjs + gate-scope.map), their lines matching the brief:\n' + '\n'.join(hub), 1500))
+
+    br = bridge_lines(repo, files[:10])
+    if br:
+        sections.append(('bridge', 'bridge calls those files make, and where each is defined:\n' + '\n'.join(br[:24]), 1200))
+
+    sk, quick = skill_quick(repo, files)
+    if sk:
+        sections.append(('skill', f"{sk} (Read the rest of it when the recipe isn't enough)\n{quick}", 2000))
+
+    hist, seen = [], set()
+    for f in files[:10]:
+        for ln in git('log', '-n', '3', '--format=%h %ad %s', '--date=format:%m-%d', repo.sha, '--', f).split('\n'):
+            if ln and ln[:8] not in seen:
+                seen.add(ln[:8]); hist.append(f"- {ln[:150]}")
+    if hist:
+        sections.append(('history', '\n'.join(hist[:18]), 900))
+
+    hk = hack_rows(repo, files)
+    if hk:
+        sections.append(('hacks', '\n'.join(hk), 700))
+
+    head = f"# Context pack ({repo.sha[:8]}{', task ' + task if task else ''})\n"
+    if ttext:
+        sections.insert(0, ('task', ttext, 1200))
+    out = [head]
+    used = toks(head) + toks(RULES)
+    for name, text, c in sections:
+        c = min(c, max(0, budget - used - 50))
+        if c < 60:
+            break
+        body = cap(text, c)
+        out.append(f"## {name}\n{body}\n")
+        used += toks(out[-1])
+    out.append(RULES)
+    return ''.join(out), {'files': files, 'sections': [s[0] for s in sections]}
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+    ap.add_argument('text', nargs='?', help='brief text, or - for stdin')
+    ap.add_argument('--task')
+    ap.add_argument('--brief', action='store_true', help='print the brief, then the pack (coordinator mode)')
+    ap.add_argument('--rev', default='HEAD')
+    ap.add_argument('--budget', type=int, default=15000)
+    ap.add_argument('--out')
+    ap.add_argument('--no-cache', action='store_true')
+    ap.add_argument('--json', action='store_true')
+    a = ap.parse_args()
+    brief = sys.stdin.read() if a.text == '-' else (a.text or '')
+    if not brief.strip() and not a.task:
+        ap.error('give a brief (text or -) and/or --task <id>')
+    if not a.task and a.rev == 'HEAD':  # the brief's worktree name is usually its board task id
+        m = re.search(r'worktree\.sh new ([\w.-]+)', brief)
+        if m and board_task(m.group(1))[0]:
+            a.task = m.group(1)
+    if a.task and not brief.strip() and not board_task(a.task)[0]:
+        sys.exit(f"context: no board task {a.task} (give the brief text instead)")
+    repo = Repo(a.rev)
+    if not repo.sha:
+        sys.exit(f"context: no such rev {a.rev}")
+    key = hashlib.sha1(json.dumps([repo.sha, brief, a.task, a.budget, 3]).encode()).hexdigest()[:16]
+    cdir = os.path.join(git('rev-parse', '--path-format=absolute', '--git-common-dir').strip() or '/tmp', 'powos-context')
+    cfile = os.path.join(cdir, key + '.json')
+    res = None
+    if not a.no_cache and a.task is None and os.path.exists(cfile):
+        try:
+            res = json.load(open(cfile))
+        except Exception:
+            res = None
+    if res is None:
+        pack, meta = build(repo, brief, a.task, a.budget)
+        res = {'pack': pack, **meta}
+        try:
+            os.makedirs(cdir, exist_ok=True)
+            json.dump(res, open(cfile, 'w'))
+        except OSError:
+            pass
+    if a.out:
+        with open(a.out, 'w') as f:
+            f.write(res['pack'])
+    if a.json:
+        print(json.dumps(res))
+    elif a.brief:
+        print(brief.rstrip() + '\n\n' + res['pack'])
+    else:
+        print(res['pack'])
+    print(f"context: {toks(res['pack'])} tok, {len(res['files'])} files", file=sys.stderr)
+
+
+if __name__ == '__main__':
+    main()

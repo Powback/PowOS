@@ -1,0 +1,56 @@
+[
+ {
+  "name": "fps-meter",
+  "rev": "9278e0ac2eb2b714e94be04753d7260298843cd0",
+  "brief": "fps-meter.txt",
+  "expect": [
+   "shell/ui/fpssample.ts",
+   "shell/ui/fpsmeter.tsx",
+   "shell/bridge.ts",
+   "shell/types.ts",
+   "targets/android/app/app/src/main/kotlin/dev/omalauncher/shell/ShellBridge.kt"
+  ]
+ },
+ {
+  "name": "glass-lens",
+  "rev": "214bb74dd89084674e29d5de71db9ead64f15879",
+  "brief": "glass-lens.txt",
+  "expect": [
+   "shell/ui/nativeglass.ts",
+   "targets/android/app/app/src/main/kotlin/dev/omalauncher/shell/GlassBlur.kt",
+   "targets/android/app/app/src/main/kotlin/dev/omalauncher/shell/LiquidGlass.kt",
+   "targets/android/app/app/src/main/kotlin/dev/omalauncher/shell/WallpaperBackdrop.kt",
+   "targets/android/app/app/src/main/kotlin/dev/omalauncher/shell/ShellNative.kt",
+   "tools/phone/verify/glass-cost.sh"
+  ]
+ },
+ {
+  "name": "sh-quote",
+  "rev": "2573605f14b50d06cddac6a1c5a47740d25b5593",
+  "brief": "sh-quote.txt",
+  "expect": [
+   "tools/phone/verify/base.sh",
+   "tools/agents/shell-pitfalls.py"
+  ]
+ },
+ {
+  "name": "focus-digest",
+  "rev": "fc471b9fdd80e90c087b2d73fff8fd81821415b9",
+  "brief": "focus-digest.txt",
+  "expect": [
+   "shell/ui/focus.ts",
+   "shell/ui/notifications.tsx",
+   "shell/test/focus.test.ts",
+   "tools/phone/verify/focus-modes.sh"
+  ]
+ },
+ {
+  "name": "auto-fire",
+  "rev": "fc471b9fdd80e90c087b2d73fff8fd81821415b9",
+  "brief": "auto-fire.txt",
+  "expect": [
+   "tools/phone/verify/automations.sh",
+   "targets/android/app/app/src/main/kotlin/dev/omalauncher/automations/Automations.kt"
+  ]
+ }
+]

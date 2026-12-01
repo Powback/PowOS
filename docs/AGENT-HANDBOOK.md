@@ -117,6 +117,13 @@ column names the file to load; `.claude/skills/<skill>/SKILL.md` has a `## <old-
   via `idle.sh --wait` (ship-apk.sh, perf-window.sh, journey.sh, window-lock.sh) chunk it at ~4 min per call and
   print a progress line between chunks, instead of holding one Bash call past the model's 5-min prompt-cache
   window - follow that pattern for any new wait, never pass `idle.sh --wait` a multi-minute budget directly.
+- Start from a context pack: `tools/agents/context "<brief>"` / `--task <id>` (12-01, docs/research/agent-context-
+  gathering.md: agents spent a median 18 calls / 19k tok / 155 s before the first edit, 31% of it on files never
+  edited, the bridge triplet / gate.mjs / queue.sh / land.sh re-read every time). One call, <= 15k tok, cached per
+  HEAD: the files the brief names + `where` hits with lines and outlines, files changed with them, their tests/gate
+  scenes/verify scripts, bridge signatures, the owning skill's quick recipe, recent commits, HACK rows, the rules.
+  `worktree.sh new <board-task-id>` writes it to `<wt>/.powos-context.md`. Eval: `tools/agents/context-audit.py
+  --replay N`; test/tier1/test-context.py.
 - Find code with `tools/agents/where "<what>"` first (11-26: agents spent 30% of 100-150 calls on sed/grep/cat
   orientation): top 8 files + line + why from commit history, symbols and docs/skills, ~1 s; `where --files <path>`
   lists a file's tests, gate scenes and verify scripts. Eval: test/tier1/test-where.py (8 real tasks, 8/8 hit).
@@ -863,6 +870,9 @@ Comms
 - Describe the symptom and the evidence (job ids, log paths, the raw FAIL lines and screenshot paths), never a guessed fix: a brief that prescribed a KWin rebuild for an app-side bug (f99) and a one-line "made no draft" (f177) both sent agents down false leads.
 - A queued check runs ORIGIN's copy of its script (the verify runner's checkout), never the worktree's: land a check-script change before queueing it, or the run silently uses the old script (f244). If a queued check says "waits for its ship" or "SKIP phone in use", hand back with the job ids instead of waiting.
 - Put all scope in the brief. Scope added mid-task by SendMessage is rightly ignored as possible injection (f144); new scope goes to a fresh agent.
+- Append the context pack to every brief: `tools/agents/context --brief - < brief.txt` prints the brief with its pack
+  under it (paste that as the prompt); the agent then starts editing instead of orienting (the brief template's last
+  block). Board tasks: `--task <id>` adds the task's step, note, commits and check verdicts.
 - One small task per agent (~5 min): name the files, the build and check commands, `tools/agents/land.sh`, and `bin/powos friction add/fix`; ask for a Friction & missing info list and a Time line.
 - Agents read area skills with Read on `.claude/skills/<name>/SKILL.md`; the Skill tool doesn't load them from ~/pw worktrees (f212).
 - `friction --kind` is one of refused | broken-tool | flaky-check | unclear-rule | slow | other.

@@ -1,0 +1,136 @@
+# How agents gather context before their first edit (2026-12-01)
+
+The user, 12-01: "review the tool calls all the agents used to gather context, can't we automate it properly with a
+[compose-type] cli skill or something". Measured with `tools/agents/context-audit.py` (reuses `retro.py`'s
+transcript loader), automated with `tools/agents/context`.
+
+## Data
+
+79 PowOS subagent transcripts (`~/.claude/projects/*/<session>/subagents/agent-*.jsonl`, the files the coordinator's
+`/private/tmp/claude-501/.../tasks/*.output` link to), 11-26..12-01, filtered to PowOS briefs. "Pre-edit" = every
+tool call before the agent's first Edit/Write (or Bash `cat >`/`tee`/`sed -i`). Tokens = tool result chars / 4.
+Rerun: `tools/agents/context-audit.py --days 5` (`--agents` per agent, `--json` raw).
+
+| measure (per agent, before the first edit) | median | p90 |
+|---|---|---|
+| tool calls | 18 | 34 |
+| result tokens read | 19.1k | 32.4k |
+| wall-clock (model + tool) | 155 s | 275 s |
+
+Fleet total over the 79 agents: 1,560 pre-edit calls, 1.55 Mtok of results, 4.0 h.
+
+| call kind (pre-edit) | calls | result tok | note |
+|---|---|---|---|
+| cat / sed -n / head (file reads) | 535 | 822k | 462 of them `sed -n a,bp` ranges; median 7 re-reads of an already-read file per agent |
+| grep / rg / git grep | 482 | 281k | 13 returned nothing |
+| ls / find (tree orientation) | 115 | 93k | 51/79 agents |
+| `tools/agents/where` | 81 | 75k | 49/79 agents used it at least once |
+| bash other (device probes, python one-offs) | 119 | 68k | |
+| worktree.sh new | 57 | 23k | |
+| git log / show / blame | 45 | 51k | 29/79 agents dug the area's history |
+| phone probes (adb.sh, cdp.sh) | 45 | 16k | 11 agents probed the phone before editing |
+| queue.sh help / verify scripts | 44 | 65k | |
+| Read tool | 10 | 43k | agents use Bash for nearly all reads |
+| board (`powos agents`) | 5 | 3k | |
+| Skill tool | 2 | 0 | (loads nothing from ~/pw, f212) |
+
+Most-read files (pre-edit; reads / distinct agents / result tok):
+
+| file | reads | agents | tok |
+|---|---|---|---|
+| shell/bridge.ts | 78 | 25 | 34k |
+| .../shell/ShellBridge.kt | 72 | 24 | 44k |
+| shell/types.ts | 53 | 22 | 25k |
+| shell/dev/gate.mjs | 42 | 18 | 34k |
+| .../AndroidManifest.xml | 30 | 13 | 16k |
+| shell/ui/webwindows.tsx | 23 | 7 | 21k |
+| tools/agents/shell-pitfalls.py | 23 | 4 | 14k |
+| tools/phone/ship.sh | 23 | 3 | 18k |
+| shell/ui/screens.tsx | 22 | 6 | 16k |
+| shell/dev/gate.sh | 15 | 9 | 19k |
+| tools/phone/verify/queue.sh | 12 | 9 | 12k |
+| tools/phone/verify/base.sh | 12 | 5 | 9k |
+| .claude/skills/powos-shell/SKILL.md | 10 | 7 | 21k |
+| tools/agents/worktree.sh | 9 | 8 | 15k |
+| tools/agents/land.sh | 9 | 8 | 9k |
+
+Wasted reads (read before the first edit, never edited and never named in the hand-back): 533 file-reads,
+365k of 1.18 Mtok read (31%). Top: ShellBridge.kt (16 agents), gate.mjs (15), types.ts (15), bridge.ts (13),
+AndroidManifest.xml (12), state.ts, shell.css (7), gate.sh (6), land.sh, queue.sh, WebWindows.kt, adb.sh,
+PowStation.kt, worktree.sh (5), AGENT-HANDBOOK.md (4).
+
+`where` hit quality: of the 151 code files the where-using agents went on to edit, 23 (15%) appeared in that agent's
+own where output. Agents that used where still did a median 16 greps/reads before editing (23 pre-edit calls vs 13
+for agents without it - where gets used on the harder tasks, and doesn't end the search: one query, top 8 files, no
+line ranges, no tests or history).
+
+## Top 10 patterns
+
+1. **The bridge triplet, every time**: 34/79 agents read bridge.ts + ShellBridge.kt + types.ts (147 calls, 165k
+   tok), in 100-line `sed -n` windows hunting for one call's definition; 13-16 of them never touched the file.
+2. **Gate archaeology**: 22 agents read gate.mjs / gate.sh (49 calls, 72k) to learn how to add or run a scene;
+   15 of them didn't edit it.
+3. **Verify-script discovery**: 27 agents read queue.sh help, base.sh, e2e-lib.sh or an existing verify script
+   (73 calls, 111k) to learn how to write or queue a check.
+4. **Re-reading the process**: 25 agents read worktree.sh / land.sh / the handbook / ship.sh / shell-pitfalls.py
+   (51 calls, 96k) for rules the brief already stated in one line.
+5. **Area history by hand**: 29 agents ran git log/show (45 calls, 51k) to find the commit that last touched the area.
+6. **Grep over where**: 482 raw greps vs 81 where calls; 51 agents spent 115 calls on ls/find orientation.
+7. **Chunked re-reads**: 462 `sed -n` range reads; median 7 re-reads of a file the agent had already opened.
+8. **Manifest spelunking**: 13 agents read AndroidManifest.xml (31 calls) for a receiver/permission name.
+9. **Skills barely read**: only 15/79 agents opened their area SKILL.md (19 calls, 48k - each read is ~2.5k tok of a
+   40-86k file); the quick recipe is what they needed.
+10. **Board rarely consulted**: 3 agents looked up their board task; the brief carried the context instead, so a
+    pack must take its scope from the brief text, not only from a task id.
+
+## What was built: `tools/agents/context`
+
+One call, one pack (default budget 15k tokens), cached per repo HEAD:
+
+- `rules` - the standard rules block (patterns 4) - worktree, land.sh, queue rules, HACK registry, friction, hand-back
+- `task` - the board task (when `--task`, or the brief's `worktree.sh new <id>` is a task id): step, note, commits,
+  latest check verdicts
+- `files` - files the brief names (paths, bare script names like `shell-pitfalls`, commit shas -> their files,
+  identifiers it backticks -> the file that defines them) + `where` over the whole ask and over each sentence/step
+  of it; each with its line anchor, the lines matching the brief, and an outline (`name:line`) - patterns 1, 6, 7
+- `together` - files usually changed in the same commits (pulls in types.ts/bridge.ts/tests/docs) - pattern 1, 5
+- `checks` - `where --files` for the top files (tier1 tests, gate scenes, verify scripts) + how to run/queue - 2, 3
+- `bridge` - the bridge calls those files make, with their ShellBridge.kt / bridge.ts / types.ts lines - 1
+- `skill` - the owning skill's Quick recipe (the skill that names the most pack files) - 9
+- `history` - recent commits on those files, one line each - 5
+- `hacks` - HACK registry rows for those files
+
+Use: `tools/agents/context "<brief>"` or `--task <id>`; the coordinator uses `tools/agents/context --brief - <
+brief.txt` to get the brief with the pack appended. `worktree.sh new <name>` writes the pack for a board task named
+`<name>` to `<worktree>/.powos-context.md` and prints its path.
+
+## Validation (replay)
+
+`tools/agents/context-audit.py --replay 5`: each of the 5 most recent agents' briefs through
+`context --rev <origin/main when the agent started>` (tree, history and where index as of then - no peeking at the
+agent's own fix). Recall = the agent's edited files that existed at that rev and appear anywhere in the pack.
+
+Before the hubs section (first cut, 10 agents): mean recall 66% (37/58 files). After (`hubs` + `together` 16 +
+per-sentence `where` + identifier definitions + bare script names), the 10 most recent agents with edits:
+
+| agent task | rev | recall | pack tok | missed |
+|---|---|---|---|---|
+| context-gathering (this task) | 3a6bad42 | 1/1 | 6.1k | - |
+| fps-meter | 9278e0ac | 5/5 | 6.1k | - |
+| swipe-jank | 93f551d1 | 1/5 | 6.8k | cdp.ts, homedrawn.ts, VerifyRun.kt, VerifyPillGlassTest.kt |
+| glass-lens | 214bb74d | 4/6 | 5.8k | WallpaperBackdrop.kt, ShellNative.kt |
+| devices-tab-ring | bf3f75e9 | 13/17 | 7.0k | account.tsx, aidevices.tsx, DropInbox.kt, Drops.kt |
+| cleanup-next | b8c759bb | 1/5 | 4.7k | aiboard.tsx, apps/powos-progress/* (brief said "next cleanup item") |
+| board refusal msg | 2f7e6f20 | 6/6 | 5.1k | - |
+| focus-digest2 | 7a9386f6 | 6/6 | 6.0k | - |
+| sh-quote | 2573605f | 1/2 | 5.8k | base.sh (`sh_` is defined in 20+ scripts) |
+| focus-digest | fc471b9f | 4/4 | 5.6k | - |
+
+**Mean recall 73% (file-weighted 42/57 = 74%), every pack 4.7-7.0k tok (budget 15k).** 6/10 at 100%. Below the 80%
+target on the full 10; the misses are (a) open-ended briefs whose files are discovered by measuring (swipe-jank:
+"profile a page switch") or by picking from a list (cleanup-next), and (b) files one hop away from the named ones
+(WallpaperBackdrop.kt next to GlassBlur.kt). The 5 replay cases in test/tier1/fixtures/context (fps-meter,
+glass-lens, sh-quote, focus-digest, auto-fire) score 83% and are the tier-1 gate (>= 80%, <= 15k tok).
+
+Next levers (not done): one-hop expansion of the top 3 files' imports/callers; a "measure first" brief gets the
+perf tools (shell/dev/perf, tools/phone/cdp.ts) by kind; use the remaining ~8k budget for second-ring files.

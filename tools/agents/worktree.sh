@@ -155,6 +155,18 @@ new)
   ready_line "$d" >&2
   # The hint goes to stderr: stdout stays just the path, for callers that capture it (d=$(worktree.sh new x)).
   echo "find code fast: cd $d && tools/agents/where \"<what>\" (top files + line + why; --files <path> = its tests), never a wide grep" >&2
+  # The context pack (tools/agents/context, docs/research/agent-context-gathering.md: agents spent a median 18 calls /
+  # 19k tok / 155 s before their first edit): when <name> is a board task, its pack is written now; else the hint.
+  # Kept out of git status by the shared info/exclude. POWOS_WT_CONTEXT=0 skips it; it never fails `new`.
+  # ($2, not $n: ready_line reuses n.)
+  ex="$(git -C "$d" rev-parse --path-format=absolute --git-common-dir)/info/exclude"
+  grep -qx '.powos-context.md' "$ex" 2>/dev/null || { mkdir -p "$(dirname "$ex")"; echo '.powos-context.md' >> "$ex"; }
+  if [ "${POWOS_WT_CONTEXT:-1}" != 0 ] && [ -x "$d/tools/agents/context" ] &&
+     (cd "$d" && tools/agents/context --task "$2" --out "$d/.powos-context.md" >/dev/null 2>&1) && [ -s "$d/.powos-context.md" ]; then
+    echo "context pack: $d/.powos-context.md ($(( $(wc -c < "$d/.powos-context.md") / 4 )) tok) - Read it first: files+lines, tests, skill recipe, history, rules" >&2
+  else
+    echo "context pack: cd $d && tools/agents/context \"<your brief>\" (one call instead of ~18 reads: files+lines, tests, skill recipe, history, rules)" >&2
+  fi
   echo "$d" ;;
 ready)
   # worktree.sh ready [name]: the self-check line `new` prints (this worktree when no name).
