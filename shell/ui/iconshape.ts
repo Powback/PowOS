@@ -12,16 +12,21 @@
  * - "plate": a transparent or irregular picture (most Linux icons: Konsole, Foot, Dolphin; a round legacy icon): its
  *   box trimmed and fitted to GLYPH of the face, centred on the neutral frost plate (--icon-plate) of the same
  *   squircle, so its silhouette is the others'. A small one is scaled up, never shown small.
+ * - A "fill" picture that wears a frame of its own - a thin plain line or plate band round its edge, unlike what is
+ *   inside it (a vendor's outline, a legacy icon on a system plate a little bigger than it, a site's bordered tile) -
+ *   is measured by what is inside that band, so the face's clip cuts the band off: an icon never shows a border (the
+ *   S25, 12-01: "it still has like a border around all icons"). [rimOf].
  */
 import { signal } from "@preact/signals";
 
 /** How much of the face a plated icon's longer side takes (the spec's minimum is ~70%). */
 const GLYPH = 0.76;
-/** The analysis canvas's edge, px: enough to find a box to 1%. */
-const N = 96;
+/** The analysis canvas's edge, px: a box to 0.5%, and a 1 px outline on a 52 dp icon (~3 px at 3.75x) still >= 1 px. */
+const N = 192;
 /** Measures kept in localStorage, newest last (an icon that changed leaves its old URL behind). */
 const KEEP = 600;
-const STORE = "powos.icons.shape";
+// "2": measures since rims are trimmed (12-01); the first key's are dropped, every icon measured once more.
+const STORE = "powos.icons.shape2";
 
 /** kind, then the picture's box as fractions of its square: x, y, w, h. */
 export type Shape = { kind: "fill" | "plate"; x: number; y: number; w: number; h: number };
@@ -30,6 +35,7 @@ const shapes = new Map<string, Shape | null>();
 try {
   const saved = JSON.parse(localStorage.getItem(STORE) ?? "[]") as [string, string][];
   for (const [src, v] of saved) shapes.set(src, decode(v));
+  localStorage.removeItem("powos.icons.shape");
 } catch {
   // No storage (a preview, a private window): measured again this load.
 }
@@ -103,21 +109,71 @@ function decode(v: string): Shape | null {
 
 /** The picture's box (alpha > 24), and whether it is a shape of its own (fill) or a glyph for the plate. */
 async function measure(src: string): Promise<Shape | null> {
-  const alpha = await alphaOf(src);
-  const b = alpha && box(alpha);
-  if (!alpha || !b) return null;
+  const rgba = await pixelsOf(src);
+  return rgba && shapeOfPixels(rgba);
+}
+
+/** The measure of an N x N RGBA picture (exported for the gate's checks). */
+export function shapeOfPixels(rgba: Uint8ClampedArray): Shape | null {
+  const alpha = new Uint8Array(N * N);
+  for (let i = 0; i < alpha.length; i++) alpha[i] = rgba[i * 4 + 3];
+  const b = box(alpha);
+  if (!b) return null;
   const [x0, y0, w, h] = b;
   let solid = 0;
   for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) solid += alpha[y * N + x] > 200 ? 1 : 0;
   // A shape of its own: about square, and its box nearly all solid (a squircle is ~96%, a rounded square more; a
   // circle ~79% and a monitor, a folder, a glyph less, or not square) - those go on the plate.
   const square = Math.abs(w - h) <= 0.06 * Math.max(w, h);
-  const kind = square && solid / (w * h) >= 0.88 ? "fill" : "plate";
-  return { kind, x: x0 / N, y: y0 / N, w: w / N, h: h / N };
+  if (!(square && solid / (w * h) >= 0.88)) return { kind: "plate", x: x0 / N, y: y0 / N, w: w / N, h: h / N };
+  const d = rimOf(rgba, b);
+  return { kind: "fill", x: (x0 + d) / N, y: (y0 + d) / N, w: (w - 2 * d) / N, h: (h - 2 * d) / N };
 }
 
-/** [src]'s alpha on an N x N canvas, contained and centred as the img shows it (object-fit: contain). */
-async function alphaOf(src: string): Promise<Uint8Array | null> {
+/** How deep (canvas px) a frame band may be: deeper is the icon's own ground (a plain tile with a glyph), not a rim. */
+const RIM_MAX = 0.07;
+/** Largest channel difference within which two pixels are the same band colour. */
+const SAME = 28;
+
+/**
+ * The depth (canvas px) of a frame round a fill picture's box [b]: a band along all four straight sides (the middle
+ * halves; the corners are the shape's curve) of one colour, at most [RIM_MAX] of the side deep, with something else
+ * just inside it on every side. 0 when there is none - a plain ground that runs deeper is the icon itself (Kate's
+ * orange round its K), a picture that differs at once has no band.
+ */
+function rimOf(rgba: Uint8ClampedArray, [x0, y0, w, h]: [number, number, number, number]): number {
+  const side = Math.max(w, h);
+  const deepest = Math.max(1, Math.round(side * RIM_MAX));
+  const from = Math.round(side / 4);
+  const to = side - from;
+  // Row/column [d] in from each side's straight middle, as pixel offsets, per side.
+  const band = (d: number) => {
+    const sides: number[][] = [[], [], [], []];
+    for (let i = from; i < to; i++) {
+      sides[0].push(((y0 + d) * N + x0 + Math.min(i, w - 1)) * 4);
+      sides[1].push(((y0 + h - 1 - d) * N + x0 + Math.min(i, w - 1)) * 4);
+      sides[2].push(((y0 + Math.min(i, h - 1)) * N + x0 + d) * 4);
+      sides[3].push(((y0 + Math.min(i, h - 1)) * N + x0 + w - 1 - d) * 4);
+    }
+    return sides;
+  };
+  const near = (o: number, c: number[]) =>
+    rgba[o + 3] > 200 && Math.max(Math.abs(rgba[o] - c[0]), Math.abs(rgba[o + 1] - c[1]), Math.abs(rgba[o + 2] - c[2])) <= SAME;
+  // The band's colour from depth 1 (depth 0 is the anti-aliased edge), the mean of all four sides.
+  const first = band(1).flat();
+  const c = [0, 1, 2].map((k) => first.reduce((s, o) => s + rgba[o + k], 0) / first.length);
+  const share = (offs: number[]) => offs.filter((o) => near(o, c)).length / offs.length;
+  if (share(first) < 0.9) return 0;
+  for (let d = 2; d <= deepest + 1; d++) {
+    const sides = band(d);
+    if (sides.every((s) => share(s) < 0.5)) return d <= deepest ? d : 0;
+    if (share(sides.flat()) < 0.9) return 0;
+  }
+  return 0;
+}
+
+/** [src] on an N x N canvas as RGBA, contained and centred as the img shows it (object-fit: contain). */
+async function pixelsOf(src: string): Promise<Uint8ClampedArray | null> {
   const img = new Image();
   img.src = src;
   await img.decode();
@@ -129,10 +185,7 @@ async function alphaOf(src: string): Promise<Uint8Array | null> {
   const g = c.getContext("2d", { willReadFrequently: true })!;
   const f = N / Math.max(iw, ih);
   g.drawImage(img, (N - iw * f) / 2, (N - ih * f) / 2, iw * f, ih * f);
-  const px = g.getImageData(0, 0, N, N).data;
-  const out = new Uint8Array(N * N);
-  for (let i = 0; i < out.length; i++) out[i] = px[i * 4 + 3];
-  return out;
+  return g.getImageData(0, 0, N, N).data;
 }
 
 /** The box of the pixels with alpha > 24: x, y, w, h in canvas px, or null when there are none. */

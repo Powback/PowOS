@@ -28,6 +28,7 @@ dev/assist-draw-check.js  ^assist-draw-.*$
 dev/assist-talk-check.js  ^assist-talk-.*$
 ui/assistvoice.*        ^(assist-draw-.*|assist-talk-.*|send-dictation-assist-.*)$
 dev/ai-tab-head-check.js  ^ai-tab-head-.*$
+dev/icon-rim-check.js   ^icon-rim-.*$
 dev/ai-devices-check.js  ^ai-devices-.*$
 dev/ai-counts-check.js  ^ai-counts-.*$
 ui/aidevices.tsx        ^(ai-devices-.*|ai-tab-head-.*)$

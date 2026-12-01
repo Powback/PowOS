@@ -17564,6 +17564,12 @@ try {
       runs.push(open(browser, `${ORIGIN}/index.html`, `pow-folder-${label}${side ? `-${side}` : ""}`, dockOpensView[label]).then((r) => whenReady(r, () => r.page.evaluate(async (sd) => (await importShim("./dev/pow-folder-check.js")).powFolder(sd), side))));
     runs.push(open(browser, `${ORIGIN}/index.html`, "pow-folder-empty", dockOpensView.folded).then((r) => whenReady(r, () => r.page.evaluate(async () => (await importShim("./dev/pow-folder-check.js")).powEmpty()))));
   }
+  // IR1 (dev/icon-rim-check.js; the user 12-01 on the S25: "it still has like a border around all icons"): no app icon
+  // cell draws a border, outline or frame - a rimmed picture is trimmed by its measure - folded and at the S25's size
+  // and density (384 CSS px at 3.75, its 1440 px panel).
+  if (process.env.SHELL_PAGES !== "0")
+    for (const [label, view] of [["folded", { ...dockOpensView.folded, deviceScaleFactor: 2.7625 }], ["s25", { width: 384, height: 832, deviceScaleFactor: 3.75, isMobile: true, hasTouch: true }]])
+      runs.push(open(browser, `${ORIGIN}/index.html`, `icon-rim-${label}`, view).then((r) => whenReady(r, () => r.page.evaluate(async () => (await importShim("./dev/icon-rim-check.js")).iconRim()))));
   // Perf P1 (dev/dock-search-check.js dockSpeechRenders; 02:23 trace): a dictation's words streaming in redraw the dock
   // button only for its on/off, the dock and its cells never - folded and unfolded.
   if (process.env.SHELL_PAGES !== "0")

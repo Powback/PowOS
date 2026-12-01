@@ -55,6 +55,14 @@ class IconFrameTest {
     }
 
     @Test
+    fun `a legacy tile nearly as big as the plate is unwrapped - its thin rim is a border`() {
+        // The S25 (12-01, "still has like a border around all icons"): a 2 px plate rim round the tile.
+        val box = IconFrame.wrappedLayer(canvas().roundRect(2, 2, 92, green, 0.18f), canvas(white), n)
+        assertNotNull(box)
+        assertEquals(92, box!!.side)
+    }
+
+    @Test
     fun `a white glyph on the legacy tile still counts as one tile`() {
         val fg = canvas().roundRect(16, 16, 64, blue).circle(48f, 48f, 14f, white)
         assertNotNull(IconFrame.wrappedLayer(fg, canvas(white), n))

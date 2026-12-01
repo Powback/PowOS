@@ -31,9 +31,13 @@ object IconFrame {
     /** How far from square a tile may be, as a share of its longer side. */
     private const val SQUARE = 0.06f
 
-    /** The inner tile's side, as a share of the frame around it: smaller is a glyph, larger shows no second edge. */
+    /**
+     * The inner tile's side, as a share of the frame around it: smaller is a glyph. Up to all but a pixel: even a thin
+     * plate rim round a nearly full-size tile reads as a border (the S25, 12-01: "still has like a border around all
+     * icons"; 0.94 left a 3% white rim on One UI's wrapped icons).
+     */
     private const val MIN_INNER = 0.45f
-    private const val MAX_INNER = 0.94f
+    private const val MAX_INNER = 0.995f
 
     /** Colour distance (largest channel difference) under which two pixels are the same plate. */
     private const val SAME = 28

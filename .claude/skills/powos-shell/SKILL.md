@@ -362,6 +362,13 @@ WindowBlur.kt, WallpaperBackdrop.kt, LiquidGlass.kt; page side shell/ui/nativegl
   plain background layer - how a system wraps legacy icons, One UI yes, OxygenOS no -, or a plain picture with a second
   tile inside its plain rim) draws only the inner tile, filling the shape (S25 "double border", 2026-11-23). Generic,
   no vendor check; JVM tests IconFrameTest (tools/agents/jvm-offload.sh :app:testDebugUnitTest --tests '*IconFrame*').
+  12-01 "still has like a border around all icons" (S25): the inner tile may now be up to all but a pixel of the plate
+  (MAX_INNER 0.94 left a thin plate rim), and the shell trims any frame band itself: iconshape.ts rimOf - a fill icon
+  whose straight sides carry one plain colour band <= 7% deep with something else inside on all four sides is measured
+  by what's inside, so the face's clip cuts the band (any source: Android, Linux, web). Analysis canvas 192 px; store
+  key `powos.icons.shape2` (old measures dropped). Gate IR1 icon-rim-{folded,s25} (s25 = 384 CSS px @3.75; no
+  border/outline/shadow on icon/face/img, no background on a fill face). Device: verify/icon-rim-s25.sh (read-only CDP
+  + screencap edge-ring crops).
   The S25 has no adb from the Mac (VPN peer 10.13.13.2, no wireless-debugging pairing): it gets APKs via PowApps pull.
 - Sizes per context: --icon (grid/drawer), --strip-icon (dock/strip), 58% of a tile cell, library 2x2. The open
   folder sheet has its own measure (11-24 "could look a bit bigger"; shell.css .folder-view --ficon 60..72 by 15vw,
