@@ -220,3 +220,31 @@ Quality bar, measured: a fixed **phone-tasks benchmark** (tools/voice/bench, ~12
 incl. follow-ups and corrections) run through the Local brain: success rate, end-of-speech → action done (target
 < 1.5 s for alarm/timer/toggle), wrong-action rate (target 0 for destructive ones: confirmation first). Tracked in this
 doc per change.
+
+### Phone tools: wired + measured (12-01)
+
+- **VoiceAgent** (`phone_tools.py`, docs/PROTOCOL.md "Phone tools"): `start` carries `tools` (or `tools_url`); the
+  LLM's call goes to the client as `tool_call`, the client answers `tool_result`, the turn continues (15 s cap).
+  `PHONE_PROMPT` = the rules tuned below (one tool at once, 24-hour times, the coming week's dates listed, follow-ups
+  change the last thing made by its id, ids only from results, "turn off" ≠ delete, ask when who/what is missing,
+  needs_confirm → speak the question, confirm only after a yes). Also a typed turn: `{"type":"text"}`.
+- **PowOS** (`ui/PhoneTools.kt`, `VoiceSession`): the tool list is the system-actions core's own schemas at runtime
+  (`SystemActions.schemas()`, names `phone.call` → `phone__call`), run through the core as consumer `voice`
+  (`appcap_serve.py`/`appcap_run.py` accept `voice`). CONFIRM actions: the first call answers needs_confirm with the
+  core's question; only a later `confirm:true` runs it, with the args the question named.
+- **Benchmark** `tools/voice/bench/run.sh` (125 requests: alarms, timers, reminders, calendar, messages, calls, toggles,
+  media, navigation, apps, home, follow-ups/corrections, chit-chat/unclear), text in through the Local brain
+  (Qwen3-8B-AWQ, thinking off, on gpu-195's voice-llm-gateway), phone mocked with the confirm guard. Its tools are a
+  stand-in list until the core exports its schemas (HACK row, docs/REMOTE-POWOS.md §4).
+
+| run (12-01) | success | wrong action | wrong destructive | tool call p50/p90 | reply p50/p90 |
+|---|---|---|---|---|---|
+| prompt v1 (alarm cases only) | 18/22 | 1 | 0 | 0.32 / 0.50 s | 0.50 / 0.65 s |
+| prompt v2 (ids, turn off ≠ delete, ask when unclear) | 105/125 (84.0%) | 13 | 0 | 0.29 / 0.45 s | 0.40 / 0.59 s |
+| prompt v3 (+ coming week's dates, am/pm defaults, event ≠ alarm, bare pause = media) | 111/125 (88.8%) | 9 | 0 | 0.30 / 0.48 s | 0.42 / 0.64 s |
+
+Latency = LLM request → first tool call (the action itself is the phone's, not in it). Remaining misses (v3): ids
+invented for existing alarms/events instead of listing first, calendar moves/deletes, "ring the office" →
+find_device, "open my calendar" → calendar_list, "call her" called. Next: per-turn phone context (alarms, today's
+events, timers) in the start/turn so no id lookup is needed; target ≥ 90%. Destructive-action guard held in every run
+(the model passed confirm:true on a first call several times; the client asked anyway).

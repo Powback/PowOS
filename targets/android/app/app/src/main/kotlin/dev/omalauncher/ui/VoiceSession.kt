@@ -9,6 +9,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
 import android.util.Log
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.nio.ByteBuffer
@@ -120,10 +121,19 @@ internal object VoiceProtocol {
     fun start(
         mode: Mode,
         s: VoiceSettings,
+        tools: JSONArray? = null,
     ): String =
         JSONObject().put("type", "start").put("mode", mode.wire).apply {
             if (mode == Mode.CONVERSE) settings(this, s)
+            // Phone tools (PhoneTools.kt): the brain's tool_call comes back here, runs on the phone, answers tool_result
+            if (mode == Mode.CONVERSE && tools != null && tools.length() > 0) put("tools", tools)
         }.toString()
+
+    /** The client's answer to a phone tool's `tool_call`. */
+    fun toolResult(
+        id: String,
+        result: JSONObject,
+    ): String = JSONObject().put("type", "tool_result").put("id", id).put("result", result).toString()
 
     /** Settings > voice's fields onto a start; unset provider/model/voice/language/wake word left out (the server's). */
     private fun settings(
@@ -168,6 +178,13 @@ internal object VoiceProtocol {
             val event: String,
         ) : Msg()
 
+        /** A phone tool for the client to run (docs/PROTOCOL.md "Phone tools"); answered by [toolResult]. */
+        data class ToolCall(
+            val id: String,
+            val name: String,
+            val args: JSONObject,
+        ) : Msg()
+
         data class Dock(
             val volume: Float,
         ) : Msg()
@@ -194,6 +211,7 @@ internal object VoiceProtocol {
                 Msg.Backchannel(j.optString("text"), runCatching { java.util.Base64.getDecoder().decode(j.optString("audio")) }.getOrDefault(ByteArray(0)))
             },
             "tool_use" to { j -> Msg.ToolUse(j.optString("tool"), j.optString("event")) },
+            "tool_call" to { j -> Msg.ToolCall(j.optString("id"), j.optString("name"), j.optJSONObject("arguments") ?: JSONObject()) },
             "dock" to { j -> Msg.Dock(j.optDouble("volume", 0.3).toFloat()) },
             "undock" to { _ -> Msg.Dock(1f) },
             "settings" to { j -> Msg.Settings(j.apply { remove("type") }) },
@@ -459,6 +477,8 @@ internal class VoiceSession(
         } else {
             null
         }
+    private val tools by lazy { PhoneTools(context) }
+    private val toolRunner = Executors.newSingleThreadExecutor { Thread(it, "voice-tools").apply { isDaemon = true } }
     private val chunks = VoiceProtocol.Rechunker { f -> send { ws.send(f) } }
 
     /** A conversation's mic + reply on a Bluetooth headset while one is connected (Settings > voice), else the phone. */
@@ -481,7 +501,7 @@ internal class VoiceSession(
         io.execute {
             try {
                 ws.connect()
-                ws.sendText(VoiceProtocol.start(mode, settings))
+                ws.sendText(VoiceProtocol.start(mode, settings, if (mode == VoiceProtocol.Mode.CONVERSE) PhoneTools.schemas() else null))
                 up = true
             } catch (e: Exception) {
                 // Dictation's words as before the move onto this session (shown in the bar's placeholder).
@@ -558,6 +578,7 @@ internal class VoiceSession(
             }
             // Phase 2 forwards these to the PowOS manager / App API; for now the page shows them.
             is VoiceProtocol.Msg.ToolUse -> onEvent("voice.tool", JSONObject().put("tool", m.tool).put("event", m.event))
+            is VoiceProtocol.Msg.ToolCall -> toolCall(m)
             is VoiceProtocol.Msg.Dock -> player?.duck(m.volume)
             is VoiceProtocol.Msg.Settings -> {
                 Log.i(TAG, "session (${mode.name.lowercase()}): server runs with ${m.json}")
@@ -568,6 +589,17 @@ internal class VoiceSession(
                 onEvent("voice.error", JSONObject().put("code", m.code).put("message", m.message))
             }
             else -> {}
+        }
+    }
+
+    /** A phone tool: run off the main thread (intents, App API), the answer back as tool_result, the page told. */
+    private fun toolCall(m: VoiceProtocol.Msg.ToolCall) {
+        onEvent("voice.tool", JSONObject().put("tool", m.name).put("event", "started").put("args", m.args))
+        toolRunner.execute {
+            val r = tools.run(m.name, m.args)
+            Log.i(TAG, "tool ${m.name} ${m.args} -> $r")
+            send { ws.sendText(VoiceProtocol.toolResult(m.id, r)) }
+            main.post { onEvent("voice.tool", JSONObject().put("tool", m.name).put("event", "completed").put("result", r)) }
         }
     }
 
@@ -599,6 +631,7 @@ internal class VoiceSession(
         send { ws.sendText(VoiceProtocol.STOP) }
         runCatching { io.execute { ws.close() } }
         io.shutdown()
+        toolRunner.shutdown()
         Log.i(TAG, "session (${mode.name.lowercase()}): end${if (why != null) ", $why" else ""}")
         onEvent("voice.end", JSONObject().put("error", why ?: JSONObject.NULL))
     }
