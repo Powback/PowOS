@@ -352,7 +352,7 @@ class Migrated(Base):
         r = self.f.run([sys.executable, str(ROOT / "tools/phone/verify/automations.py"), os.path.join(self.tmp, "o")],
                        env={**os.environ, **self.f.env, "POWCHECK_BUDGET_S": "6"})
         self.assertEqual(r.returncode, 3, r.stdout + r.stderr)
-        self.assertIn("over its 6.0 s budget in step 'it runs from the app' - not judged", r.stdout)
+        self.assertIn("over its 6 s budget in step 'it runs from the app' - not judged", r.stdout)
         self.assertEqual(self.f.state()["automations"], [])  # put back even then
 
     def test_automations_no_bridge_is_env(self):

@@ -209,7 +209,7 @@ class Phone:
             gap = min(gap * 2, 8)
         self.warm_pages.add(page)
 
-    def bridge(self, method, args=(), page="home", fn=None, tries=4, wait_ms=8000):
+    def bridge(self, method, args=(), page="home", fn=None, tries=4, wait_ms=20000):
         if not isinstance(args, (list, tuple)):
             raise TypeError(f"bridge({method}): args must be the call's argument LIST, got {type(args).__name__}")
         self.warm(page)
@@ -524,7 +524,7 @@ class Check:
 
     def _crash(self, typ, e, tb):
         if issubclass(typ, OverBudget):
-            self._end("notnow", f"STOP: {self.name}: over its {self.budget} s budget in step '{self.cur}' - not judged")
+            self._end("notnow", f"STOP: {self.name}: over its {self.budget:g} s budget in step '{self.cur}' - not judged")
         if issubclass(typ, CdpError):
             self._end("notnow", f"INVALID: {self.name}: {e} (step '{self.cur}') - not judged")
         if issubclass(typ, (KeyboardInterrupt, SystemExit)):
