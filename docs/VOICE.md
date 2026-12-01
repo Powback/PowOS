@@ -185,3 +185,32 @@ transcribe just to listen for the wake word."
   (read-only; skips without a headset). Dictation stays on the phone mic.
 - Measure: battery/CPU of the wake-word loop per hour (screen off, screen on), false accepts per hour on a day of
   audio, misses on 50 spoken triggers; voice session start time from wake → listening.
+
+## Native tools: better than Siri at the phone's everyday jobs (owner 12-01)
+
+One tool layer for every brain (Local voice LLM, Manager, Claude, Automations): **App API "system" actions** —
+the phone's own functions as App API actions (tools/app-api, 127.0.0.1:3411; Automations already calls it, consumer
+`automation`). VoiceAgent's `tool_use` is forwarded to the phone (VoiceSession) → App API → result back as
+`tool_result`, so the Local brain does device jobs in one round trip; the Manager/Claude get the same list over MCP.
+
+System actions (each with a JSON schema, a spoken confirmation line, and undo where possible):
+- **Time**: alarms (set/list/change/delete/skip next, repeat days, label, sound), timers (several, named, add time,
+  pause), stopwatch, world clock, bedtime — through AlarmClock intents + the clock app's provider where readable.
+- **Reminders & calendar**: create/move/cancel events (CalendarContract), reminders with time/place ("when I get home",
+  via Automations' geofence), "what's next / am I free at 3".
+- **Communication**: call / message / read unread / reply (notification RemoteInput — works for WhatsApp, Discord,
+  SMS), "read my notifications", announce incoming messages on headsets.
+- **Device**: Wi-Fi, BT, DND/focus modes, flashlight, volume/ringer, brightness, rotation, battery status, screenshot,
+  screen record, find my devices (FindMy), lock.
+- **Media**: play/pause/skip/what's playing (MediaSession), play X in app Y, volume.
+- **Apps & content**: open app/page/setting, search the phone (Pow search), Live Text on the screen, "send this to my
+  PC" (drops/Handoff), clipboard.
+- **Home**: lights/scenes (Hue), other PowStation devices.
+- **Navigation**: directions / ETA / share location (maps intents, FindMy locate).
+- Context the brain gets per turn: time, place (coarse), what's on screen (with the assist screenshot), what's playing,
+  next event — so "remind me about this" and "reply yes" work.
+
+Quality bar, measured: a fixed **phone-tasks benchmark** (tools/voice/bench, ~120 Siri-style requests in plain speech,
+incl. follow-ups and corrections) run through the Local brain: success rate, end-of-speech → action done (target
+< 1.5 s for alarm/timer/toggle), wrong-action rate (target 0 for destructive ones: confirmation first). Tracked in this
+doc per change.
