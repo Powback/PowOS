@@ -63,12 +63,20 @@
 #                 at the screen's density (WindowDpi.SCREEN_DENSITY_APPS: at 294 it sized its text by display 0's 442,
 #                 "/ / /" digits and clipped keys) and its sw is the window's width at that density (+-2 dp), each
 #                 size's screenshot for the readable digits.
+#   plasma-drag   (dragging-plasma-out-of-the-launcher-opens-it-in, 79627c3e): PowOS's Plasma entry held 0.9 s in the
+#                 launcher and dragged to the page's middle (a REAL drag) -> Plasma opens as a web window (host state not
+#                 full), its MainActivity on the window's display (not display 0: not full screen over home); then that
+#                 window closed (its bar's close call). A Plasma window the user already has: not judged (rc 2).
+#   drawer-tap    (apps-tapped-in-the-drawer-open-as-a-small-window, dfa974e2): a REAL tap on a harmless app with no
+#                 task and no web window (Clock / Calculator / Notes - never Steam or a game) in the launcher's letter
+#                 list -> it opens FULL SCREEN: its task on display 0, mode=fullscreen, the screen's bounds, in front,
+#                 and no web window of it; closed again on exit (only the task this case started).
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/e2e-lib.sh"
 CASE=${1:-}; shift || true
-case "$CASE" in tiled-bars|max-bar|switcher-linux|switcher-centre|split-pair|pair-entity|split-lr|term-fill|window-page|chrome-size|relaunch|snap-fill|multi-instance|calc-density|recent-drag) ;;
-  *) echo "usage: board-look-windows.sh tiled-bars|max-bar|switcher-linux|switcher-centre|split-pair|pair-entity|split-lr|term-fill|window-page|chrome-size|relaunch|snap-fill|multi-instance|calc-density|recent-drag [--round R]"; exit 2 ;; esac
+case "$CASE" in tiled-bars|max-bar|switcher-linux|switcher-centre|split-pair|pair-entity|split-lr|term-fill|window-page|chrome-size|relaunch|snap-fill|multi-instance|calc-density|recent-drag|plasma-drag|drawer-tap) ;;
+  *) echo "usage: board-look-windows.sh tiled-bars|max-bar|switcher-linux|switcher-centre|split-pair|pair-entity|split-lr|term-fill|window-page|chrome-size|relaunch|snap-fill|multi-instance|calc-density|recent-drag|plasma-drag|drawer-tap [--round R]"; exit 2 ;; esac
 e2e_args "$@"
 e2e_init "lookw-$CASE"
 CALC=${TEST_APP:-com.oneplus.calculator} CHROME=com.android.chrome
@@ -603,6 +611,79 @@ if [ "$CASE" = recent-drag ]; then
   fi
 fi
 
+# --- plasma-drag / drawer-tap ----------------------------------------------------------------------------------
+# drawercell <key>: the drawer opened (by code: setup), that app's cell in its letter list ("x y" device px, or none/off).
+drawercell() { local L
+  ev 'importShim("./state.ts").then(s=>{s.drawer.value=1;return "ok"})' >/dev/null; sleep 1.2
+  L=$(ev "importShim('./state.ts').then(s=>{const a=s.apps.value.find(a=>a.key==='$1');return a?String(a.label||'').trim().charAt(0).toUpperCase():'none'})")
+  [ -n "$L" ] && [ "$L" != none ] && { ev "importShim('./ui/drawer.tsx').then(d=>{d.launcherLetter.value='$L';return 'ok'})" >/dev/null; sleep 1; }
+  pt "[...document.querySelectorAll('.drawer-page [data-view=letter] .app[data-key]')].find(a=>a.dataset.key==='$1')"; }
+# taskdisp <activity regex>: "<task id> <display id> <bounds>" of the newest task whose top activity matches, or "".
+taskdisp() { local o; o=$(sh_ "am stack list"); awk -v re="$1" '/^RootTask id=/{d=$0; sub(/.*displayId=/,"",d); sub(/ .*/,"",d)} /taskId=[0-9]+:/ && $0 ~ re {t=$1; sub(/taskId=/,"",t); sub(/:/,"",t); b=$0; sub(/.*bounds=/,"",b); sub(/ .*/,"",b); print t, d, b; exit}' <<<"$o"; }
+if [ "$CASE" = plasma-drag ]; then
+  PK="l:$PLASMA"; E2E_APPS="$E2E_APPS|andro.marchy.MainActivity"
+  pre=$(wwpages "$PK")
+  if [ -n "$pre" ] && [ "$pre" != none ]; then
+    RDNJ="a Plasma window is open already (page $pre, the user's) - a drag would only front it"
+    echo "SKIP: plasma-drag not judged - $RDNJ"; step setup "not judged: Plasma already has a window"; note "NOT JUDGED: $RDNJ"
+  else
+    c=$(drawercell "$PK"); log "plasma: drawer cell $c"
+    if ! isxy "$c"; then fail "no Plasma cell ($PK) in the launcher's letter list ($c)"
+    else
+      set -- $c; X=$1 Y=$2
+      MX=$(ev 'String(Math.round(innerWidth*devicePixelRatio/2))'); MY=$(ev 'String(Math.round(innerHeight*devicePixelRatio/2))')
+      m="input motionevent DOWN $X $Y; sleep 0.9; "; for i in 1 2 3 4 5 6 7 8; do m+="input motionevent MOVE $((X + (MX - X) * i / 8)) $((Y + (MY - Y) * i / 8)); "; done
+      log "plasma: drag $X,$Y -> $MX,$MY (held 0.9 s)"; inj "$m sleep 0.5; input motionevent UP $MX $MY" "$X" "$Y" "Plasma's cell"; sleep 6; chk plasma
+      step plasma-drop "Plasma dragged out of the launcher to the page's middle"
+      id=$(wwids "$PK" | head -1)
+      if [ -z "$id" ]; then fail "dragging Plasma out opened no web window"
+      else
+        st=$(wwhost "$id" state); td=$(taskdisp 'andro\.marchy\.MainActivity')
+        log "plasma: window $id state $st, MainActivity task/display/bounds: ${td:-none}"
+        [ "$st" != full ] && pass "Plasma opened as a web window ($id, state $st)" || fail "Plasma's window $id is full screen"
+        set -- $td
+        if [ -z "${2:-}" ]; then note "no MainActivity task listed after the drop"
+        elif [ "$2" = 0 ]; then fail "Plasma's MainActivity is on display 0 (full screen over home), task $1 bounds $3"
+        else pass "Plasma's MainActivity runs on the window's display $2, not over home"; fi
+        ww_close "$id"; for _ in 1 2 3 4 5 6; do sleep 1; [ "$(wwhost "$id" gone)" = true ] && break; done
+        [ "$(wwhost "$id" gone)" = true ] && pass "Plasma's window closed" || fail "Plasma's window $id still listed after its close"
+      fi
+    fi
+  fi
+fi
+if [ "$CASE" = drawer-tap ]; then
+  TK=""; TP=""
+  for p in com.oneplus.deskclock "$CALC" com.oneplus.note; do
+    grep -q " $p/" <<<"$TASKS0" && continue
+    k=$(appkey "$p"); [ "$k" = none ] && continue; k=${k%%|*}
+    [ -z "$(wwpages "$k")" ] || continue
+    TK=$k TP=$p; break
+  done
+  if [ -z "$TK" ]; then
+    RDNJ="Clock, Calculator and Notes each have the user's task or a window - only closing the user's own would free one"
+    echo "SKIP: drawer-tap not judged - $RDNJ"; step setup "not judged: no harmless app without a task"; note "NOT JUDGED: $RDNJ"
+  else
+    E2E_APPS="$E2E_APPS|$TP"
+    c=$(drawercell "$TK"); log "drawer-tap: $TK cell $c"
+    if ! isxy "$c"; then fail "no cell for $TK in the launcher's letter list ($c)"
+    else
+      set -- $c; tap "$1" "$2" "$TK in the drawer"; sleep 3.5; chk tap
+      step drawer-tap "$TP tapped in the launcher"
+      td=$(taskdisp "$TP/"); pg=$(wwpages "$TK"); top=$(sh_ "dumpsys activity activities" | grep -m1 topResumedActivity)
+      set -- $td; mode=""
+      [ -n "${1:-}" ] && mode=$(sh_ "dumpsys activity activities" | grep -E "^ *\* Task\{[0-9a-f]+ #$1 " | grep -oE 'mode=[a-z]+' | head -1)
+      log "drawer-tap: task/display/bounds ${td:-none}, $mode, web window pages '${pg:-}', top: $top"
+      if [ -z "${1:-}" ]; then fail "tapping $TP in the drawer started no task"
+      else
+        [ -z "$pg" ] || fail "$TP opened as a web window (page $pg), not full screen"
+        [ "$2" = 0 ] && [ "$mode" = mode=fullscreen ] && [ "$3" = "[0,0][$W,$H]" ] && pass "$TP opened full screen (display 0, $mode, $3)" ||
+          fail "$TP isn't full screen: display $2, ${mode:-mode?}, bounds $3 (screen [0,0][$W,$H])"
+        case $top in *"$TP/"*) pass "$TP is in front" ;; *) fail "$TP isn't the top resumed activity ($top)" ;; esac
+      fi
+    fi
+  fi
+fi
+
 # --- calc-density ----------------------------------------------------------------------------------------------
 # calccfg: Calculator's activity's last reported configuration, "<dpi> <sw dp> <w dp>" or "none".
 # Android 14+ dumps it over lines ("mLastReportedConfigurations:" then "mGlobalConfig={...}" and
@@ -644,4 +725,4 @@ e2e_finish
 # recent-drag's precondition couldn't be made without closing the user's own: not judged (rc 2), never a FAIL.
 # An if, never a bare "[ ] && ..." as the script's last line: false, that test's 1 was the script's exit status - every
 # all-pass recent-drag round "FAIL rc=1" (1126-1850, 6 passed, 0 failed). test-verify-exit-status.sh keeps it so.
-if [ -n "$RDNJ" ] && [ "$NFAIL" = 0 ]; then echo "NOT JUDGED (rc 2): recent-drag - $RDNJ"; exit 2; fi
+if [ -n "$RDNJ" ] && [ "$NFAIL" = 0 ]; then echo "NOT JUDGED (rc 2): $CASE - $RDNJ"; exit 2; fi

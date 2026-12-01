@@ -3,7 +3,7 @@
 # lib-install.sh <lib path>...: (Mac side; queue it: queue.sh add <board-task> tools/phone/verify/lib-install.sh
 # apps/powos-sleep-gui game.sh) puts single files of lib/ (this checkout's) on the phone the way powos-deploy.sh does:
 # lib/<path> -> PowOS's /usr/lib/powos/<path>, mode kept, the old file kept as /var/cache/powos/lib-<name>.<time>.bak
-# (rollback: copy it back). The full deploy (rooted.sh deploy) does the same and more; this is for one fix without it.
+# (rollback: copy it back); the staged copy in /data/local/tmp is removed after. The full deploy (rooted.sh deploy) does the same and more; this is for one fix without it.
 # powos-sleep-gui among them: restarted in the session as powos (TERM thaws all it froze; the new one learns the
 # windows from KWin and freezes what is still out of sight after its idle time again). Prints "<path>: installed".
 set -uo pipefail
@@ -27,6 +27,9 @@ SH
   # root.sh runs inside PowOS's chroot: /data/local/tmp is Android's - copy it in first.
   "$A" shell "su -c 'mkdir -p /data/powos/root/data/local/tmp && mv /data/local/tmp/$b /data/powos/root/data/local/tmp/$b'" >/dev/null
   out=$("$R" "$s" 2>&1); rm -f "$s"
+  # The staged copy goes either way (installed: done with it; failed: the next run pushes it again). Left there it was
+  # unit drift on the phone (units-drift 12-01: powos-lib-apps_powos-sleep-gui, powos-lib-game.sh, ... from 11-05..24).
+  "$A" shell "su -c 'rm -f /data/powos/root/data/local/tmp/$b /data/local/tmp/$b'" >/dev/null 2>&1
   echo "$out" | tail -2
   grep -q ": installed" <<<"$out" || { echo "FAIL install: $f"; rc=1; continue; }
   case $f in apps/powos-sleep-gui) gui=1 ;; esac
