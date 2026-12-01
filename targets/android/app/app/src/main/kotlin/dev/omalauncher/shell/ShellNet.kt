@@ -10,7 +10,6 @@ import dev.omalauncher.devices.AccountSecrets
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.BufferedReader
-import java.io.File
 import java.io.IOException
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
@@ -33,7 +32,7 @@ import javax.net.ssl.X509TrustManager
  * services their manifest declares - a Hue bridge, a printer, a TV - from the app itself, with no process of their
  * own. Commands come over ShellNative's port as "n.req <json>"; answers go back as "n.res" / "n.ev" / "n.st".
  *
- * Scope, per app (its installed powos-app.json, files/apps/<id>/current): `"net": [...]` lists what it may reach -
+ * Scope, per app (its powos-app.json: the installed one, files/apps/<id>/current, else the APK's bundled one): `"net": [...]` lists what it may reach -
  * host names or addresses exactly, and "lan" for any private address (10/8, 172.16/12, 192.168/16, 169.254/16,
  * fc00::/7, fe80::/10, *.local). Nothing declared, nothing reachable.
  *
@@ -144,11 +143,13 @@ class ShellNet(
 
     // ---- scope ------------------------------------------------------------------------------------------------------
 
-    private fun declared(app: String): List<String> {
-        val f = File(context.filesDir, "apps/$app/current/powos-app.json")
-        val net = runCatching { JSONObject(f.readText()).optJSONArray("net") }.getOrNull() ?: return emptyList()
-        return (0 until net.length()).map { net.optString(it).lowercase() }
-    }
+    /**
+     * What [app]'s manifest declares in "net": its installed copy, else the APK's (LocalApps.manifest). A phone without
+     * root runs the APK's bundled apps (Lights) with no files/apps copy - reading only the installed one gave them no
+     * network at all (12-01, the S25: "im not seeing the lights i added on the oneplus"; 11-25 "lights couldn't reach
+     * it": every bridge call refused here, not by the network).
+     */
+    private fun declared(app: String): List<String> = netOf(LocalApps.manifest(context, app)?.first)
 
     /** The URL if [app] may reach it, else an exception naming what to declare. */
     private fun allowed(
@@ -526,6 +527,12 @@ class ShellNet(
             val body = (if (status >= 400) c.errorStream else c.inputStream)?.use { it.readBytes().decodeToString() } ?: ""
             return status to body
         }
+        /** A manifest's "net" entries, lowercased; none for no manifest or a broken one (ShellNetDeclaredTest). */
+        internal fun netOf(manifest: String?): List<String> {
+            val net = runCatching { JSONObject(manifest ?: return emptyList()).optJSONArray("net") }.getOrNull() ?: return emptyList()
+            return (0 until net.length()).map { net.optString(it).lowercase() }
+        }
+
         private val APP_ID = Regex("^[a-z0-9][a-z0-9.-]{0,63}$")
         private val IP_LITERAL = Regex("^[0-9.]+$|^[0-9a-f:]+(%.*)?$")
         private const val ACCOUNT_RECHECK_MS = 3_600_000L
