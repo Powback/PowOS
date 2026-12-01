@@ -2031,7 +2031,7 @@ class ShellBridge(
         // Web windows on (unfolded): an app opened from another of PowOS's windows (the launcher overlay, Quick Tools,
         // the AI) opens as a web window on home, as home's own launch does (state.ts launch -> openWebWindow) - never
         // an Android freeform window with the old WindowFrames bar (the Phone app from the launcher, 2026-10-30).
-        if (launchOnHome(key)) {
+        if (launchOnHome(key, fullScreen)) {
             runtime.usage.settle()
             return
         }
@@ -2081,8 +2081,18 @@ class ShellBridge(
         }
     }
 
+    /** Android app [key] ("a:") has a web window now (WebWindows.displayOfApp); other keys: false. */
+    private fun hasWebWindow(key: String): Boolean =
+        key.startsWith("a:") && android(key)?.let { WebWindows.displayOfApp(it.component.packageName) } != null
+
     /** Not home's bridge, web windows on: home's page asked to open [key] as a web window ("webwindows.launch"); false: not so here. */
-    private fun launchOnHome(key: String): Boolean {
+    private fun launchOnHome(
+        key: String,
+        fullScreen: Boolean = false,
+    ): Boolean {
+        // A launcher drawer tap asks for full screen (state.ts drawerFullScreen): straight on, never home's web window -
+        // unless the app has one already (it comes back there, as home's own launch does).
+        if (fullScreen && !hasWebWindow(key)) return false
         // A Linux app too (LW3): home's page shows its placeholder window at once and launches it from there.
         if (activity != null || !(key.startsWith("a:") || key.startsWith("l:") || key.startsWith("w:")) || !dev.omalauncher.system.AppWindows.webDesktop(context)) return false
         val home = synchronized(live) { live.firstOrNull { it.activity != null } } ?: return false

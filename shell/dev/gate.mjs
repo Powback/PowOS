@@ -12111,6 +12111,60 @@ async function webDockLaunchFull() {
 }
 
 /**
+ * DF1 (board apps-tapped-in-the-drawer-open-as-a-small-window, the user 11-30: "Apps tapped in the drawer open as a small
+ * window, not full screen"): unfolded, web windows on, the launcher drawer up - a tap (S.launch) on an Android app is
+ * ONE plain full-screen launch and no "webwindows.open"; an app with a window already comes back in it (no launch); a
+ * Linux app keeps its placeholder window; with the drawer shut, a home launch is still a web window (DW1).
+ */
+async function webDrawerTapFull() {
+  // Its launches ([seen]: the bridge calls caught): its failures.
+  const steps = async (S, W, seen) => {
+    const fails = [];
+    const { opens, plain } = seen;
+    // [key] launched, the drawer up ([up]) or shut: what it made, as "opens|plain|windows".
+    const go = async (key, up) => {
+      opens.length = 0;
+      plain.length = 0;
+      if (up) ((S.pullKind.value = "apps"), (S.drawer.value = 1));
+      await S.launch(key);
+      await window.__gw.settled();
+      return `${opens}|${plain}|${W.webWins.value.length}`;
+    };
+    const want = (what, got, ok) => got === ok || fails.push(`DF1: ${what} gave opens|plain launches|windows "${got}" (want "${ok}")`);
+    want("unfolded, a drawer tap", await go("a:gate.df.tap/.Main", true), "|a:gate.df.tap/.Main full|0");
+    want("drawer shut, a home launch", await go("a:gate.df.win/.Main", false), "a:gate.df.win/.Main||1");
+    want("a drawer tap on an app with its web window open", await go("a:gate.df.win/.Main", true), "||1");
+    W.webWins.value = [];
+    want("a drawer tap on a web app", await go("w:gate-df-web", true), "|w:gate-df-web full|0");
+    return fails;
+  };
+  const { S, W } = window.__dtg;
+  const [{ powos }, H] = await Promise.all([window.__gw.mod("./bridge.ts"), window.__gw.mod("./hosts/wide.ts")]);
+  const ww = powos.webwindows ?? (powos.webwindows = {});
+  const was = { launch: powos.apps.launch, open: ww.open, enabled: ww.enabled, page: S.page.value, wide: H.wideHome.value, drawer: S.drawer.value, kind: S.pullKind.value };
+  const seen = { opens: [], plain: [] };
+  let next = 8900;
+  powos.apps.launch = async (k, o) => void seen.plain.push(`${k}${o?.fullScreen ? " full" : ""}`);
+  ww.open = async (k) => (seen.opens.push(k), next++);
+  ww.enabled = async () => true;
+  try {
+    S.page.value = 0;
+    H.wideHome.value = true;
+    W.webWins.value = [];
+    await window.__gw.settled();
+    return await steps(S, W, seen);
+  } finally {
+    W.webWins.value = [];
+    Object.assign(ww, { open: was.open, enabled: was.enabled });
+    powos.apps.launch = was.launch;
+    H.wideHome.value = was.wide;
+    S.drawer.value = was.drawer;
+    S.pullKind.value = was.kind;
+    S.page.value = was.page;
+  }
+}
+
+/**
  * OI1 (the user, 10-31: "Sometimes it shows it as empty if it's opening two instances of the app"): the same app opened
  * twice within 50 ms (a double tap: the second while the first waits for the host), and again once its window is live
  * -> exactly one .webwindow for that key and ONE "webwindows.open" bridge call. A window with no task bound [BOUND]
@@ -16795,7 +16849,7 @@ try {
             await r.page.reload().catch(() => {});
             await r.page.waitForFunction(() => window.__powosAlive === true, { timeout: READY_MS, polling: 50 }).catch(() => {});
           }
-          for (const step of [desktopReleaseCheck, desktopsCheck, desktopsEdge, dockTapCheck, appMenuCheck, webAppGrantsCheck, windowTouchCheck, webWindowCheck, PINCH_HELPERS, webWindowPinchCheck, TILE_HELPERS, webWindowTileInputCheck, webWindowTileLayoutCheck, DOCK_HELPERS, webWindowTileDockCheck, webWindowParkCheck, webWindowSnapGhostCheck, TAB_HELPERS, TAB_JUDGES, webWindowTabsCheck, webWindowResizeCheck, webWindowZoneKeepsHome, webWindowRegionsTiled, webWindowRegionsResized, webWindowClearAll, webWindowReloadCheck, webWindowStallCheck, webWindowGhostCheck, SY_HELPERS, SY_STEPS, webWindowSnapshotSync, GRAB_HELPERS, webWindowGrabCheck, dtHelpers, webDockToggleOne, webDockToggleHost, webDockTogglePage, webDockToggleMany, webDockToggleCell, webDockLaunchFull, ONE_HELPERS, webWindowOneInstance, webWindowOneLauncher, SF_HELPERS, webWindowSnapFill, webWindowRelaunch, webDockGroupCheck, WW_HELPERS, webWindowMaskCheck, GLUE_HELPERS, webWindowGlueCheck, webWindowGlueAiCheck, webWindowAheadCheck]) {
+          for (const step of [desktopReleaseCheck, desktopsCheck, desktopsEdge, dockTapCheck, appMenuCheck, webAppGrantsCheck, windowTouchCheck, webWindowCheck, PINCH_HELPERS, webWindowPinchCheck, TILE_HELPERS, webWindowTileInputCheck, webWindowTileLayoutCheck, DOCK_HELPERS, webWindowTileDockCheck, webWindowParkCheck, webWindowSnapGhostCheck, TAB_HELPERS, TAB_JUDGES, webWindowTabsCheck, webWindowResizeCheck, webWindowZoneKeepsHome, webWindowRegionsTiled, webWindowRegionsResized, webWindowClearAll, webWindowReloadCheck, webWindowStallCheck, webWindowGhostCheck, SY_HELPERS, SY_STEPS, webWindowSnapshotSync, GRAB_HELPERS, webWindowGrabCheck, dtHelpers, webDockToggleOne, webDockToggleHost, webDockTogglePage, webDockToggleMany, webDockToggleCell, webDockLaunchFull, webDrawerTapFull, ONE_HELPERS, webWindowOneInstance, webWindowOneLauncher, SF_HELPERS, webWindowSnapFill, webWindowRelaunch, webDockGroupCheck, WW_HELPERS, webWindowMaskCheck, GLUE_HELPERS, webWindowGlueCheck, webWindowGlueAiCheck, webWindowAheadCheck]) {
             const problems = await r.page.evaluate(step).catch((e) => { throw new Error(`${step.name}: ${e.message}`); });
             if (problems.length) return problems;
           }

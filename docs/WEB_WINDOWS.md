@@ -435,6 +435,16 @@ as an app natively". Trigger on the phone: the session D-Bus was restarted under
 detects that (KWin running > 30 s, no `org.kde.KWin` owner) and starts the command at once instead of waiting 30 s.
 Real fix of the trigger: the session restarts KWin with its bus (or never restarts the bus alone).
 
+**A drawer tap opens full screen (2026-12-01, board apps-tapped-in-the-drawer-open-as-a-small-window).** The user
+11-30: "Apps tapped in the drawer open as a small window, not full screen". Every unfolded launch was a web window
+(DW1), the launcher drawer's taps too: in-page `state.ts launch -> openAsWebWindow`, from the launcher overlay
+`ShellBridge.launch -> launchOnHome -> "webwindows.launch"`. Now a launch while the apps panel is up
+(`state.ts drawerFullScreen`: cells, A-Z lift, folders, search rows) asks `fullScreen` for Android (`a:`) and web
+(`w:`) apps with no web window yet: `apps.launch {fullScreen}` -> `ShellBridge.launch` skips `launchOnHome`
+(`hasWebWindow`) -> `AndroidApps.open` with `Tasks.fullScreenOptions` + `FullScreenLaunch.mark` (WindowFrames' adopt
+leaves it full screen). An app with a window comes back in it; Linux apps keep their placeholder window (KWin's
+toplevel); a window comes from dragging the app out. Dock/home launches stay windows (DW1). Check: gate `desktops` DF1.
+
 **Plasma dragged out = Plasma in a web window (2026-11-26, board dragging-plasma-out-of-the-launcher-opens-it-in).**
 Plasma (`l:org.powos.plasma`, `App.desktop`) carried out of the launcher or the dock onto unfolded home took over the
 whole screen ("desktop 1", home stopped): the drop went `dockout.tsx dropOut -> openWindowAt -> linuxWindow ->

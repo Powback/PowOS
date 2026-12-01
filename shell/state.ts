@@ -18,7 +18,7 @@ import { sidewaysHome, wideHome } from "./hosts/wide.ts";
 import { dockClasses, validDockAlign } from "./ui/dockalign.ts";
 import { forgetQuickReturn } from "./ui/quickpage.tsx";
 import { isPowApp, POW, POW_FOLDER } from "./ui/launcherview.ts";
-import { adoptWebWindow, onWebWindowPage, openWebWindow, setIconOf, setPageBeside, setShownPage } from "./ui/webwindows.tsx";
+import { adoptWebWindow, hasWebWindow, onWebWindowPage, openWebWindow, setIconOf, setPageBeside, setShownPage } from "./ui/webwindows.tsx";
 
 /** The host's apps (Android's, Linux's); with the installed PowOS apps that have a page (apps/pages.ts), [apps]. */
 const hostApps = signal<App[]>([]);
@@ -734,12 +734,27 @@ function openAsWebWindow(key: string): Promise<boolean> {
 }
 
 /**
+ * A launch from the launcher drawer (its cells, A-Z lift, folders, search rows - every one goes through [launch] while
+ * the apps panel is up) opens full screen, as stock Android's drawer does (board apps-tapped-in-the-drawer-open-as-a-
+ * small-window, the user 11-30: "Apps tapped in the drawer open as a small window, not full screen"). A window comes
+ * only from dragging the app out (apps.tsx dragHome -> dockout.tsx) or the window's own controls. Not for an app with a
+ * web window already (it comes back where the user put it), a Linux app (its window is KWin's; the placeholder path
+ * stays), Plasma (a tap opens it full screen already: openAsWebWindow declines it).
+ */
+function drawerFullScreen(key: string): boolean {
+  if (drawer.value <= 0 || pullKind.value !== "apps") return false;
+  if (!(key.startsWith("a:") || key.startsWith("w:"))) return false;
+  return !hasWebWindow(key);
+}
+
+/**
  * Opens app [key]. [fullScreen]: full screen even where it would open as a web window (DB1, the user 2026-10-31 03:00:
  * "by default it should launch in Full screen. But if I drag it out it should either do split screen or floating
- * window") - a folded dock tap with no window yet asks for it (ui/desktops.ts dockTap); unfolded every launch keeps the
- * window (DW1, 10-31 15:57: "Apps should open to desktop window by default when I'm in Desktop mode").
+ * window") - a folded dock tap with no window yet asks for it (ui/desktops.ts dockTap), and a drawer tap
+ * ([drawerFullScreen]) by default. Other unfolded launches keep the window (DW1, 10-31 15:57).
  */
-export async function launch(key: string, { fullScreen = false }: { fullScreen?: boolean } = {}) {
+export async function launch(key: string, { fullScreen }: { fullScreen?: boolean } = {}) {
+  fullScreen ??= drawerFullScreen(key);
   menu.value = null;
   recentsLaunched();
   // Opened alone: its recent pair ends (ui/splitpair.ts) - unless that split still stands (it comes back as the split).

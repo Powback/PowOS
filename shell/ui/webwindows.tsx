@@ -140,6 +140,9 @@ export async function webWindowsOn(): Promise<boolean> {
   return wideHome.value && (await enabled());
 }
 
+/** App [key] has a live web window on this home (a minimised one too; a failed placeholder doesn't count). */
+export const hasWebWindow = (key: string) => webWins.value.some((w) => w.key === key && !w.failed);
+
 /** Opens an Android app as a home element on [page] (unfolded, the setting on): false leaves the launch to the caller. */
 export async function openWebWindow(key: string, label: string, page: number): Promise<boolean> {
   if (key.startsWith("l:")) return (await linuxWindow(key, label, page)) != null;
