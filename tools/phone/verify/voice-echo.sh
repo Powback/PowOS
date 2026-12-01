@@ -9,7 +9,7 @@
 # interrupt and no transcript of the reply's own words. Exit 0 pass, 1 fail, 5 can't run (no voice server / no reply).
 # Room noise or someone talking during the reply can fail it - run while the room is quiet.
 set -uo pipefail
-cd "$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
+cd "$(git -C "$(dirname "$0")" rev-parse --show-toplevel)" || exit 5
 q=${1:-"Tell me a short story about a lighthouse keeper and his cat, in three sentences."}
 tmp=$HOME/.cache/powos-voice-echo; mkdir -p "$tmp"
 say -v Albert -o "$tmp/q.aiff" "$q" && afconvert -f WAVE -d LEI16@16000 -c 1 "$tmp/q.aiff" "$tmp/q.wav" || exit 1
@@ -21,7 +21,7 @@ echo "bridge: $r"
 # The session runs 30 s (VoiceEchoTest.RUN_MS); its verdict line comes at its end.
 for _ in $(seq 1 40); do
   sleep 1
-  log=$(tools/phone/adb.sh shell 'logcat -d -v time -s voice:I voice:W' | tr -d '\r')
+  log=$(tools/phone/adb.sh shell 'logcat -d -v time -s voice:I' | tr -d '\r')
   grep -q "echo-test: reply" <<<"$log" && break
 done
 echo "== device: $(tools/phone/adb.sh shell getprop ro.product.model | tr -d '\r')"
