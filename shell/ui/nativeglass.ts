@@ -86,20 +86,22 @@ const liquidWanted = signal(false);
  * The lens (docs/research/glass-cost.md method a/c; off by default, picked in Settings > style > glass - [glassMethod] -
  * or from CDP for measurement): the host draws each surface whole from a copy of the wallpaper made once
  * (blurred at 1/8 - "blur" - or a plain 1/4 copy - "sharp"), refracted at the rim, and sends the compositor no blur
- * regions for home's surfaces. `__glass.live.lens(true|"sharp"|false)` from CDP.
+ * regions for home's surfaces. "uvmap": the same lens baked once per surface shape into UV maps (R/G/B offsets - the
+ * colour bands - specular, coverage; LiquidGlass.kt/UvMap.kt), each frame only lookups into them and a tiny 1/16 copy.
+ * `__glass.live.lens(true|"sharp"|"uvmap"|false)` from CDP.
  */
-type Lens = "off" | "blur" | "sharp";
+type Lens = "off" | "blur" | "sharp" | "uvmap";
 const lensWanted = signal<Lens>("off");
 /**
  * The glass method the user picked (Settings > style > glass; the user 12-01: "let me toggle blur method"): the host's
  * Style.GLASS_METHOD, said on every page's hello and on each change ("b.method <m>", GlassBlur.method) - home, the
  * shade, the status windows each switch at once, no restart. "live" the compositor's regions (the default), "lens" /
- * "lens-sharp" the host's lens (b.lens 1/2: smoother on page swipes, docs/research/glass-cost.md), "simple" the
+ * "lens-sharp" / "uvmap" the host's lens (b.lens 1/2/3: smoother on page swipes, docs/research/glass-cost.md), "simple" the
  * page's pre-blurred picture (the host also stops blurring for it: b.state 0). Only picks among the host's modes.
  * Cached in localStorage so a reload starts in the right mode before the host's hello answer.
  */
-export type GlassMethod = "live" | "lens" | "lens-sharp" | "simple";
-export const GLASS_METHODS: GlassMethod[] = ["live", "lens", "lens-sharp", "simple"];
+export type GlassMethod = "live" | "lens" | "lens-sharp" | "uvmap" | "simple";
+export const GLASS_METHODS: GlassMethod[] = ["live", "lens", "lens-sharp", "uvmap", "simple"];
 const METHOD_KEY = "powos.glass.method";
 const asMethod = (v: string | null | undefined): GlassMethod | null => (GLASS_METHODS as string[]).includes(v ?? "") ? (v as GlassMethod) : null;
 function cachedMethod(): GlassMethod {
@@ -110,7 +112,7 @@ function cachedMethod(): GlassMethod {
   }
 }
 export const glassMethod = signal<GlassMethod>(cachedMethod());
-const LENS_CODE: Record<Lens, number> = { off: 0, blur: 1, sharp: 2 };
+const LENS_CODE: Record<Lens, number> = { off: 0, blur: 1, sharp: 2, uvmap: 3 };
 const liveBackdrop = signal(false);
 fromNative.add((text) => {
   if (text === "b.backdrop live") liveBackdrop.value = true;
@@ -182,7 +184,7 @@ glassMethod.subscribe((m) => {
   try {
     localStorage.setItem(METHOD_KEY, m);
   } catch {}
-  lensWanted.value = m === "lens" ? "blur" : m === "lens-sharp" ? "sharp" : "off";
+  lensWanted.value = m === "lens" ? "blur" : m === "lens-sharp" ? "sharp" : m === "uvmap" ? "uvmap" : "off";
   update();
 });
 
@@ -1024,8 +1026,8 @@ for (const ev of ["theme.changed", "system.insets", "recents.begin", "recents.dr
 export const debug = {
   native: (on: boolean) => void (wanted.value = on),
   liquid: (on: boolean) => void (liquidWanted.value = on),
-  /** The cached-backdrop lens (true: blurred once at 1/8, "sharp": a 1/4 copy, false: the live blur). */
-  lens: (on: boolean | "sharp") => void (lensWanted.value = on === "sharp" ? "sharp" : on ? "blur" : "off"),
+  /** The cached-backdrop lens (true: blurred once at 1/8, "sharp": a 1/4 copy, "uvmap": baked UV maps, false: the live blur). */
+  lens: (on: boolean | "sharp" | "uvmap") => void (lensWanted.value = on === "sharp" || on === "uvmap" ? on : on ? "blur" : "off"),
   get state(): { native: boolean; host: boolean; port: boolean; backdrop: boolean; lens: Lens; method: GlassMethod; last: string } {
     return { native: nativeGlass.value, host: hostBlurs.value, port: !!native.value, backdrop: liveBackdrop.value, lens: lensWanted.value, method: glassMethod.value, last };
   },

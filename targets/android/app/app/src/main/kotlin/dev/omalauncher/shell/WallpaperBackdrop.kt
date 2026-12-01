@@ -47,7 +47,8 @@ internal class WallpaperBackdrop(
 
     /**
      * The lens (docs/research/glass-cost.md): 0 none; 1 one copy at [LENS_BLUR_SCALE] blurred once on the CPU
-     * ([LENS_BLUR_R]); 2 one plain copy at [LENS_SHARP_SCALE]. Captured at [LENS_FPS] within a burst, and handed on
+     * ([LENS_BLUR_R]); 2 one plain copy at [LENS_SHARP_SCALE]; 3 (the UV-remap lens, [UvMap]) one tiny plain copy at
+     * [LENS_TINY_SCALE] - its bilinear magnification is the frost, no blur at all. Captured at [LENS_FPS] within a burst, and handed on
      * only when its pixels differ from the last one's: a still wallpaper is blurred once per change, never per frame.
      * (PowOS sets no wallpaper scroll offsets - home's pages don't move the wallpaper - so no offset to follow.)
      */
@@ -142,7 +143,7 @@ internal class WallpaperBackdrop(
             boxBlur(px, pic.width, pic.height, LENS_BLUR_R)
             pic.setPixels(px, 0, pic.width, 0, 0, pic.width, pic.height)
         }
-        Log.i(TAG, "lens picture ($way, ${if (mode == 1) "blurred" else "sharp"}): ${pic.width}x${pic.height} in ${SystemClock.uptimeMillis() - t0} ms")
+        Log.i(TAG, "lens picture ($way, ${when (mode) { 1 -> "blurred"; 3 -> "tiny"; else -> "sharp" }}): ${pic.width}x${pic.height} in ${SystemClock.uptimeMillis() - t0} ms")
         main.post { if (lens == mode) lensFrame(pic) }
     }
 
@@ -152,7 +153,7 @@ internal class WallpaperBackdrop(
         id: Int,
         mode: Int,
     ): Bitmap? {
-        val scale = if (mode == 1) LENS_BLUR_SCALE else LENS_SHARP_SCALE
+        val scale = when (mode) { 1 -> LENS_BLUR_SCALE; 3 -> LENS_TINY_SCALE; else -> LENS_SHARP_SCALE }
         val raw = shot(m, id, scale) ?: return null
         val pic = raw.copy(Bitmap.Config.ARGB_8888, true)
         raw.recycle()
@@ -357,6 +358,8 @@ internal class WallpaperBackdrop(
         /** The lens's copies (1/8 blurred, 1/4 sharp), its blur (box radius in the copy's px, 3 passes ~ a Gaussian), its rate. */
         const val LENS_BLUR_SCALE = 1f / 8f
         const val LENS_SHARP_SCALE = 1f / 4f
+        /** The UV-remap lens's copy: 1/16 (~140 x 150 on the Open's inner screen), magnified bilinearly = frosted. */
+        const val LENS_TINY_SCALE = 1f / 16f
         const val LENS_BLUR_R = 6
         const val LENS_FPS = 4
 

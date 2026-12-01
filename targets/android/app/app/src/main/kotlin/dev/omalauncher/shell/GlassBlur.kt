@@ -90,7 +90,8 @@ internal class GlassBlur(
 
     /**
      * The cached-backdrop lens ("b.lens"; docs/research/glass-cost.md, OFF by default): 0 off, 1 blurred once at 1/8,
-     * 2 sharp 1/4; its look; failed for good (no backdrop, the shader): the live blur stays.
+     * 2 sharp 1/4, 3 the UV-remap lens (baked per-shape maps over a tiny 1/16 copy, [UvMap]); its look; failed for
+     * good (no backdrop, the shader): the live blur stays.
      */
     private var lensMode = 0
     private var lensLook = LiquidGlass.Look(0f, 0f, 0f, 0f)
@@ -162,7 +163,7 @@ internal class GlassBlur(
         update()
     }
 
-    /** Style.GLASS_METHOD, told to the page ("b.method live|lens|lens-sharp|simple") now and on each reload ([hello]). */
+    /** Style.GLASS_METHOD, told to the page ("b.method live|lens|lens-sharp|uvmap|simple") now and on each reload ([hello]). */
     private var method = "live"
 
     fun method(m: String) =
@@ -196,12 +197,12 @@ internal class GlassBlur(
     private val liquidOn get() = liquidAllowed && !look.off
 
     /**
-     * "b.lens <dpr> <0|1|2> <band> <refraction> <rim> <dispersion>" (CSS px): the lens on (blurred / sharp) or off. On,
+     * "b.lens <dpr> <0|1|2|3> <band> <refraction> <rim> <dispersion>" (CSS px): the lens on (blurred / sharp) or off. On,
      * the window's regions stay until its first picture is drawn; off, they come back on the next set.
      */
     fun lensCommand(rest: String) {
         val t = rest.trim().split(' ').map { it.toFloat() }
-        val mode = t[1].toInt().coerceIn(0, 2)
+        val mode = t[1].toInt().coerceIn(0, 3)
         val l = LiquidGlass.Look(t[2] * t[0], t[3] * t[0], t[4], t[5])
         main.post {
             lensMode = mode

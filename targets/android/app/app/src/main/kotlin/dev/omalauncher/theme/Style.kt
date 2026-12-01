@@ -164,8 +164,8 @@ class Style(
          * "simple" - no live blur, the page's pre-blurred picture (as [LIVE_BLUR] off). The pages read it from the host
          * ("b.method", GlassBlur.method) and pick the mode themselves (ui/nativeglass.ts).
          */
-        val GLASS_METHOD = Setting.Text("glass.method", "live", "How the glass is drawn: \"live\" (the compositor blurs what's behind, as it moves), \"lens\" (a copy of the wallpaper blurred once, smoother on swipes), \"lens-sharp\" (the same, a sharper copy), \"simple\" (one pre-blurred picture in the page, no live blur).")
-        val GLASS_METHODS = listOf("live", "lens", "lens-sharp", "simple")
+        val GLASS_METHOD = Setting.Text("glass.method", "live", "How the glass is drawn: \"live\" (the compositor blurs what's behind, as it moves), \"lens\" (a copy of the wallpaper blurred once, smoother on swipes), \"lens-sharp\" (the same, a sharper copy), \"uvmap\" (the lens baked once per surface into UV maps with the colour bands, over a tiny copy: lookups only per frame), \"simple\" (one pre-blurred picture in the page, no live blur).")
+        val GLASS_METHODS = listOf("live", "lens", "lens-sharp", "uvmap", "simple")
 
         val LIQUID_GLASS = Setting.Flag("glass.liquid", true, "With live blur: the glass's edges bend what's behind them like a lens, with a bright rim (theme.css --liquid-*); false leaves the plain blur.")
 

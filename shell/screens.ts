@@ -214,7 +214,7 @@ export interface StyleState {
   backgrounds: { name: string; image: string }[];
   liveWallpaper: boolean;
   flags: { key: string; label: string; on: string; off: string; value: boolean }[];
-  /** The glass method (Style.GLASS_METHOD: live, lens, lens-sharp, simple); absent from an older host. */
+  /** The glass method (Style.GLASS_METHOD: live, lens, lens-sharp, uvmap, simple); absent from an older host. */
   glass?: string;
   terminal: {
     families: string[];

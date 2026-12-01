@@ -232,6 +232,7 @@ const GLASS_CHOICES: [GlassMethod, string, string][] = [
   ["live", "live blur", "blurs what's behind each surface live, as it moves (the default)"],
   ["lens", "lens", "a copy of the wallpaper blurred once, with a lens edge: smoother when swiping pages"],
   ["lens-sharp", "lens (sharp)", "the lens over a sharper copy of the wallpaper: smoothest on swipes"],
+  ["uvmap", "uv map", "the lens baked once per surface, colour bands split, over a tiny copy: lightest per frame"],
   ["simple", "simple", "one pre-blurred picture of the wallpaper, no live blur"],
 ];
 function GlassOption() {

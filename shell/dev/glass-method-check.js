@@ -44,9 +44,9 @@ async function pick(G, glass, m) {
   return { atOnce, sent: glass.sent.slice(from) };
 }
 
-/** Lens, lens (sharp), live blur: the host's lens codes 1, 2, 0, each chip shown picked with its line. */
+/** Lens, lens (sharp), uv map, live blur: the host's lens codes 1, 2, 3, 0, each chip shown picked with its line. */
 async function lensPicks(G, glass, fails) {
-  for (const [m, code] of [["lens", 1], ["lens-sharp", 2], ["live", 0]]) {
+  for (const [m, code] of [["lens", 1], ["lens-sharp", 2], ["uvmap", 3], ["live", 0]]) {
     const { atOnce, sent } = await pick(G, glass, m);
     if (!atOnce) fails.push(`${m}: the pick didn't apply at once (method ${G.glassMethod.value})`);
     if (lastLens(sent, 0) !== code) fails.push(`${m}: sent b.lens ${lastLens(sent, 0) ?? "(none)"}, want ${code} (${sent.join(" | ")})`);

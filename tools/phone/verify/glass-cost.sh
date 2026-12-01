@@ -10,6 +10,8 @@
 #                        surface drawn whole by LiquidGlass.kt's lens shader), no compositor blur on home's surfaces;
 #                        an older host without "b.lens" keeps the live blur (the state's `lens` says what was asked)
 #              lens-sharp - the same lens on a plain 1/4 copy, no blur at all (method c)
+#              uvmap   - the UV-remap lens (`__glass.live.lens('uvmap')`): per surface shape the lens baked once into
+#                        small R/G/B-offset + specular maps (UvMap.kt), per frame only lookups over a tiny 1/16 copy
 #   scenarios  idle    - home at rest IDLE_S (8) s
 #              pages   - home's page changed by state.ts (page 0 <-> 1, the real slide), PAGE_REPS (6) times, 1.2 s apart
 #              shade   - the shade opened by the bridge's shade.open, held 1.5 s, put away (Back), SHADE_REPS (3) times
@@ -22,7 +24,7 @@
 # METER=off (swipe-jank 11-30): the status bar's fps meter (store perf.meter) off while measuring, put back after - with it
 # on, home's sampler (fpssample.ts) asks a rAF every vsync while anything moves (a main frame, style recalc and commit
 # each frame) and the bar repaints its graph: the meter's own cost is in every number. Rows are named "<mode>-nometer".
-#   glass-cost.sh [--modes live,css,liquid,lens,lens-sharp] [--only idle|pages|shade] [--round R]
+#   glass-cost.sh [--modes live,css,liquid,lens,lens-sharp,uvmap] [--only idle|pages|shade] [--round R]
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/e2e-lib.sh"
 MODES=live,css,liquid; ONLY=; ARGS=()
@@ -64,13 +66,14 @@ mode() {
     liquid) js="window.__glass.live.native(true),window.__glass.live.liquid(true),$LENS(false)" ;;
     lens) js="window.__glass.live.native(true),window.__glass.live.liquid(false),$LENS(true)" ;;
     lens-sharp) js="window.__glass.live.native(true),window.__glass.live.liquid(false),$LENS('sharp')" ;;
+    uvmap) js="window.__glass.live.native(true),window.__glass.live.liquid(false),$LENS('uvmap')" ;;
     *) fail "unknown mode $1"; return 1 ;;
   esac
   MODEJS="(window.__glass&&window.__glass.live?($js,JSON.stringify(window.__glass.live.state)):'no __glass')"
   log "mode $1: home $(ev "$MODEJS")"
   # The lens's backdrop captures in a short burst after it's turned on (WallpaperBackdrop: 4/s for 3 s, the picture
   # made only on a change): let it finish before measuring.
-  case $1 in lens*) sleep 3.5 ;; *) sleep 1.5 ;; esac
+  case $1 in lens*|uvmap) sleep 3.5 ;; *) sleep 1.5 ;; esac
 }
 # The page's lens switch; a page without it says 'nolens' (an old shell).
 LENS="(window.__glass.live.lens||(()=>'nolens'))"

@@ -33,6 +33,12 @@ import androidx.annotation.RequiresApi
  * each surface drawn WHOLE by one AGSL pass ([LENS]) from one cached copy of the wallpaper ([lensFrame]: blurred once
  * at 1/8, or a plain 1/4 copy), refracted near the rim, R/G/B apart, a specular rim from a fixed light. The compositor
  * blurs nothing under these surfaces then ([GlassBlur] sends it no regions for them); the page's tint draws over it.
+ *
+ * The UV-remap lens (lens mode 3, Settings > style > glass "uv map"; the user 11-29 "uv remapping on color bands"):
+ * the same look with no per-pixel maths per frame. Per surface shape ([UvMap]: its size, corners and the look) the
+ * lens is BAKED once into three small maps - for each pixel the background offset for R, for G and for B (the colour
+ * bands), the rim's specular and the edge's coverage - and each frame [UVMAP] only reads them and samples a tiny
+ * (1/16) copy of the wallpaper three times: its bilinear magnification is the frost, no blur kernel anywhere.
  */
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
 internal class LiquidGlass(
@@ -72,6 +78,11 @@ internal class LiquidGlass(
     private val lensShader = RuntimeShader(LENS)
     private val lensPaint = Paint().apply { shader = this@LiquidGlass.lensShader }
     private var lensPicture: Bitmap? = null
+
+    /** The baked maps of the UV-remap lens (mode 3), per surface shape; its per-frame shader. */
+    private val uvMaps = UvMap.Cache()
+    private val uvShader = RuntimeShader(UVMAP)
+    private val uvPaint = Paint().apply { shader = this@LiquidGlass.uvShader }
 
     /** A lens picture is here: the lens draws (and the compositor's regions for these surfaces can go). */
     val hasLens get() = lensMode != 0 && lensPicture != null && !broken
@@ -113,12 +124,13 @@ internal class LiquidGlass(
         invalidate()
     }
 
-    /** The lens on ([mode] 1 blurred, 2 sharp) or off (0: its picture dropped, the rims as before). */
+    /** The lens on ([mode] 1 blurred, 2 sharp, 3 the UV-remap lens) or off (0: its picture dropped, the rims as before). */
     fun lens(
         mode: Int,
         look: Look,
     ) {
         if (mode != lensMode) lensPicture = null
+        if (mode != 3 || look.band != lensLook.band || look.refraction != lensLook.refraction || look.rim != lensLook.rim || look.dispersion != lensLook.dispersion) uvMaps.clear()
         lensMode = mode
         lensLook = look
         invalidate()
@@ -130,7 +142,7 @@ internal class LiquidGlass(
         val h = height
         if (w <= 0 || h <= 0 || lensMode == 0) return
         lensPicture = picture
-        lensShader.setInputShader("glass", scaled(picture, w, h))
+        if (lensMode == 3) uvShader.setInputShader("glass", scaled(picture, w, h)) else lensShader.setInputShader("glass", scaled(picture, w, h))
         invalidate()
     }
 
@@ -161,23 +173,25 @@ internal class LiquidGlass(
 
     override fun onDraw(canvas: Canvas) {
         if (broken || rims.isEmpty()) return
-        if (lensMode != 0) {
-            if (lensPicture == null) return
-            try {
-                drawLens(canvas)
-            } catch (e: RuntimeException) {
-                Log.w(TAG, "lens failed: the plain blur stays", e)
-                broken = true
-                onBroken?.invoke()
-            }
-            return
-        }
+        if (lensMode != 0) return drawAnyLens(canvas)
         if (look.off || light == null || heavy == null) return
         try {
             drawRims(canvas)
         } catch (e: RuntimeException) {
             Log.w(TAG, "liquid glass failed: the plain blur stays", e)
             broken = true
+        }
+    }
+
+    /** The lens (once its picture is here): the baked UV maps (mode 3) or the per-pixel lens; a failure is for good. */
+    private fun drawAnyLens(canvas: Canvas) {
+        if (lensPicture == null) return
+        try {
+            if (lensMode == 3) drawUvMap(canvas) else drawLens(canvas)
+        } catch (e: RuntimeException) {
+            Log.w(TAG, "lens failed: the plain blur stays", e)
+            broken = true
+            onBroken?.invoke()
         }
     }
 
@@ -194,6 +208,25 @@ internal class LiquidGlass(
             lensShader.setFloatUniform("radii", r.tl, r.tr, r.br, r.bl)
             lensShader.setFloatUniform("alpha", r.alpha)
             canvas.drawRect(r.l, r.t, r.r, r.b, lensPaint)
+        }
+    }
+
+    /**
+     * Every surface whole from its baked maps (made here the first time its shape is seen, kept while it stays):
+     * per pixel 6 texture reads, no SDF, no normals, no trig.
+     */
+    private fun drawUvMap(canvas: Canvas) {
+        for (r in rims) {
+            if (r.alpha < 0.01f) continue
+            val m = uvMaps.get(r, lensLook) ?: continue
+            uvShader.setInputBuffer("mapA", m.a)
+            uvShader.setInputBuffer("mapB", m.b)
+            uvShader.setInputBuffer("mapC", m.c)
+            uvShader.setFloatUniform("origin", r.l, r.t)
+            uvShader.setFloatUniform("scale", m.scale)
+            uvShader.setFloatUniform("range", m.range, m.spec)
+            uvShader.setFloatUniform("alpha", r.alpha)
+            canvas.drawRect(r.l, r.t, r.r, r.b, uvPaint)
         }
     }
 
@@ -234,6 +267,37 @@ internal class LiquidGlass(
          * blurred at the edge, as blurred as the inside further in; a thin bright line along the edge, brightest where
          * it faces the light (top left); faded out towards the inside, where the compositor's blur shows.
          */
+        /**
+         * The UV-remap lens per frame: only lookups. mapA (R offset xy, G offset x), mapB (G offset y, B offset xy),
+         * mapC (specular, coverage), each channel 0..1 around 0.5 ([UvMap.bake]); read with no colour management
+         * (setInputBuffer), sampled bilinearly at the map's reduced size. The background read three times at
+         * p + offset: R, G and B from three places - the colour bands. Coverage antialiases the edge.
+         */
+        const val UVMAP = """
+uniform shader glass;
+uniform shader mapA;
+uniform shader mapB;
+uniform shader mapC;
+uniform float2 origin;
+uniform float scale;
+uniform float2 range;  // offset range (px), specular range
+uniform float alpha;
+
+half4 main(float2 p) {
+    float2 q = (p - origin) * scale;
+    half4 a = mapA.eval(q);
+    half4 b = mapB.eval(q);
+    half4 c = mapC.eval(q);
+    float2 oR = (float2(a.rg) * 2.0 - 1.0) * range.x;
+    float2 oG = (float2(a.b, b.r) * 2.0 - 1.0) * range.x;
+    float2 oB = (float2(b.gb) * 2.0 - 1.0) * range.x;
+    half3 col = half3(glass.eval(p + oR).r, glass.eval(p + oG).g, glass.eval(p + oB).b);
+    col += c.r * half(range.y);
+    half k = c.g * half(alpha);
+    return half4(col * k, k);
+}
+"""
+
         private const val AGSL = """
 uniform shader light;
 uniform shader heavy;

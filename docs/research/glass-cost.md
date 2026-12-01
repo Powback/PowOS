@@ -142,6 +142,30 @@ the still picture are untouched.
   waits for the ship of 69543593). Screenshots go to `docs/research/glass-cost/` (home-<mode>.png, shade-<mode>.png)
   once it has run; the table above gets its numbers from the same run.
 
+## The UV-remap lens, `uvmap` (built 12-01)
+
+The user (11-29, again 12-01): "better methods for blurring - liquid glass - uv remapping on color bands". The lens
+above still does the lens maths per pixel per frame (5 SDF evaluations, a normalize, 2 exps). `uvmap` moves all of it
+to a bake, so each frame is texture lookups only.
+
+- Bake (`UvMap.kt`, once per surface shape - size, corners, the `--liquid-*` look; cached LRU of 48, kept while the
+  surface only moves, re-baked when its size changes or the look changes): for each pixel at 1/2 of the surface's px
+  the background offset for R, for G and for B (the same lens as LENS: pulled in along the rim's normal by
+  `refraction * (1-depth)^2`, the three channels at `1+s`, `1`, `1-s` - the colour bands), the specular line + glow
+  (lit from the top left), the antialiased edge coverage. Stored as three ARGB_8888 maps, alpha 1, each channel 0..255
+  around 128 (`a` = R.xy G.x, `b` = G.y B.xy, `c` = specular, coverage), offsets over +-`refraction*(1+|s|)`.
+- Background: `WallpaperBackdrop` lens mode 3 - one plain copy at 1/16, made only when the wallpaper's pixels change
+  (the lens's existing fingerprint). No blur kernel: the shader's bilinear read of the 1/16 copy magnified 16x is the
+  frost.
+- Per frame (`LiquidGlass.UVMAP`, one AGSL pass per surface): 3 map reads (`setInputBuffer`, no colour management, so
+  the numbers stay numbers), decode, 3 background reads at `p + offset_{R,G,B}`, add the specular, multiply by the
+  coverage. No SDF, no normals, no trig. 6 texture reads vs LENS's 3 reads + 5 SDFs + exps.
+- Same plumbing as the lens: `b.lens ... 3 ...`, home sends the compositor no blur regions while it draws, the live
+  regions stay until its first picture and on any failure. Settings > style > glass "uv map"; style key
+  `glass.method = "uvmap"`; `__glass.live.lens("uvmap")` from CDP; `glass-cost.sh --modes ...,uvmap`.
+- Measured: device run queued with the land (`glass-cost.sh --modes live,lens,lens-sharp,uvmap`, METER=off); its
+  table and `glass-cost/home-uvmap.png` / `shade-uvmap.png` go here once it has run.
+
 ## Next
 
 1. ~~Read the queued run, fill the table.~~ Done 11-30.
