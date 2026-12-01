@@ -34,7 +34,9 @@
 #   --shots DIR [--wallpaper FILE]: after the pages boot, every surface rendered at the phone's two screens into DIR
 #      (dev/shots.mjs: PNGs + report.json with each text's measured contrast) - design QA's renders, never a pass/fail.
 #      SHOTS_THEME / SHOTS_ONLY / SHOTS_SCALE / SHOTS_PROBE / SHOTS_STRICT pass through (STRICT=1: overlapping tiles
-#      or missing glyphs fail it).
+#      or missing glyphs fail it). All ~320 scenes don't fit the run's cap (900 s on .58 renders ~110 of them): with
+#      GATE_ONLY set and SHOTS_ONLY unset, the renders are scoped to GATE_ONLY's words (GATE_ONLY='^(home|glass-method)$'
+#      -> SHOTS_ONLY='glass|home|method', ~13 scenes); SHOTS_ONLY=. renders everything.
 # Exit 0: pass. 1: failed (the reasons on stdout). 2: couldn't run - a usage/environment error (no docker, no such
 # shell file): a hard failure, fix it. 75 (EX_TEMPFAIL): NO VERDICT - only the job machine not answering (below) or
 # under 50 GB free (tools/jobs/job.sh job_disk_guard); the
@@ -534,6 +536,12 @@ if [ "$widgets" = 1 ]; then
 fi
 # 3. Design QA's renders (not a check: they're looked at).
 if [ -n "$shots" ]; then
+  # A scoped gate's shots are scoped too (12-01: GATE_ONLY='^(home|glass-method)$' --shots rendered all scenes, hit
+  # the cap after 224 PNGs, 16 min, and still missed the one the agent wanted). Its words (4+ letters) name scenes.
+  if [ -n "${GATE_ONLY:-}" ] && [ -z "${SHOTS_ONLY+x}" ]; then
+    SHOTS_ONLY=$(printf '%s' "$GATE_ONLY" | grep -oE '[a-z][a-z0-9]{3,}' | sort -u | paste -sd'|' - || true)
+    [ -z "$SHOTS_ONLY" ] || echo "gate: shots scoped by GATE_ONLY: SHOTS_ONLY='$SHOTS_ONLY' (SHOTS_ONLY=. renders all scenes)"
+  fi
   smounts=(-v "$S:/shell:ro" -v "$SHELL_DIR/dev/shots.mjs:/usr/src/app/shots.mjs:ro" -v "$SHELL_DIR/dev/agents-fleet.mjs:/usr/src/app/agents-fleet.mjs:ro" -v "$shots:/out")
   [ -n "$wallpaper" ] && smounts+=(-v "$wallpaper:/wallpaper.jpg:ro")
   # The icon glyphs' font: shell/fonts/nerd_symbols.ttf is a link out of shell/ (the APK's res/font), which the

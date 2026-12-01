@@ -166,3 +166,46 @@ What changed (context-v2):
 Still missed: settings briefs (shell/screens.ts, ShellScreens.kt - "Settings >" doesn't reach the screens
 registry through `where`), open-ended cleanup picks, and the full-ask `where` query on long briefs returns generic
 refactor commits (the per-sentence queries carry the recall).
+
+### 12-01: after the first edit (where the 9-33 min goes)
+
+The pack fixed the pre-edit phase; these five agents still took 9-33 min. Their post-first-edit wall time, split by
+the tool behind each call (tool_use -> its tool_result; a chained command counts once, under its most expensive step:
+gate > Kotlin compile > land.sh > queue.sh > board CLI > task-tool run > tier-1/own tests > git > poll; model = the
+gap from a tool_result to the next tool_use). Seconds:
+
+| agent (task) | wall | post-edit | model | shell gate | Kotlin compile | land.sh | tier-1 / own tests | task-tool runs | polls | queue.sh | board CLI | reads | edits+git |
+|---|---|---|---|---|---|---|---|---|---|---|---|---|---|
+| a513afa56e (auto-land) | 28.1 min | 1363 | 403 | - | - | 62 | 346 | 325 (land-watch, efficiency.py) | 121 (launchd) | - | - | 59 | 37 |
+| a1f4071d5b (glass toggle) | 30.2 min | 1663 | 282 | **709 + 186 poll** | 118 | 266 | 18 | - | (in gate) | 80 | - | 28 | 7 |
+| a880f32ba2 (context-v2) | 16.8 min | 969 | 409 | - | - | 33 | 68 | 250 (replay, profile) | - | - | - | 3 | 146 |
+| ab45d5140a (context-v3) | 9.3 min | 504 | 202 | - | - | 23 | 60 | 227 (replay) | - | - | - | 1 | 0 |
+| a058988814 (context pack) | 33.1 min | 1872 | 609 | - | - | 62 | 66 | 976 (replay 10, 4-10 min each) | 154 (on the replay) | - | 48 | 15 | 35 |
+| **sum** | | **6371** | **1905** | **895** | 118 | 446 | 558 | 1778 | 275 | 80 | 48 | 106 | 225 |
+
+Measured with a throwaway transcript splitter (efficiency.py's tool_use/tool_result walk + a per-segment classifier
+on the executed program); per-call tool time is an overestimate where calls ran in parallel. Reading it:
+- **Model time is 30%** (1905 of 6371 s); tool time is the rest, so the post-edit phase is tool-bound.
+- **Task-tool runs** (1778 s) are the agents running the tool they were building: `context-audit.py --replay`
+  took 4-10 min per run before context-v2 (a880) cut it to 0:32. Already fixed; not a shared cost any more.
+- **The one big shared-tool cost: the unscoped `--shots`** in a1f4's gate. `GATE_ONLY='^(home|glass-method)$'
+  shell/dev/gate.sh --tree --shots DIR` scoped the scenes but not the renders: shots.mjs rendered every scene,
+  224 PNGs in 16 min, hit the run's cap (`shots: the render run failed`, `gate: pass in 1025 s`) and never reached
+  most scenes - the same gate without `--shots` was 53 s. 786 s of a1f4's 1663 s post-edit (47%).
+- land.sh: 23-62 s when clean; a1f4's 266 s is a Kotlin push (kotlin complexity lint + pre-push + ship request),
+  a513's two refusals were the pre-push shellcheck container not seeing `~/pw` (fixed by that agent: the landing
+  copy now lives under `~/.cache`). Board CLI 48 s was a058 timing it (the pack caches board reads since v2).
+- Kotlin compile-check (jvm-offload, warm) 101 s once; verify `queue.sh add` ~40 s per add (2 in a1f4).
+
+Fix (this commit): a scoped gate scopes its shots - 1025 s (and no complete render) -> 189 s, 5.4x. gate.sh, with `GATE_ONLY` set and `SHOTS_ONLY` unset, derives
+`SHOTS_ONLY` from GATE_ONLY's words (`^(home|glass-method)$` -> `glass|home|method`: 13 of ~320 scenes, including
+`webwindow-glass`, the render that agent wanted) and says so; `SHOTS_ONLY=.` still renders everything. shots.mjs
+prints how many scenes it will render up front, and stops at once when SHOTS_ONLY matches none.
+
+| run | wall | PNGs | result |
+|---|---|---|---|
+| before (a1f4, 12-01 00:36) `GATE_ONLY='^(home\|glass-method)$' gate.sh --tree --shots` | 1025 s | 224 of ~650, killed at the cap | render run failed |
+| after (12-01, this tree), same command | **189 s** | 30 (13 scenes, incl. webwindow-glass-*) | complete, gate pass |
+
+Next biggest after this: land.sh on a Kotlin push (266 s, not broken down: land.sh prints no step times - next lever
+is per-step timings in its output) and `queue.sh add` at ~40 s.

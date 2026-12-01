@@ -1146,6 +1146,17 @@ for (let i = 0; i <= 4; i++) {
 }
 
 
+// What runs, up front: an unscoped run is ~320 scenes, more than the gate's cap renders; a SHOTS_ONLY that names none
+// is a typo, said at once instead of after a boot.
+{
+  const n = SCENES.filter(([name]) => !ONLY || ONLY.test(name)).length;
+  console.log(`shots: ${n} scene(s)${ONLY ? ` match SHOTS_ONLY=${ONLY.source}` : " (all; SHOTS_ONLY=<regex> picks some)"}`);
+  if (ONLY && n === 0) {
+    console.log("shots: SHOTS_ONLY matches no scene; names are the first field of SCENES in shell/dev/shots.mjs");
+    process.exit(2);
+  }
+}
+
 try {
   for (const [name, mode, setup, behind, touch, sizes] of SCENES) {
     // The film scenes are pushed after the list's SHOTS_ONLY filter: '^ai-counts' also rendered every film-* frame.
