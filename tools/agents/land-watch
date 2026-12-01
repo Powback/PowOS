@@ -1,0 +1,290 @@
+#!/usr/bin/env python3
+"""tools/agents/land-watch [run|list] (Mac) - committed agent work lands by itself.
+
+12-01: a plain Settings toggle took ~30 min because its agent committed the working change early (445f74fb in
+~/pw/glass-setting) and kept polishing/gating before running land.sh. The rule ("land within 10 min of your first
+working commit") lived only in briefs; this makes it a property of the tooling. Every 60 s (launchd
+com.powos.land-watch, tools/agents/land-watch-deploy.sh; unit units/mac/land-watch-mac.json), each pass:
+
+  1. one `git fetch origin main`, then every agent worktree under $POWOS_WT_ROOT (default ~/pw): a worktree of THIS
+     repo (same git common dir), on a branch agent/* (what tools/agents/worktree.sh new makes), never a runner's
+     checkout (.powos-runner-checkout marker, ship-runner*, verify-runner, emu-*, powos-multiplatform);
+  2. its unlanded commits: on HEAD, not on origin (patch-id, git cherry), not already landed by an earlier pass
+     (land.sh's powos-landed mark). Skipped while a rebase/merge/cherry-pick is in progress there;
+  3. OLDEST unlanded commit's committer time >= LAND_WATCH_MIN minutes ago (default 8) -> runs
+     `tools/agents/land.sh --committed` in it: rebase + scoped checks + push + the ship request for critical paths
+     (land.sh decides, as for the agent's own landing), from a detached copy of HEAD - the agent's uncommitted edits
+     are never touched (no stash). One land per worktree at a time: land.sh's own lock (exit 4 = busy, try next pass);
+  4. a failed land (checks, rebase conflict, push) -> one message to the coordinator inbox
+     (~/.cache/powos-coordinator-inbox.jsonl + its .log line, tools/agents/coordinator-relay.py's format, from
+     "land-watch") and the reason in <worktree>/.land-watch-failed; that HEAD is not tried again - a new commit is
+     what makes it eligible again;
+  5. work whose NEWEST commit is older than LAND_WATCH_MAX_H hours (default 12) is abandoned, not "about to land":
+     logged once per HEAD, never auto-landed (11-12 worktrees with 2-week-old experiments exist).
+
+Every action -> ~/.cache/powos-land-watch.log. `list` = what a pass would do, touching nothing.
+
+Env (tests: test/tier1/test-land-watch.sh): LAND_WATCH_MIN, LAND_WATCH_MAX_H, LAND_WATCH_ROOT (default
+$POWOS_WT_ROOT or ~/pw), LAND_WATCH_REPO (repo whose worktrees count; default this script's checkout),
+LAND_WATCH_LOG, LAND_WATCH_INBOX (default ~/.cache/powos-coordinator-inbox.jsonl), LAND_WATCH_LAND (land.sh to run;
+default the worktree's own when it knows --committed, else this checkout's), LAND_WATCH_TIMEOUT_S (default 900),
+LAND_BASE/LAND_REMOTE (main/origin).
+"""
+import datetime as dt
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+import uuid
+
+HERE = os.path.dirname(os.path.realpath(__file__))
+BASE = os.environ.get("LAND_BASE", os.environ.get("POWOS_BASE", "main"))
+REMOTE = os.environ.get("LAND_REMOTE", "origin")
+MIN_S = float(os.environ.get("LAND_WATCH_MIN", "8")) * 60
+MAX_S = float(os.environ.get("LAND_WATCH_MAX_H", "12")) * 3600
+ROOT = os.path.expanduser(os.environ.get("LAND_WATCH_ROOT") or os.environ.get("POWOS_WT_ROOT") or "~/pw")
+REPO = os.environ.get("LAND_WATCH_REPO") or HERE
+LOG = os.path.expanduser(os.environ.get("LAND_WATCH_LOG", "~/.cache/powos-land-watch.log"))
+INBOX = os.path.expanduser(os.environ.get("LAND_WATCH_INBOX", "~/.cache/powos-coordinator-inbox.jsonl"))
+OWN_LAND = os.path.join(HERE, "land.sh")
+LAND = os.environ.get("LAND_WATCH_LAND", "")
+TIMEOUT = float(os.environ.get("LAND_WATCH_TIMEOUT_S", "900"))
+SKIP_NAMES = re.compile(r"^(ship-runner.*|verify-runner.*|emu-runner.*|emu-build|powos-multiplatform)$")
+FAILED_FILE = ".land-watch-failed"
+
+
+def log(msg):
+    os.makedirs(os.path.dirname(LOG), exist_ok=True)
+    with open(LOG, "a", encoding="utf-8") as f:
+        f.write(f"{time.strftime('%F %T')} {msg}\n")
+
+
+def git(d, *args, timeout=120):
+    try:
+        r = subprocess.run(["git", "-C", d, *args], capture_output=True, text=True, timeout=timeout)
+        return r.returncode, r.stdout.strip()
+    except (OSError, subprocess.TimeoutExpired):
+        return 1, ""
+
+
+def gitpath(d, name):
+    rc, out = git(d, "rev-parse", "--path-format=absolute", "--git-path", name)
+    return out if rc == 0 else None
+
+
+def common_dir(d):
+    rc, out = git(d, "rev-parse", "--path-format=absolute", "--git-common-dir")
+    return os.path.realpath(out) if rc == 0 and out else None
+
+
+def inbox(body, priority="normal"):
+    """One message for the Mac coordinator, the shape coordinator-relay.py writes (id, from, priority, time, body, kind,
+    to, relayed) + its one-line summary in the .log next to the .jsonl."""
+    now = dt.datetime.now().strftime("%Y-%m-%dT%H:%M:%S")
+    rec = {"id": uuid.uuid4().hex[:12], "from": "land-watch", "priority": priority, "time": now, "body": body,
+           "kind": "message", "to": "coordinator", "relayed": now}
+    os.makedirs(os.path.dirname(INBOX), exist_ok=True)
+    with open(INBOX, "a", encoding="utf-8") as f:
+        f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    short = " ".join(body.split())
+    short = short[:199] + "…" if len(short) > 200 else short
+    with open(os.path.splitext(INBOX)[0] + ".log", "a", encoding="utf-8") as f:
+        f.write(f"{now} [{priority}] land-watch -> coordinator (id {rec['id']}): {short}\n")
+
+
+def worktrees():
+    want = common_dir(REPO)
+    try:
+        names = sorted(os.listdir(ROOT))
+    except OSError:
+        return
+    for n in names:
+        d = os.path.join(ROOT, n)
+        if SKIP_NAMES.match(n) or not os.path.exists(os.path.join(d, ".git")):
+            continue
+        if os.path.exists(os.path.join(d, ".powos-runner-checkout")):
+            continue
+        if want is None or common_dir(d) != want:
+            continue  # another project's worktree (PowStation, PowMap, ...) - not ours to land
+        rc, br = git(d, "symbolic-ref", "--short", "-q", "HEAD")
+        if rc != 0 or not br.startswith("agent/"):
+            continue
+        yield n, d
+
+
+def in_progress(d):
+    for p in ("rebase-merge", "rebase-apply", "MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD"):
+        gp = gitpath(d, p)
+        if gp and os.path.exists(gp):
+            return p
+    return None
+
+
+def unlanded(d):
+    """[(sha, committer epoch)] committed here, not on origin (patch-id), not in land.sh's powos-landed mark."""
+    up = f"{REMOTE}/{BASE}"
+    rc, n = git(d, "rev-list", "--count", f"{up}..HEAD")
+    if rc != 0 or n == "0":
+        return []
+    rc, out = git(d, "cherry", up, "HEAD")
+    shas = [l[2:] for l in out.splitlines() if l.startswith("+ ")]
+    mark = gitpath(d, "powos-landed")
+    landed = ""
+    try:
+        landed = open(mark).read().strip() if mark else ""
+    except OSError:
+        pass
+    if landed and git(d, "merge-base", "--is-ancestor", landed, "HEAD")[0] == 0:
+        shas = [c for c in shas if git(d, "merge-base", "--is-ancestor", c, landed)[0] != 0]
+    res = []
+    for c in shas:
+        rc, ct = git(d, "log", "-1", "--format=%ct", c)
+        if rc == 0 and ct.isdigit():
+            res.append((c, int(ct)))
+    return res
+
+
+def land_script(d):
+    if LAND:
+        return LAND
+    own = os.path.join(d, "tools", "agents", "land.sh")
+    try:
+        if "--committed" in open(own, encoding="utf-8", errors="replace").read():
+            return own
+    except OSError:
+        pass
+    return OWN_LAND  # a worktree made before --committed existed: this (origin-fresh) checkout's copy, run in it
+
+
+def state(d, name):
+    p = gitpath(d, name)
+    try:
+        return open(p).read().strip() if p else ""
+    except OSError:
+        return ""
+
+
+def set_state(d, name, val):
+    p = gitpath(d, name)
+    if p:
+        with open(p, "w") as f:
+            f.write(val + "\n")
+
+
+def one(n, d, dry):
+    rc, head = git(d, "rev-parse", "HEAD")
+    if rc != 0:
+        return
+    commits = unlanded(d)
+    if not commits:
+        return
+    now = time.time()
+    oldest = min(t for _, t in commits)
+    newest = max(t for _, t in commits)
+    short = head[:9]
+    if now - newest > MAX_S:
+        if state(d, "powos-land-watch-stale") != head:
+            log(f"{n}: {len(commits)} unlanded commit(s), newest {int((now - newest) / 3600)} h old - abandoned, not auto-landed (HEAD {short})")
+            if not dry:
+                set_state(d, "powos-land-watch-stale", head)
+        return
+    age_m = (now - oldest) / 60
+    if now - oldest < MIN_S:
+        if dry:
+            print(f"{n}: {len(commits)} unlanded, oldest {age_m:.1f} min - lands at {MIN_S / 60:.0f} min")
+        return
+    if state(d, "powos-land-watch-failed") == head:
+        if dry:
+            print(f"{n}: land failed for HEAD {short} - waits for a new commit")
+        return
+    why = in_progress(d)
+    if why:
+        log(f"{n}: {why} in progress - next pass")
+        return
+    if dry:
+        print(f"{n}: would land {len(commits)} commit(s) (oldest {age_m:.1f} min, HEAD {short})")
+        return
+    script = land_script(d)
+    log(f"{n}: landing {len(commits)} commit(s), oldest {age_m:.1f} min (HEAD {short}) with {script} --committed")
+    env = dict(os.environ, LAND_WATCH="1")
+    try:
+        r = subprocess.run(["bash", script, "--committed"], cwd=d, capture_output=True, text=True,
+                           timeout=TIMEOUT, env=env)
+        rc, out = r.returncode, (r.stdout + r.stderr).strip()
+    except subprocess.TimeoutExpired as e:
+        rc, out = 124, f"land.sh --committed timed out after {TIMEOUT:.0f} s"
+    for line in out.splitlines():
+        log(f"{n}:   {line}")
+    if rc == 0:
+        log(f"{n}: landed (HEAD {short})")
+        for nm in ("powos-land-watch-failed",):
+            p = gitpath(d, nm)
+            if p and os.path.exists(p):
+                os.remove(p)
+        try:
+            os.remove(os.path.join(d, FAILED_FILE))
+        except OSError:
+            pass
+        return
+    if rc == 4:
+        log(f"{n}: another land is running there - next pass")
+        return
+    tail = "\n".join(out.splitlines()[-12:])
+    reason = next((l for l in reversed(out.splitlines()) if l.startswith("land.sh:")), tail.splitlines()[-1] if tail else f"exit {rc}")
+    log(f"{n}: land FAILED (exit {rc}): {reason} - not retried until a new commit")
+    set_state(d, "powos-land-watch-failed", head)
+    try:
+        with open(os.path.join(d, FAILED_FILE), "w", encoding="utf-8") as f:
+            f.write(f"{head}\n{time.strftime('%F %T')} land-watch could not land HEAD {short} (exit {rc}): {reason}\n"
+                    f"fix it, commit, and it lands on the next pass (or run tools/agents/land.sh --committed)\n\n{tail}\n")
+    except OSError:
+        pass
+    inbox(f"land-watch: committed work in {d} (HEAD {short}, {len(commits)} commit(s), oldest {age_m:.0f} min) "
+          f"did not land (exit {rc}): {reason}\n{tail}", priority="high")
+
+
+def lock():
+    p = LOG + ".lock"
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    try:
+        os.mkdir(p)
+        return p
+    except FileExistsError:
+        try:
+            if time.time() - os.path.getmtime(p) > TIMEOUT + 300:
+                os.rmdir(p)
+                os.mkdir(p)
+                return p
+        except OSError:
+            pass
+        return None
+
+
+def main(argv):
+    cmd = argv[1] if len(argv) > 1 else "run"
+    if cmd not in ("run", "list"):
+        print(__doc__.split("\n\n")[0])
+        return 2
+    dry = cmd == "list"
+    lk = None if dry else lock()
+    if not dry and lk is None:
+        return 0  # the previous pass is still landing
+    try:
+        if git(REPO, "fetch", "-q", REMOTE, BASE, timeout=180)[0] != 0:
+            log(f"fetch {REMOTE} {BASE} failed - next pass")
+            return 0
+        for n, d in worktrees():
+            try:
+                one(n, d, dry)
+            except Exception as e:  # one broken worktree never stops the others
+                log(f"{n}: error {e!r}")
+    finally:
+        if lk:
+            os.rmdir(lk)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))

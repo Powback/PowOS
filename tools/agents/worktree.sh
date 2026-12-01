@@ -154,6 +154,7 @@ new)
   fi
   ready_line "$d" >&2
   # The hint goes to stderr: stdout stays just the path, for callers that capture it (d=$(worktree.sh new x)).
+  echo "committed work auto-lands after 8 min — commit only working steps (tools/agents/land-watch runs land.sh --committed; land.sh it yourself first)" >&2
   echo "find code fast: cd $d && tools/agents/where \"<what>\" (top files + line + why; --files <path> = its tests), never a wide grep" >&2
   # The context pack (tools/agents/context, docs/research/agent-context-gathering.md: agents spent a median 18 calls /
   # 19k tok / 155 s before their first edit): when <name> is a board task, its pack is written now; else the hint.

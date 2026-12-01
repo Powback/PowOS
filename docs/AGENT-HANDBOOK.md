@@ -94,6 +94,10 @@ column names the file to load; `.claude/skills/<skill>/SKILL.md` has a `## <old-
   (nofate/br goliath: restarting from a note around there cut cost per match from $1.57 to $0.62).
   `tools/agents/efficiency.py` flags any agent whose calls went past 150k (`over_budget`) in its per-agent report and
   in its misses.
+- **committed work auto-lands after 8 min — commit only working steps.** `tools/agents/land-watch` (launchd `com.powos.land-watch`, every 60 s) runs `tools/agents/land.sh --committed`
+  in any agent worktree whose oldest commit not on origin is 8+ min old (12-01: a Settings toggle took ~30 min because
+  its working commit sat unlanded while the agent kept polishing). It lands the committed HEAD only (uncommitted edits
+  untouched); a failed land goes to the coordinator inbox and `.land-watch-failed`, retried after your next commit.
 - Land with ONE call: `tools/agents/land.sh "msg" -- <paths> [--task <id> --step "..."] [--ship "note"] [--queue
   <check args>]` commits your paths, rebases once and pushes, moves the board task, requests a ship and queues a
   phone/emulator check - then END YOUR TURN. It replaces the old five-call recipe (commit, rebase, push, task set,

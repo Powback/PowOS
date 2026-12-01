@@ -73,3 +73,5 @@ build/.cache/
 
 # Local backups (864 MB on 11-07) stay out of git
 backups/
+# tools/agents/land-watch writes why it could not land this worktree's committed HEAD here
+/.land-watch-failed

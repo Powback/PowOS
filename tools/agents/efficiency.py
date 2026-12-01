@@ -194,6 +194,57 @@ def queue_wait(path, since=''):
     return w
 
 
+_CMD = r'(?:^|[;&|(]\s*|\bcd \S+ *&& *)(?:\w+=\S+\s+)*'   # at a command position, env prefixes allowed - never in a grep/cat
+COMMIT_RE = re.compile(_CMD + r'git\s+(?:-C\s+\S+\s+)?commit\b', re.M)
+LAND_RE = re.compile(_CMD + r'(?:(?:bash\s+)?\S*land\.sh\s+(?:["\']|--committed)|git\s+(?:-C\s+\S+\s+)?push\b)', re.M)
+
+
+def commit_land_latency(path, since=''):
+    """Commit -> land latency (12-01: a Settings toggle's working commit sat ~30 min unlanded while its agent kept
+    polishing): minutes from this agent's first `git commit` (its tool_use) to the first land.sh / git push result after
+    it that didn't error. A land.sh call that commits and pushes in one go counts as 0. No landing after a commit in
+    the window -> minutes to the transcript's last entry, unlanded=True. None when the agent made no commit."""
+    first_commit = landed = last = None
+    pending = {}
+    for line in open(path, errors='replace'):
+        try:
+            e = json.loads(line)
+        except ValueError:
+            continue
+        raw = e.get('timestamp') or ''
+        if since and raw < since:
+            continue
+        ts, m = parse_ts(raw), e.get('message') or {}
+        if ts is not None:
+            last = ts
+        if e.get('type') == 'assistant':
+            for x in m.get('content') or []:
+                if not (isinstance(x, dict) and x.get('type') == 'tool_use' and x.get('name') == 'Bash'):
+                    continue
+                cmd = (x.get('input') or {}).get('command', '')
+                if LAND_RE.search(cmd):
+                    pending[x.get('id')] = ts
+                    if first_commit is None and ts is not None:
+                        first_commit = ts   # land.sh commits + pushes in one call
+                elif COMMIT_RE.search(cmd) and first_commit is None and ts is not None:
+                    first_commit = ts
+        elif e.get('type') == 'user' and isinstance(m.get('content'), list) and landed is None:
+            for x in m['content']:
+                if isinstance(x, dict) and x.get('type') == 'tool_result' and x.get('tool_use_id') in pending:
+                    t0 = pending.pop(x.get('tool_use_id'))
+                    txt = _text(x.get('content'))
+                    pushed = 'land: pushed' in txt or ('land.sh' not in txt and 'rejected' not in txt and 'fatal:' not in txt)
+                    if (not x.get('is_error') and pushed and first_commit is not None and t0 is not None
+                            and t0 >= first_commit):
+                        landed = ts
+    if first_commit is None:
+        return None
+    end = landed or last
+    if end is None:
+        return None
+    return {'minutes': round(max(0.0, (end - first_commit).total_seconds()) / 60, 1), 'unlanded': landed is None}
+
+
 def _span_minutes(lo, hi):
     """Wall-clock minutes between two ISO timestamps (the transcript's first and last in-window entries) -
     0 when either is missing or unparseable, never a crash on a malformed timestamp."""
@@ -365,6 +416,7 @@ def main():
     if a.tools:
         tools_report(files, since, a.json); return
     agents, minutes, timings, qwait, cats, n = {}, {}, {}, {}, collections.Counter(), collections.Counter()
+    landlat = {}
     for f in files:
         calls, mins = scan(f, since)
         if not calls:
@@ -374,6 +426,7 @@ def main():
         minutes[name] = mins
         timings[name] = call_timings(f, since)
         qwait[name] = queue_wait(f, since)
+        landlat[name] = commit_land_latency(f, since)
         for ctx, c, _ in calls.values():
             cats[c or 'final text'] += ctx; n[c or 'final text'] += 1
     tot = sum(cats.values()) or 1
@@ -412,6 +465,10 @@ def main():
                              'reads_before_edit': timings.get(k, {}).get('reads_before_first_edit', 0),
                              'files_reread': timings.get(k, {}).get('files_read_3plus', 0),
                              'queue_wait': qwait.get(k, {}),
+                             # commit_land_latency(): first commit -> its push; > 10 min = slow_land
+                             'commit_to_land_min': (landlat.get(k) or {}).get('minutes'),
+                             'unlanded': (landlat.get(k) or {}).get('unlanded', False),
+                             'slow_land': ((landlat.get(k) or {}).get('minutes') or 0) > 10,
                              } for k, v in agents.items()),
                            key=lambda r: -r['Mtok']),
     }
@@ -435,6 +492,10 @@ def main():
     over_t = [r['agent'] for r in out['by_agent'] if r['over_time']]
     if over_t: misses.append(f"{len(over_t)} agent(s) ran past the 5-min per-task budget this window: {', '.join(over_t[:5])}"
                               f"{' ...' if len(over_t) > 5 else ''} - land what works now and hand back, don't keep going")
+    slow = [r for r in out['by_agent'] if r['slow_land']]
+    if slow: misses.append(f"{len(slow)} agent(s) took > 10 min from first commit to land: "
+                           + ', '.join(f"{r['agent'][:24]} {r['commit_to_land_min']}min{' (never landed)' if r['unlanded'] else ''}" for r in slow[:5])
+                           + f"{' ...' if len(slow) > 5 else ''} - land.sh the first working commit (tools/agents/land-watch lands it at 8 min)")
     out['misses'] = misses
     if a.json:
         json.dump(out, sys.stdout, indent=1); print(); return
@@ -450,6 +511,8 @@ def main():
     for r in out['by_agent'][:8]:
         extra = f"  restarts_needed={r['restarts_needed']} OVER_BUDGET" if r['over_budget'] else ''
         extra += '  OVER_TIME' if r['over_time'] else ''
+        if r['commit_to_land_min'] is not None:
+            extra += f"  commit->land {r['commit_to_land_min']}min" + (' SLOW_LAND' if r['slow_land'] else '') + (' unlanded' if r['unlanded'] else '')
         print(f"  {r['agent'][:36]:36} {r['calls']:5} calls avg {r['avg_ctx_k']:4}k  {r['Mtok']} Mtok  {r['minutes']}min{extra}")
         qw = r['queue_wait']
         if qw.get('total_s'):

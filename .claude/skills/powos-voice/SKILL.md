@@ -10,6 +10,7 @@ that pool installation first; it must never overwrite/build/start/restart the po
 Its duplicate pool sources and manifest are reference-only. The topology below is historical.
 
 ## Quick recipe
+- committed work auto-lands after 8 min — commit only working steps (tools/agents/land-watch): land.sh it yourself first.
 - Find code fast: `tools/agents/where "<what>"` first (top files + line + why, ~1 s; `--files <path>` lists its tests/gate
   scenes/verify scripts), never a wide grep/sed/cat sweep.
 - No `## Context pack` in your brief? One call gets it: `tools/agents/context "<brief>"` (or `--task <id>`; or Read

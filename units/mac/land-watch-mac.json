@@ -1,0 +1,25 @@
+{
+  "id": "land-watch-mac",
+  "name": "Committed agent work auto-lands (Mac launchd agent)",
+  "kind": "service",
+  "owner": "system:powos-board",
+  "host": "mac",
+  "purpose": "every 60 s (launchd com.powos.land-watch, tools/agents/land-watch from the $POWOS_RUN_ROOT/verify-runner checkout, default ~/pw/verify-runner): for each agent worktree under ~/pw (this repo, branch agent/*, never a runner checkout) whose oldest commit not on origin/main is 8+ min old (LAND_WATCH_MIN) and newest under 12 h (LAND_WATCH_MAX_H), runs tools/agents/land.sh --committed in it - rebase, scoped checks, push and land.sh's own ship decision, from a detached copy of HEAD so uncommitted edits are never touched. A failed land goes to ~/.cache/powos-coordinator-inbox.jsonl (+ .log) and <worktree>/.land-watch-failed and is retried only after a new commit. Every action logged to ~/.cache/powos-land-watch.log",
+  "installedBy": "tools/agents/land-watch-deploy.sh install",
+  "files": [
+    "~/Library/LaunchAgents/com.powos.land-watch.plist",
+    "~/.cache/powos-land-watch",
+    "~/.cache/powos-land-watch.log"
+  ],
+  "processes": [
+    {
+      "match": "tools/agents/land-watch"
+    }
+  ],
+  "unbounded": "macOS has no cgroups; a short python pass every 60 s: one git fetch plus a few git calls per agent worktree; a landing is one land.sh run capped at 900 s (LAND_WATCH_TIMEOUT_S), one at a time",
+  "remove": {
+    "commands": [
+      "tools/agents/land-watch-deploy.sh remove"
+    ]
+  }
+}

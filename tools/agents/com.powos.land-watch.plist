@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Committed agent work auto-lands (tools/agents/land-watch; unit units/mac/land-watch-mac.json) every 60 s: a worktree
+  whose oldest unlanded commit is 8+ min old gets `tools/agents/land.sh --committed` run in it.
+  Installed by tools/agents/land-watch-deploy.sh, which fills in @HOME@ and @R@ (the verify-runner checkout:
+  never a worktree that may be removed). LimitLoadToSessionType Background: this Mac is headless.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.powos.land-watch</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/bin/env</string>
+    <string>python3</string>
+    <string>@R@/tools/agents/land-watch</string>
+    <string>run</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>@R@</string>
+  <key>StartInterval</key>
+  <integer>60</integer>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>LimitLoadToSessionType</key>
+  <string>Background</string>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>LowPriorityIO</key>
+  <true/>
+  <key>Nice</key>
+  <integer>10</integer>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>@HOME@/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+  <key>StandardOutPath</key>
+  <string>/dev/null</string>
+  <key>StandardErrorPath</key>
+  <string>@HOME@/.cache/powos-land-watch/launchd.err</string>
+</dict>
+</plist>

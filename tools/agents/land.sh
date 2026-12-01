@@ -35,6 +35,15 @@
 #       --queue widget-preview-crash tools/phone/verify/widget-check.sh --round 1
 #   tools/agents/land.sh "update docs" -- docs/AGENT-HANDBOOK.md --no-ship
 #
+#   tools/agents/land.sh --committed [--no-ship]   # land the commits already made here (what tools/agents/land-watch runs)
+#
+# --committed: no message, no paths - lands this worktree's committed-but-unlanded commits as they are. It never touches
+# the working tree or index: the rebase, checks and push run in a throwaway detached worktree of HEAD, so uncommitted
+# edits stay exactly where they are (no stash); the paths for the checks and the ship decision are the committed
+# diff. The landed HEAD is recorded in the worktree's git dir (powos-landed) so land-watch never lands it twice; a
+# clean tree is then rebased onto the new origin tip in place.
+# One land per worktree at a time (both modes): a lock in the worktree's git dir (powos-land.lock); a second land exits 4.
+#
 # Env overrides (tests): LAND_BASE (default main), LAND_AGENTS_CLI, LAND_SHIP,
 # LAND_QUEUE, LAND_REMOTE (default origin).
 set -uo pipefail
@@ -46,12 +55,17 @@ RUN_ROOT=${POWOS_RUN_ROOT:-$HOME/pw}   # powos-multiplatform's new home (wt-move
 # /var -> /private/var) - an unresolved RUN_ROOT would never match a resolved $top.
 [ -d "$RUN_ROOT" ] && RUN_ROOT=$(cd "$RUN_ROOT" && pwd -P)
 
-usage() { sed -n '2,36p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,45p' "$0" | sed 's/^# \{0,1\}//'; }
 [ $# -ge 1 ] || { usage >&2; exit 2; }
 case "${1:-}" in -h|--help) usage; exit 0 ;; esac
-msg=$1; shift
-[ "${1:-}" = -- ] || { echo "land.sh: expected -- after the message, then the paths" >&2; exit 2; }
-shift
+committed=0
+if [ "$1" = --committed ]; then
+  committed=1; msg=; shift
+else
+  msg=$1; shift
+  [ "${1:-}" = -- ] || { echo "land.sh: expected -- after the message, then the paths" >&2; exit 2; }
+  shift
+fi
 
 paths=()
 task_id= step_text= ship_note= ship_set=0 ship_suppress=0 queue_args=()
@@ -67,7 +81,11 @@ while [ $# -gt 0 ]; do
     *) paths+=("$1"); shift ;;
   esac
 done
-[ ${#paths[@]} -gt 0 ] || { echo "land.sh: no paths given after --" >&2; exit 2; }
+if [ $committed = 1 ]; then
+  [ ${#paths[@]} -eq 0 ] || { echo "land.sh: --committed lands the committed HEAD - no paths" >&2; exit 2; }
+else
+  [ ${#paths[@]} -gt 0 ] || { echo "land.sh: no paths given after --" >&2; exit 2; }
+fi
 if { [ -n "$task_id" ] && [ -z "$step_text" ]; } || { [ -z "$task_id" ] && [ -n "$step_text" ]; }; then
   echo "land.sh: --task and --step go together" >&2; exit 2
 fi
@@ -124,10 +142,55 @@ case "$top" in */.claude/worktrees/powos-multiplatform|"$RUN_ROOT"/powos-multipl
 [ -f "$top/.powos-runner-checkout" ] && { echo "land.sh: refused - $(cat "$top/.powos-runner-checkout") owns this checkout, never land from it (tools/agents/worktree.sh new <name>)" >&2; exit 2; }
 cd "$top"
 
+# 0. One land per worktree at a time - an agent's own land.sh and tools/agents/land-watch's --committed run share this
+# lock (in the worktree's git dir, never in its tree). A holder whose pid is gone, or a lock older than 30 min, is dead.
+lockd=$(git rev-parse --path-format=absolute --git-path powos-land.lock)
+tmpwt=
+cleanup() {
+  [ -z "$tmpwt" ] || { git -C "$top" worktree remove --force "$tmpwt" >/dev/null 2>&1; rm -rf "$(dirname "$tmpwt")"; }
+  rm -rf "$lockd"
+}
+if ! mkdir "$lockd" 2>/dev/null; then
+  lpid=$(cat "$lockd/pid" 2>/dev/null)
+  if { [ -n "$lpid" ] && ! kill -0 "$lpid" 2>/dev/null; } || [ -n "$(find "$lockd" -maxdepth 0 -mmin +30 2>/dev/null)" ]; then
+    rm -rf "$lockd"; mkdir "$lockd" 2>/dev/null || { echo "land.sh: another land is running in this worktree" >&2; exit 4; }
+  else
+    echo "land.sh: another land is running in this worktree (pid ${lpid:-?}) - not starting a second" >&2; exit 4
+  fi
+fi
+echo $$ > "$lockd/pid"
+trap cleanup EXIT
+trap 'exit 130' INT TERM HUP
+
+# 0b. --committed: what is committed here and not on origin yet (patch-id: git cherry), minus what an earlier
+# --committed already landed (powos-landed: its rebased copy can differ in patch-id when origin moved the context).
+# Everything after this runs in a throwaway detached worktree of HEAD: this tree's uncommitted edits are never read,
+# stashed or touched.
+markf=$(git rev-parse --path-format=absolute --git-path powos-landed)
+if [ $committed = 1 ]; then
+  git fetch -q "$REMOTE" "$BASE" || { echo "land.sh: fetch failed" >&2; exit 3; }
+  orig=$(git rev-parse HEAD)
+  landed=$(cat "$markf" 2>/dev/null || true)
+  [ -n "$landed" ] && git merge-base --is-ancestor "$landed" HEAD 2>/dev/null || landed=
+  unl=()
+  while read -r c; do
+    [ -n "$c" ] || continue
+    [ -n "$landed" ] && git merge-base --is-ancestor "$c" "$landed" && continue
+    unl+=("$c")
+  done < <(git cherry "$REMOTE/$BASE" HEAD 2>/dev/null | sed -n 's/^+ //p')
+  [ ${#unl[@]} -gt 0 ] || { echo "land: nothing unlanded here"; exit 0; }
+  while IFS= read -r p; do [ -n "$p" ] && paths+=("$p"); done < <(for c in "${unl[@]}"; do git diff-tree --no-commit-id --name-only -r "$c"; done | sort -u)
+  sha=$(git rev-parse --short HEAD)
+  tmpwt=$(mktemp -d "${TMPDIR:-/tmp}/powos-land.XXXXXX")/wt
+  git worktree add -q --detach "$tmpwt" HEAD || { echo "land.sh: couldn't make the detached landing copy" >&2; exit 3; }
+  cd "$tmpwt"
+  echo "land: --committed: ${#unl[@]} unlanded commit(s) up to $sha, ${#paths[@]} path(s) - landing from a detached copy, this tree untouched"
+fi
+
 # 1. every path is a real, relative, in-repo change - never an untouched file, never one that escapes the repo.
 # --ignored=matching also catches a new file under the gitignored .claude/ (skills, hooks: AGENT-HANDBOOK.md,
 # Rules) that plain --porcelain would hide and this script would then wrongly refuse as "not yours".
-for p in "${paths[@]}"; do
+[ $committed = 1 ] || for p in "${paths[@]}"; do
   case "$p" in /*|../*|*/../*) echo "land.sh: refused - '$p' isn't a repo-relative path" >&2; exit 2 ;; esac
   # Several paths in ONE word: zsh doesn't word-split an unquoted $VAR, so `land.sh msg -- $FILES` arrives as one
   # path (f261, f266) - say that instead of the misleading "no uncommitted change".
@@ -135,7 +198,7 @@ for p in "${paths[@]}"; do
   [ -n "$(git status --porcelain --ignored=matching -- "$p" 2>/dev/null)" ] || {
     echo "land.sh: refused - '$p' has no uncommitted change in this worktree (not yours to land)" >&2; exit 3; }
 done
-echo "land: ${#paths[@]} path(s) are this worktree's own changes"
+[ $committed = 1 ] || echo "land: ${#paths[@]} path(s) are this worktree's own changes"
 
 # 1b. A schema change lands atomically (2026-10-30: powos-agents' work.try_line went out before the shell's bindings had
 # it - home's board subscription stopped decoding): a vendored app's module (apps/<app>/module, shell/vendor/VERSIONS
@@ -146,7 +209,9 @@ if [ -x apps/vendor.sh ] && [ -f shell/vendor/VERSIONS ]; then
     [ -n "$vapp" ] || continue
     vmod= vbind=
     for p in "${paths[@]}"; do case "$p" in apps/$vapp/module|apps/$vapp/module/*|apps/$vapp) vmod=1 ;; shell/vendor/$vdb.js|shell/vendor|shell) vbind=1 ;; esac; done
-    [ -n "$vmod" ] && [ -n "$(git status --porcelain -- "apps/$vapp/module" 2>/dev/null | grep -v 'Cargo.lock$')" ] || continue
+    if [ $committed = 1 ]; then vchg=$(git diff --name-only "$REMOTE/$BASE"...HEAD -- "apps/$vapp/module" 2>/dev/null | grep -v 'Cargo.lock$')
+    else vchg=$(git status --porcelain -- "apps/$vapp/module" 2>/dev/null | grep -v 'Cargo.lock$'); fi
+    [ -n "$vmod" ] && [ -n "$vchg" ] || continue
     if [ -z "$vbind" ] && [ -n "$(git status --porcelain -- "shell/vendor/$vdb.js")" ]; then
       echo "land.sh: refused - apps/$vapp/module and its regenerated shell/vendor/$vdb.js land together: add shell/vendor/$vdb.js to this landing" >&2; exit 3; fi
     echo "land: apps/$vapp/module changed - checking shell/vendor/$vdb.js is what it builds (apps/vendor.sh --check $vapp)"
@@ -158,7 +223,8 @@ fi
 # §4, else refuse and print the rows to add (11-01: four files reached master with markers and no rows). File-scoped,
 # the test's own matcher (--files).
 if [ -f test/tier1/test-hack-registry.sh ]; then
-  if ! hk=$(perl -e 'alarm 30; exec @ARGV' bash test/tier1/test-hack-registry.sh --files "${paths[@]}" 2>&1); then
+  hkpaths=(); for p in "${paths[@]}"; do [ $committed = 1 ] && [ ! -e "$p" ] && continue; hkpaths+=("$p"); done   # deleted in a commit
+  if [ ${#hkpaths[@]} -gt 0 ] && ! hk=$(perl -e 'alarm 30; exec @ARGV' bash test/tier1/test-hack-registry.sh --files "${hkpaths[@]}" 2>&1); then
     printf '%s\n' "$hk" >&2
     echo "land.sh: refused - HACK markers without registry rows: fill in the rows above in docs/REMOTE-POWOS.md §4 and add it to this landing" >&2
     exit 3
@@ -167,12 +233,14 @@ fi
 
 # 2. commit by pathspec only. -f: a path under the gitignored .claude/ that's meant to be tracked (settings.json,
 # hooks, skills) needs it once to enter the index; already-tracked paths are unaffected either way.
-git add -f -- "${paths[@]}" || { echo "land.sh: git add failed" >&2; exit 3; }
-if ! git commit -q -m "$msg" -- "${paths[@]}"; then
-  echo "land.sh: nothing to commit for those paths (already committed?)" >&2; exit 3
+if [ $committed = 0 ]; then
+  git add -f -- "${paths[@]}" || { echo "land.sh: git add failed" >&2; exit 3; }
+  if ! git commit -q -m "$msg" -- "${paths[@]}"; then
+    echo "land.sh: nothing to commit for those paths (already committed?)" >&2; exit 3
+  fi
+  sha=$(git rev-parse --short HEAD)
+  echo "land: committed $sha \"$msg\" (${#paths[@]} path(s))"
 fi
-sha=$(git rev-parse --short HEAD)
-echo "land: committed $sha \"$msg\" (${#paths[@]} path(s))"
 # 2.1. Report-only (11-01 f391): a vendored module this branch changed is published on the phone before its shell goes
 # live (the ship service's MODULE FIRST rule) - said here so the agent knows its shell waits for that publish.
 [ -x tools/phone/module-first-check.sh ] && perl -e 'alarm 30; exec @ARGV' tools/phone/module-first-check.sh HEAD 2>/dev/null | sed 's/^/land: /'
@@ -290,6 +358,17 @@ fi
 final_sha=$(git rev-parse --short HEAD)
 final_subj=$(git log -1 --format=%s)
 echo "land: pushed $final_sha $final_subj"
+# --committed: remember what landed (land-watch never lands it twice), leave the copy, and bring a CLEAN tree (no
+# tracked changes, HEAD not moved meanwhile) onto the new tip; a dirty one keeps its branch - the next land rebases it.
+if [ $committed = 1 ]; then
+  echo "$orig" > "$markf"
+  cd "$top"
+  if [ "$(git rev-parse HEAD)" = "$orig" ] && [ -z "$(git status --porcelain --untracked-files=no 2>/dev/null)" ]; then
+    git rebase -q "$REMOTE/$BASE" >/dev/null 2>&1 && echo "land: this clean worktree rebased onto the landed tip" || git rebase --abort >/dev/null 2>&1
+  else
+    echo "land: uncommitted changes left as they are (the branch is rebased by your next land)"
+  fi
+fi
 
 # Auto-request ship for critical paths (shell/, targets/android/, apps/, lib/, tools/app-api/)
 # unless --no-ship is given or --ship was already explicitly set.
@@ -308,6 +387,7 @@ fi
 
 # 4.5. warn about untracked files left in the worktree (excluding gitignored and symlinks)
 untracked=()
+[ $committed = 1 ] ||
 while IFS= read -r f; do
   [ -z "$f" ] && continue
   # Skip gitignored files
