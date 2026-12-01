@@ -371,7 +371,10 @@ class Phone:
         any page (visible over CDP), app <pkg> (its activity resumed in front)."""
         if screen:
             if self.screen() != screen:
-                self.root(f"cmd device_state state {3 if screen == 'inner' else 0}")
+                # Marked as the tools' own input (powos-selfinput, window-lock.sh/idle.sh): the panels' resume moves the
+                # touch IRQs with no finger, which touched() would otherwise read as the user.
+                self.root("echo $(( $(date +%s) + 8 )) > /data/local/tmp/powos-selfinput; "
+                          f"cmd device_state state {3 if screen == 'inner' else 0}")
                 if not self.wait(lambda: self.screen() == screen, timeout):
                     return False, f"needs the {screen} screen (on '{self.screen()}' after cmd device_state)"
         if page == "home":
@@ -622,6 +625,8 @@ USAGE = """powcheck.py <command> [args]   (prints the answer; JSON for objects; 
   timer-start <name> [s] | timer-cancel <name>
   task-open <component> [mode] | task-mode <pkg> | task-close <pkg>
   log-mark | logcat-since <mark> [tag...]
+  screen                              inner|cover (wm size), rc 1 if neither
+  be-on [screen=inner|cover] [page=P] [app=PKG] [timeout=S]   get there and confirm; rc 1 + why if not there
   idle | shot <out.png> | region-stats <png> x y w h | region-diff <a.png> <b.png> x y w h"""
 
 
@@ -681,6 +686,15 @@ def main(argv):
             _print(p.log_mark())
         elif c == "logcat-since":
             _print(p.logcat_since(a[0], a[1:]))
+        elif c == "screen":
+            v = p.screen()
+            _print(v)
+            return 0 if v else 1
+        elif c == "be-on":
+            kw = dict(x.split("=", 1) for x in a)
+            ok, why = p.be_on(kw.get("page"), kw.get("app"), kw.get("screen"), float(kw.get("timeout", 15)))
+            _print(why)
+            return 0 if ok else 1
         elif c == "idle":
             i, s = p.idle()
             _print(f"idle={i} screen={s}")
