@@ -266,7 +266,7 @@ class Phone:
             self.bridge("notifications.dismiss", [k], page=page)
         return len(keys)
 
-    # --- PowOS's screensaver (dream.sh's three ways, each checked on its own) ------------------------------------
+    # --- PowOS's screensaver (three ways, each checked on its own; was dream.sh) -----------------------------------
     DREAM = "com.powos.app/dev.omalauncher.shell.PowosDozeService"
 
     def dream_line(self):

@@ -363,5 +363,92 @@ class Migrated(Base):
         self.assertNotIn("FAIL", r.stdout)
 
 
+    # --- standby.py / aod.py: PowOS's screensaver (dream_start/stop/restore, settings put back exactly) ------------------
+    USER = {"secure": {"screensaver_components": "com.google.android.deskclock/.Screensaver"},
+            "system": {"accelerometer_rotation": "1"}}
+
+    def put_back(self):
+        st = self.f.state()
+        self.assertEqual(st["settings"], self.USER)  # unset ones deleted again, never written as "null"
+        self.assertIsNone(st["dream"])
+
+    def standby_dom(self):
+        return {"standby": {".standby-time": [{"text": "12:34"}], ".standby-stack": [{}, {}],
+                            ".standby-stack[data-stack=left] .standby-card": [{"dataset": {"kind": "clock"}}],
+                            ".standby": [{"dataset": {"night": "0"}}]}}
+
+    def test_standby_pass(self):
+        self.f.set(settings=self.USER, dom=self.standby_dom())
+        r = self.check("standby.py")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("PASS: the dream is up (root cmd dreams start-dreaming)", r.stdout)
+        self.assertIn("PASS: a tap ended StandBy", r.stdout)
+        self.assertIn("PASS: StandBy shows on the charger and a tap ends it", r.stdout)
+        self.assertTrue(any(i.startswith("tap 621 558") for i in self.f.state()["input"]), self.f.state()["input"])
+        self.put_back()
+
+    def test_standby_not_charging_skips_untouched(self):
+        self.f.set(settings=self.USER, charging=False)
+        r = self.check("standby.py")
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "SKIP: not plugged in - StandBy shows only on a charger"))
+        self.put_back()
+
+    def test_standby_tap_not_ending_fails_and_puts_back(self):
+        self.f.set(settings=self.USER, dom=self.standby_dom(), tap_ends_dream=False)
+        r = self.check("standby.py")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("FAIL: StandBy still up 5 s after a tap", r.stdout)
+        self.put_back()
+
+    def test_standby_shim(self):
+        self.f.set(settings=self.USER, dom=self.standby_dom())
+        r = self.f.run(["bash", str(ROOT / "tools/phone/verify/standby.sh")])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def aod_dom(self, title=None, buttons=0, fp=False):
+        d = {".aod-time": [{"text": "12:34"}], ".aod-transport button": [{}] * buttons}
+        if title:
+            d[".aod-title"] = [{"text": title}]
+        if fp:
+            d[".aod-fp"] = [{}]
+        return {"standby": d}
+
+    def test_aod_pass_playing(self):
+        self.f.set(settings=self.USER, dom=self.aod_dom("Song · Artist", 3), playing=True)
+        r = self.check("aod.py")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("PASS: now playing on the aod", r.stdout)
+        self.assertIn("PASS: no spot (sensor:", r.stdout)
+        self.put_back()
+
+    def test_aod_pass_nothing_playing(self):
+        self.f.set(settings=self.USER, dom=self.aod_dom())
+        r = self.check("aod.py")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("PASS: nothing playing on the phone", r.stdout)
+
+    def test_aod_playing_without_line_fails(self):
+        self.f.set(settings=self.USER, dom=self.aod_dom(), playing=True)
+        r = self.check("aod.py")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("FAIL: the phone plays, the aod has no now-playing line", r.stdout)
+        self.put_back()
+
+    def test_aod_fingerprint_spot(self):
+        self.f.set(dom=self.aod_dom(fp=True), sensor={"kind": "udfps", "enrolled": True})
+        self.assertEqual(self.check("aod.py").returncode, 0)
+        self.f.set(dom=self.aod_dom(fp=True), sensor={"kind": "side", "enrolled": True})
+        r = self.check("aod.py")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("FAIL: a spot drawn without an in-display sensor", r.stdout)
+        self.f.set(dom=self.aod_dom(), sensor={"kind": "udfps", "enrolled": True})
+        self.assertIn("FAIL: an in-display sensor, no spot", self.check("aod.py").stdout)
+
+    def test_aod_not_charging_skips(self):
+        self.f.set(charging=False)
+        r = self.check("aod.py")
+        self.assertEqual((r.returncode, r.stdout.strip()), (0, "SKIP: not plugged in - the screensaver shows only on a charger"))
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)

@@ -4,7 +4,7 @@
 FakePhone(tmp) writes into tmp:
   adb.sh     `adb.sh shell <string>` runs <string> in a real sh (the phone's), PATH = the fake binaries below, as the
              shell uid (FAKE_UID=2000); `su -c <s>` runs <s> as root (FAKE_UID=0). Every call is logged (calls.log).
-  bin/       su, cmd (notification post / dreams), dumpsys (dreams, battery, notification, power), settings, input, am,
+  bin/       su, cmd (notification post / dreams), dumpsys (dreams, battery, notification, power, media_session), settings, input, am,
              logcat, wm - all reading/writing state.json, with the phone's real rules where checks tripped on them:
              `cmd dreams start-dreaming` is root-only and the verb is start-dreaming; a notification posted as root is
              listed under no package; Somnambulator does nothing unless state["somnambulator"] is true.
@@ -62,6 +62,7 @@ elif me == "dumpsys":
     w = a[0] if a else ""
     if w == "dreams": out.append(f"  mCurrentDream={'DreamToken' + st['dream'] if st['dream'] else 'null'}")
     elif w == "battery": out.append(f"  AC powered: {'true' if st['charging'] else 'false'}\n  USB powered: false")
+    elif w == "media_session": out.append(f"    state=PlaybackState {{state={3 if st.get('playing') else 2}, position=0}}")
     elif w == "power": out.append(f"  mWakefulness={st['power']}")
     elif w == "activity": out.append(f"  mResumedActivity: ActivityRecord{{1 u0 {st['front']} t1}}" if st.get("front") else "")
     elif w == "notification": out += [f"  NotificationRecord(key={n['key']}: tag={n['tag']} text={n['text']})" for n in st["notifs"]]
@@ -72,6 +73,7 @@ elif me == "settings":
     elif a[0] == "delete": st["settings"][ns].pop(key, None); save()
 elif me == "input":
     if a[:2] == ["keyevent", "KEYCODE_BACK"]: st["dream"] = None
+    if a[:1] == ["tap"] and st.get("tap_ends_dream", True): st["dream"] = None  # a dream ends on a touch
     st.setdefault("input", []).append(" ".join(a)); save()
 elif me == "am":
     if a[:1] == ["start"] and "android.intent.category.HOME" in a and st.get("home_comes", True):
