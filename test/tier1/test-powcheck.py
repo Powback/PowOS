@@ -1,0 +1,335 @@
+#!/usr/bin/env python3
+"""tools/phone/verify/lib/powcheck.py against a FAKE PHONE (test/tier1/fake-phone/fakephone.py): every primitive, and
+each trap that false-failed a check on 12-01 (quoting, SIGPIPE, bridge arg shape, root-posted notification, the dream
+verb). Then the migrated checks' tier-1 runs on the fake phone with the verdicts they must give.
+  python3 test/tier1/test-powcheck.py     exit 0 = all pass"""
+import importlib
+import os
+import shutil
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+import zlib
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools/phone/verify/lib"))
+sys.path.insert(0, str(ROOT / "test/tier1/fake-phone"))
+from fakephone import FakePhone  # noqa: E402
+
+LIB = ROOT / "tools/phone/verify/lib/powcheck.py"
+if not shutil.which("node"):
+    print("SKIP - no node (the fake phone's page runs in node)")
+    sys.exit(0)
+
+
+def png(path, w, h, fn):
+    raw = b"".join(b"\0" + bytes(v for x in range(w) for v in fn(x, y)) for y in range(h))
+    chunk = lambda t, b: struct.pack(">I", len(b)) + t + b + struct.pack(">I", zlib.crc32(t + b))  # noqa: E731
+    open(path, "wb").write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+                           + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp(prefix="powcheck.")
+        self.f = FakePhone(self.tmp)
+        self._env = {k: os.environ.get(k) for k in self.f.env}
+        os.environ.update(self.f.env)
+        import powcheck
+        self.pc = importlib.reload(powcheck)
+        self.p = self.pc.Phone()
+
+    def tearDown(self):
+        for k, v in self._env.items():
+            if v is None:
+                os.environ.pop(k, None)
+            else:
+                os.environ[k] = v
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+
+class Shell(Base):
+    def test_shell_any_quoting(self):
+        for c, want in (("echo 'it'\"'\"'s'", "it's"), ("date -r 0 +'%s %S' >/dev/null; echo ok", "ok"),
+                        ("printf '%s|' a 'b c'", "a|b c|"), ("echo $((1+2))", "3")):
+            self.assertEqual(self.p.shell(c).out, want, c)
+            self.assertEqual(self.p.root(c).out, want, "root: " + c)
+
+    def test_root_is_root_shell_is_not(self):
+        self.assertEqual(self.p.root("echo $FAKE_UID").out, "0")
+        self.assertEqual(self.p.shell("echo $FAKE_UID").out, "2000")
+
+    def test_list_form_quotes_each_arg(self):
+        self.assertEqual(self.p.shell(["echo", "a b", "it's", "$HOME"]).out, "a b it's $HOME")
+
+    def test_rc_and_no_cr(self):
+        r = self.p.shell("echo x; exit 7")
+        self.assertEqual((r.rc, r.out), (7, "x"))
+
+    def test_su_cmd_plain_without_quote(self):
+        self.assertEqual(self.pc.su_cmd("ls /data"), "su -c 'ls /data'")
+        self.assertIn("base64 -d", self.pc.su_cmd("echo 'a'"))
+
+    def test_long_output_no_sigpipe(self):
+        # The grep -q trap: the whole output read, never cut by a reader leaving early.
+        self.assertEqual(len(self.p.shell("seq 1 50000").out.splitlines()), 50000)
+
+    def test_settings_null_roundtrip(self):
+        self.assertIsNone(self.p.settings_get("secure", "x"))
+        self.p.settings_put("secure", "x", "a b")
+        self.assertEqual(self.p.settings_get("secure", "x"), "a b")
+        self.p.settings_put("secure", "x", None)
+        self.assertNotIn("x", self.f.state()["settings"]["secure"])
+
+    def test_size(self):
+        self.assertEqual(self.p.size(), (1116, 2484))
+
+
+class Cdp(Base):
+    def test_eval_values(self):
+        self.assertEqual(self.p.eval("home", "1+1"), 2)
+        self.assertEqual(self.p.eval("home", "'a\"b'"), 'a"b')
+        self.assertEqual(self.p.eval("home", "({k:[1,'x']})"), {"k": [1, "x"]})
+        self.assertIsNone(self.p.eval("home", "undefined"))
+
+    def test_eval_throw_is_bridge_error(self):
+        with self.assertRaises(self.pc.BridgeError):
+            self.p.eval("home", "(()=>{throw new Error('boom')})()")
+
+    def test_transport_miss_raises_never_empty(self):
+        self.f.set(cdp_fail=1)
+        with self.assertRaises(self.pc.CdpError):
+            self.p.eval("home", "1")
+
+    def test_object_literal_braces_survive(self):
+        # 71e46670: bash brace-expanded "{k:n.key,t:n.title}" into four evals. Here the js is one argv string.
+        self.assertEqual(self.p.eval("shade", "[{k:1,t:2}].map(n=>({k:n.k,t:n.t}))"), [{"k": 1, "t": 2}])
+
+
+class Bridge(Base):
+    def test_args_must_be_a_list(self):
+        for bad in ({"a": 1}, "x", 3):
+            with self.assertRaises(TypeError):
+                self.p.bridge("automations.save", bad)
+
+    def test_exact_shape_reaches_the_host(self):
+        self.p.bridge("automations.save", [[{"id": "a"}]])
+        self.assertEqual(self.f.state()["automations"], [{"id": "a"}])
+        # 8b7a759c: the list passed bare = the host read the first item as the list.
+        with self.assertRaises(self.pc.BridgeError) as e:
+            self.p.bridge("automations.save", [{"id": "a"}])
+        self.assertIn("JSONArray", str(e.exception))
+
+    def test_retry_on_transport_miss(self):
+        self.f.set(cdp_fail=2)
+        self.assertEqual(self.p.bridge("qs.state", []), {"dnd": False})
+
+    def test_gives_up_after_tries(self):
+        self.f.set(cdp_fail=9)
+        with self.assertRaises(self.pc.CdpError):
+            self.p.bridge("qs.state", [], tries=3)
+
+    def test_warm_waits_for_a_slow_page(self):
+        # 7afdd027: the emu's hidden shade page: "no answer" to the first calls, then normal.
+        self.f.set(no_answer=2)
+        self.assertEqual(self.p.bridge("qs.state", [], page="shade"), {"dnd": False})
+        self.assertEqual(self.f.state()["no_answer"], 0)
+
+    def test_page_never_ready_is_not_judged(self):
+        self.f.set(no_answer=99)
+        with self.assertRaises(self.pc.PageNotReady):
+            self.p.warm("shade", timeout=1)
+
+    def test_fn_and_reject(self):
+        self.assertEqual(self.p.bridge("qs.state", [], fn="s=>String(s.dnd)"), "false")
+        with self.assertRaises(self.pc.BridgeError):
+            self.p.bridge("no.such", [])
+
+    def test_wait(self):
+        n = {"i": 0}
+
+        def f():
+            n["i"] += 1
+            return n["i"] >= 3 and "yes"
+        self.assertEqual(self.p.wait(f, 5, 0.01), "yes")
+        self.assertIsNone(self.p.wait(lambda: False, 0.05, 0.01))
+
+
+class Notifications(Base):
+    def test_post_as_shell_listed_and_dismissed(self):
+        self.p.notif_post("tag-1", "it's a title", "text with 'quotes' and $x")
+        self.p.notif_post("other", "t", "x")
+        keys = self.p.notif_keys("tag-1")
+        self.assertEqual(len(keys), 1)
+        self.assertTrue(keys[0].startswith("0|com.android.shell|"))
+        self.assertEqual(self.f.state()["notifs"][0]["title"], "it's a title")
+        self.assertEqual(self.f.state()["notifs"][0]["text"], "text with 'quotes' and $x")
+        self.assertEqual(self.p.notif_dismiss("tag-1"), 1)
+        self.assertEqual([n["tag"] for n in self.f.state()["notifs"]], ["other"])  # never anything else
+
+    def test_root_post_is_the_trap(self):
+        # 2f7e6f20: why notif_post goes as the shell uid - posted as root, the host lists nothing under the shell.
+        self.p.root("cmd notification post -t t tag-r x")
+        self.assertEqual(self.p.notif_keys("tag-r"), [])
+
+
+class Dream(Base):
+    def test_root_verb(self):
+        ok, how = self.p.dream_start()
+        self.assertTrue(ok)
+        self.assertEqual(how, "root cmd dreams start-dreaming")
+        self.assertTrue(self.p.dream_on())
+        self.assertTrue(self.p.dream_stop())
+        self.assertFalse(self.p.dream_on())
+
+    def test_not_charging_never_starts_and_says_why(self):
+        self.f.set(charging=False)
+        self.assertFalse(self.p.charging())
+        ok, why = self.p.dream_start(wait_s=0.1, timeout_wait_s=0.1)
+        self.assertFalse(ok)
+        self.assertIn("Somnambulator", why)
+        self.assertEqual(self.f.state()["settings"]["system"]["screen_off_timeout"], "10000")
+        self.p.dream_restore()
+        self.assertNotIn("screen_off_timeout", self.f.state()["settings"]["system"])
+
+    def test_shell_uid_refused(self):
+        self.assertIn("Security exception", self.p.shell("cmd dreams start-dreaming").out)
+
+
+class Misc(Base):
+    def test_timer(self):
+        self.assertEqual(self.p.timer_start("t 1", 60), {"ok": True})
+        self.assertEqual(self.f.state()["timers"], {"t 1": 60})
+        self.assertEqual(self.p.timer_cancel("t 1"), {"ok": True})
+        self.assertEqual(self.f.state()["timers"], {})
+
+    def test_task(self):
+        self.p.task_open("com.oneplus.calculator/.Main", 5)
+        self.assertEqual(self.p.task_mode("com.oneplus.calculator"), (100, "freeform"))
+        self.assertIsNone(self.p.task_mode("com.other"))
+        self.assertTrue(self.p.task_close("com.oneplus.calculator"))
+        self.assertIsNone(self.p.task_mode("com.oneplus.calculator"))
+
+    def test_logcat_since(self):
+        self.f.set(logcat=["12-01 10:00:00.000  1  1 I LiveText: old", "12-01 10:05:00.000  1  1 I LiveText: new",
+                           "12-01 10:05:01.000  1  1 I Other: x"])
+        self.assertEqual(self.p.logcat_since("12-01 10:01:00.000", ["LiveText"]).splitlines(),
+                         ["12-01 10:05:00.000  1  1 I LiveText: new"])
+
+    def test_idle_and_touched(self):
+        self.assertEqual(self.p.idle(), (600, "Awake"))
+        self.assertFalse(self.p.touched())
+        self.f.set(idle=0)
+        self.p.t0 -= 5
+        self.assertTrue(self.p.touched())
+
+    def test_regions(self):
+        a, b = os.path.join(self.tmp, "a.png"), os.path.join(self.tmp, "b.png")
+        png(a, 20, 10, lambda x, y: (0, 0, 0))
+        png(b, 20, 10, lambda x, y: (255, 255, 255) if x >= 10 else (0, 0, 0))
+        self.assertEqual(self.pc.region_stats(a, (0, 0, 20, 10))["dominant"], 1.0)
+        s = self.pc.region_stats(b, (0, 0, 20, 10))
+        self.assertAlmostEqual(s["dominant"], 0.5)
+        self.assertGreater(s["edges"], 0)
+        self.assertAlmostEqual(self.pc.region_diff(a, b, (0, 0, 20, 10)), 0.5)
+        self.assertEqual(self.pc.region_diff(a, b, (0, 0, 10, 10)), 0.0)
+        self.f.set(shot_png=b)
+        self.assertTrue(self.p.shot(os.path.join(self.tmp, "c.png")))
+
+
+class Where(Base):
+    def test_screen_forced_and_confirmed(self):
+        self.assertEqual(self.p.screen(), "cover")
+        self.assertEqual(self.p.be_on(screen="inner", timeout=2), (True, "inner"))
+        self.assertEqual(self.p.screen(), "inner")
+        self.p.device_state_reset()
+        self.assertEqual(self.p.screen(), "cover")
+
+    def test_home_brought_and_confirmed(self):
+        self.f.set(front="com.other/.Main")
+        self.assertEqual(self.p.be_on(page="home", timeout=3), (True, "home"))
+        self.assertEqual(self.p.front(), "com.powos.app/andro.marchy.HomeShell")
+
+    def test_not_there_says_why(self):
+        self.f.set(front="com.other/.Main", home_comes=False)
+        ok, why = self.p.be_on(page="home", timeout=0.5)
+        self.assertFalse(ok)
+        self.assertIn("com.other/.Main", why)
+
+    def test_app_front(self):
+        self.p.task_open("com.oneplus.calculator/.Main")
+        self.assertTrue(self.p.be_on(app="com.oneplus.calculator", timeout=1)[0])
+
+
+class CheckVerdicts(Base):
+    def script(self, body):
+        s = os.path.join(self.tmp, "c.py")
+        open(s, "w").write(f"import sys; sys.path.insert(0, {str(LIB.parent)!r})\nfrom powcheck import Check\n{body}\n")
+        return self.f.run([sys.executable, s])
+
+    def test_pass_fail_skip_env(self):
+        r = self.script("c=Check('x'); c.pass_('a'); c.result('all')")
+        self.assertEqual((r.returncode, r.stdout), (0, "PASS: a\nPASS: all\n"))
+        r = self.script("c=Check('x'); c.fail('a'); c.fail('b'); c.result('all')")
+        self.assertEqual((r.returncode, r.stdout.splitlines()[-1]), (1, "FAIL: 2 step(s) failed"))
+        r = self.script("c=Check('x', codes={'skip': 2}); c.skip('no device'); print('after')")
+        self.assertEqual((r.returncode, r.stdout), (2, "SKIP: no device\n"))
+        r = self.script("c=Check('x'); c.env('no bridge')")
+        self.assertEqual((r.returncode, r.stdout), (5, "ENV: no bridge\n"))
+
+    def test_cleanup_lifo_on_every_exit(self):
+        body = "c=Check('x'); c.cleanup(lambda: print('one')); c.cleanup(lambda: 1/0, 'bad'); c.cleanup(lambda: print('two'))\n"
+        for end, rc in (("c.result('ok')", 0), ("raise RuntimeError('crash')", 3), ("import os,signal; os.kill(os.getpid(), signal.SIGTERM)", 143)):
+            r = self.script(body + end)
+            self.assertEqual(r.returncode, rc, r.stderr)
+            lines = [line for line in r.stdout.splitlines() if not line.startswith(("PASS", "INVALID"))]
+            self.assertEqual(lines[:3], ["two", "cleanup bad: failed (division by zero)", "one"], end)
+            self.assertEqual(r.stdout.count("one"), 1)
+
+    def test_budget_ends_with_a_verdict(self):
+        r = self.script("import time\nc=Check('x', budget_s=1); c.step('slow'); c.cleanup(lambda: print('undone'))\n"
+                        "time.sleep(1.2); c.phone.shell('echo hi')")
+        self.assertEqual(r.returncode, 3, r.stderr)
+        self.assertIn("STOP: x: over its 1 s budget in step 'slow' - not judged", r.stdout)
+        self.assertIn("undone", r.stdout)
+
+    def test_crash_is_invalid_not_fail(self):
+        r = self.script("c=Check('x'); c.step('s1'); {}['k']")
+        self.assertEqual(r.returncode, 3)
+        self.assertIn("INVALID: x: check error in step 's1': KeyError", r.stdout)
+
+    def test_be_on_not_there_is_invalid(self):
+        self.f.set(fold_works=False)
+        r = self.script("c=Check('x'); c.be_on(screen='inner', timeout=0.5)")
+        self.assertEqual(r.returncode, 3)
+        self.assertIn("INVALID: x: needs the inner screen", r.stdout)
+
+    def test_out_log(self):
+        out = os.path.join(self.tmp, "out")
+        self.script(f"c=Check('x', out={out!r}); c.fail('y'); c.result('z')")
+        self.assertEqual(open(os.path.join(out, "log.txt")).read(), "FAIL: y\nFAIL: 1 step(s) failed\n")
+
+
+class Cli(Base):
+    def cli(self, *a):
+        return self.f.run([sys.executable, str(LIB), *a])
+
+    def test_cli(self):
+        self.assertEqual(self.cli("eval", "home", "'x'+1").stdout, "x1\n")
+        self.assertEqual(self.cli("bridge", "qs.state", "[]").stdout, '{"dnd": false}\n')
+        r = self.cli("bridge", "automations.save", '{"a":1}')
+        self.assertEqual(r.returncode, 2)
+        self.cli("notif-post", "t1", "a b", "it's")
+        self.assertEqual(self.cli("notif-keys", "t1").stdout.count("com.android.shell"), 1)
+        self.assertEqual(self.cli("notif-dismiss", "t1").stdout, "dismissed 1\n")
+        self.f.set(cdp_fail=9)
+        self.assertEqual(self.cli("eval", "home", "1").returncode, 4)
+        self.assertEqual(self.cli("nope").returncode, 2)
+        self.assertEqual(self.cli("shell", "exit 3").returncode, 3)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=1)

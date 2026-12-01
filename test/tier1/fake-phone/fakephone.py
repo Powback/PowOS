@@ -1,0 +1,206 @@
+#!/usr/bin/env python3
+"""test/tier1/fake-phone/fakephone.py - a FAKE PHONE for the phone checks' tests (test-powcheck.py): no device.
+
+FakePhone(tmp) writes into tmp:
+  adb.sh     `adb.sh shell <string>` runs <string> in a real sh (the phone's), PATH = the fake binaries below, as the
+             shell uid (FAKE_UID=2000); `su -c <s>` runs <s> as root (FAKE_UID=0). Every call is logged (calls.log).
+  bin/       su, cmd (notification post / dreams), dumpsys (dreams, battery, notification, power), settings, input, am,
+             logcat, wm - all reading/writing state.json, with the phone's real rules where checks tripped on them:
+             `cmd dreams start-dreaming` is root-only and the verb is start-dreaming; a notification posted as root is
+             listed under no package; Somnambulator does nothing unless state["somnambulator"] is true.
+  cdp.sh     `cdp.sh eval <page> <js>`: the js run in node with a fake page (window.__powosHost / PowosHost bridge,
+             localStorage, document) and printed as cdp.ts prints (JSON.stringify(v, null, 1)). The bridge's methods
+             answer from state.json; args that aren't a JSON array are refused as the host refuses them
+             ("cannot be converted to JSONArray"). state["cdp_fail"] = N: the next N calls are transport misses.
+  idle.sh    prints "idle=<state idle> screen=<state screen>".
+  shot.sh    writes state["shot_png"] (a path) to the out file.
+"""
+import json
+import os
+import stat
+import subprocess
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+STATE0 = {
+    "settings": {"secure": {}, "system": {}},
+    "notifs": [], "next_id": 1, "dream": None, "charging": True, "somnambulator": False,
+    "timers": {}, "automations": [], "local": {}, "dom": {}, "idle": 600, "screen": "Awake",
+    "cdp_fail": 0, "logcat": [], "tasks": [], "size": "1116x2484", "power": "Awake", "front": "",
+}
+
+BIN = r'''#!/usr/bin/env python3
+import json, os, sys, time
+S = os.environ["FAKE_STATE"]
+st = json.load(open(S))
+def save(): json.dump(st, open(S, "w"))
+me, a = os.path.basename(sys.argv[0]), sys.argv[1:]
+uid = int(os.environ.get("FAKE_UID", "2000"))
+out = []
+if me == "su":
+    if a[:1] != ["-c"]: sys.exit(64)
+    os.environ["FAKE_UID"] = "0"
+    os.execvp("sh", ["sh", "-c", a[1]])
+elif me == "cmd" and a[:2] == ["notification", "post"]:
+    r = a[2:]; title = ""
+    if r[:1] == ["-t"]: title, r = r[1], r[2:]
+    tag, text = r[0], " ".join(r[1:])
+    pkg = "com.android.shell" if uid == 2000 else "android"
+    if uid == 0: pkg = None  # 2f7e6f20: as root it is listed under no package the host shows
+    i = st["next_id"]; st["next_id"] += 1
+    if pkg: st["notifs"].append({"key": f"0|{pkg}|{i}|{tag}|{uid}", "pkg": pkg, "title": title, "text": text, "tag": tag})
+    save(); out.append("Notification posted.") if pkg else None
+elif me == "cmd" and a[:1] == ["dreams"]:
+    if uid != 0: out.append("Security exception: Shell does not have permission"); print("\n".join(out)); sys.exit(255)
+    if a[1:2] == ["start-dreaming"]:
+        c = st["settings"]["secure"].get("screensaver_components")
+        if c and st["charging"]: st["dream"] = c
+    elif a[1:2] == ["stop-dreaming"]: st["dream"] = None
+    else: out.append(f"Unknown command: {a[1:2]}")
+    save()
+elif me == "dumpsys":
+    w = a[0] if a else ""
+    if w == "dreams": out.append(f"  mCurrentDream={'DreamToken' + st['dream'] if st['dream'] else 'null'}")
+    elif w == "battery": out.append(f"  AC powered: {'true' if st['charging'] else 'false'}\n  USB powered: false")
+    elif w == "power": out.append(f"  mWakefulness={st['power']}")
+    elif w == "activity": out.append(f"  mResumedActivity: ActivityRecord{{1 u0 {st['front']} t1}}" if st.get("front") else "")
+    elif w == "notification": out += [f"  NotificationRecord(key={n['key']}: tag={n['tag']})" for n in st["notifs"]]
+elif me == "settings":
+    ns, key = a[1], a[2]
+    if a[0] == "get": out.append(str(st["settings"][ns].get(key, "null")))
+    elif a[0] == "put": st["settings"][ns][key] = a[3]; save()
+    elif a[0] == "delete": st["settings"][ns].pop(key, None); save()
+elif me == "input":
+    if a[:2] == ["keyevent", "KEYCODE_BACK"]: st["dream"] = None
+    st.setdefault("input", []).append(" ".join(a)); save()
+elif me == "am":
+    if a[:1] == ["start"] and "android.intent.category.HOME" in a and st.get("home_comes", True):
+        st["front"] = "com.powos.app/andro.marchy.HomeShell"; save()
+    elif a[:1] == ["start"] and "com.android.systemui/.Somnambulator" in a and st["somnambulator"]:
+        st["dream"] = st["settings"]["secure"].get("screensaver_components"); save()
+    elif a[:1] == ["start"] and "-n" in a:
+        comp = a[a.index("-n") + 1]; st["front"] = comp.replace("/.", "/" + comp.split("/")[0] + ".") if "/." in comp else comp; mode = a[a.index("--windowingMode") + 1] if "--windowingMode" in a else "1"
+        tid = 100 + len(st["tasks"]); st["tasks"].append({"id": tid, "comp": comp, "mode": {"1": "fullscreen", "5": "freeform"}.get(mode, mode)}); save()
+        out.append("Status: ok")
+    elif a[:2] == ["stack", "list"]:
+        out += [f"RootTask id={t['id']} bounds=[0,0][1,1] displayId=0 userId=0\n  taskId={t['id']}: {t['comp']} bounds=[0,0][1,1] userId=0 visible=true mode={t['mode']}" for t in st["tasks"]]
+    elif a[:2] == ["stack", "remove"]:
+        st["tasks"] = [t for t in st["tasks"] if str(t["id"]) != a[2]]; save()
+elif me == "logcat":
+    lines = st["logcat"]
+    if "-T" in a: m = a[a.index("-T") + 1]; lines = [l for l in lines if l[:18] >= m]
+    if "-s" in a: tags = a[a.index("-s") + 1:]; lines = [l for l in lines if any(f" {t}:" in l for t in tags)]
+    out += lines
+elif me == "wm" and a[:1] == ["size"]:
+    out.append(f"Physical size: {st['size']}")
+elif me == "cmd" and a[:1] == ["device_state"]:
+    if uid != 0: sys.exit(255)
+    if not st.get("fold_works", True): sys.exit(0)
+    if a[1:3] == ["state", "3"]: st["size"] = "2268x2440"
+    elif a[1:3] == ["state", "0"]: st["size"] = "1116x2484"
+    elif a[1:3] == ["state", "reset"]: st["size"] = st.get("size0", "1116x2484")
+    save()
+if out: print("\n".join(out))
+'''
+
+CDP = r'''#!/usr/bin/env node
+const fs = require("fs"), vm = require("vm"), path = require("path");
+const S = process.env.FAKE_STATE, st = JSON.parse(fs.readFileSync(S, "utf8"));
+const save = () => fs.writeFileSync(S, JSON.stringify(st));
+fs.appendFileSync(path.join(path.dirname(S), "cdp.log"), process.argv.slice(2).join(" ").slice(0, 400) + "\n");
+const [cmd, page, js] = process.argv.slice(2);
+if (st.cdp_fail > 0) { st.cdp_fail--; save(); console.log("cdp: adb: phone offline"); process.exit(2); }
+if (cmd !== "eval") process.exit(2);
+const methods = {
+  "notifications.list": () => ({ items: st.notifs.map(n => ({ key: n.key, pkg: n.pkg, title: n.title, text: n.text, time: 1, clearable: true })), snooze: true }),
+  "notifications.dismiss": ([k]) => { st.notifs = st.notifs.filter(n => n.key !== k); return true; },
+  "system.tool": ([name, a]) => {
+    if (name === "timer_start") { st.timers[a.name] = a.seconds; return { ok: true }; }
+    if (name === "timer_cancel") { const had = a.name in st.timers; delete st.timers[a.name]; return { ok: had }; }
+    throw "unknown tool " + name;
+  },
+  "automations.list": () => st.automations,
+  "automations.save": ([l]) => { if (!Array.isArray(l)) throw "Value " + JSON.stringify(l) + " cannot be converted to JSONArray"; st.automations = l; return l; },
+  "qs.state": () => ({ dnd: !!st.dnd }),
+  "lock.sensor": () => st.sensor || { kind: "side", enrolled: true },
+};
+const host = { resolve: () => {}, reject: () => {} };
+const window = {
+  __powosHost: host,
+  PowosHost: { postMessage(s) {
+    const [id, m, aj] = JSON.parse(s); let args;
+    try { args = JSON.parse(aj); } catch { args = null; }
+    if (st.no_answer > 0) { st.no_answer--; save(); return; }  // the bridge's own 8 s timeout says "no answer"
+    setTimeout(() => {
+      if (!Array.isArray(args)) return host.reject(id, "Value " + aj + " cannot be converted to JSONArray");
+      if (!methods[m]) return host.reject(id, "unknown method " + m);
+      try { const v = methods[m](args); save(); host.resolve(id, v); } catch (e) { host.reject(id, String(e)); }
+    }, 5);
+  } },
+};
+const els = sel => ((st.dom[page] || {})[sel] || []).map(e => ({ textContent: e.text || "", dataset: e.dataset || {},
+  getBoundingClientRect: () => { const [l, t, w, h] = e.rect || [0, 0, 0, 0]; return { left: l, top: t, width: w, height: h }; },
+  scrollIntoView() {} }));
+const ls = st.local[page] = st.local[page] || {};
+const ctx = { window, devicePixelRatio: 1, innerWidth: 1116, innerHeight: 2484, JSON, Promise, Math, String, Array, Object, setTimeout,
+  document: { querySelector: s => els(s)[0] || null, querySelectorAll: s => els(s), hidden: !!st.page_hidden, visibilityState: st.page_hidden ? "hidden" : "visible" },
+  localStorage: { getItem: k => (k in ls ? ls[k] : null), setItem: (k, v) => { ls[k] = String(v); save(); }, removeItem: k => { delete ls[k]; save(); } },
+  btoa: s => Buffer.from(s, "binary").toString("base64"), atob: s => Buffer.from(s, "base64").toString("binary") };
+Object.assign(window, ctx);
+(async () => {
+  let v;
+  try { v = await vm.runInNewContext(js, ctx); } catch (e) { v = String(e && e.stack || e); }
+  console.log(JSON.stringify(v, null, 1));
+  process.exit(0);
+})();
+'''
+
+ADB = r'''#!/bin/sh
+d=$(dirname "$0"); echo "CALL $*" >> "$d/calls.log"
+[ "$1" = shell ] || exit 64
+shift
+FAKE_STATE="$d/state.json" FAKE_UID=2000 PATH="$d/bin:$PATH" exec sh -c "$*"
+'''
+
+
+class FakePhone:
+    def __init__(self, tmp, **state):
+        self.d = tmp
+        os.makedirs(os.path.join(tmp, "bin"), exist_ok=True)
+        self.state_path = os.path.join(tmp, "state.json")
+        self.set(**{**json.loads(json.dumps(STATE0)), **state})
+        for name in ("su", "cmd", "dumpsys", "settings", "input", "am", "logcat", "wm"):
+            self._w(os.path.join("bin", name), BIN)
+        self._w("adb.sh", ADB)
+        self._w("cdp.sh", CDP)
+        self._w("idle.sh", '#!/usr/bin/env python3\nimport json,os\ns=json.load(open(os.path.join(os.path.dirname(__file__),"state.json")))\nprint(f"idle={s[\'idle\']} screen={s[\'screen\']}")\n')
+        self._w("shot.sh", '#!/usr/bin/env python3\nimport json,os,shutil,sys\ns=json.load(open(os.path.join(os.path.dirname(__file__),"state.json")))\nshutil.copy(s["shot_png"],sys.argv[1]) if s.get("shot_png") else sys.exit(3)\nprint("saved",sys.argv[1])\n')
+        self.env = {"A": self.p("adb.sh"), "POWCHECK_CDP": self.p("cdp.sh"), "POWCHECK_IDLE": self.p("idle.sh"),
+                    "POWCHECK_SHOT": self.p("shot.sh"), "FAKE_STATE": self.state_path, "POWCHECK_RETRY_S": "0", "POWCHECK_PROBE_MS": "200"}
+
+    def p(self, name):
+        return os.path.join(self.d, name)
+
+    def _w(self, name, text):
+        with open(self.p(name), "w") as f:
+            f.write(text)
+        os.chmod(self.p(name), os.stat(self.p(name)).st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+    def state(self):
+        with open(self.state_path) as f:
+            return json.load(f)
+
+    def set(self, **kv):
+        s = self.state() if os.path.exists(self.state_path) else {}
+        s.update(kv)
+        with open(self.state_path, "w") as f:
+            json.dump(s, f)
+
+    def calls(self):
+        try:
+            return open(self.p("calls.log")).read().splitlines()
+        except FileNotFoundError:
+            return []
+
+    def run(self, argv, **kw):
+        return subprocess.run(argv, text=True, capture_output=True, env={**os.environ, **self.env}, timeout=60, **kw)
