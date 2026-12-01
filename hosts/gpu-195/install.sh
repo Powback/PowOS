@@ -7,6 +7,7 @@
 #         http://stt.pow), resident. Devices are pinned by CDI UUID name (CDI index names follow device minors).
 #         llm-pool is an external prerequisite owned by local-llm-stack/hosts/gpu-195; never deployed here
 #   CPU:  voice-agent (VoiceAgent backend, /ws) + voice-web (Astro UI)
+#   GPU1 extras for VoiceAgent: voice-tts-velvet (VelvetVoice TTS, resident, :8890)
 #
 # Everything is a rootless podman quadlet (~/.config/containers/systemd -> systemd --user, linger on, so it starts at
 # boot) and a registered unit (units/gpu-195/*.json -> powos units). GPUs come from CDI: the image's
@@ -37,7 +38,7 @@ mkdir -p "$QUADLETS" "$CONF" /var/lib/powos/models/{hf,torch,vllm} /var/lib/powo
 # GPU0 wake-room lease lock: voice-llm-gateway and local-llm-stack's llm-pool flock it (same path in its installer).
 [[ -e "$GPU_LEASE_DIR/gpu0-wake-room.lock" ]] || : > "$GPU_LEASE_DIR/gpu0-wake-room.lock"
 # Explicit ownership list: adding a quadlet must not silently adopt an external service.
-for unit in voice.network voice-stt.container voice-tts.container voice-llm.container stt-batch.container voice-llm-gateway.container voice-agent.container voice-web.container; do
+for unit in voice.network voice-stt.container voice-tts.container voice-llm.container stt-batch.container voice-llm-gateway.container voice-agent.container voice-web.container voice-tts-velvet.container; do
     install -m 644 "$HERE/quadlets/$unit" "$QUADLETS/"
 done
 install -m 644 "$HERE/voiceagent.env" "$CONF/voiceagent.env"
@@ -54,6 +55,13 @@ if [[ "${1:-}" != "--no-build" ]]; then
     podman build -t localhost/voiceagent-backend:latest "$VA/VoiceAgentWeb/services/voice-agent"
     podman build -t localhost/voice-llm-gateway:latest -f "$HERE/voice-llm-gateway/Containerfile" "$HERE/voice-llm-gateway"
     podman build -t localhost/voiceagent-web:latest "$VA/VoiceAgentWeb"
+    podman build -t localhost/voice-tts-velvet:latest "$VA/services/velvetvoice"
+fi
+# VelvetVoice runs offline (HF_HUB_OFFLINE=1): fetch its small bundle (266 MB) once.
+mkdir -p /var/lib/powos/models/velvetvoice
+if [[ ! -s /var/lib/powos/models/velvetvoice/tts_backbone/velvet_small.pt ]]; then
+    podman run --rm --security-opt label=disable -v /var/lib/powos/models/velvetvoice:/models localhost/voice-tts-velvet:latest \
+        python -c 'from huggingface_hub import hf_hub_download as d; d("YatharthS/VelvetVoice", "tts_backbone/velvet_small.pt", local_dir="/models")'
 fi
 
 loginctl show-user "$USER" -p Linger | grep -q yes || loginctl enable-linger "$USER"
@@ -63,5 +71,6 @@ for m in "$REPO"/units/gpu-195/*.json; do
     python3 "$REPO/lib/apps/powos-units" register "$m"
 done
 systemctl --user start voice-stt.service voice-tts.service voice-llm.service stt-batch.service voice-llm-gateway.service
+systemctl --user start voice-tts-velvet.service
 systemctl --user restart voice-agent.service voice-web.service
-echo "voice path up: http://voiceagent.pow (Traefik on .100), backend :9000, stt :8000, tts :8880, llm :8100; stt.pow :8001; llm-gpu.pow :9292"
+echo "voice path up: http://voiceagent.pow (Traefik on .100), backend :9000, stt :8000, tts :8880, llm :8100; velvet tts :8890; stt.pow :8001; llm-gpu.pow :9292"

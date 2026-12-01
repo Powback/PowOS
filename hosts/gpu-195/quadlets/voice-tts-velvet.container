@@ -1,0 +1,32 @@
+# gpu-195 voice: VelvetVoice TTS (Pocket-TTS based, "small" 18M bundle, 27 preset voices) with a Kokoro-shaped API:
+# GET /health, GET /v1/audio/voices, POST /v1/audio/speech -> 24 kHz 16-bit mono WAV. Resident on GPU1 (~0.7-1 GiB),
+# loaded and warmed up at start. Code: VoiceAgent services/velvetvoice (image built by install.sh).
+# Weights: /var/lib/powos/models/velvetvoice (tts_backbone/velvet_small.pt), offline at run time.
+# Unit: powos units show voice-tts-velvet  (repo units/gpu-195/voice-tts-velvet.json)
+[Unit]
+Description=PowOS voice - TTS (VelvetVoice, GPU1)
+After=network-online.target
+Wants=network-online.target
+
+[Container]
+ContainerName=voice-tts-velvet
+Image=localhost/voice-tts-velvet:latest
+Network=voice.network
+PublishPort=8890:8890
+# GPU1 (PCI 02:00.0) by UUID, beside voice-tts/voice-stt/stt-batch: GPU0 stays free for games and voice-llm.
+AddDevice=nvidia.com/gpu=GPU-1a118f88-9cb5-2316-ddda-1ea80ff0af37
+SecurityLabelDisable=true
+Volume=/var/lib/powos/models/velvetvoice:/models
+Environment=HF_HUB_OFFLINE=1
+Environment=VELVET_BUNDLE=small
+Environment=VELVET_DEFAULT_VOICE=anna
+Label=io.powos.unit=voice-tts-velvet
+PodmanArgs=--memory=4g --memory-swap=4g --cpus=2 --pids-limit=512
+
+[Service]
+Restart=always
+RestartSec=5
+TimeoutStartSec=900
+
+[Install]
+WantedBy=default.target
