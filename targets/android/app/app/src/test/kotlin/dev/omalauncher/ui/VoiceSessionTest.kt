@@ -23,23 +23,24 @@ class VoiceSessionTest {
         return b.array()
     }
 
-    @Test fun startCarriesTheModeAndEndOfSpeech() {
-        val dictate = JSONObject(VoiceProtocol.start(VoiceProtocol.Mode.DICTATE, VoiceSettings()))
+    @Test fun dictationStartsBareAsTheKeyboardDoes() {
+        val dictate = JSONObject(VoiceProtocol.start(VoiceProtocol.Mode.DICTATE, VoiceSettings(endOfSpeech = "short", speed = 1.5f)))
+        assertEquals(setOf("type", "mode"), dictate.keys().asSequence().toSet())
+        assertEquals("start", dictate.getString("type"))
         assertEquals("transcription_only", dictate.getString("mode"))
-        assertFalse(dictate.has("vad_silence_ms"))
-        val converse = JSONObject(VoiceProtocol.start(VoiceProtocol.Mode.CONVERSE, VoiceSettings(endOfSpeech = "short")))
-        assertEquals("full", converse.getString("mode"))
-        assertEquals(250, converse.getInt("vad_silence_ms"))
     }
 
-    @Test fun configCarriesTheSettingsAndLeavesUnsetOnesToTheServer() {
-        val c = JSONObject(VoiceProtocol.config(VoiceSettings(provider = "vllm", voice = "bf_emma", backchannel = false, bargeIn = true)))
-        assertEquals("config", c.getString("type"))
+    @Test fun conversationStartCarriesTheSettingsAndLeavesUnsetOnesToTheServer() {
+        val c = JSONObject(VoiceProtocol.start(VoiceProtocol.Mode.CONVERSE, VoiceSettings(provider = "vllm", voice = "bf_emma", speed = 1.1f, backchannel = false, endOfSpeech = "short")))
+        assertEquals("full", c.getString("mode"))
         assertEquals("vllm", c.getString("provider"))
         assertEquals("bf_emma", c.getString("voice"))
         assertFalse(c.has("model"))
-        assertFalse(c.getBoolean("enable_backchannel"))
-        assertTrue(c.getBoolean("enable_interruptions"))
+        assertEquals(1.1, c.getDouble("speed"), 0.0)
+        assertEquals("short", c.getString("end_of_speech"))
+        assertFalse(c.getBoolean("backchannel"))
+        assertTrue(c.getBoolean("barge_in"))
+        assertFalse(c.has("vad_silence_ms"))
     }
 
     @Test fun settingsFromThePage() {
@@ -48,7 +49,7 @@ class VoiceSessionTest {
         assertEquals(2f, s.speed)
         assertFalse(s.bargeIn)
         assertTrue(s.backchannel)
-        assertEquals(700, s.vadSilenceMs)
+        assertEquals("long", s.endOfSpeech)
         assertEquals(VoiceSettings(), VoiceSettings.from(null))
         assertEquals(VoiceProtocol.Mode.CONVERSE, VoiceProtocol.Mode.of("converse"))
         assertEquals(VoiceProtocol.Mode.DICTATE, VoiceProtocol.Mode.of("x"))
@@ -63,6 +64,12 @@ class VoiceSessionTest {
         assertEquals(VoiceProtocol.Msg.Dock(0.3f), VoiceProtocol.parse("""{"type":"dock","volume":0.3}"""))
         assertEquals(VoiceProtocol.Msg.Dock(1f), VoiceProtocol.parse("""{"type":"undock"}"""))
         assertEquals(VoiceProtocol.Msg.Error("tts_error", "boom"), VoiceProtocol.parse("""{"type":"error","code":"tts_error","message":"boom"}"""))
+        assertEquals(VoiceProtocol.Msg.Error("x", "boom"), VoiceProtocol.parse("""{"type":"error","code":"x","message":"boom"}"""))
+        assertEquals(VoiceProtocol.Msg.Error("bad_setting", "bad_setting"), VoiceProtocol.parse("""{"type":"error","code":"bad_setting"}"""))
+        assertEquals(VoiceProtocol.Msg.Transcript("All the GPUs.", false), VoiceProtocol.parse("""{"type":"transcript","text":"All the GPUs.","final":false}"""))
+        val st = VoiceProtocol.parse("""{"type":"settings","speed":1.25,"voice":"bf_emma"}""") as VoiceProtocol.Msg.Settings
+        assertEquals(1.25, st.json.getDouble("speed"), 0.0)
+        assertFalse(st.json.has("type"))
         assertEquals(VoiceProtocol.Msg.Other, VoiceProtocol.parse("""{"type":"config_sync"}"""))
         assertEquals(VoiceProtocol.Msg.Other, VoiceProtocol.parse("not json"))
         val bc = VoiceProtocol.parse("""{"type":"backchannel","text":"mhm","audio":"AQID"}""") as VoiceProtocol.Msg.Backchannel

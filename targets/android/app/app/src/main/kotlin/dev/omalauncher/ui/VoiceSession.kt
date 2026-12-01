@@ -5,7 +5,6 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
 import android.media.MediaRecorder
-import android.media.PlaybackParams
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -27,7 +26,7 @@ internal data class VoiceSettings(
     val model: String = "",
     /** A `/voices` id; "" = the server's default (bf_emma). */
     val voice: String = "",
-    /** Playback speed, applied here (time-stretched, pitch kept): VoiceAgent has no speed setting. */
+    /** The reply's speaking rate (0.5-2.0), the server's TTS `speed` (cues stay at 1.0). */
     val speed: Float = 1f,
     val backchannel: Boolean = true,
     val bargeIn: Boolean = true,
@@ -48,26 +47,25 @@ internal data class VoiceSettings(
             )
         }
     }
-
-    /** The VAD silence that ends a turn, ms; null = the server's own (adaptive). */
-    val vadSilenceMs: Int? get() =
-        when (endOfSpeech) {
-            "short" -> 250
-            "long" -> 700
-            else -> null
-        }
 }
 
 /**
- * VoiceAgent's `/ws` protocol (server.py WebSocketSession, VoiceAgent master): the client sends `config` (provider,
- * model, voice, cues, interruptions), then `start` (mode, VAD silence), raw 16 kHz mono Int16 PCM in binary frames,
+ * VoiceAgent's `/ws` protocol (server.py WebSocketSession; ~/Projects/VoiceAgent docs/PROTOCOL.md): the client sends
+ * `start` (mode + this session's settings, never persisted - `config` would write the server's saved preferences, so a
+ * session never sends it), raw 16 kHz mono Int16 PCM in binary frames of [CHUNK_BYTES] (512 samples, 32 ms: Silero
+ * VAD's frame),
  * `barge_in`, `playback_complete` (its reply's audio queue has played: paces the next turn) and `stop`. The server
  * sends `transcript` {text, final}, `llm_token` {token}, `state` {phase: listening|processing|speaking|idle|...},
  * `interrupt` (stop playback now), `backchannel` {text, audio: base64 WAV}, `tool_use` {tool, event}, `dock` {volume} /
- * `undock`, `error` {code, message}, and the reply's speech as binary frames, each a whole WAV (24 kHz mono 16-bit).
- * Pure, so unit-tested (VoiceSessionTest).
+ * `undock`, `error` {code, message}, `settings` (what the session runs with, after every start), and the reply's speech as binary frames, each a whole WAV (24 kHz mono 16-bit).
+ * Dictation ([Mode.DICTATE], the swipe keyboard's way): the server's VAD cuts segments; a partial transcript is the
+ * current segment so far, a final that segment's text (not the whole). Pure, so unit-tested (VoiceSessionTest).
  */
 internal object VoiceProtocol {
+    /** The owner config's POWOS_VOICE_URL (the owner's: ws://voiceagent.pow/ws); "" = none configured. */
+    @Volatile var url = ""
+    const val CHUNK_BYTES = 1024
+
     /** Dictation (transcription only) or a conversation (STT -> LLM -> TTS). */
     enum class Mode(
         val wire: String,
@@ -81,21 +79,23 @@ internal object VoiceProtocol {
         }
     }
 
-    fun config(s: VoiceSettings): String =
-        JSONObject().put("type", "config").apply {
-            if (s.provider.isNotEmpty()) put("provider", s.provider)
-            if (s.model.isNotEmpty()) put("model", s.model)
-            if (s.voice.isNotEmpty()) put("voice", s.voice)
-            put("enable_backchannel", s.backchannel)
-            put("enable_interruptions", s.bargeIn)
-        }.toString()
-
+    /**
+     * A conversation's start carries Settings > voice (unset provider/model/voice = the server's); dictation's is the
+     * bare mode, as the swipe keyboard's: the server's own segmenting.
+     */
     fun start(
         mode: Mode,
         s: VoiceSettings,
     ): String =
         JSONObject().put("type", "start").put("mode", mode.wire).apply {
-            s.vadSilenceMs?.let { put("vad_silence_ms", it) }
+            if (mode != Mode.CONVERSE) return@apply
+            if (s.provider.isNotEmpty()) put("provider", s.provider)
+            if (s.model.isNotEmpty()) put("model", s.model)
+            if (s.voice.isNotEmpty()) put("voice", s.voice)
+            put("speed", Math.round(s.speed * 100) / 100.0)
+            put("end_of_speech", s.endOfSpeech)
+            put("backchannel", s.backchannel)
+            put("barge_in", s.bargeIn)
         }.toString()
 
     const val STOP = """{"type":"stop"}"""
@@ -137,6 +137,10 @@ internal object VoiceProtocol {
             val message: String,
         ) : Msg()
 
+        data class Settings(
+            val json: JSONObject,
+        ) : Msg()
+
         object Other : Msg()
     }
 
@@ -152,6 +156,7 @@ internal object VoiceProtocol {
             "tool_use" to { j -> Msg.ToolUse(j.optString("tool"), j.optString("event")) },
             "dock" to { j -> Msg.Dock(j.optDouble("volume", 0.3).toFloat()) },
             "undock" to { _ -> Msg.Dock(1f) },
+            "settings" to { j -> Msg.Settings(j.apply { remove("type") }) },
             "error" to { j -> Msg.Error(j.optString("code", "error"), j.optString("message").ifBlank { j.optString("code", "error") }) },
         )
 
@@ -190,6 +195,39 @@ internal object VoiceProtocol {
         body: Int,
         len: Int,
     ) = if (len <= 0 || body + len > size) size else body + len
+
+    /** Any-size PCM in, exact [CHUNK_BYTES] frames out (the server's VAD takes a frame as given). */
+    class Rechunker(
+        private val emit: (ByteArray) -> Unit,
+    ) {
+        private val buf = ByteArray(CHUNK_BYTES)
+        private var n = 0
+
+        fun write(
+            b: ByteArray,
+            len: Int,
+        ) {
+            var off = 0
+            while (off < len) {
+                val k = minOf(CHUNK_BYTES - n, len - off)
+                System.arraycopy(b, off, buf, n, k)
+                n += k
+                off += k
+                if (n == CHUNK_BYTES) {
+                    emit(buf.copyOf())
+                    n = 0
+                }
+            }
+        }
+
+        /** The last partial frame, padded with silence. */
+        fun flush() {
+            if (n == 0) return
+            java.util.Arrays.fill(buf, n, CHUNK_BYTES, 0)
+            emit(buf.copyOf())
+            n = 0
+        }
+    }
 }
 
 /**
@@ -198,7 +236,6 @@ internal object VoiceProtocol {
  * queue has played, [onDrained] (the server's playback_complete). Listener cues play on a second track beside it.
  */
 internal class VoicePlayer(
-    private val speed: Float,
     private val onFirstAudio: () -> Unit,
     private val onDrained: () -> Unit,
 ) {
@@ -280,10 +317,7 @@ internal class VoicePlayer(
         track?.release()
         rate = r
         track =
-            newTrack(r, AudioTrack.MODE_STREAM, 0)?.also { t ->
-                if (speed != 1f) runCatching { t.playbackParams = PlaybackParams().setSpeed(speed).setPitch(1f) }
-                t.setVolume(volume)
-            }
+            newTrack(r, AudioTrack.MODE_STREAM, 0)?.also { t -> t.setVolume(volume) }
         return track
     }
 
@@ -339,10 +373,11 @@ internal class VoicePlayer(
 /**
  * The ONE PowOS voice client (docs/VOICE.md Phase 1): a session on VoiceAgent's `/ws`, dictating
  * ([VoiceProtocol.Mode.DICTATE]) or conversing ([VoiceProtocol.Mode.CONVERSE]). Sends the current Settings > voice on
- * its start, streams the mic (16 kHz, as GPU dictation's [StreamSession] does), plays the reply ([VoicePlayer]) and
+ * its start, streams the mic (16 kHz), plays the reply ([VoicePlayer]) and
  * hands every server event to [onEvent] as (name, JSON) - the shell's "voice.*" events. Barge-in: the server's VAD
  * hears the user over the reply and sends `interrupt`; playback stops within one frame. End of speech -> first audio
- * is measured per turn ("voice.latency").
+ * is measured per turn ("voice.latency"). GPU dictation ([StreamSession]) runs on a DICTATE session: its events, its
+ * mic through [source], [flush] at its stop.
  */
 internal class VoiceSession(
     private val context: Context,
@@ -356,7 +391,7 @@ internal class VoiceSession(
         private const val TAG = "voice"
 
         /** The owner config's POWOS_VOICE_URL, or "" (not configured: this device isn't one of the owner's). */
-        fun url(c: Context): String = VoiceAgentProtocol.url.ifEmpty { OwnerConfig.read(c)["POWOS_VOICE_URL"].orEmpty() }
+        fun url(c: Context): String = VoiceProtocol.url.ifEmpty { OwnerConfig.read(c)["POWOS_VOICE_URL"].orEmpty() }
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -372,11 +407,11 @@ internal class VoiceSession(
         }
     private val player: VoicePlayer? =
         if (mode == VoiceProtocol.Mode.CONVERSE) {
-            VoicePlayer(settings.speed, { main.post { firstAudio() } }) { send { ws.sendText(VoiceProtocol.PLAYBACK_COMPLETE) } }
+            VoicePlayer({ main.post { firstAudio() } }) { send { ws.sendText(VoiceProtocol.PLAYBACK_COMPLETE) } }
         } else {
             null
         }
-    private val chunks = VoiceAgentProtocol.Rechunker { f -> send { ws.send(f) } }
+    private val chunks = VoiceProtocol.Rechunker { f -> send { ws.send(f) } }
 
     fun begin() {
         val u = url(context)
@@ -385,14 +420,31 @@ internal class VoiceSession(
         io.execute {
             try {
                 ws.connect()
-                ws.sendText(VoiceProtocol.config(settings))
                 ws.sendText(VoiceProtocol.start(mode, settings))
                 up = true
             } catch (e: Exception) {
-                main.post { end("voice: voice server unreachable (${e.message ?: e.javaClass.simpleName})") }
+                // Dictation's words as before the move onto this session (shown in the bar's placeholder).
+                val what = if (mode == VoiceProtocol.Mode.DICTATE) "speech server" else "voice server"
+                main.post { end("voice: $what unreachable (voiceagent.pow: ${e.message ?: e.javaClass.simpleName})") }
             }
         }
         source.start { b, n -> synchronized(chunks) { chunks.write(b, n) } }
+    }
+
+    /**
+     * Dictation's stop: the last partial frame, then [silenceMs] of silence (the server's VAD ends the segment and
+     * transcribes it - a `stop` drops what it hasn't); [sent] on the main thread once it's out.
+     */
+    fun flush(
+        silenceMs: Int,
+        sent: () -> Unit,
+    ) {
+        synchronized(chunks) { chunks.flush() }
+        send {
+            val silence = ByteArray(VoiceProtocol.CHUNK_BYTES)
+            repeat(silenceMs / 32) { ws.send(silence) }
+            main.post(sent)
+        }
     }
 
     /** A control message from the page (barge_in, config, ...), sent as is. */
@@ -419,9 +471,12 @@ internal class VoiceSession(
     private fun message(json: String) {
         if (ended) return
         when (val m = VoiceProtocol.parse(json)) {
+            // Every one, a blank partial too: it clears the segment shown. Whisper's words for silence or noise
+            // (subtitle credits, "Thank you.") are dropped, see WhisperJunk.
             is VoiceProtocol.Msg.Transcript -> {
                 val t = WhisperJunk.clean(m.text)
-                if (t.isNotBlank() || m.final) onEvent("voice.transcript", JSONObject().put("text", t).put("final", m.final))
+                if (t != m.text) Log.i(TAG, "session (${mode.name.lowercase()}): dropped Whisper junk \"${m.text}\"")
+                onEvent("voice.transcript", JSONObject().put("text", t).put("final", m.final))
             }
             is VoiceProtocol.Msg.Token -> onEvent("voice.token", JSONObject().put("token", m.token))
             is VoiceProtocol.Msg.State -> state(m.phase)
@@ -443,6 +498,10 @@ internal class VoiceSession(
             // Phase 2 forwards these to the PowOS manager / App API; for now the page shows them.
             is VoiceProtocol.Msg.ToolUse -> onEvent("voice.tool", JSONObject().put("tool", m.tool).put("event", m.event))
             is VoiceProtocol.Msg.Dock -> player?.duck(m.volume)
+            is VoiceProtocol.Msg.Settings -> {
+                Log.i(TAG, "session (${mode.name.lowercase()}): server runs with ${m.json}")
+                onEvent("voice.settings", m.json)
+            }
             is VoiceProtocol.Msg.Error -> {
                 Log.w(TAG, "server error ${m.code}: ${m.message}")
                 onEvent("voice.error", JSONObject().put("code", m.code).put("message", m.message))

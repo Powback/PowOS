@@ -22,6 +22,7 @@ export interface VoiceSettings {
   model?: string;
   /** A /voices id (default bf_emma). */
   voice?: string;
+  /** The reply's speaking rate, 0.5-2.0: VoiceAgent's TTS speed (a conversation's start; dictation sends none). */
   speed?: number;
   backchannel?: boolean;
   bargeIn?: boolean;
@@ -1693,7 +1694,8 @@ export interface Bridge {
    * "converse" also answers out loud (barge-in: the user talking over the reply stops it). Events: "voice.transcript"
    * ({ text, final }), "voice.token" ({ token }: the reply as it's written), "voice.state" ({ phase: listening |
    * processing | speaking | idle, mode }), "voice.interrupt", "voice.backchannel" ({ text }), "voice.tool" ({ tool,
-   * event }), "voice.latency" ({ ms }: end of speech to first audio), "voice.error" ({ code, message }), and last
+   * event }), "voice.latency" ({ ms }: end of speech to first audio), "voice.error" ({ code, message }),
+   * "voice.settings" (what the session runs with, VoiceAgent's names: speed, end_of_speech, ...), and last
    * "voice.end" ({ error: string | null }). One session at a time: a start ends the one before it.
    */
   voice: {

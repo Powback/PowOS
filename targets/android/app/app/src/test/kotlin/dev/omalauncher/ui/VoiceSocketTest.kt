@@ -24,7 +24,7 @@ class VoiceSocketTest {
     }
 
     @Test fun pcmFrameUsesTheTwoByteLength() {
-        val pcm = ByteArray(VoiceAgentProtocol.CHUNK_BYTES) { it.toByte() }
+        val pcm = ByteArray(VoiceProtocol.CHUNK_BYTES) { it.toByte() }
         val f = WsFrames.encode(WsFrames.BINARY, pcm, mask)
         assertEquals(0x82, f[0].toInt() and 0xff)
         assertEquals(0x80 or 126, f[1].toInt() and 0xff)
@@ -53,22 +53,9 @@ class VoiceSocketTest {
         assertEquals(listOf(WsFrames.PING), pings)
     }
 
-    @Test fun messagesParse() {
-        assertEquals(
-            VoiceAgentProtocol.Msg.Transcript("We need to call Matt.", true),
-            VoiceAgentProtocol.parse("""{"type":"transcript","text":" We need to call Matt.","final":true}"""),
-        )
-        assertEquals(VoiceAgentProtocol.Msg.Transcript("All the GPUs.", false), VoiceAgentProtocol.parse("""{"type":"transcript","text":"All the GPUs.","final":false}"""))
-        assertEquals(VoiceAgentProtocol.Msg.Phase("processing"), VoiceAgentProtocol.parse("""{"type":"state","phase":"processing","is_sleeping":false}"""))
-        assertEquals(VoiceAgentProtocol.Msg.Error("boom"), VoiceAgentProtocol.parse("""{"type":"error","code":"x","message":"boom"}"""))
-        assertEquals(VoiceAgentProtocol.Msg.Other, VoiceAgentProtocol.parse("""{"type":"config_sync"}"""))
-        assertEquals(VoiceAgentProtocol.Msg.Other, VoiceAgentProtocol.parse("not json"))
-        assertEquals("""{"type":"start","mode":"transcription_only"}""", VoiceAgentProtocol.START)
-    }
-
     @Test fun pcmIsRechunkedTo512Samples() {
         val out = mutableListOf<ByteArray>()
-        val r = VoiceAgentProtocol.Rechunker { out.add(it) }
+        val r = VoiceProtocol.Rechunker { out.add(it) }
         val twentyMs = ByteArray(640) { 1 }
         repeat(5) { r.write(twentyMs, twentyMs.size) } // 3200 bytes: 3 frames + 128 left
         assertEquals(3, out.size)

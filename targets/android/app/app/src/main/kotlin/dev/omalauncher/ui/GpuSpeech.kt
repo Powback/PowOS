@@ -25,7 +25,7 @@ import kotlin.math.sqrt
 /**
  * Which engine dictates (Settings > voice > transcription, the shell's store "speech": {"engine": "gpu"|"gpu-http"|"ondevice"}).
  * GPU (the default): PowOS's own recording streamed to the voice agent's transcription (voiceagent.pow/ws, the swipe
- * keyboard's protocol, [StreamSession]); "gpu-http": the same recording re-POSTed to stt.pow ([GpuSession]), only when
+ * keyboard's protocol, [StreamSession] on a [VoiceSession]); "gpu-http": the same recording re-POSTed to stt.pow ([GpuSession]), only when
  * chosen explicitly; on-device: Android's recognizer ([NativeSpeech]). Every dictation (the mic, hold to talk, the side button) starts here: one
  * session at a time across both engines, the latest start wins.
  */
@@ -62,8 +62,8 @@ internal object SpeechEngines {
         // none, so it dictates on-device.
         val own = OwnerConfig.read(c)
         SttServer.urlBase = own["POWOS_STT_URL"].orEmpty().trimEnd('/')
-        VoiceAgentProtocol.url = own["POWOS_VOICE_URL"].orEmpty()
-        return engineFor(stored, SttServer.urlBase.isNotEmpty(), VoiceAgentProtocol.url.isNotEmpty())
+        VoiceProtocol.url = own["POWOS_VOICE_URL"].orEmpty()
+        return engineFor(stored, SttServer.urlBase.isNotEmpty(), VoiceProtocol.url.isNotEmpty())
     }
 
     /** The engine dictation uses: the stored choice when its server is configured, else on-device. */
@@ -103,7 +103,7 @@ internal object SpeechEngines {
             // The streaming engine is the default; stt.pow's POSTs only as the explicit "gpu-http" setting.
             if (engine == GPU) {
                 callbacks.onEngine(GPU)
-                StreamSession(++ids, hold, callbacks, MicSource()).also { it.begin() }
+                StreamSession(++ids, app, hold, callbacks, MicSource()).also { it.begin() }
             } else if (engine == GPU_HTTP) {
                 callbacks.onEngine(GPU)
                 GpuSession(++ids, app, hold, callbacks, MicSource()).also { it.begin() }
@@ -159,7 +159,7 @@ internal object SpeechEngines {
             "gpu" -> {
                 cb.onEngine(GPU)
                 val src = FileSource(f)
-                val s = StreamSession(++ids, false, cb, src).also { it.begin() }
+                val s = StreamSession(++ids, app, false, cb, src).also { it.begin() }
                 Handler(Looper.getMainLooper()).postDelayed({ s.stop() }, src.durationMs + 1500)
             }
             else -> {
@@ -730,6 +730,7 @@ internal class GpuSession(
         }
 
     /** Ends now with [why] shown (the bar's placeholder when nothing was heard); what was heard is kept. */
+    /** During the stop the last final may still be missing: what was heard stands, with the reason. */
     private fun fail(why: String) {
         if (ended) return
         Log.w(TAG, "session #$id (gpu): $why")
@@ -785,88 +786,12 @@ internal class GpuSession(
 }
 
 /**
- * The voice agent's transcription protocol, as the swipe keyboard speaks it (android-app-dev swipe-keyboard
- * VoiceClient): `{"type":"start","mode":"transcription_only"}`, then raw 16 kHz mono Int16 PCM in binary frames of
- * [CHUNK_BYTES] (512 samples, 32 ms: Silero VAD's frame), and back `{"type":"transcript","text":...,"final":bool}` -
- * the server's VAD cuts segments; a partial is the current segment so far, a final is that segment's text (not the
- * whole). `{"type":"stop"}` ends it (the server drops what it hasn't transcribed: [StreamSession] flushes with silence
- * first). Also `{"type":"state","phase":"listening"|"processing"|"idle"}` and `{"type":"error",...}`.
- */
-internal object VoiceAgentProtocol {
-    /** The owner config's POWOS_VOICE_URL (the owner's: ws://voiceagent.pow/ws); "" = none configured. */
-    @Volatile var url = ""
-    const val CHUNK_BYTES = 1024
-    const val START = """{"type":"start","mode":"transcription_only"}"""
-    const val STOP = """{"type":"stop"}"""
-
-    sealed class Msg {
-        data class Transcript(
-            val text: String,
-            val final: Boolean,
-        ) : Msg()
-
-        data class Phase(
-            val phase: String,
-        ) : Msg()
-
-        data class Error(
-            val message: String,
-        ) : Msg()
-
-        object Other : Msg()
-    }
-
-    fun parse(json: String): Msg =
-        runCatching {
-            val j = JSONObject(json)
-            when (j.optString("type")) {
-                "transcript" -> Msg.Transcript(j.optString("text").trim(), j.optBoolean("final", false))
-                "state" -> Msg.Phase(j.optString("phase"))
-                "error" -> Msg.Error(j.optString("message").ifBlank { j.optString("code", "error") })
-                else -> Msg.Other
-            }
-        }.getOrDefault(Msg.Other)
-
-    /** Any-size PCM in, exact [CHUNK_BYTES] frames out (the server's VAD takes a frame as given). */
-    class Rechunker(
-        private val emit: (ByteArray) -> Unit,
-    ) {
-        private val buf = ByteArray(CHUNK_BYTES)
-        private var n = 0
-
-        fun write(
-            b: ByteArray,
-            len: Int,
-        ) {
-            var off = 0
-            while (off < len) {
-                val k = minOf(CHUNK_BYTES - n, len - off)
-                System.arraycopy(b, off, buf, n, k)
-                n += k
-                off += k
-                if (n == CHUNK_BYTES) {
-                    emit(buf.copyOf())
-                    n = 0
-                }
-            }
-        }
-
-        /** The last partial frame, padded with silence. */
-        fun flush() {
-            if (n == 0) return
-            java.util.Arrays.fill(buf, n, CHUNK_BYTES, 0)
-            emit(buf.copyOf())
-            n = 0
-        }
-    }
-}
-
-/**
  * One dictation streamed to the voice agent (voiceagent.pow/ws, GPU0's realtime voice path, transcription only), the
  * swipe keyboard's way: the server's VAD cuts segments, each final is appended at once, a partial shows the segment
  * still being spoken. Pauses never end it; a tap's ends at [stop] (or with no voice at all, after the tap's silence;
  * or a quiet() asked for). No read timeout. A connection that fails or drops ends it at once with "voice: <why>",
- * keeping what was heard - no fallback.
+ * keeping what was heard - no fallback. The wire is the one voice client's: a dictating [VoiceSession] (its
+ * "voice.*" events in, the mic through it), this keeps the dictation's own policy (levels, silence, the stop's wait).
  *
  * [stop]: the audio ends with [FLUSH_MS] of silence (the server's VAD then ends the segment and transcribes it), the
  * last final is awaited - quiet for [QUIET_MS] with nothing processing, at most [STOP_MAX_MS] (under dictation.ts's
@@ -874,6 +799,7 @@ internal object VoiceAgentProtocol {
  */
 internal class StreamSession(
     val id: Int,
+    context: Context,
     hold: Boolean,
     private val cb: SpeechCallbacks,
     private val source: PcmSource,
@@ -892,12 +818,20 @@ internal class StreamSession(
     private val d = Dictation(hold, NativeSpeech.TAP_SILENCE_MS) { SystemClock.elapsedRealtime() }
     private val startedAt = SystemClock.elapsedRealtime()
 
-    /** Connect, then every frame in order, then the stop: one thread, so nothing overtakes the handshake. */
-    private val io = Executors.newSingleThreadExecutor { Thread(it, "voice-ws").apply { isDaemon = true } }
-    private val ws = VoiceSocket(VoiceAgentProtocol.url, { t -> main.post { message(t) } }, { why -> main.post { dropped(why) } })
+    /** The mic as the session streams it, each frame's level read on the way (before the handshake ends the frames
+     * queue behind it, on the session's one io thread: the first words aren't lost). */
+    private val mic =
+        object : PcmSource {
+            override fun start(onPcm: (ByteArray, Int) -> Unit) =
+                source.start { b, n ->
+                    val db = db(b, n)
+                    onPcm(b, n)
+                    main.post { frame(db) }
+                }
 
-    @Volatile private var up = false
-    private val chunks = VoiceAgentProtocol.Rechunker { f -> send { ws.send(f) } }
+            override fun stop() = source.stop()
+        }
+    private val voice = VoiceSession(context, VoiceProtocol.Mode.DICTATE, VoiceSettings(), ::event, mic)
 
     private val finals = mutableListOf<String>()
     private var partial = ""
@@ -915,37 +849,8 @@ internal class StreamSession(
 
     fun begin() {
         Log.i(TAG, "session #$id (gpu stream): start (${if (d.hold) "hold" else "tap"})")
-        io.execute {
-            try {
-                ws.connect()
-                ws.sendText(VoiceAgentProtocol.START)
-                up = true
-            } catch (e: Exception) {
-                main.post { fail("voice: speech server unreachable (voiceagent.pow: ${e.message ?: e.javaClass.simpleName})") }
-            }
-        }
-        source.start { b, n ->
-            val db = db(b, n)
-            // Before the handshake ends the frames queue behind it (io is one thread): the first words aren't lost.
-            synchronized(chunks) { chunks.write(b, n) }
-            main.post { frame(db) }
-        }
+        voice.begin()
         main.postDelayed(watch, 100)
-    }
-
-    private fun send(what: () -> Unit) {
-        if (io.isShutdown) return
-        runCatching {
-            io.execute {
-                if (!up) return@execute
-                try {
-                    what()
-                } catch (e: IOException) {
-                    up = false
-                    main.post { dropped(e.message ?: e.javaClass.simpleName) }
-                }
-            }
-        }
     }
 
     private fun db(
@@ -973,24 +878,28 @@ internal class StreamSession(
         }
     }
 
-    private fun message(json: String) {
+    /** The session's "voice.*" events; its "voice.end" unasked = the connection failed or dropped. */
+    private fun event(
+        name: String,
+        j: JSONObject,
+    ) {
         if (ended) return
         lastEventAt = SystemClock.elapsedRealtime()
-        when (val m = VoiceAgentProtocol.parse(json)) {
-            is VoiceAgentProtocol.Msg.Transcript -> transcript(m)
-            is VoiceAgentProtocol.Msg.Phase -> phase = m.phase
+        when (name) {
+            "voice.transcript" -> transcript(j.optString("text"), j.optBoolean("final", false))
+            "voice.state" -> phase = j.optString("phase")
             // The keyboard ignores these too: one segment's failure, the stream goes on.
-            is VoiceAgentProtocol.Msg.Error -> Log.w(TAG, "session #$id (gpu stream): server error: ${m.message}")
-            VoiceAgentProtocol.Msg.Other -> {}
+            "voice.error" -> Log.w(TAG, "session #$id (gpu stream): server error: ${j.optString("message")}")
+            "voice.end" -> if (j.isNull("error")) end(null) else fail(j.getString("error"))
         }
     }
 
-    /** A final is its segment's text, appended at once; a partial, the segment still being spoken. */
-    private fun transcript(m: VoiceAgentProtocol.Msg.Transcript) {
-        // Whisper's words for silence or noise (subtitle credits, "Thank you."): dropped, see WhisperJunk.
-        val t = WhisperJunk.clean(m.text)
-        if (t != m.text) Log.i(TAG, "session #$id (gpu stream): dropped Whisper junk \"${m.text}\"")
-        if (m.final) {
+    /** A final is its segment's text (Whisper junk already dropped), appended at once; a partial, the segment still being spoken. */
+    private fun transcript(
+        t: String,
+        final: Boolean,
+    ) {
+        if (final) {
             if (t.isNotBlank()) finals.add(t)
             partial = ""
         } else {
@@ -1001,12 +910,6 @@ internal class StreamSession(
             if (++answers == 1) Log.i(TAG, "session #$id (gpu stream): first words ${SystemClock.elapsedRealtime() - startedAt} ms after the start")
         }
         cb.onText(text)
-    }
-
-    private fun dropped(why: String?) {
-        if (ended) return
-        // During the stop the last final may still be missing: what was heard stands, with the reason.
-        fail("voice: ${why ?: "connection closed"}")
     }
 
     private val watch =
@@ -1046,12 +949,7 @@ internal class StreamSession(
         // Nothing heard and nothing pending: no need to wait for the server.
         if (firstVoiceAt == 0L && text.isEmpty() && partial.isEmpty()) return end(null)
         // The last partial frame, then silence: the server's VAD ends the segment and transcribes it.
-        synchronized(chunks) { chunks.flush() }
-        send {
-            val silence = ByteArray(VoiceAgentProtocol.CHUNK_BYTES)
-            repeat(FLUSH_MS / 32) { ws.send(silence) }
-            main.post { flushedAt = SystemClock.elapsedRealtime() }
-        }
+        voice.flush(FLUSH_MS) { flushedAt = SystemClock.elapsedRealtime() }
     }
 
     override fun letGo() {
@@ -1074,12 +972,10 @@ internal class StreamSession(
         close()
     }
 
+    /** The mic off, the server's stop, the socket closed (the session's own "voice.end" comes after [ended]: ignored). */
     private fun close() {
         main.removeCallbacks(watch)
-        source.stop()
-        send { ws.sendText(VoiceAgentProtocol.STOP) }
-        runCatching { io.execute { ws.close() } }
-        io.shutdown()
+        voice.stop()
     }
 
     private fun end(why: String?) {
