@@ -157,3 +157,23 @@ other style prefs), and every surface reads it live:
 
 The VoiceAgent server already takes most of these per session (`/ws` start message: mode, provider, voice, VAD,
 backchannel); the client sends the current settings on every session start, so changing one applies to the next turn.
+
+## Wake word and headsets (owner 12-01)
+
+"Use the voice agent natively by just saying its name, with and without a Bluetooth headset — but don't always record and
+transcribe just to listen for the wake word."
+
+- **Wake word = on-device only.** A tiny keyword-spotting model (openWakeWord / microWakeWord class, ~100 KB TFLite) runs on
+  the phone over a RAM-only ring buffer: no file, no network, no transcription. On a hit it opens VoiceSession (converse)
+  and hands over the last ~0.5 s so the first words aren't cut. PowOS holds the assistant role, so it uses Android's
+  HotwordDetectionService path where the device allows (sandboxed, no network), the privileged path on the rooted
+  OnePlus (system module), and a plain low-power AudioRecord loop otherwise. A visible indicator while it listens.
+- **Settings → voice**: wake word off/on (default off until battery is measured), the name (trainable phrase; default
+  "hey luna" / the persona's name), which mic (phone; headset only while a session runs), when (always / screen on /
+  charging), and a per-day battery cost line.
+- **Headsets (AirPods, Galaxy Buds, any BT/LE Audio):** long-press on the bud = Android's assistant action → PowOS
+  converse. During a session, mic + TTS route to the headset (AudioManager.setCommunicationDevice: LE Audio where
+  available, else SCO/HFP); outside a session the headset link stays A2DP (no always-open SCO — it drains the buds and
+  drops music quality). The wake word keeps listening on the phone mic while buds are worn; replies go to the buds.
+- Measure: battery/CPU of the wake-word loop per hour (screen off, screen on), false accepts per hour on a day of
+  audio, misses on 50 spoken triggers; voice session start time from wake → listening.
