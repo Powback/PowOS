@@ -14,8 +14,12 @@ w nou.sh $'#!/bin/bash\necho "$2"'
 w syn.sh $'#!/bin/bash\nset -u\nif then fi'
 w heredoc.sh $'#!/bin/bash\nset -eu\npython3 - <<"EOF"\nprint(1\nEOF'
 w bad.py $'def f(:\n  pass' noexec
+w sleeps.py $'from powcheck import Check\nimport time\ntime.sleep(1.5)' noexec
+w waits.py $'from powcheck import Check\np = Check("x").phone\np.shell("input motionevent MOVE 1 1; sleep 0.03")\np.wait(lambda: 1, 3)' noexec
+w plain.py $'import time\ntime.sleep(1)' noexec
 out=$(python3 "$lint" "$V/good.sh" "$V/lib.sh"); [ $? = 0 ] && [ -z "$out" ] && ok "a clean check and a sourced lib pass" || bad "clean" "$out"
-for f in nou.sh:set\ -u syn.sh:bash\ -n heredoc.sh:heredoc bad.py:compile; do
+out=$(python3 "$lint" "$V/waits.py" "$V/plain.py"); [ $? = 0 ] && [ -z "$out" ] && ok "a powcheck check waiting on state (phone-side sleep in a string) and a non-lib .py pass" || bad "waits" "$out"
+for f in nou.sh:set\ -u syn.sh:bash\ -n heredoc.sh:heredoc bad.py:compile sleeps.py:wait\ on\ a\ state; do
   out=$(python3 "$lint" "$V/${f%%:*}"); [ $? = 1 ] && grep -q "${f#*:}" <<<"$out" && ok "${f%%:*}: $out" || bad "${f%%:*} caught" "$out"
 done
 python3 "$lint" "$root/test/tier1/test-verify-scripts-lint.sh" >/dev/null && ok "files outside tools/phone/verify are not looked at" || bad "scope"

@@ -7,7 +7,9 @@ a check that never ran or died in its own code was a FAIL nobody could act on).
   *.sh   bash -n (it parses); an executable check (not a sourced lib) says `set -u` (or -eu/-uo pipefail/nounset)
          within its first 10 code lines - an unset $2/$3 then dies loudly at once instead of running with ""; every
          quoted-delimiter heredoc fed to python (`python3 - <<'EOF'`, `python3 -I - <<"PY"`) compiles.
-  *.py   compiles.
+  *.py   compiles; a check on lib/powcheck.py (imports powcheck) never sleeps - no time.sleep / sleep(): it waits on
+         a state with Phone.wait(fn, timeout) (12-01: fixed settles were check-quality.md's race class, 80 flaky FAILs).
+         Phone-side `sleep 0.03` inside a shell string (gesture pacing) is the phone's, not the check's: not matched.
 Exit 0 clean, 1 with one "file:line: why" per finding. `# lint-ok: <why>` on the line silences one.
 """
 import os
@@ -16,6 +18,8 @@ import subprocess
 import sys
 
 SET_U = re.compile(r"^\s*set\s+(-[a-zA-Z]*u[a-zA-Z]*\b|-o\s+nounset|.*-o\s+nounset)", re.M)
+USES_LIB = re.compile(r"^\s*(from\s+powcheck\s+import|import\s+powcheck)\b", re.M)
+SLEEP = re.compile(r"(?<![\w\"'])(?:time\.)?sleep\s*\(")
 HEREDOC = re.compile(r"\bpython3?\b[^\n<]*\s-(?:\s[^\n<]*)?\s*<<-?\s*(['\"])(\w+)\1")
 
 
@@ -59,6 +63,15 @@ def check_sh(path, text):
     return out
 
 
+def check_py_sleep(path, text):
+    out = []
+    for i, ln in enumerate(text.splitlines()):
+        code = ln.split("#", 1)[0]
+        if SLEEP.search(code) and "lint-ok" not in ln:
+            out.append(f"{path}:{i + 1}: a powcheck check sleeps - wait on a state instead (Phone.wait(fn, timeout))")
+    return out
+
+
 def main(argv):
     bad = []
     for p in argv:
@@ -72,6 +85,8 @@ def main(argv):
             err = py_ok(text, p)
             if err:
                 bad.append(f"{p}:1: doesn't compile: {err}")
+            if USES_LIB.search(text) and "/lib/" not in p.replace(os.sep, "/"):
+                bad += check_py_sleep(p, text)
         elif p.endswith(".sh"):
             bad += check_sh(p, text)
     for b in bad:
