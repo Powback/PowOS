@@ -82,6 +82,17 @@ if (document.documentElement.dataset.mode === "shade") {
   sendBehind(0);
   if (!legacyHost) void powos.shade.blur?.(BLUR_DP).catch(() => {});
 }
+/**
+ * The shade opens: its full radius said again. The page lives across opens (the window only hides), and the host's
+ * radius is whatever was said last - a shade.blur(0) from a measurement (glass-cost.sh's css mode) stayed until the
+ * next page reload, and every pull after it showed home straight through the shade's thin tint (the user 11-30:
+ * "Shade has no background on the cover screen: home shows through and overlaps it"; the folded glass-cost shots
+ * 17:32-19:33 had no blur in any mode). The host skips an unchanged radius (WindowBlur.radius), so it costs nothing.
+ */
+function assertRadius() {
+  if (legacyHost) sentRadius = -1;
+  else void powos.shade.blur?.(BLUR_DP).catch(() => {});
+}
 /** The window is going: the old host's radius back to full for the next pull (no-op on a host with behind). */
 function restoreRadius() {
   if (legacyHost) sendRadius(BLUR_DP);
@@ -230,7 +241,7 @@ export function Shade() {
   // Shut (and not being pulled, no banner): the window goes away until the next pull.
   const shut = notifShown() === 0;
   useEffect(() => {
-    if (!shut) return;
+    if (!shut) return void assertRadius();
     const t = window.setTimeout(
       () => notifShown() === 0 && !peek.value && (restoreRadius(), powos.shade.closed()),
       300,

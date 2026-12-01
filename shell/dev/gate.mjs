@@ -17997,13 +17997,13 @@ try {
       );
   // SD1-SD4 (dev/shade-design-check.js; design wave 4, docs/DESIGN-LANGUAGE.md): the panel on THE backdrop (no blur or
   // tint of its own, corners on the scale), a notification's picture fades in loaded, a category's members arrive with
-  // their own fade, a long press opening a control's page ticks the haptic once.
+  // their own fade, a long press opening a control's page ticks the haptic once; SD5 each open re-says the blur radius.
   if (process.env.SHELL_PAGES !== "0")
     for (const [label, viewport] of [["folded", { width: 404, height: 900 }], ["unfolded", { width: 821, height: 883 }]])
       runs.push(open(browser, `${ORIGIN}/index.html?mode=shade`, `shade-design-${label}`, viewport).then((r) => whenReady(r, async () => {
         const call = (fn, ...args) => r.page.evaluate(async (f, a) => (await importShim("./dev/shade-design-check.js"))[f](...a), fn, args);
         const fails = [];
-        for (const f of ["panelMaterial", "picture", "members", "longPressHaptic"]) fails.push(...(await call(f, label)));
+        for (const f of ["panelMaterial", "radiusOnOpen", "picture", "members", "longPressHaptic"]) fails.push(...(await call(f, label)));
         return fails;
       })));
   // The shade task's plan steps (dev/shade-steps-check.js): S1 the cover opens the control center folded, the inner

@@ -19,7 +19,7 @@
 # SurfaceFlinger's --timestats (frames, missed, client-composition frames, renderEngine / frame-duration p50/p95),
 # gfxinfo of com.powos.app (frames, janky, p50/p95). One "RESULT:" line each (the queue puts it on the board); all of it
 # in $OUT/glass-cost.json; one screencap per mode on home and over the shade in $OUT (pulled by the Mac).
-# Restores everything it set: the page, native/liquid per page, the shade's blur (it re-sends its own on open), timestats
+# Restores everything it set: the page, native/liquid per page, the shade's blur (put back here; the page also re-sends its own on each open), timestats
 # off. Only while the user is idle (e2e's gate; a real touch aborts, exit 3).
 # METER=off (swipe-jank 11-30): the status bar's fps meter (store perf.meter) off while measuring, put back after - with it
 # on, home's sampler (fpssample.ts) asks a rAF every vsync while anything moves (a main frame, style recalc and commit
@@ -43,6 +43,8 @@ NAT0=$(ev 'String(window.__glass&&window.__glass.live?window.__glass.live.state.
 METER0=
 glass_back() {
   [ -n "$METER0" ] && { ev "importShim('./bridge.ts').then(b=>b.powos.store.set('perf.meter',$METER0)).then(()=>'ok')" >/dev/null 2>&1; log "perf.meter back to $METER0"; METER0=; }
+  # The shade window's radius back to the page's own (css mode set it to 0; the page also says it again on each open).
+  ev "importShim('./bridge.ts').then(b=>b.powos.shade.blur(parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--shade-blur-native'))||160)).then(()=>'ok',e=>'ERR '+e)" shade >/dev/null 2>&1
   for p in home shade; do ev "(window.__glass&&window.__glass.live&&(window.__glass.live.native(true),window.__glass.live.liquid(false),window.__glass.live.lens&&window.__glass.live.lens(false)),'ok')" $p >/dev/null 2>&1; done
   sh_ "dumpsys SurfaceFlinger --timestats -disable -clear >/dev/null; [ -f $SAMP.pid ] && kill \$(cat $SAMP.pid) 2>/dev/null; rm -f $SAMP.pid" >/dev/null 2>&1
 }

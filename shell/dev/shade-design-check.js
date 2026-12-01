@@ -9,6 +9,7 @@
  * SD3 (§6): a category opened in place (the eight-tile layout; unfolded, the whole view's members) - its members fade in, each with an
  *      animation, not just the row growing round them.
  * SD4 (§7): a long press on a control that opens its page fires one haptic tick.
+ * SD5: every open says the shade's full blur radius again (a stale 0 left home showing through, 11-30).
  */
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const SCALE = new Set(["0px", "8px", "12px", "20px", "999px", "50%"]);
@@ -44,6 +45,32 @@ export async function panelMaterial(at) {
   const want = root.getPropertyValue("--backdrop-blur-native").trim();
   if (blur !== want) fails.push(`${at}: SD1: --shade-blur-native ${blur} is not THE backdrop's ${want}`);
   return fails;
+}
+
+/**
+ * SD5 (the user 11-30: "Shade has no background on the cover screen: home shows through and overlaps it"): the page
+ * lives across opens and the host keeps the radius said last - a shade.blur(0) (glass-cost.sh's css mode) left every
+ * later pull with no blur behind the thin tint. Each open says the full radius (--shade-blur-native) again.
+ */
+export async function radiusOnOpen(at) {
+  const S = await importShim("./state.ts");
+  const { powos } = await importShim("./bridge.ts");
+  S.notif.value = false;
+  await sleep(500);
+  const own = powos.shade.blur;
+  const sent = [];
+  powos.shade.blur = async (dp) => void sent.push(dp);
+  try {
+    await powos.shade.blur(0);
+    sent.length = 0;
+    S.panel.value = "notifications";
+    S.notif.value = true;
+    await sleep(400);
+  } finally {
+    powos.shade.blur = own;
+  }
+  const want = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--shade-blur-native"));
+  return sent.at(-1) === want ? [] : [`${at}: SD5: an open after shade.blur(0) sent ${JSON.stringify(sent)}, not the full radius ${want} - the shade stays unblurred`];
 }
 
 /** A tap on [card]'s body, as a finger's (notifications.tsx openCards). */
