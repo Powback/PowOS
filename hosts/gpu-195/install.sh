@@ -72,7 +72,12 @@ fi
 
 loginctl show-user "$USER" -p Linger | grep -q yes || loginctl enable-linger "$USER"
 systemctl --user daemon-reload
-for m in "$REPO"/units/gpu-195/*.json; do
+# The host's unit manifests moved to the private Powback/powos-fleet repo (5a630fa4): register them from there when that
+# checkout exists (POWOS_FLEET, default ~/Projects/powos-fleet), else skip - the deploy itself never depends on them.
+UNITS_DIR="${POWOS_FLEET:-$HOME/Projects/powos-fleet}/units/gpu-195"
+[[ -d "$UNITS_DIR" ]] || UNITS_DIR="$REPO/units/gpu-195"
+for m in "$UNITS_DIR"/*.json; do
+    [[ -e "$m" ]] || { echo "units: no gpu-195 manifests found (powos-fleet not checked out) - skipping registration"; break; }
     [[ "${m##*/}" != llm-pool.json ]] || continue  # external owner; preserve its registered record
     python3 "$REPO/lib/apps/powos-units" register "$m"
 done
