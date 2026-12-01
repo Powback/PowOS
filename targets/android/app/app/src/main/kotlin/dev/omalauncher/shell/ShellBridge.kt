@@ -775,6 +775,8 @@ class ShellBridge(
             "webwindows.focus" -> webWindowsMade && webWindows.focus(a.getInt(0))
             // A Linux window's title-bar keyboard button (ui/webwindows.tsx Controls): Android's keyboard into it, or down.
             "webwindows.keyboard" -> webWindowsMade && webWindows.keyboard(a.getInt(0))
+            // A check's typing through the keyboard's own input connection (verify/ww-kb-button.py): false = none bound.
+            "webwindows.imeText" -> andro.marchy.WebWindowSource.imeText(a.getString(0), a.optBoolean(1, false))
             "qs.set" -> quick.set(a.getString(0), a.getDouble(1)).let { quick.state() }
             "qs.listening" -> quick.listening(a.getBoolean(0))
             // The touch controller overlay (andro.marchy.GamepadOverlay): the control centre's Controller tile.

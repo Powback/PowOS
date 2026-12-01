@@ -39,6 +39,7 @@ S = os.environ["FAKE_STATE"]
 st = json.load(open(S))
 def save(): json.dump(st, open(S, "w"))
 me, a = os.path.basename(sys.argv[0]), sys.argv[1:]
+def stamp(): t = time.time(); return time.strftime("%m-%d %H:%M:%S", time.localtime(t)) + f".{int(t * 1000) % 1000:03d}"
 uid = int(os.environ.get("FAKE_UID", "2000"))
 out = []
 if me == "su":
@@ -72,6 +73,7 @@ elif me == "dumpsys":
     elif w == "media_session": out.append(f"    state=PlaybackState {{state={3 if st.get('playing') else 2}, position=0}}")
     elif w == "power": out.append(f"  mWakefulness={st['power']}")
     elif w == "activity": out.append(f"  mResumedActivity: ActivityRecord{{1 u0 {st['front']} t1}}" if st.get("front") else "")
+    elif w == "input_method": out.append(f"  mInputShown={'true' if st.get('ime_shown') else 'false'}")
     elif w == "notification":
         out += [f"  NotificationRecord(key={n['key']}: tag={n['tag']} text={n['text']})" for n in st["notifs"]]
         out += ["  Snoozed notifications:"] + [f"    {n['key']} tag={n['tag']}" for n in st.get("snoozed", [])]
@@ -81,14 +83,22 @@ elif me == "settings":
     elif a[0] == "put": st["settings"][ns][key] = a[3]; save()
     elif a[0] == "delete": st["settings"][ns].pop(key, None); save()
 elif me == "input":
-    if a[:2] == ["keyevent", "KEYCODE_BACK"]: st["dream"] = None
+    if a[:2] == ["keyevent", "KEYCODE_BACK"]: st["dream"] = None; st["ime_shown"] = False
     if a[:1] == ["tap"] and st.get("tap_ends_dream", True): st["dream"] = None  # a dream ends on a touch
+    if a[:1] == ["tap"] and st.get("kb_button") and st.get("wins"):  # the title bar's keyboard button (toggleKeyboard)
+        up = not st.get("ime_shown")
+        if st["kb_button"] == "up-only": up = True
+        st["ime_shown"] = up; st["ime_bound"] = up
+        st["logcat"].append(stamp() + f"  1  1 I WebWindowSource: keyboard button: {'up' if up else 'down'} for a web window")
     st.setdefault("input", []).append(" ".join(a)); save()
 elif me == "am":
     if a[:1] == ["start"] and "android.intent.category.HOME" in a and st.get("home_comes", True):
         st["front"] = "com.powos.app/andro.marchy.HomeShell"; save()
     elif a[:1] == ["start"] and "com.android.systemui/.Somnambulator" in a and st["somnambulator"]:
         st["dream"] = st["settings"]["secure"].get("screensaver_components"); save()
+    elif a[:1] == ["start"] and "android.intent.action.SEND" in a:  # LiveTextActivity's report: its reads, logged
+        for r in st.get("livetext", []): st["logcat"].append(stamp() + "  1  1 I LiveText: result " + json.dumps(r, separators=(",", ":")))
+        save(); out.append("Starting: Intent { act=android.intent.action.SEND }")
     elif a[:1] == ["start"] and "-n" in a:
         comp = a[a.index("-n") + 1]; st["front"] = comp.replace("/.", "/" + comp.split("/")[0] + ".") if "/." in comp else comp; mode = a[a.index("--windowingMode") + 1] if "--windowingMode" in a else "1"
         tid = 100 + len(st["tasks"]); st["tasks"].append({"id": tid, "comp": comp, "mode": {"1": "fullscreen", "5": "freeform"}.get(mode, mode)}); save()
@@ -97,6 +107,13 @@ elif me == "am":
         out += [f"RootTask id={t['id']} bounds=[0,0][1,1] displayId=0 userId=0\n  taskId={t['id']}: {t['comp']} bounds=[0,0][1,1] userId=0 visible=true mode={t['mode']}" for t in st["tasks"]]
     elif a[:2] == ["stack", "remove"]:
         st["tasks"] = [t for t in st["tasks"] if str(t["id"]) != a[2]]; save()
+elif me == "pm" and a[:1] == ["dump"]:
+    out.append(st.get("pm_dump", ""))
+elif me == "content":
+    if a[:1] == ["query"] and st.get("media_id") and "--where" in a and st.get("pushed"): out.append(f"Row: 0 _id={st['media_id']}")
+    elif a[:1] == ["delete"]: st["media_deleted"] = a[a.index("--uri") + 1]; save()
+elif me == "am" and a[:1] == ["broadcast"]:
+    out.append("Broadcast completed: result=0")
 elif me == "logcat":
     lines = st["logcat"]
     if "-T" in a: m = a[a.index("-T") + 1]; lines = [l for l in lines if l[:18] >= m]
@@ -127,7 +144,7 @@ CDP = r'''#!/usr/bin/env node
 const fs = require("fs"), vm = require("vm"), path = require("path");
 const S = process.env.FAKE_STATE, st = JSON.parse(fs.readFileSync(S, "utf8"));
 const save = () => fs.writeFileSync(S, JSON.stringify(st));
-fs.appendFileSync(path.join(path.dirname(S), "cdp.log"), process.argv.slice(2).join(" ").slice(0, 400) + "\n");
+fs.appendFileSync(path.join(path.dirname(S), "cdp.log"), process.argv.slice(2).join(" ").slice(0, 2000) + "\n");
 const [cmd, page, js] = process.argv.slice(2);
 if (st.cdp_fail > 0) { st.cdp_fail--; save(); console.log("cdp: adb: phone offline"); process.exit(2); }
 if (cmd !== "eval") process.exit(2);
@@ -135,8 +152,27 @@ const methods = {
   "notifications.list": () => ({ items: st.notifs.map(n => ({ key: n.key, pkg: n.pkg, title: n.title, text: n.text, time: 1, clearable: true })), snooze: st.snooze !== false }),
   "notifications.dismiss": ([k]) => { st.notifs = st.notifs.filter(n => n.key !== k); return true; },
   "system.tool": ([name, a]) => {
-    if (name === "timer_start") { st.timers[a.name] = a.seconds; return { ok: true }; }
-    if (name === "timer_cancel") { const had = a.name in st.timers; delete st.timers[a.name]; return { ok: had }; }
+    // TimeTools.kt's shapes: ok(say, data) = {ok, say, data}; an unconfirmed CONFIRM action {ok:false, needs_confirm}.
+    const ok = (say, data) => ({ ok: true, say, data: data || {}, action: name });
+    if (name === "battery") return ok("Battery at 80 percent", { percent: 80, charging: true });
+    if (name === "timer_start") {
+      st.timers[a.name] = a.seconds;
+      if (!st.timer_no_notif) st.notifs.push({ key: "0|com.powos.app|7|timer|10200", pkg: "com.powos.app", title: "Timer", text: a.name.replace(/^c/, "C"), tag: "timer" });
+      return ok("Timer started", { name: a.name });
+    }
+    if (name === "timer_cancel") {
+      const had = a.name in st.timers; delete st.timers[a.name];
+      st.notifs = st.notifs.filter(n => n.tag !== "timer");
+      return had ? { ...ok("Cancelled"), undo: { action: "timer_start", args: { name: a.name } } } : { ok: false, say: "No such timer" };
+    }
+    if (name === "timer_list") return ok("", { timers: Object.entries(st.timers).map(([n, s]) => ({ name: n, left_s: s - 1 })) });
+    st.alarms = st.alarms || [];
+    if (name === "alarm_set") { st.alarms.push({ time: a.time, label: a.label, days: [] }); if (st.alarm_twice) st.alarms.push({ time: a.time, label: a.label }); return ok("Alarm set"); }
+    if (name === "alarm_list") return ok("", { alarms: st.alarms });
+    if (name === "alarm_delete") {
+      if (!a.confirm && !st.alarm_no_gate) return { ok: false, confirm: true, needs_confirm: true, say: "Delete it?" };
+      st.alarms = st.alarms.filter(x => x.label !== a.label); return ok("Deleted");
+    }
     throw "unknown tool " + name;
   },
   "automations.list": () => st.automations,
@@ -150,10 +186,22 @@ const methods = {
     st.automations = l; return l;
   },
   "automations.next": ([t]) => fire(t.at),
+  "webwindows.list": () => st.wins || [],
+  "webwindows.close": ([id]) => { st.wins = (st.wins || []).filter(w => w.id !== id); return true; },
+  "webwindows.imeText": ([t, enter]) => {
+    if (st.no_ime_text) throw "unknown method webwindows.imeText";
+    if (!st.ime_shown || !st.ime_bound) return false;
+    st.typed = (st.typed || "") + (st.ime_drops ? "" : t);
+    st.logcat.push(stamp() + `  1  1 I WebWindowSource: keyboard text for a web window: ${t.length} chars committed` + (enter ? " + Enter" : ""));
+    if (enter) { st.probe_out = st.typed; st.wins = []; if (!st.ime_sticks) { st.ime_shown = false; st.ime_bound = false; } }
+    return true;
+  },
   "qs.state": () => ({ dnd: !!st.dnd }),
   "qs.toggle": ([k]) => { st[k] = !st[k]; return true; },
   "lock.sensor": () => st.sensor || { kind: "side", enrolled: true },
 };
+function stamp() { const d = new Date(), z = (n, w = 2) => String(n).padStart(w, "0");
+  return `${z(d.getMonth() + 1)}-${z(d.getDate())} ${z(d.getHours())}:${z(d.getMinutes())}:${z(d.getSeconds())}.${z(d.getMilliseconds(), 3)}`; }
 function fire(at) { const [h, m] = at.split(":").map(Number), d = new Date(); d.setHours(h, m, 0, 0); if (+d <= Date.now()) d.setDate(d.getDate() + 1); return +d; }
 const host = { resolve: () => {}, reject: () => {} };
 const window = {
@@ -189,6 +237,8 @@ Object.assign(window, ctx);
 
 ADB = r'''#!/bin/sh
 d=$(dirname "$0"); echo "CALL $*" >> "$d/calls.log"
+if [ "$1" = push ]; then cp "$2" "$d/pushed.$(basename "$3")" || exit 1
+  python3 -c "import json,sys;p=sys.argv[1];s=json.load(open(p));s['pushed']=s.get('pushed',[])+[sys.argv[2]];json.dump(s,open(p,'w'))" "$d/state.json" "$3"; exit 0; fi
 [ "$1" = shell ] || exit 64
 shift
 FAKE_STATE="$d/state.json" FAKE_UID=2000 PATH="$d/bin:$PATH" exec sh -c "$*"
@@ -201,7 +251,7 @@ class FakePhone:
         os.makedirs(os.path.join(tmp, "bin"), exist_ok=True)
         self.state_path = os.path.join(tmp, "state.json")
         self.set(**{**json.loads(json.dumps(STATE0)), **state})
-        for name in ("su", "cmd", "dumpsys", "settings", "input", "am", "logcat", "wm"):
+        for name in ("su", "cmd", "dumpsys", "settings", "input", "am", "logcat", "wm", "pm", "content"):
             self._w(os.path.join("bin", name), BIN)
         self._w("adb.sh", ADB)
         self._w("cdp.sh", CDP)

@@ -418,6 +418,36 @@ public final class WebWindowSource {
         }
     };
 
+    /**
+     * A check's typing (ShellBridge "webwindows.imeText", tools/phone/verify/ww-kb-button.py): [text] committed through
+     * the keyboard input's own InputConnection exactly as an IME commits it (commitText -> WINDOW_SINK.text ->
+     * nativeSendWindowTextInput), then Enter as the IME's key event when [enter]. `input text` never took this path: its
+     * key events skip the InputConnection (SystemIME's dispatchKeyEvent), so a PASS said nothing of the user's typing.
+     * False: the keyboard types into no web window now. Any thread.
+     */
+    public static boolean imeText(String text, boolean enter) {
+        synchronized (IME_LOCK) {
+            if (ime == null || imeHandle == 0)
+                return false;
+        }
+        MAIN.post(() -> {
+            SystemIME i = ime;
+            android.view.inputmethod.InputConnection ic = i == null ? null
+                : i.getInputView().onCreateInputConnection(new android.view.inputmethod.EditorInfo());
+            if (ic == null) {
+                Log.w(TAG, "keyboard text for a web window: no input connection");
+                return;
+            }
+            ic.commitText(text, 1);
+            if (enter) {
+                ic.sendKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_DOWN, android.view.KeyEvent.KEYCODE_ENTER));
+                ic.sendKeyEvent(new android.view.KeyEvent(android.view.KeyEvent.ACTION_UP, android.view.KeyEvent.KEYCODE_ENTER));
+            }
+            Log.i(TAG, "keyboard text for a web window: " + text.length() + " chars committed" + (enter ? " + Enter" : ""));
+        });
+        return true;
+    }
+
     private static void onUi(Runnable r) {
         MAIN.post(r);
     }

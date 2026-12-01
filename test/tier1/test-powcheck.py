@@ -202,9 +202,9 @@ class Dream(Base):
 
 class Misc(Base):
     def test_timer(self):
-        self.assertEqual(self.p.timer_start("t 1", 60), {"ok": True})
+        self.assertIs(self.p.timer_start("t 1", 60)["ok"], True)
         self.assertEqual(self.f.state()["timers"], {"t 1": 60})
-        self.assertEqual(self.p.timer_cancel("t 1"), {"ok": True})
+        self.assertIs(self.p.timer_cancel("t 1")["ok"], True)
         self.assertEqual(self.f.state()["timers"], {})
 
     def test_task(self):
@@ -670,6 +670,111 @@ class E2eDesktopDecisions(unittest.TestCase):
         self.assertEqual(out[0], lines[0])
         self.assertIn("(screenshot came back blank)", out[1])
         self.assertIn("(no screenshot, rc 3: screen-Dozing)", out[2])
+
+
+class MigratedMisc(Base):
+    """live-text, system-tools, ww-kb-button end to end on the fake phone."""
+
+    def check(self, name, *a):
+        out = os.path.join(self.tmp, "out")
+        return self.f.run([sys.executable, str(ROOT / "tools/phone/verify" / name), out, *a])
+
+    # --- system-tools.py: real JSON answers (its old shell matches could never pass), the alarm/timer always removed
+    def test_system_tools_pass_and_cleaned(self):
+        r = self.check("system-tools.py")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("PASS: system tools: battery read", r.stdout)
+        st = self.f.state()
+        self.assertEqual(st.get("alarms"), [])
+        self.assertEqual(st["timers"], {})
+
+    def test_system_tools_ungated_delete_fails_and_cleans(self):
+        self.f.set(alarm_no_gate=True, timer_no_notif=True)
+        r = self.check("system-tools.py")
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("FAIL: alarm_delete ran without confirm", r.stdout)
+        self.assertIn("FAIL: no countdown notification for the timer", r.stdout)
+        self.assertEqual(self.f.state()["timers"], {})
+
+    def test_system_tools_mutating_calls_get_20s_and_one_try(self):
+        self.check("system-tools.py")
+        with open(self.f.p("cdp.log")) as f:
+            sets = [ln for ln in f.read().splitlines() if "alarm_set" in ln]
+        self.assertEqual(len(sets), 1)  # one try: a retried alarm_set set it twice
+        self.assertRegex(sets[0], r"'no answer'\),(2\d|[3-9]\d)\d{3}\)")  # its own timeout >= 20 s
+
+    # --- live-text.py: logcat from its own marker (no logcat -c), SKIP 2 without the activity
+    LT = {"engine": "device", "ok": True, "words": 20, "ms": 300,
+          "text": "Live Text\nCall 22 33 44 55\npowback.com\nhello @powback.com\nStorgata 12",
+          "entities": [{"kind": "PHONE", "uri": "tel:22334455"}, {"kind": "URL", "uri": "https://powback.com"},
+                       {"kind": "EMAIL", "uri": "mailto:hello@powback.com"}, {"kind": "ADDRESS", "uri": "geo:"}]}
+
+    def test_live_text_pass(self):
+        old = "01-01 00:00:00.000  1  1 I LiveText: result " + '{"engine":"device","ok":false}'
+        self.f.set(pm_dump="Activity dev.omalauncher.livetext.LiveTextActivity", media_id=41, logcat=[old],
+                   livetext=[self.LT, {"engine": "powstation", "ok": True, "words": 19, "ms": 900}])
+        r = self.check("live-text.py")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("PASS: live-text: the device read the fixture", r.stdout)
+        self.assertIn("media/41", self.f.state()["media_deleted"])  # the fixture left MediaStore
+        self.assertFalse(any("logcat -c" in c for c in self.f.calls()))  # never wipes the phone's log
+
+    def test_live_text_no_activity_is_skip_2(self):
+        self.f.set(pm_dump="nothing here")
+        r = self.check("live-text.py")
+        self.assertEqual(r.returncode, 2, r.stdout + r.stderr)
+        self.assertIn("SKIP: live-text: this app build has no LiveTextActivity yet", r.stdout)
+
+    def test_live_text_missing_email_fails(self):
+        lt = {**self.LT, "entities": [e for e in self.LT["entities"] if e["kind"] != "EMAIL"]}
+        self.f.set(pm_dump="dev.omalauncher.livetext.LiveTextActivity", media_id=41, livetext=[lt])
+        r = self.f.run([sys.executable, str(ROOT / "tools/phone/verify/live-text.py"), os.path.join(self.tmp, "o")],
+                       env={**os.environ, **self.f.env, "POWCHECK_BUDGET_S": "60"})
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("no ['EMAIL'] found", r.stdout)
+
+    # --- ww-kb-button.py: typing through webwindows.imeText (the keyboard's commitText), the second tap judged by
+    # the host's log, the keyboard always put down
+    def kb(self, **state):
+        user = self.f.p("user.sh")
+        with open(user, "w") as f:
+            f.write("#!/usr/bin/env python3\nimport json,os,sys\nS=os.environ['FAKE_STATE'];s=json.load(open(S));t=open(sys.argv[1]).read()\n"
+                    "if 'setsid python3 /tmp/ww-kb-probe.py' in t: s['wins']=[{'id':7,'key':'l:ww-kb-probe'}]\n"
+                    "if 'cat /tmp/wwc-kbb.out' in t and s.get('probe_out') is not None: print(s['probe_out'])\n"
+                    "if 'pkill -f ww-kb-probe.py' in t: s['probe_killed']=True\njson.dump(s,open(S,'w'))\n")
+        os.chmod(user, 0o755)
+        dom = {'.webwindow[data-wwid="7"]': [{"rect": [100, 100, 600, 300], "children": {
+            '.ww-button[aria-label="Keyboard"]': [{"rect": [500, 100, 40, 40]}]}}]}
+        self.f.set(dom={"home": dom}, size0="1116x2484", **{"kb_button": True, **state})
+        return self.f.run([sys.executable, str(ROOT / "tools/phone/verify/ww-kb-button.py"), os.path.join(self.tmp, "o")],
+                          env={**os.environ, **self.f.env, "POWCHECK_USER": user, "POWCHECK_BUDGET_S": "60"})
+
+    def test_ww_kb_button_pass(self):
+        r = self.kb()
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("committed into w7 through the keyboard's input connection", r.stdout)
+        self.assertIn("PASS: down: the second tap put the keyboard down", r.stdout)
+        st = self.f.state()
+        self.assertFalse(st.get("ime_shown"))
+        self.assertTrue(st.get("probe_killed"))
+        self.assertFalse(any(i.startswith("text") for i in st.get("input", [])))  # never `input text`
+
+    def test_ww_kb_button_second_tap_not_down_fails_and_keyboard_closed(self):
+        r = self.kb(kb_button="up-only", ime_sticks=True)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("FAIL: down: after the second tap mInputShown=True, host log: it read the tap as UP", r.stdout)
+        self.assertFalse(self.f.state().get("ime_shown"))  # put down at exit even so
+
+    def test_ww_kb_button_text_lost_fails(self):
+        r = self.kb(ime_drops=True)
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr)
+        self.assertIn("the entry got '', want 'powoskb", r.stdout)
+
+    def test_ww_kb_button_old_apk_is_env(self):
+        r = self.kb(no_ime_text=True)
+        self.assertEqual(r.returncode, 5, r.stdout + r.stderr)
+        self.assertIn("ENV: no webwindows.imeText", r.stdout)
+        self.assertFalse(self.f.state().get("ime_shown"))
 
 
 if __name__ == "__main__":
