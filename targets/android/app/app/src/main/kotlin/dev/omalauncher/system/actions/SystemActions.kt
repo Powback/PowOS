@@ -72,7 +72,7 @@ abstract class SystemAction(
 
 object SystemActions {
     val all: Map<String, SystemAction> by lazy {
-        (CommsActions.list + MediaActions.list + AppsActions.list + NavActions.list).associateBy { it.name }
+        (CommsActions.list + MediaActions.list + AppsActions.list + NavActions.list + dev.omalauncher.systemtools.SystemToolActions.list).associateBy { it.name }
     }
 
     /** The tool list: [{name, summary, safety, input_schema}] (App API spec, VoiceAgent's client tools, MCP). */

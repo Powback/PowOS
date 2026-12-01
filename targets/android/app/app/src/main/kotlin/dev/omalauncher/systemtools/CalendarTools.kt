@@ -137,7 +137,7 @@ internal object CalendarTools {
         val now = System.currentTimeMillis()
         val next = instances(c, now, now + 7 * 24 * HOUR).filter { it.end > now }.take(j.optInt("n", 3).coerceIn(1, 20))
         val say = next.firstOrNull()?.let { "Next: ${it.title.ifBlank { "an event" }} at ${words(it.start)}" } ?: "Nothing in the next week"
-        return ok(say, JSONArray(next.map { JSONObject().put("title", it.title).put("start", it.start).put("end", it.end) }))
+        return ok(say, JSONObject().put("events", JSONArray(next.map { JSONObject().put("title", it.title).put("start", it.start).put("end", it.end) })))
     }
 
     fun freeAt(

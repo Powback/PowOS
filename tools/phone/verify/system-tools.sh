@@ -49,13 +49,13 @@ sh_ "dumpsys alarm | grep -A3 -i 'next alarm clock'" >"$OUT/alarm-after.txt" 2>&
 # --- timer: 1 minute, listed, its countdown shown, cancelled before it rings
 r=$(tool timer_start "{seconds:60,name:'$TNAME'}"); log "timer_start: $r"
 case "$r" in *'"ok":true'*) ;; *) fail "timer_start: $r" ;; esac
-left=$(tool timer_list '{}' "v=>String((v.data.find(t=>t.name==='$TNAME')||{left_s:-1}).left_s)"); log "left: $left s"
+left=$(tool timer_list '{}' "v=>String((v.data.timers.find(t=>t.name==='$TNAME')||{left_s:-1}).left_s)"); log "left: $left s"
 vb_int "$left" && [ "$left" -ge 1 ] && [ "$left" -le 60 ] || fail "timer_list: '$TNAME' left $left"
 c=$(sh_ "dumpsys notification --noredact | grep -c 'Check $ID'"); log "countdown notification lines: $c"
 [ "${c:-0}" -ge 1 ] 2>/dev/null || fail "no countdown notification for the timer"
 r=$(tool timer_cancel "{name:'$TNAME'}"); log "timer_cancel: $r"
 case "$r" in *'"ok":true'*'"undo":'*) ;; *) fail "timer_cancel: $r" ;; esac
-n=$(tool timer_list '{}' "v=>String(v.data.filter(t=>t.name==='$TNAME').length)")
+n=$(tool timer_list '{}' "v=>String(v.data.timers.filter(t=>t.name==='$TNAME').length)")
 [ "$n" = 0 ] || fail "the timer is still listed after cancel ($n)"
 c=$(sh_ "dumpsys notification --noredact | grep -c 'Check $ID'")
 [ "${c:-1}" = 0 ] || fail "the countdown notification stayed after cancel ($c)"

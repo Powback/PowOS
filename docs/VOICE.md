@@ -218,15 +218,15 @@ System actions (each with a JSON schema, a spoken confirmation line, and undo wh
   which the clock intents can't do), `stopwatch`; calendar `event_create|move|cancel`, `events_next`, `free_at`
   (CalendarContract); `reminder_set|cancel` (a one-off automation: time, or arrive/leave a place via Automations'
   proximity alert); device `wifi`, `bluetooth`, `dnd`, `focus`, `flashlight`, `volume`, `ringer`, `brightness`,
-  `rotation`, `battery`, `screenshot`, `screen_record`, `lock`, `find_my` (this phone). One entry point:
-  `SystemTools.run(action, args)` runs these and falls through to `SystemActions` for the dotted names; `confirm:true`
-  in args is the yes, an unconfirmed destructive call answers `needs_confirm` + the question. One schema list:
-  `tools/app-api/examples/system.appcap.json` (49 actions; `system_spec_sync.py` generates the registry's entries from
-  the Kotlin, test-system-tools.py holds spec = app). Transport: the page `host.systemTools.tool` (ShellBridge
-  `system.tool`), Automations' App API action with app `system` (in-process); the Linux runtime previews them and
-  refuses to send (they run in the app). Device check: `tools/phone/verify/system-tools.sh` (test alarm + 1-min timer,
-  cleaned up). Not yet wired: VoiceSession's tool_use -> `SystemTools.run`, and the Manager/Claude's MCP path to the
-  app (the runtime has no app transport for writes yet).
+  `rotation`, `battery`, `screenshot`, `screen_record`, `lock`, `find_my` (this phone). One registry: these are
+  `SystemActions` entries too (`systemtools/SystemToolActions.kt`), so voice (PhoneTools) gets them with the rest;
+  `SystemTools.run(action, args)` is the page's/automations' call into it (`confirm:true` = the yes; unconfirmed
+  destructive -> `needs_confirm` + the question). One schema list: `tools/app-api/examples/system.appcap.json`
+  (49 actions, generated from the Kotlin by `system_spec_sync.py`; test-system-tools.py holds spec = app). Transport:
+  the page `host.systemTools.tool` (ShellBridge `system.tool`), Automations' App API action with app `system`
+  (in-process), voice tool_call; the Linux runtime previews them and refuses to send (they run in the app). Device
+  check: `tools/phone/verify/system-tools.sh` (test alarm + 1-min timer, cleaned up). Not yet: the Manager/Claude's
+  MCP path into the app (the runtime has no app transport for writes yet).
 - Context the brain gets per turn: time, place (coarse), what's on screen (with the assist screenshot), what's playing,
   next event — so "remind me about this" and "reply yes" work.
 

@@ -217,7 +217,7 @@ internal object TimeTools {
         val now = System.currentTimeMillis()
         val all = timers(c)
         val say = if (all.list.isEmpty()) "No timers running" else all.list.joinToString("; ") { "${it.name}: ${SystemToolCore.span(it.left(now) / 1000)} left" + if (it.endsAt == null) ", paused" else "" }
-        return ok(say, all.json(now))
+        return ok(say, JSONObject().put("timers", all.json(now)))
     }
 
     /** A change to one timer: the new timer (null: gone), the line to say, the undo action (null: none). */

@@ -76,6 +76,15 @@ class SystemToolCoreTest {
         assertEquals("Wi-Fi off", SystemToolCore.onOff("Wi-Fi", false))
     }
 
+    /** One list: the handlers, the registry entries (SystemToolActions) and the core's names; CONFIRM = the registry's. */
+    @Test
+    fun registryHasEveryHandler() {
+        assertEquals(SystemToolCore.ACTIONS.toSet(), SystemTools.names)
+        assertEquals(SystemToolCore.ACTIONS.toSet(), SystemToolActions.list.map { it.name }.toSet())
+        val confirm = SystemToolActions.list.filter { it.safety == dev.omalauncher.system.actions.Safety.CONFIRM }.map { it.name }.toSet()
+        assertEquals(SystemToolCore.CONFIRM, confirm)
+    }
+
     /** The App API spec (tools/app-api/examples/system.appcap.json) declares exactly these + the registry's; destructive = confirm. */
     @Test
     fun specMatchesTheActions() {
