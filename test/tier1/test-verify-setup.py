@@ -9,7 +9,6 @@ import unittest
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 VERIFY = ROOT / "tools/phone/verify"
 HUNG = (VERIFY / "kwin-hung-client.sh").read_text()
-DESKTOP = (VERIFY / "e2e-desktop.sh").read_text()
 
 
 def function(source, name, next_marker):
@@ -190,34 +189,6 @@ class VerifySetup(unittest.TestCase):
         r = shell('CALL_S=1; DEADLINE=0\n' + bounded + '\nbounded echo invoked; echo rc=$?')
         self.assertIn("rc=124", r.stdout)
         self.assertNotIn("invoked", r.stdout)
-
-    def calculator(self, point, key="a:com.oneplus.calculator/Main", result="ok"):
-        launch = function(DESKTOP, "calculator_open", '# put_away <window key>')
-        return shell('CALC=com.oneplus.calculator\n'
-                     'pt() { echo "$POINT"; }; dockel() { :; }; '
-                     'dock_tap() { echo dock; }; fail() { echo "FAIL $*"; }; note() { echo "$*"; }\n'
-                     'ev() { case "$*" in document.visibilityState) echo visible ;; *m.apps.value*) echo "$KEY" ;; *m.launch*) echo "$RESULT" ;; esac; }\n'
-                     + launch + '\ncalculator_open', {"POINT": point, "KEY": key, "RESULT": result})
-
-    def test_pinned_uses_real_dock(self):
-        r = self.calculator("10 20")
-        self.assertEqual(r.returncode, 0)
-        self.assertEqual(r.stdout.strip(), "dock")
-
-    def test_unpinned_discovers_and_launches(self):
-        r = self.calculator("none")
-        self.assertEqual(r.returncode, 0)
-        self.assertIn("without changing the dock", r.stdout)
-        self.assertNotIn("FAIL", r.stdout)
-        # Initial launch changes only; actual minimise/restore still use real taps.
-        body = function(DESKTOP, "part2_minimise", "part2_pages()")
-        self.assertEqual(body.count('dock_tap "a:$CALC/" Calculator'), 2)
-
-    def test_missing_app_and_failed_launch_are_failures(self):
-        for key, result in (("none", "ok"), ("a:com.oneplus.calculator/Main", "ERR failed")):
-            r = self.calculator("none", key, result)
-            self.assertEqual(r.returncode, 1)
-            self.assertIn("FAIL", r.stdout)
 
 
 if __name__ == "__main__":

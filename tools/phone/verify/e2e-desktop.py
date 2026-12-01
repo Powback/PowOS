@@ -1,10 +1,17 @@
 #!/usr/bin/env python3
-"""e2e-desktop.py --round R --part 2 [--of 3] [--android-only] - the migrated parts of e2e-desktop.sh (its shim runs
-this for them, the window lock taken; the other parts stay on the shell until they move), on lib/e2e.py + powcheck.
+"""e2e-desktop.py --round R --part 1|2|3 [--of 3] [--android-only] - the unfolded home used like a user, for the
+manager's review (e2e-desktop.sh is its shim: the free window and the verify lock, then this), on lib/e2e.py + powcheck.
+--android-only (the emulator lane, no KWin/Kate/Plasma): Kate-from-search and Dolphin/Gwenview in part 1 are a NOTE.
+  part 1 apps:    Chrome from the drawer, Kate from search, Calculator (dock if pinned, otherwise app registry) and
+                  Dolphin from the dock (each put away in the dock after its look: a floating window covers the drawer),
+                  an image from Dolphin (KIO's open, what Dolphin does: Gwenview), Gwenview and Dolphin closed by their
+                  title bars' close button.
   part 2 windows: Calculator (dock if pinned, otherwise home's app registry) - dragged by its bar, resized by its grip
                   (4 frames mid-drag), minimised and restored from the dock, pages swiped beside it, moved to page 2
                   and back over the screen's edges, reopened from recents, the shade pulled over it and pushed away,
                   closed by its bar.
+  part 3 home:    scrolling inside a window (Chrome) down and up, the drawer's two-stage pull-up (the drawer; pulled
+                  further: search + keyboard), edit mode entered (a hold on empty space) and left (Back).
 Migrated 12-01 (35 days of e2e-desktop: 84% false FAILs - 23 flaky, 17 check, 13 timeouts): each fixed
 `sleep 1.2/1.5/1.8/2` before a read is now a wait on the exact state that read judges (bounds settled, minimised,
 page turned, card shown, shade q), each phase has its own deadline and a miss past it is not judged, the inner screen
@@ -19,6 +26,10 @@ from e2e import Journey, dockel, floating  # noqa: E402
 from powcheck import TEST_APP  # noqa: E402
 
 CALC = TEST_APP
+CHROME = "com.android.chrome"
+IMG = "/usr/share/wallpapers/Next/contents/images/1440x2960.png"
+LINUX = ("dolphin", "kate", "gwenview")
+FOOTPT = open(os.path.join(HERE, "footpt.js")).read()
 
 
 # --- the decisions (pure: test/tier1/test-powcheck.py runs them without a phone) ------------------------------------
@@ -60,20 +71,113 @@ def swipe_room(x, d, W, way):
     return to, abs(x - to)
 
 
+def stage1_ok(s):
+    """Stage 1 (a plain swipe up): the drawer up, the search not focused, no keyboard."""
+    return s == (True, "no", False)
+
+
+def stage2_ok(s):
+    """Stage 2 (pulled further, held): the search focused and the keyboard up."""
+    return s == ("yes", True)
+
+
+def pull_path(x, y0, H):
+    """The long pull (pullup-stage2.sh's): the DOWN and a move past the slop in ONE call (a DOWN held until the next
+    adb call is a long press: edit mode), then on to 48 % of the screen. -> (slop y, end y)."""
+    return y0 - H * 3 // 100, y0 - H * 48 // 100
+
+
 QJS = 'parseFloat(getComputedStyle(document.querySelector(".notif-panel")).getPropertyValue("--q"))||0'
 EDGE_JS = 'Math.round(document.querySelector(".notif-panel").getBoundingClientRect().bottom*devicePixelRatio)'
 
 
-class Part2:
+class Parts:
+    """What every part does with home: a dock tap, the drawer, a window put away in the dock, closed by its bar."""
+
     def __init__(self, j):
         self.j, self.p = j, j.p
         self.ct = None
 
-    def bounds(self):
-        return self.j.tbounds(self.ct)
+    def dock_tap(self, prefix, name):
+        """A real tap on its dock cell (read over CDP), only while home's page is on screen (round 263: a cell read
+        from a hidden home under a full-screen Chrome, the tap went into Chrome's tab strip)."""
+        j = self.j
+        v = j.ev("document.visibilityState")
+        if v != "visible":
+            j.fail(f"no dock to tap for {name}: home's page isn't on screen ({v})")
+            return False
+        p = j.pt(dockel(prefix))
+        if not isinstance(p, tuple):
+            j.fail(f"no dock cell for {name} ({p})")
+            return False
+        return j.tap(p[0], p[1], f"{name}'s dock cell")
 
-    def settled_bounds(self, timeout=4, ok=lambda b: True):
-        return self.j.stable(self.bounds, timeout, ok=ok)[1]
+    def open_drawer(self):
+        """The drawer by a swipe up from empty space in home's right half (the left half's pull is PowOS AI's panel),
+        down to 88% (round 250: the user's windows over the whole 20-75% band) -> the drawer open, read after."""
+        j = self.j
+        p = j.freept(None, 0, 0, ".54", ".2", ".88")
+        if not p:
+            j.fail(f"no empty spot on home to swipe up from (windows on screen: {j.winrects()})")
+            return False
+        if not j.swipe(p[0], p[1], p[0], p[1] - j.H * 30 // 100, 250, "up from empty space (the drawer)"):
+            return False
+        return j.until(j.isopen, lambda v: v is True, 4)[0]
+
+    def settled(self, wid, timeout=5):
+        return self.j.stable(lambda: self.j.tbounds(wid), timeout, ok=lambda b: b is not None)[1]
+
+    def floats(self, wid, name, how, slug, what):
+        """Its window listed, its frame settled, then the step judged on that frame."""
+        j = self.j
+        b = self.settled(wid) if wid else None
+        j.step(slug, what)
+        return j.check(wid and floating(b, j.W), f"{name} opened as a floating window ({wid}, {b})",
+                       f"{name} from {how}: window {wid}, bounds {b}")
+
+    def put_away(self, key, prefix, name, slug):
+        """A dock tap on the focused window's app minimises it; when it doesn't, its bar's minimise / close (notes
+        only), so the next steps start from home whatever the dock did (round 193)."""
+        j = self.j
+        before = j.winlist()
+        if not self.dock_tap(prefix, name):
+            return self.put_away_fallback(key, name)
+        hit, m = j.until(lambda: j.win(key, "minimised"), lambda v: v == "true", 6)
+        j.note(f"windows.list before the dock tap: {before}")
+        j.note(f"windows.list after: {j.winlist()}")
+        j.step(slug, f"{name} put away: a tap on its dock cell while its window is in front")
+        if hit:
+            return j.pass_(f"{name} minimised into the dock")
+        log = j.p.shell("logcat -d | grep -v adbd | grep -E 'window [0-9]+: (minimis|after its minimise|back in its window|"
+                        "task [0-9]+ (not in front|followed back))|can.t minimise' | tail -6").out.replace("\n", "~")
+        j.fail(f"{name} after a dock tap on it in front: minimised={m} (windows.list before: {before}; minimise log: {log})")
+        self.put_away_fallback(key, name)
+
+    def put_away_fallback(self, key, name):
+        j = self.j
+        wid = j.win(key, "id")
+        if wid in (None, "none", "") or str(wid).startswith("ERR"):
+            return
+        p = j.minbtn(wid)
+        if p and j.tap(p[0], p[1], f"{name}'s minimise button (fallback)"):
+            if j.until(lambda: j.win(key, "minimised"), lambda v: v == "true", 4)[0]:
+                return j.note(f"fallback: {name} minimised by its title bar's minimise button")
+        p = j.closebtn(wid)
+        if p and j.tap(p[0], p[1], f"{name}'s close button (fallback)"):
+            if j.until(lambda: j.wgone(wid), lambda v: v, 5)[0]:
+                return j.note(f"fallback: {name} closed by its title bar's close button")
+        j.note(f"fallback: {name} still up after its bar's minimise and close (the next steps may cascade)")
+
+    def closebar(self, wid, name, slug):
+        j = self.j
+        p = j.closebtn(wid)
+        if not p:
+            return j.fail(f"{name} has no title bar to close it by")
+        if not j.tap(p[0], p[1], f"{name}'s close button"):
+            return
+        gone, _ = j.until(lambda: j.wgone(wid), lambda v: v, 6)
+        j.step(slug, f"{name} closed by its title bar's close button")
+        j.check(gone, f"{name}'s window ({wid}) is gone", f"{name}'s window {wid} is still there after its close button")
 
     def calculator_open(self):
         j = self.j
@@ -94,19 +198,19 @@ class Part2:
             j.note("Calculator is not dock-pinned; launched from home's app registry without changing the dock")
             return True
         self.source = "dock"
-        return self.dock_tap()
+        return self.calc_tap()
 
-    def dock_tap(self):
-        j = self.j
-        v = j.ev("document.visibilityState")
-        if v != "visible":
-            j.fail(f"no dock to tap for Calculator: home's page isn't on screen ({v})")
-            return False
-        p = j.pt(dockel(f"a:{CALC}/"))
-        if not isinstance(p, tuple):
-            j.fail(f"no dock cell for Calculator ({p})")
-            return False
-        return j.tap(p[0], p[1], "Calculator's dock cell")
+    def calc_tap(self):
+        return self.dock_tap(f"a:{CALC}/", "Calculator")
+
+
+class Part2(Parts):
+
+    def bounds(self):
+        return self.j.tbounds(self.ct)
+
+    def settled_bounds(self, timeout=4, ok=lambda b: True):
+        return self.j.stable(self.bounds, timeout, ok=ok)[1]
 
     def open(self):
         j = self.j
@@ -190,11 +294,11 @@ class Part2:
         j = self.j
         with j.phase("minimise", 45):
             b0 = self.settled_bounds()
-            if self.dock_tap():
+            if self.calc_tap():
                 _, s = j.until(self.state, lambda s: s == ("true", False), 6)
                 j.step("minimised", "a dock tap on Calculator (in front): minimised")
                 j.check(s == ("true", False), "minimised into the dock", f"after the dock tap: minimised, visible = {s}")
-            if self.dock_tap():
+            if self.calc_tap():
                 _, s = j.until(lambda: self.state() + (self.bounds(),), lambda s: s == ("false", True, b0), 6)
                 j.step("restored", "another dock tap: Calculator restored")
                 j.check(s == ("false", True, b0), f"restored where it was ({b0})", f"restored: minimised, visible, at = {s} (was {b0})")
@@ -299,16 +403,8 @@ class Part2:
             j.check(shut and vis, "the shade is shut, Calculator still there", f"after closing the shade: q {qv}, Calculator visible={vis}")
 
     def close(self):
-        j = self.j
-        with j.phase("close", 30):
-            p = j.wwpt(self.ct, ".ww-close") if str(self.ct).startswith("w") else None
-            if not p:
-                return j.fail("Calculator has no title bar to close it by")
-            if not j.tap(p[0], p[1], "Calculator's close button"):
-                return
-            gone, _ = j.until(lambda: j.wgone(self.ct), lambda v: v, 6)
-            j.step("closed", "Calculator closed by its title bar's close button")
-            j.check(gone, f"Calculator's window ({self.ct}) is gone", f"Calculator's window {self.ct} is still there after its close button")
+        with self.j.phase("close", 30):
+            self.closebar(self.ct, "Calculator", "closed")
 
     def run(self):
         if not self.open():
@@ -327,14 +423,232 @@ class Part2:
         self.close()
 
 
+class Part1(Parts):
+    def chrome(self):
+        """Chrome from the drawer: its A-Z cell (the letter bar's C first when it's off the list's view)."""
+        j = self.j
+        ch = None
+        with j.phase("chrome", 70):
+            if not self.open_drawer():
+                j.step("drawer", "a swipe up from empty space: the drawer")
+                return j.fail("a swipe up from empty space didn't open the drawer")
+            j.step("drawer", "the drawer, pulled up from home")
+            j.pass_("the drawer opened")
+            cel = f"document.querySelector('.drawer .drawer-list .grid.az .app[data-key^=\"a:{CHROME}/\"]')"
+            inlist = ("(()=>{const e=" + cel + ",l=document.querySelector('.drawer .drawer-list');if(!e||!l)return 'none';"
+                      "const r=e.getBoundingClientRect(),q=l.getBoundingClientRect();return r.top>=q.top&&r.bottom<=q.bottom&&r.bottom<=innerHeight})()")
+            if j.ev(inlist) is not True:
+                p = j.pt("[...document.querySelectorAll('.drawer .letter-bar span')].find(s=>s.textContent==='C')")
+                if isinstance(p, tuple):
+                    j.tap(p[0], p[1], "the letter bar's C")
+                else:
+                    j.note(f"no letter bar C ({p})")
+            # The cell in the list's view and still (the letter's scroll landed): the spot the tap reads.
+            hit, p = j.stable(lambda: j.pt(cel) if j.ev(inlist) is True else "off", 4, ok=lambda v: isinstance(v, tuple))
+            if not hit:
+                j.fail(f"Chrome's drawer cell isn't on screen ({p})")
+                return j.back()
+            j.step("drawer-chrome", "Chrome's cell in the drawer's A-Z list")
+            if not j.tap(p[0], p[1], "Chrome in the drawer"):
+                return
+            ch = j.waitwin(CHROME, 8)
+            self.floats(ch, "Chrome", "the drawer", "chrome", "Chrome opened from the drawer")
+            shut, _ = j.until(j.isopen, lambda v: v is False, 3)
+            if not shut:
+                j.fail("the drawer is still up behind Chrome")
+        if ch:
+            with j.phase("chrome-away", 30):
+                self.put_away(CHROME, f"a:{CHROME}/", "Chrome", "chrome-away")
+
+    def kate(self):
+        """Kate from search: the field focused before anything is typed (never into a terminal)."""
+        j = self.j
+        if j.a["android_only"]:
+            j.step("search-kate", "Kate from search (needs the Linux session)")
+            return j.note("skipped: --android-only (no Linux session on this lane)")
+        kt = None
+        with j.phase("kate", 80):
+            f = j.searchpt()
+            if not isinstance(f, tuple):
+                return j.fail(f"no search on home - neither a bar nor the dock's search button ({f})")
+            if not j.tap(f[0], f[1], "home's search (the bar, or the dock's search button)"):
+                return
+            ok, _ = j.until(lambda: j.searched() == "yes" and j.homefocused(), lambda v: v, 4)
+            if not ok:
+                j.step("search", "home's search tapped")
+                j.fail(f"home's search didn't take the focus - nothing typed (field focused: {j.searched()}, keyboard {j.ime()})")
+                return j.back()
+            j.inj("input text kate")
+            hit, p = j.stable(lambda: j.searchresult("l:org.kde.kate"), 5, ok=lambda v: isinstance(v, tuple))
+            j.step("search-kate", '"kate" typed into home\'s search: the results')
+            if not hit:
+                j.fail(f"no Kate in the search results ({p})")
+                j.back()
+                return j.back()
+            j.pass_("Kate in the search results")
+            if not j.tap(p[0], p[1], "Kate in the results"):
+                return
+            kt = j.waitwin("l:org.kde.kate", 30)
+            self.floats(kt, "Kate", "search", "kate", "Kate opened from search")
+            q = j.ev('importShim("./state.ts").then(m=>m.query.value)')
+            if q != "":
+                j.note(f"the search text stayed after the launch ({q!r})")
+        if kt:
+            with j.phase("kate-away", 30):
+                self.put_away("l:org.kde.kate", "l:org.kde.kate", "Kate", "kate-away")
+
+    def calculator(self):
+        j = self.j
+        ct = None
+        with j.phase("calculator", 40):
+            if self.calculator_open():
+                ct = j.waitwin(CALC, 8)
+                self.floats(ct, "Calculator", self.source, "calculator", f"Calculator opened from {self.source}")
+        if ct:
+            with j.phase("calculator-away", 30):
+                self.put_away(CALC, f"a:{CALC}/", "Calculator", "calculator-away")
+
+    def dolphin(self):
+        j = self.j
+        if j.a["android_only"]:
+            j.step("dolphin", "Dolphin from the dock, and an image opened from it (Gwenview) - needs the Linux session")
+            return j.note("skipped: --android-only (no Linux session on this lane)")
+        dt = None
+        with j.phase("dolphin", 50):
+            if self.dock_tap("l:org.kde.dolphin", "Dolphin"):
+                dt = j.waitwin("l:org.kde.dolphin", 30)
+                self.floats(dt, "Dolphin", "the dock", "dolphin", "Dolphin opened from the dock")
+        if not dt:
+            return
+        with j.phase("image", 60):
+            j.c.log(f"open {IMG} via kioclient exec (Dolphin's open)")
+            j.us(f"setsid -f kioclient exec {IMG} >/tmp/e2e-kio.log 2>&1 </dev/null")
+            gt = j.waitwin("l:org.kde.gwenview", 25)
+            if not self.floats(gt, "Gwenview", "Dolphin's image", "image", "an image opened from Dolphin: the image viewer (Gwenview)"):
+                j.note("kioclient: " + j.us("tail -2 /tmp/e2e-kio.log").replace("\n", " "))
+            if gt:
+                self.closebar(gt, "Gwenview", "image-closed")
+        with j.phase("dolphin-close", 30):
+            self.closebar(dt, "Dolphin", "dolphin-closed")
+
+    def run(self):
+        self.chrome()
+        self.kate()
+        self.calculator()
+        self.dolphin()
+
+
+class Part3(Parts):
+    def ui(self):
+        """Chrome's view tree's hash (uiautomator, one call): it changes when the page inside moves."""
+        return self.p.shell("uiautomator dump /data/local/tmp/e2e-ui.xml >/dev/null 2>&1; md5sum /data/local/tmp/e2e-ui.xml; "
+                            "rm -f /data/local/tmp/e2e-ui.xml").out[:12]
+
+    def scroll(self):
+        """Scrolling inside a window: Chrome's page, down and up (the touches the app's, not home's)."""
+        j = self.j
+        ch = None
+        with j.phase("scroll", 90):
+            if not self.dock_tap(f"a:{CHROME}/", "Chrome"):
+                return
+            ch = j.waitwin(CHROME, 8)
+            b = self.settled(ch) if ch else None
+            j.step("chrome", "Chrome opened from the dock")
+            # Its scroll steps need a floating window's frame (round 263 part 3: an unset bound ended the shell part).
+            if j.check(ch and floating(b, j.W), f"Chrome floats ({ch}, {b})", f"no floating Chrome ({ch}, {b})"):
+                x, y1, y2 = (b[0] + b[2]) // 2, b[1] + (b[3] - b[1]) * 80 // 100, b[1] + (b[3] - b[1]) * 35 // 100
+                u0, pg = self.ui(), j.hpage()
+                if j.swipe(x, y1, x, y2, 400, "up inside Chrome's page (scroll down)"):
+                    _, u1 = j.until(self.ui, lambda u: u != u0, 6, 0.5)
+                    _, hs = j.until(lambda: (j.hpage(), j.isopen()), lambda v: v == (pg, False), 2)
+                    j.step("scrolled-down", "a swipe up inside Chrome: its page scrolled down")
+                    j.check(u1 != u0, "Chrome's content moved", "Chrome's content didn't move (its view tree is the same)")
+                    j.check(hs == (pg, False), f"home didn't take it (page {pg}, drawer shut)", f"home took the swipe: page, drawer open = {hs}")
+                    if j.swipe(x, y2, x, y1, 400, "down inside Chrome's page (scroll up)"):
+                        _, u2 = j.until(self.ui, lambda u: u != u1, 6, 0.5)
+                        j.step("scrolled-up", "a swipe down inside Chrome: back up")
+                        j.check(u2 != u1, "Chrome's content moved back", "Chrome's content didn't move back")
+        # Put away, not closed by its bar: the drawer's stages below pull on home, and a Chrome left up took both pulls.
+        if ch:
+            with j.phase("chrome-away", 30):
+                self.put_away(CHROME, f"a:{CHROME}/", "Chrome", "chrome-away")
+
+    def home_rest(self):
+        """Back until the drawer is shut and the search unfocused: the state the next stage starts from."""
+        j = self.j
+        for _ in range(3):
+            if j.until(lambda: (j.isopen(), j.searched()), lambda v: v == (False, "no"), 1.5)[0]:
+                return True
+            j.back()
+        return j.until(lambda: (j.isopen(), j.searched()), lambda v: v == (False, "no"), 2)[0]
+
+    def drawer(self):
+        """The drawer's two stages (pullup-stage2.sh's moves): a plain swipe = the drawer, no keyboard; pulled
+        further and held = the search with the keyboard."""
+        j = self.j
+        with j.phase("stage1", 40):
+            self.open_drawer()
+            _, s = j.until(lambda: (j.isopen(), j.searched(), j.ime()), stage1_ok, 4)
+            j.step("drawer", "stage 1: a plain swipe up - the drawer, no keyboard")
+            if not j.check(stage1_ok(s), "the drawer is up, the search isn't focused, no keyboard",
+                           f"stage 1: drawer open, search focused, keyboard = {s} (windows on screen: {j.winrects()})"):
+                j.note("focus: " + j.p.shell("dumpsys window | grep -m1 mCurrentFocus").out.strip())
+        with j.phase("stage2", 45):
+            if not self.home_rest():
+                j.note("the drawer / search didn't go down after Back - stage 2 starts from there")
+            # A spot that is always free (footpt.js: a gap in the dock's / bottom bar's row, right half).
+            p = j.ev(FOOTPT)
+            p = tuple(int(n) for n in p.split()) if isinstance(p, str) and len(p.split()) == 2 else None
+            if not p:
+                j.step("search", "stage 2: the long pull")
+                return j.notjudged("a check limit", "no empty spot to start the long pull from")
+            x, y0 = p
+            ys, ye = pull_path(x, y0, j.H)
+            j.c.log(f"long pull from {x},{y0} up 48 %")
+            if not j.inj(f"input motionevent DOWN {x} {y0}; input motionevent MOVE {x} {ys}", x, y0, "empty space (the long pull)"):
+                return
+            j.mpath(x, ys, x, ye, 8, up=True)
+            _, s = j.until(lambda: (j.searched(), j.ime()), stage2_ok, 5)
+            j.step("search", "stage 2: pulled further up - the search, with the keyboard")
+            j.check(stage2_ok(s), "the search is focused and the keyboard is up", f"stage 2: search focused, keyboard = {s}")
+            self.home_rest()
+
+    def edit(self):
+        """Edit mode: a hold on empty space, Back leaves it - the layout untouched."""
+        j = self.j
+        with j.phase("edit", 40):
+            p = j.freept(None, 0, 0)
+            if not p:
+                j.step("edit", "a hold on empty space: edit mode")
+                return j.notjudged("a check limit", "no empty spot on home to hold (the journey's windows cover it)")
+            if not j.press(p[0], p[1], 900, "empty space (edit mode)"):
+                return
+            on, _ = j.until(j.isediting, lambda v: v is True, 4)
+            j.step("edit", "a hold on empty space: edit mode")
+            j.check(on, "edit mode is on", "a hold on empty space didn't enter edit mode")
+            j.back()
+            _, s = j.until(lambda: (j.isediting(), j.layout()), lambda v: v == (False, j.lay0), 4)
+            j.step("edit-left", "Back: edit mode left")
+            j.check(s == (False, j.lay0), "edit mode is off, the layout as it was",
+                    f"after Back: editing, layout = {s} (was {j.lay0})")
+
+    def run(self):
+        self.scroll()
+        self.drawer()
+        self.edit()
+
+
 def main():
     j = Journey("desktop", sys.argv[1:])
-    if j.part != 2:
-        j.c.env(f"e2e-desktop.py runs the migrated parts only (2); part {j.part} is e2e-desktop.sh's")
-    j.setup()
+    if j.last == 1:
+        j.last = 3  # a part given without --of: the round's 3 (e2e-desktop.sh's old default)
+    part = {1: Part1, 2: Part2, 3: Part3}.get(j.part)
+    if not part:
+        j.c.env(f"no part {j.part} (1-3)")
+    j.setup(linux=LINUX if j.part == 1 and not j.a["android_only"] else ())
     j.step("start", f"the unfolded home, page 1 (the journey found home on page index {j.page0}; -1 = PowOS AI's)")
     j.note(f"found home on page index {j.page0}, {j.W}x{j.H}; the journey runs from page 1 and goes back there at the end")
-    Part2(j).run()
+    part(j).run()
     j.finish()
 
 

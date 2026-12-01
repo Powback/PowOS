@@ -13,17 +13,39 @@ JUDGED, never a FAIL; the journey goes on), no unbound-variable deaths (Python),
 import json
 import os
 import re
+import shlex
 import sys
 import time
 import zlib
 from contextlib import contextmanager
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from powcheck import BridgeError, CdpError, Check, OverBudget, TEST_APP  # noqa: E402
+from powcheck import TOOLS, BridgeError, CdpError, Check, OverBudget, TEST_APP  # noqa: E402
 
 E2E_UID = 10359  # the PowOS session user (review-image.sh)
 E2E_APPS = re.compile(re.escape(TEST_APP) + r"|com\.android\.chrome|PowosWindowActivity")
 HOME = "com.powos.app/andro.marchy.HomeShell"
+# The touch watch (e2e-lib.sh e2e_touchwatch, the same file: kept across jobs and journeys): one root getevent on the
+# touch panels counting each hardware BTN_TOUCH DOWN into E2E_TW ("<downs> <boot s of the last> <boot s it started>").
+# Injected input never goes through /dev/input, so only a real finger moves it.
+E2E_TW = "/data/local/tmp/powos-e2e-touch"
+TOUCHWATCH = (
+    f'p=$(cat {E2E_TW}.pid 2>/dev/null)\n'
+    f'[ -n "$p" ] && kill -0 "$p" 2>/dev/null && grep -q getevent /proc/$p/cmdline 2>/dev/null && exit 0\n'
+    "d=$(getevent -pl 2>/dev/null | awk '/^add device/{n=$4} /ABS_MT_POSITION_X/{print n}' | tr '\\n' ' ')\n"
+    '[ -n "$d" ] || { echo "touchwatch: no touch panel found"; exit 1; }\n'
+    f'read u r < /proc/uptime; echo "0 0 $u" > {E2E_TW}; chmod a+r {E2E_TW}\n'
+    f'nohup setsid sh -c "echo \\$\\$ > {E2E_TW}.pid; getevent -lq | awk -v F={E2E_TW} -v S=$u -v D=\'$d\' '
+    "'BEGIN{split(D,x,\\\" \\\"); for(k in x) P[x[k] \\\":\\\"]=1} (\\$1 in P) && /BTN_TOUCH/ && /DOWN/{getline t < \\\"/proc/uptime\\\"; "
+    "close(\\\"/proc/uptime\\\"); split(t,a,\\\" \\\"); n++; print n, a[1], S > F; close(F)}'\" </dev/null >/dev/null 2>&1 &\n"
+    'sleep 0.3; echo "touchwatch: started on $d"\n')
+TOUCHCOUNT = (f'p=$(cat {E2E_TW}.pid 2>/dev/null); [ -n "$p" ] && kill -0 "$p" 2>/dev/null && '
+              f'grep -q getevent /proc/$p/cmdline 2>/dev/null && cut -d" " -f1 {E2E_TW} || echo -1')
+TOUCH_EVERY_S = float(os.environ.get("E2E_TOUCH_EVERY_S", "8"))
+# The journey's own window/shell log (e2e-lib.sh e2e_logcat_start, 10-28: the ring wraps in ~1 min, so a FAIL left
+# nothing to diagnose from): a FAIL copies its last 400 lines next to the step's screenshot (NN-step.logcat.txt).
+LOGCAT_TAGS = ("PowosShade:V PowosSwitcher:V PowosDock:V PowosWebWindows:V PowosWindowFrames:V WindowTasks:V PowosWindow:V "
+               "PowosFreeform:V PowosPageSlide:V PowosRunning:V PowosShell:V chromium:D")
 
 # --- the page's reads (the same JS as e2e-lib.sh / ww-lib.sh) ----------------------------------------------------------
 WWON = ("(e=>{const r=e.getBoundingClientRect(),p=e.closest('.page'),q=p?p.getBoundingClientRect():{left:-1e9,right:1e9};"
@@ -42,8 +64,20 @@ FREEPT = ("(()=>{const b=%s,ws=%s,r=devicePixelRatio,d=%d,len=%d,W=innerWidth*r;
           "if(e.closest('.webwindow,.tile,.home-tile,.app,.panel,.widget,.island,.owl,button,a,input,textarea,.bar,.dock,[data-key]'))continue;"
           "const m=d<0?px-20:d>0?W-20-px:len;const p=[Math.round(px),Math.round(py)];if(m>=len)return p;if(m>room){room=m;best=p}}"
           "return best||'none'})()")
+# Home's search by the current rules (e2e-lib.sh SEARCHPT, ST1/SW1): measured at rest (3 still frames) and hit-tested.
+SEARCHPT = ("new Promise(ok=>{const pick=()=>{const b=document.querySelector('.home > .bar');if(b&&b.getBoundingClientRect().height>2"
+            "&&getComputedStyle(b).pointerEvents!=='none')return b;return document.querySelector('.home .dock .app.dock-search')};"
+            "const mv=e=>document.getAnimations().some(a=>a.playState==='running'&&a.effect&&a.effect.target instanceof Element&&"
+            "(a.effect.target.contains(e)||e.contains(a.effect.target)));let last='',still=0,n=0;const go=()=>{const e=pick();"
+            "const k=e?JSON.stringify(e.getBoundingClientRect()):'';still=e&&k===last&&!mv(e)?still+1:0;last=k;"
+            "if(still<3&&n++<180)return requestAnimationFrame(go);if(!e)return ok('none');const f=e.querySelector('.bar-pill')||e,"
+            "r=f.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;if(r.width<2||r.height<2||r.bottom<1||r.top>innerHeight-1)"
+            "return ok('off (not on screen)');const h=document.elementFromPoint(x,y);if(!h||!e.contains(h))return ok('off (under '+"
+            "(h?h.tagName.toLowerCase()+'.'+String(h.className).split(' ')[0]:'nothing')+')');const d=devicePixelRatio;"
+            "ok(Math.round(x*d)+' '+Math.round(y*d))};requestAnimationFrame(go)})")
+SEARCHED = "document.activeElement&&document.activeElement.matches('.bar textarea')?'yes':'no'"
 # The verify pill's frame read ON the phone in the input's own call (inj's rule): a DOWN within 48 px is refused.
-PILL_GUARD = ("set -- $(dumpsys window windows | awk '/^ *Window #/{f=(index($0,\"PowOS verify status\")>0)} f' | "
+PILL_GUARD = ("set -- $(dumpsys window windows | awk '/^ *Window #/{{f=(index($0,\"PowOS verify status\")>0)}} f' | "
               "grep -oE ' frame=\\[-?[0-9]+,-?[0-9]+\\]\\[-?[0-9]+,-?[0-9]+\\]' | head -1 | tr -c '0-9\\n-' ' '); "
               "[ $# -ge 4 ] && [ {x} -ge $(($1 - 48)) ] && [ {x} -le $(($3 + 48)) ] && [ {y} -ge $(($2 - 48)) ] && "
               "[ {y} -le $(($4 + 48)) ] && {{ echo PILL $*; exit 0; }}; ")
@@ -110,6 +144,44 @@ def merge_shots(shots, lines):
     return out
 
 
+def guard(x=None, y=None, i0=None, tw=E2E_TW):
+    """The checks ON the phone before an input, in its own adb call: a real touch since the start (the watch's count
+    moved from i0) -> "TOUCHED <n>", no input; a DOWN within 48 px of the verify pill -> "PILL <frame>", no input."""
+    g = PILL_GUARD.format(x=int(x), y=int(y)) if x is not None else ""
+    if i0 is not None and i0 >= 0:
+        g = f'read c r < {tw}; [ "$c" = "{i0}" ] || {{ echo TOUCHED $c; exit 0; }}; ' + g
+    return g
+
+
+def inj_said(out):
+    """What the phone said for a guarded input: ("touched", n) / ("pill", frame) / ("ok", output)."""
+    o = out.strip()
+    if o.startswith("TOUCHED"):
+        return "touched", o[8:]
+    if o.startswith("PILL"):
+        return "pill", o[5:]
+    return "ok", o
+
+
+def with_logcat(msg, path):
+    return f"{msg} [logcat: {path}]" if path else msg
+
+
+def round_counts(steps):
+    """steps.txt (every part) -> 'N passed, N failed, N skipped (interrupted)' for the manager's mail."""
+    c = [sum(1 for ln in steps.splitlines() if k in ln) for k in ("PASS: ", "FAIL: ", "SKIP: (")]
+    return f"{c[0]} passed, {c[1]} failed, {c[2]} skipped (interrupted)"
+
+
+def mail_text(rnd, udir, counts, skipped):
+    """The last part's mail: the round's counts, and the skipped / aborted parts named (a missing part isn't a pass)."""
+    m = f"E2E round {rnd} ready: {udir}" + (f" - {counts}" if counts else "")
+    sk = [ln.split(" ", 1)[1] for ln in skipped.splitlines() if " " in ln.strip()]
+    if sk:
+        m += " - skipped/aborted (re-queued, not FAILs): " + "; ".join(sk)
+    return m
+
+
 def flat(s):
     return re.sub(r"[\x00-\x1f]", " ", str(s))
 
@@ -138,6 +210,11 @@ class Journey:
         self.apid0 = ""
         self.page0 = self.topt = None
         self.tasks0 = {}
+        self.i0 = None  # the touch watch's count at the start (None: no watch - the emulator)
+        self.touch_at = 0.0
+        self.linux, self.lin0 = (), set()
+        self.published = False
+        self.logcat = f"{self.pdir}/logcat-{self.part}.txt"
         open(self.steps_f, "w").close()
         self.c.cleanup(self.publish, "steps.txt published")
         self.c.cleanup(self.restore, "restore")
@@ -250,6 +327,63 @@ class Journey:
                          "d=devicePixelRatio;return [Math.round((r.left+r.width/4)*d),Math.round((r.top+r.height/2)*d)]}"))
         return tuple(v) if isinstance(v, list) else None
 
+    # --- home's state (e2e-lib.sh isopen/isediting/ime/SEARCHED/searchpt/searchresult) ----------------------------
+    def isopen(self):
+        return self.ev('!!document.querySelector(".home.open")')
+
+    def isediting(self):
+        return self.ev('!!document.querySelector(".home.editing")')
+
+    def searched(self):
+        return self.ev(SEARCHED)
+
+    def ime(self):
+        """The keyboard shown: True / False (None unread)."""
+        m = re.search(r"mInputShown=(\w+)", self.p.shell("dumpsys input_method | grep -m1 -o 'mInputShown=[a-z]*'").out)
+        return None if not m else m.group(1) == "true"
+
+    def homefocused(self):
+        """Home holds the input focus on ANY display (never grep -m1: a web window's display is listed first)."""
+        return "com.powos.app" in self.p.shell("dumpsys window | grep mCurrentFocus").out
+
+    def searchpt(self):
+        v = self.ev(SEARCHPT)
+        return tuple(int(n) for n in v.split()) if isinstance(v, str) and re.fullmatch(r"\d+ \d+", v) else v
+
+    def searchresult(self, key):
+        return self.pt("(e=>(e&&e.scrollIntoView({block:'nearest'}),e))(document.querySelector("
+                       f"'.drawer-list.results [data-search-result=\"app:{key}\"]'))")
+
+    def waitwin(self, key, timeout):
+        """Its window's id (a task, or "w<id>") once it is listed, or None."""
+        ok, v = self.until(lambda: self.win(key, "id"), lambda v: v not in (None, "none", "") and not str(v).startswith("ERR"), timeout)
+        return v if ok else None
+
+    def wframe(self, title):
+        """A window's frame by a substring of its title ("PowOS window bar 12}"), [l, t, r, b] or None."""
+        out = self.p.shell(f"dumpsys window windows | awk -v p={shlex.quote(title)} '/^ *Window #/{{f=(index($0,p)>0)}} f' | "
+                           "grep -oE ' frame=\\[-?[0-9]+,-?[0-9]+\\]\\[-?[0-9]+,-?[0-9]+\\]' | head -1").out
+        n = [int(v) for v in re.findall(r"-?\d+", out)]
+        return n if len(n) == 4 else None
+
+    def closebtn(self, wid):
+        if str(wid).startswith("w"):
+            return self.wwpt(wid, ".ww-close")
+        b = self.wframe(f"PowOS window bar {wid}}}")
+        return (b[2] - self.dp(21), (b[1] + b[3]) // 2) if b else None
+
+    def minbtn(self, wid):
+        return self.wwpt(wid, ".ww-button[aria-label=Minimise]") if str(wid).startswith("w") else None
+
+    def winlist(self):
+        """Both window lists in one line, for a put-away's notes."""
+        try:
+            a = self.hcall("windows.list", fn="l=>JSON.stringify(l.map(w=>({id:w.id,pkg:w.pkg,app:w.app,min:w.minimised,away:w.away,b:w.bounds})))")
+            b = self.hcall("webwindows.list", fn="l=>JSON.stringify(l.map(w=>({id:w.id,key:w.key,state:w.state})))")
+            return f"{a} web: {b}"
+        except (CdpError, BridgeError) as e:
+            return f"unread ({flat(e)[:80]})"
+
     def layout(self):
         h = self.hcall("home.get", fn="h=>JSON.stringify(h)")
         w = self.hcall("store.get", ["home.wide"], fn="w=>JSON.stringify(w)")
@@ -267,10 +401,11 @@ class Journey:
         """Injected input; with a spot, refused on the phone in the same call when it is within 48 px of the pill."""
         if self.phase_end and time.time() > self.phase_end:
             raise OverBudget("phase deadline")
-        g = PILL_GUARD.format(x=int(x), y=int(y)) if x is not None else ""
-        o = self.p.shell(g + cmd).out.strip()
-        if o.startswith("PILL"):
-            self.fail(f"not touched: {what} at {x},{y} is under the verify status pill ({o[5:]})")
+        kind, o = inj_said(self.p.shell(guard(x, y, self.i0) + cmd).out)
+        if kind == "touched":
+            self.user_touched("an input", o)
+        if kind == "pill":
+            self.fail(f"not touched: {what} at {x},{y} is under the verify status pill ({o})")
             return False
         return True
 
@@ -299,8 +434,63 @@ class Journey:
     def mup(self, x, y):
         return self.inj(f"input motionevent UP {x} {y}")
 
+    def press(self, x, y, ms, what):
+        self.c.log(f"hold {what} at {x},{y} ({ms} ms)")
+        return self.inj(f"input swipe {x} {y} {x} {y} {ms}", x, y, what)
+
     def back(self):
         self.p.shell("input keyevent 4")
+
+    # --- the user (a real finger stops the journey: e2e-lib.sh touched) -------------------------------------------
+    def touchwatch(self):
+        if self.emu:
+            return
+        for ln in self.p.root(TOUCHWATCH).out.splitlines():
+            self.c.log(ln)
+
+    def touch_count(self):
+        v = self.p.root(TOUCHCOUNT).out.strip()
+        return int(v) if v.lstrip("-").isdigit() else None
+
+    def user_touched(self, where, n=""):
+        """A real touch since the start: no more input, the journey's own put-away (the cleanup), exit 3 (re-queued)."""
+        self.p.shell("input motionevent CANCEL 1 1")
+        self.c.log(f"touch seen at {where}: count {n} (at the start {self.i0})")
+        self.skipline(f"journey e2e-{self.journey} part {self.part}/{self.last}: aborted - the user touched the phone")
+
+    def skipline(self, line):
+        """A journey stopped for the user: a SKIP line in steps.txt and the round's skipped.txt (the last part's mail
+        names it, so a missing part isn't read as a pass), exit 3 (re-queued; not a FAIL)."""
+        self._res("SKIP", line)
+        try:
+            self.p.root(f"mkdir -p {self.pdir}; echo \"$(date +%H:%M:%S) {flat(line)}\" >> {self.pdir}/skipped.txt; "
+                        f"chmod a+r {self.pdir}/skipped.txt", 15)
+        except OverBudget:
+            pass
+        self.c.notnow(line)
+
+    def check_touch(self, where):
+        """At most every E2E_TOUCH_EVERY_S (8) s - each input checks the count in its own call anyway."""
+        if self.i0 is None or time.time() - self.touch_at < TOUCH_EVERY_S:
+            return
+        self.touch_at = time.time()
+        n = self.touch_count()
+        if n == -1:
+            self.touchwatch()
+            self.i0 = self.touch_count()
+            self.c.log(f"touch watch was gone at {where} - restarted (count {self.i0})")
+        elif n is not None and n != self.i0:
+            self.user_touched(where, n)
+
+    # --- the Linux session (user.sh: a script as the session user) -----------------------------------------------
+    def us(self, script, timeout=40):
+        path = os.path.join(self.c.out, "u.sh")
+        open(path, "w").write(script + "\n")
+        return self.p._run([os.path.join(TOOLS, "user.sh"), path], timeout).out
+
+    def linux_up(self):
+        out = self.us(f"for p in {' '.join(self.linux)}; do pgrep -x $p >/dev/null && echo $p; done; true")
+        return set(out.split()) & set(self.linux)
 
     def hemit(self, name):
         self.ev(f"(window.__powosHost.emit({json.dumps(name)}, null), 'ok')")
@@ -308,7 +498,7 @@ class Journey:
     # --- steps and verdicts --------------------------------------------------------------------------------------
     def step(self, slug, what):
         """The screenshot of this step, now (on the phone, in the background), and its steps.txt context."""
-        self.c.stop_if_touched(f"step {slug}")
+        self.check_touch(f"step {slug}")
         if self.n < self.hi:
             self.n += 1
         self.cur, self.curd = f"{self.n:02d}-{slug}.png", what
@@ -347,6 +537,10 @@ class Journey:
                 return f"the screen is {w}"
             if "isKeyguardShowing=true" in self.p.shell("dumpsys window | grep -m1 isKeyguardShowing").out:
                 return "the phone is locked (keyguard up)"
+            if self.i0 is not None and self.i0 >= 0:
+                n = self.touch_count()
+                if n is not None and n >= 0 and n != self.i0:
+                    return "the user touched the phone"
             pid = self.apppid()
             if self.apid0 and pid != self.apid0:
                 return f"PowOS restarted (pid {self.apid0} -> {pid or 'none'}: an install or a crash)"
@@ -360,7 +554,13 @@ class Journey:
             return self.notjudged(why, msg)
         self.nfail += 1
         self.c.fails += 1
-        self._res("FAIL", msg)
+        lc = f"{self.pdir}/{self.cur[:-4]}.logcat.txt"
+        try:
+            r = self.p.root(f"[ -f {self.logcat} ] && tail -n 400 {self.logcat} > {lc} && chmod a+r {lc}", 15)
+            lc = lc if r.rc == 0 else ""
+        except OverBudget:
+            lc = ""
+        self._res("FAIL", with_logcat(msg, lc))
 
     def check(self, cond, ok_msg, fail_msg):
         (self.pass_ if cond else self.fail)(ok_msg if cond else fail_msg)
@@ -389,7 +589,7 @@ class Journey:
             self.p.deadline = self.end
 
     # --- the frame ------------------------------------------------------------------------------------------------
-    def setup(self):
+    def setup(self, linux=()):
         """e2e_setup inner: the screen awake (never woken), the inner screen forced, the lock face gone, home in front
         on page 1; the start state recorded (tasks, page, layout, the user's full-screen windows)."""
         c, p = self.c, self.p
@@ -408,6 +608,10 @@ class Journey:
         m = re.search(r" t(\d+)\}", top)
         self.topt = None if not m or re.search(r"HomeShell|HomeDesktop|PowosLock", top) else m.group(1)
         self.tasks0 = self.tasks()
+        self.linux = tuple(linux)
+        if self.linux:
+            self.lin0 = self.linux_up()
+            c.log(f"linux apps up: {' '.join(sorted(self.lin0)) or 'none'}")
         self.started = True
         c.log(f"started from: {top.strip() or '?'}")
         kg = lambda: "true" in p.shell("dumpsys window policy | grep -m1 -E mIsShowing=").out  # noqa: E731
@@ -423,10 +627,25 @@ class Journey:
         self.page0 = self.hpage() or 0
         self.lay0 = self.layout()
         self.apid0 = self.apppid()
+        self.logcat_start()
+        self.touchwatch()
+        if not self.emu:
+            self.i0 = self.touch_count()
+            self.touch_at = time.time()
         self.shade_shut("the start")
         self.hemit("system.home")
         self.unfull()
         c.log(f"on: {self.W}x{self.H} @{self.dens} dpi, home page {self.page0}, layout {self.lay0}")
+
+    def logcat_start(self):
+        """Bounded (timeout 330; a part's budget is 450) and killed with its child at the restore."""
+        f = self.logcat
+        self.p.root(f"mkdir -p {self.pdir}; [ -s {f}.pid ] && {{ pkill -P $(cat {f}.pid); kill $(cat {f}.pid); }} 2>/dev/null; "
+                    f": > {f}; nohup timeout 330 logcat -v time -s {LOGCAT_TAGS} > {f} 2>&1 < /dev/null & echo $! > {f}.pid; chmod a+r {f}")
+
+    def logcat_stop(self):
+        f = self.logcat
+        self.p.root(f"[ -s {f}.pid ] && {{ pkill -P $(cat {f}.pid); kill $(cat {f}.pid); }} 2>/dev/null; : > {f}.pid; true")
 
     def shadeup(self):
         out = self.p.shell("dumpsys window windows | awk '/^ *Window #/{f=(index($0,\"PowOS shade}\")>0)} f && / fl=/"
@@ -465,6 +684,10 @@ class Journey:
         self.restored = True
         p = self.p
         p.shell("input motionevent CANCEL 1 1")
+        try:
+            self.logcat_stop()
+        except OverBudget:
+            pass
         for _ in range(2):
             try:
                 self.hemit("system.home")
@@ -474,6 +697,16 @@ class Journey:
             if tid not in self.tasks0 and E2E_APPS.search(pkg):
                 p.shell(f"am stack remove {tid}")
                 self.c.log(f"closed task {tid} ({pkg}): the journey opened it")
+            elif tid in self.tasks0 and self.tasks0[tid][1] == "false" and vis == "true" and E2E_APPS.search(pkg):
+                try:  # the user's own task, brought forward by the journey: out of sight again
+                    self.hcall("windows.minimise", [int(tid)], fn="()=>'ok'")
+                    self.c.log(f"task {tid} ({pkg}) was the user's: out of sight again")
+                except (CdpError, BridgeError) as e:
+                    self.c.log(f"task {tid} out of sight: {e}")
+        new = sorted(self.linux_up() - self.lin0) if self.linux else []
+        if new:  # only the Linux apps the journey started
+            self.us(f"for p in {' '.join(new)}; do pkill -x $p; done; true")
+            self.c.log(f"closed linux apps the journey started: {' '.join(new)}")
         self.shade_left = self.shadeup()
         self.shade_shut("the restore")
         for i in self.full0:
@@ -504,6 +737,9 @@ class Journey:
 
     def publish(self):
         """steps.txt on the phone: the other parts' lines kept, this part's replaced; the folder the session user's."""
+        if self.published:
+            return None
+        self.published = True
         p = self.p
         lines = open(self.steps_f).read().splitlines()
         lines = merge_shots(p.root(f"cat {self.pdir}/.shots 2>/dev/null").out, lines)
@@ -517,6 +753,15 @@ class Journey:
                f"PASS / FAIL / SKIP / NOTE'; sort $d/.s; }} > $d/steps.txt; rm -f $d/.s; chown {E2E_UID}:{E2E_UID} {base}; "
                f"chown -R {E2E_UID}:{E2E_UID} {base}/e2e-{self.journey}; chmod -R a+rX {base}/e2e-{self.journey}")
         return f"{len(lines)} lines -> {self.udir}/steps.txt"
+
+    def mail_manager(self, skipped):
+        counts = self.p.root(f"cat {self.pdir}/steps.txt 2>/dev/null").out
+        msg = mail_text(self.a["round"], self.udir, round_counts(counts) if counts else "", skipped)
+        path = os.path.join(self.c.out, "mail.sh")
+        open(path, "w").write(f"powos comms send manager {shlex.quote(msg)} --from e2e\n")
+        # Capped: a hung `powos comms send` ran a journey past its budget after its last step (2026-10-23).
+        r = self.p._run([os.path.join(TOOLS, "user.sh"), path], 20)
+        self.c.log(f"mailed the manager: {msg}" if r.rc == 0 else f"mail to the manager failed (rc {r.rc})")
 
     def finish(self):
         """The end step after the restore (home as it started, nothing left, the layout the same), then the verdict."""
@@ -542,6 +787,13 @@ class Journey:
                        f"the home layout CHANGED during the journey ({self.lay0} -> {lay}) - check home.wide.backup")
         s = (f"e2e-{self.journey} round {self.a['round']} part {self.part}/{self.last}: {self.npass} passed, {self.nfail} failed, "
              f"{self.nnot} not judged - {self.udir}")
+        self.p.deadline = time.time() + 40  # publish + the mail get their own time past the part's budget
+        self.c.log(f"publish: {self.publish()}")
+        sk = self.p.root(f"cat {self.pdir}/skipped.txt 2>/dev/null").out.strip()
+        if sk:
+            self.c.log("skipped / aborted in this round so far (not FAILs, re-queued):\n  " + sk.replace("\n", "\n  "))
+        if self.part == self.last:
+            self.mail_manager(sk)
         kind = end_kind(self.npass, self.nfail, self.nnot)
         if kind == "notnow":
             self.c.notnow(f"{s}: most steps not judged - re-queued")

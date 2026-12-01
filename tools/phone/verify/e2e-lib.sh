@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# tools/phone/verify/e2e-lib.sh (sourced by e2e-desktop.sh, e2e-appapi.sh): "use the phone like a user" journeys as
+# tools/phone/verify/e2e-lib.sh (sourced by e2e-appapi.sh and the shell checks; e2e-desktop is on lib/e2e.py since 12-01): "use the phone like a user" journeys as
 # queue jobs. Real injected taps and swipes at spots read over read-only CDP; one screenshot per step on the phone
 # (/home/powos/design-qa/e2e-<journey>/<round>/NN-<step>.png) with a steps.txt line each (file, what was done,
 # PASS/FAIL); the manager looks at them as a user. Rules kept here so both journeys keep them:
@@ -196,7 +196,6 @@ tap() { log "tap $3 at $1,$2"; inj "input tap $1 $2" "$1" "$2" "$3"; }
 swipe() { log "swipe $6 $1,$2 -> $3,$4 ($5 ms)"; inj "input swipe $1 $2 $3 $4 $5" "$1" "$2" "$6"; }
 press() { log "hold $4 at $1,$2 ($3 ms)"; inj "input swipe $1 $2 $1 $2 $3" "$1" "$2" "$4"; }
 mdown() { inj "input motionevent DOWN $1 $2" "$1" "$2" "touch-down"; }
-mmove() { inj "input motionevent MOVE $1 $2"; }
 mup() { inj "input motionevent UP $1 $2"; }
 # mpath <x0> <y0> <x1> <y1> <n>: n MOVEs from (x0,y0) towards (x1,y1), in one adb call (a finger, not a crawl).
 mpath() { local i c=""; for i in $(seq 1 "$5"); do c="$c input motionevent MOVE $(($1 + ($3 - $1) * i / $5)) $(($2 + ($4 - $2) * i / $5));"; done; inj "$c"; }
@@ -276,8 +275,6 @@ win() {
 }
 # waitwin <key> <s>: up to s seconds for its window; prints its id (a task, or "w<id>" for a web window) or "none".
 waitwin() { local id=none end=$((SECONDS + $2)); while :; do id=$(win "$1" id); [ "$id" != none ] && [ -n "$id" ] && case $id in ERR*) ;; *) break ;; esac; id=none; [ "$SECONDS" -lt "$end" ] || break; sleep 0.3; done; echo "$id"; }
-# wgone <id>: true when that window is gone (a task: not in am stack list; a web window: not in webwindows.list).
-wgone() { case $1 in w*) [ "$(wwhost "$1" gone)" = true ] ;; *) [ -z "$(tasks | grep "^$1 ")" ] ;; esac; }
 # wframe <title text>: that window's frame (a plain substring: "PowOS window bar 12}" - the } ends the title).
 wframe() { sh_ "dumpsys window windows" | awk -v p="$1" '/^ *Window #/{f=(index($0,p)>0)} f' | grep -oE ' frame=\[-?[0-9]+,-?[0-9]+\]\[-?[0-9]+,-?[0-9]+\]' | head -1 | tr -c '0-9\n-' ' ' | xargs; }
 dp() { echo $(($1 * DENS / 160)); }
@@ -303,10 +300,6 @@ screenrect() { set -- $1; [ $# -ge 4 ] || { echo "$*"; return; }
   case ${INST:-0} in 3) echo "$((W - $4)) $1 $((W - $2)) $3" ;; 1) echo "$2 $((H - $3)) $4 $((H - $1))" ;; 2) echo "$((W - $3)) $((H - $4)) $((W - $1)) $((H - $2))" ;; *) echo "$*" ;; esac; }
 # closebtn <task>: its title bar's close button (21 dp from the bar's right), "x y" or "".
 closebtn() { case $1 in w*) wwpt "$1" .ww-close; return ;; esac; local b; b=$(wframe "PowOS window bar $1}"); [ -n "$b" ] || return 0; set -- $b; echo "$(($3 - $(dp 21))) $((($2 + $4) / 2))"; }
-# minbtn <w-id>: a web window's title-bar minimise button, "x y" device px or "".
-minbtn() { case $1 in w*) wwpt "$1" ".ww-button[aria-label=Minimise]" ;; esac; }
-# hitat <x> <y>: what the page's hit test finds at that device-px point ("tag.class.es" or "none") - a grip's log line.
-hitat() { ev "(()=>{const d=devicePixelRatio,e=document.elementFromPoint($1/d,$2/d);return e?e.tagName.toLowerCase()+'.'+String(e.className&&e.className.baseVal!==undefined?e.className.baseVal:e.className).trim().split(/ +/).join('.'):'none'})()"; }
 # grippt <id>: its resize grip (bottom right), "x y" or "" - a web window's .ww-grip-br, else the old grip window.
 grippt() { case $1 in w*) wwpt "$1" ".ww-grip-se"; return ;; esac; local g; g=$(wframe "PowOS window grip $1}"); [ -n "$g" ] || return 0; set -- $g; echo "$((($1 + $3) / 2)) $((($2 + $4) / 2))"; }
 # barpt <task>: a spot on its title bar for a drag: the left part, away from the buttons, clear of the pill if it can.
@@ -326,9 +319,6 @@ e2e_args() {
     --android-only) ANDROID_ONLY=1; shift ;; *) shift ;; esac; done
   [[ $ROUND =~ ^[A-Za-z0-9._-]+$ ]] || { echo "bad --round $ROUND"; exit 2; }
 }
-# skip_linux <slug> <what it would have done>: --android-only's way of leaving out a Linux-session step - a NOTE, not
-# a FAIL (the emulator has no Linux session to test it with; the phone run still covers it).
-skip_linux() { step "$1" "$2"; note "skipped: --android-only (no Linux session on this lane)"; }
 e2e_init() {
   JOURNEY=$1; LO=$(((PART - 1) * 25 + 1)); HI=$((PART * 25)); N=$((LO - 1)); NPASS=0; NFAIL=0; NSKIP=0; DONE=0; APID0=
   CUR=setup; CURD=setup; CURX=

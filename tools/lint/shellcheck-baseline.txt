@@ -334,8 +334,6 @@ tools/phone/verify/desk-probe.sh SC2046 6
 tools/phone/verify/desk-probe.sh SC2154 1
 tools/phone/verify/desk-probe.sh SC2155 2
 tools/phone/verify/dock-taskbar.sh SC2034 1
-tools/phone/verify/e2e-desktop.sh SC2046 2
-tools/phone/verify/e2e-desktop.sh SC2155 2
 tools/phone/verify/e2e-lib.sh SC2034 5
 tools/phone/verify/edge-more.sh SC2034 1
 tools/phone/verify/float-desktops.sh SC2034 1
