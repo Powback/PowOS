@@ -18,6 +18,7 @@
 set -uo pipefail
 RESUME_MS=${RESUME_MS:-10000}  # the limit (a FAIL past it, the user's < 10 s tap -> frame rule)
 GOAL_MS=${GOAL_MS:-2000}       # the goal for a resume (TIMES says met or over)
+# shellcheck disable=SC2034 # read by bf-lib.sh step_resume
 STILL_NOT_JUDGED=1             # step_resume: no changed frame after a still-screen launch = not judged (status 3)
 . /var/tmp/powos-bf-lib.sh
 E=/tmp/bf-return.env
