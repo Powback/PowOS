@@ -181,7 +181,8 @@ something and orphans remain runs the next pass at once (up to 5). Then ONE mail
 something is new or changed: counts + the top 10 by severity (P0 >= 500, P1 >= 50: powos friction help).
 --dry-run applies and mails nothing; --full adds the whole ranking with each score and every decision.
 A verify queue paused over 1 h is a dead end too: every pass's mail carries "phone checks paused N h by WHO (WHY) ·
-M waiting - resume: queue.sh resume" (never auto-resumed: the user paused it; `task list` shows it too, f417).
+M waiting - resume: queue.sh resume" (`task list` shows it too, f417; since 12-01 every pause also ends by itself,
+default 2 h - queue.sh pause --until).
 Lists are bounded: task/friction list show live items, at most 100 rows, bodies cut at 600 chars (--all/--full).
 
 Phone checks (the board's facts, written by the verify queue and the sweeper):

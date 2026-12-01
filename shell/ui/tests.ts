@@ -37,7 +37,7 @@ type Phase = "running" | "waiting" | "paused";
 
 function phase(s: VerifyState | null): Phase | null {
   if (!s || s.age < 0) return null;
-  if (s.state === "paused") return "paused";
+  if (s.state.startsWith("paused")) return "paused"; // "pausedlong": over 1 h with checks waiting (queue.sh)
   if (s.age > STALE_S) return null;
   return s.state === "running" || s.state === "waiting" ? s.state : null;
 }

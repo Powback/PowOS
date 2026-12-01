@@ -312,7 +312,7 @@ export interface AgentMail {
 /** An agent at work: a tmux session in PowOS; [title] its pane's (Claude Code's: the task, a spinner while working). */
 /**
  * The phone-check runner on the Mac (tools/phone/verify/queue.sh), as its heartbeat file on the phone says:
- * state waiting | paused | running | idle | stopped ("" when unknown); age: seconds since its last beat (-1: none yet).
+ * state waiting | paused | pausedlong (paused over 1 h, checks waiting) | running | idle | stopped ("" when unknown); age: seconds since its last beat (-1: none yet).
  */
 export interface VerifyState {
   state: string;

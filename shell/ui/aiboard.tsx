@@ -266,7 +266,9 @@ const runner = signal<VerifyState | null>(null);
 powos.on("verify.state", (s: VerifyState) => (runner.value = s));
 const STALE_S = 45;
 const ASK_MS = 15_000;
-const isPaused = (s: VerifyState | null) => !!s && (s.state === "paused" || s.age < 0 || s.age > STALE_S);
+const isPaused = (s: VerifyState | null) => !!s && (s.state.startsWith("paused") || s.age < 0 || s.age > STALE_S);
+/** queue.sh's "pausedlong": paused over 1 h with checks waiting (11-30: a pause held every check 12 h unnoticed). */
+const isLongPause = (s: VerifyState | null) => s?.state === "pausedlong";
 /** While checks are queued and the page shows: the runner's state now and every ASK_MS (one root `stat` each). */
 function useRunnerState(on: boolean) {
   useEffect(() => {
@@ -374,7 +376,7 @@ function TestAll({ rows }: { rows: WorkRow[] }) {
   if (isPaused(runner.value) && !queued.every(isTesting))
     return (
       <button type="button" class="ai-test ai-test-all" onClick={() => testNow("all")}>
-        checks paused · resume
+        {isLongPause(runner.value) ? "checks paused over 1 h · resume" : "checks paused · resume"}
       </button>
     );
   return queued.some((w) => !isTesting(w)) ? (

@@ -31,10 +31,17 @@
 #   queue.sh util [--since EPOCH] [--windows]  that utilization line alone (--windows: one line per idle window)
 #   queue.sh wait <job-id> [max_s]              block until that job's result; prints its PASS/FAIL/SKIP lines only
 #   queue.sh list                               queued, running, paused (who/why/until, if given) and the last results
+#   queue.sh status                             one line: running/waiting/paused/idle, waiting count, the running job, oldest job age
 #   queue.sh pause --why TEXT [--until WHEN]    pause the runner (what the pill's tap does, with its own reason) / resume
 #        it (go=all). Records who paused (the caller's worktree/agent, or QUEUE_REQUESTER), why, and optionally until
 #        when - `list` and ship.sh's own status/request show it too (friction f114: a paused queue with no reason or
-#        owner shown left an agent unable to plan the deploy order).
+#        owner shown left an agent unable to plan the deploy order). Every pause ENDS (12-01: the pill's tap held all
+#        checks 12 h on 11-30): WHEN = HH:MM | 30m | 2h | N (minutes) | epoch | never; default QUEUE_PAUSE_DEFAULT_S (2 h).
+#        The pill's stop flag may carry the minutes (/tmp/powos-verify-stop = "45"; "1" = the default). Paused over
+#        1 h with jobs waiting: the phone's runner state reads "pausedlong" (the AI page says so) and the coordinator
+#        gets one mail. A check that SKIPs QUEUE_SKIP_MAX (3) times in a row for one reason gets "needs: <reason>" on
+#        its board task, and add refuses it until fixed (QUEUE_SKIP_OK=1). Jobs over 3 days old whose task is done are
+#        dropped (cancelled/).
 #   queue.sh resume
 #   queue.sh run                                the runner: launchd's agent com.powos.verify-runner (runner-deploy.sh)
 #   queue.sh run-emu                            the emulator lane's runner (add --dev emu starts it; ends when nothing waits)
@@ -334,6 +341,101 @@ paused_info() {
   local who= why= until=; . "$Q/paused" 2>/dev/null
   printf 'by %s%s%s' "${who:-unknown}" "${why:+: $why}" "${until:+ (until $until)}"
 }
+# --- 12-01 queue robustness (the user: "the on device tests really suck"; 11-30 a pill pause with no end time held
+# every check for 12 h, SKIPs re-queued silently, stale jobs of done tasks sat in the queue) ---
+# pause_end <spec> [now]: a pause's end as an epoch. "" -> now + QUEUE_PAUSE_DEFAULT_S (7200: every pause ends by
+# itself, the pill's included); N (minutes, the pill's stop flag) / Nm / Nh / Ns / +N[mhs] relative; HH:MM the next
+# such clock time; a 9-10 digit epoch as is; never|none -> 0 (no end: said so in list/status). Else empty (rc 1).
+pause_end() { local s=${1:-} now=${2:-$(date +%s)} n t
+  case $s in
+    '') echo $((now + ${QUEUE_PAUSE_DEFAULT_S:-7200})) ;;
+    never|none) echo 0 ;;
+    [0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]|[0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9][0-9]) echo "$s" ;;
+    [0-9]*:[0-9][0-9])
+      t=$(date -j -f '%Y-%m-%d %H:%M' "$(date -r "$now" +%Y-%m-%d 2>/dev/null || date -d "@$now" +%Y-%m-%d) $s" +%s 2>/dev/null \
+        || date -d "$(date -d "@$now" +%Y-%m-%d) $s" +%s 2>/dev/null) || return 1
+      [ "$t" -gt "$now" ] || t=$((t + 86400)); echo "$t" ;;
+    *) n=${s#+}; case $n in
+         *[!0-9mhs]*|''|[mhs]*) return 1 ;;
+         *h) echo $((now + ${n%h} * 3600)) ;; *m) echo $((now + ${n%m} * 60)) ;; *s) echo $((now + ${n%s})) ;;
+         *) echo $((now + n * 60)) ;; esac ;;
+  esac; }
+# pause_write <who> <why> <end spec> [now]: the one writer of $Q/paused (CLI pause, the pill's stop): until= the
+# readable end, until_s= its epoch (0 = no end), at= when.
+pause_write() { local now=${4:-$(date +%s)} e u
+  e=$(pause_end "$3" "$now") || e=$(pause_end "" "$now")
+  if [ "$e" = 0 ]; then u=never; else u=$(date -r "$e" '+%m-%d %H:%M' 2>/dev/null || date -d "@$e" '+%m-%d %H:%M'); fi
+  printf 'who=%q\nwhy=%q\nuntil=%q\nuntil_s=%s\nat=%s\n' "$1" "$2" "$u" "$e" "$now" > "$Q/paused"; }
+# pause_over [now]: the pause has reached its until_s - removed, one runner.log line, rc 0. A pause file from before
+# until_s (or a bare touch) ends QUEUE_PAUSE_DEFAULT_S after its at= (else its mtime): no pause is forever by accident.
+pause_over() { local now=${1:-$(date +%s)} who= why= until= until_s= at= end
+  [ -e "$Q/paused" ] || return 1
+  . "$Q/paused" 2>/dev/null
+  [ -n "$at" ] || at=$(stat -f %m "$Q/paused" 2>/dev/null || stat -c %Y "$Q/paused" 2>/dev/null || echo "$now")
+  end=${until_s:-$((at + ${QUEUE_PAUSE_DEFAULT_S:-7200}))}
+  [ "$end" != 0 ] && [ "$now" -ge "$end" ] || return 1
+  rm -f "$Q/paused"
+  echo "$(date +%T) pause by ${who:-unknown}${why:+ ($why)} ended by itself after $(( (now - at) / 60 )) min (until ${until:-the default end}) - checks run again" >> "$Q/runner.log"; }
+# pause_long [now]: paused over QUEUE_PAUSE_ALERT_S (3600) with phone jobs waiting -> prints the one line for the AI
+# page and the coordinator ("phone checks paused 1 h 12 min by the phone (...) - 5 waiting; resume on the AI page").
+pause_long() { local now=${1:-$(date +%s)} who= why= until= until_s= at= n
+  [ -e "$Q/paused" ] || return 1
+  . "$Q/paused" 2>/dev/null
+  [ -n "$at" ] || at=$(stat -f %m "$Q/paused" 2>/dev/null || stat -c %Y "$Q/paused" 2>/dev/null || echo "$now")
+  [ $((now - at)) -ge "${QUEUE_PAUSE_ALERT_S:-3600}" ] || return 1
+  n=$(ls "$Q"/*.job 2>/dev/null | wc -l | tr -d ' '); [ "$n" -gt 0 ] || return 1
+  echo "phone checks paused $(( (now - at) / 3600 )) h $(( (now - at) % 3600 / 60 )) min by ${who:-unknown}${why:+ ($why)}, until ${until:-?} - $n waiting; resume on the AI page or queue.sh resume"; }
+# skip_key <reason>: a SKIP reason without its numbers (times, counts, pids), so "the same reason" survives a rerun.
+skip_key() { printf %s "$1" | sed -E 's/[0-9]+/N/g; s/[[:space:]]+/ /g' | cut -c1-100; }
+# skip_note <task> <check name> <SKIP reason|""> : the SKIP streak per task+check ($Q/skips: task<TAB>check<TAB>count<TAB>key<TAB>reason).
+# A SKIP for the same reason as the last one counts up, another reason starts at 1, a verdict ("" reason) clears it.
+# Prints the count. "SKIP phone in use" is the retry loop, not the check's: never counted.
+skip_note() { local f=$Q/skips k c=0 tmp
+  case $3 in "phone in use"*) echo 0; return ;; esac
+  k=$(skip_key "$3"); touch "$f"; tmp=$(mktemp "$f.XXXX") || return 1
+  c=$(awk -F'\t' -v t="$1" -v n="$2" -v k="$k" '$1==t && $2==n && $4==k {print $3}' "$f" | tail -1)
+  awk -F'\t' -v t="$1" -v n="$2" '!($1==t && $2==n)' "$f" > "$tmp"
+  if [ -n "$3" ]; then c=$(( ${c:-0} + 1 )); printf '%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$c" "$k" "$(printf %s "$3" | tr '\t\n' '  ' | cut -c1-160)" >> "$tmp"; else c=0; fi
+  mv -f "$tmp" "$f"; echo "$c"; }
+# skip_needs <task> <check name>: the reason when that check has SKIPped QUEUE_SKIP_MAX (3) times in a row for one
+# reason (rc 0), for add's refusal and the board's "needs: <reason>".
+skip_needs() { local l
+  l=$(awk -F'\t' -v t="$1" -v n="$2" -v m="${QUEUE_SKIP_MAX:-3}" '$1==t && $2==n && $3>=m {print $5}' "$Q/skips" 2>/dev/null | tail -1)
+  [ -n "$l" ] && echo "$l"; }
+# job_age <job> [now]: seconds since it was queued (qt=, else the file's mtime).
+job_age() { local now=${2:-$(date +%s)} t
+  t=$(sed -n 's/^qt=//p' "$1" 2>/dev/null | head -1)
+  case $t in ''|*[!0-9]*) t=$(stat -f %m "$1" 2>/dev/null || stat -c %Y "$1" 2>/dev/null || echo "$now") ;; esac
+  echo $((now - t)); }
+# drop_stale <done task ids, one per line> [now] [dir]: every job older than QUEUE_STALE_S (3 days) whose board task is
+# done/closed leaves the queue (drop_job: cancelled/, a runner.log line) - nobody reads its answer any more.
+drop_stale() { local ids=$1 now=${2:-$(date +%s)} d=${3:-$Q} j task a
+  [ -n "$ids" ] || return 0
+  for j in "$d"/*.job; do
+    [ -f "$j" ] || continue
+    a=$(job_age "$j" "$now"); [ "$a" -ge "${QUEUE_STALE_S:-259200}" ] || continue
+    task=; eval "$(grep -m1 '^task=' "$j")" 2>/dev/null
+    [ -n "$task" ] && grep -qxF "$task" <<<"$ids" || continue
+    drop_job "$j" "stale: queued $((a / 86400)) days ago and its board task $task is done"
+  done; }
+# board_done_ids [cli]: the board's done/closed task ids (the Mac's powos-agents-cli; "" when the board doesn't answer).
+board_done_ids() { local c=${1:-${VR:-}/lib/ai/agents/powos-agents-cli}
+  [ -f "$c" ] || return 0
+  "$c" task list --json --all 2>/dev/null | python3 -I -c 'import json,sys
+try: print("\n".join(t["id"] for t in json.load(sys.stdin) if t.get("status") in ("done","closed")))
+except Exception: pass' 2>/dev/null; }
+# status_line [now]: `queue.sh status` - one line: the runner's state, waiting (phone + emulator), paused (by, until),
+# the running job and its time, the oldest waiting job's age.
+dur() { local s=$1; if [ "$s" -ge 86400 ]; then echo "$((s / 86400))d$((s % 86400 / 3600))h"; elif [ "$s" -ge 3600 ]; then echo "$((s / 3600))h$((s % 3600 / 60))m"; else echo "$((s / 60))m"; fi; }
+status_line() { local now=${1:-$(date +%s)} st n ne old=0 a j r= who= why= until= at= rn= rt=
+  n=0; for j in "$Q"/*.job; do [ -f "$j" ] || continue; n=$((n + 1)); a=$(job_age "$j" "$now"); [ "$a" -le "$old" ] || old=$a; done
+  ne=$(ls "$E"/*.job 2>/dev/null | wc -l | tr -d ' ')
+  if [ -e "$Q/paused" ]; then st=paused; elif ! runner_up; then st=idle
+  elif [ -s "$Q/running" ]; then st=running; else st=waiting; fi
+  [ "$st" = running ] && { read -r rn rt < "$Q/running"; r=" ($rn, $(dur $((now - ${rt:-$now}))))"; }
+  [ "$st" = paused ] && { . "$Q/paused" 2>/dev/null; r=" (by ${who:-unknown}${why:+: $why}, $(dur $((now - ${at:-$now}))) so far, until ${until:-?})"; }
+  echo "queue: $st$r · $n waiting$([ "$ne" = 0 ] || echo " + $ne emu") · oldest $([ "$n" = 0 ] && echo - || dur "$old")"; }
+# --- end 12-01 queue robustness (test/tier1/test-queue-robust.sh evals this block) ---
 # phone_sh <script>: run it in PowOS as root; killed after 15 s (a hung adb never holds the runner). RSTATE set: the
 # runner's state word for the AI page goes to the phone's /data/local/tmp/powos-verify-runner first (its heartbeat).
 phone_sh() { local b; b=$(printf '%s\n' "$1" | base64 | tr -d '\n')
@@ -525,6 +627,12 @@ except Exception: pass' 2>/dev/null)" ]; then
   if [ -z "$name" ]; then  # the script's name (past `env A=1 ...`)
     for a in "$@"; do case "$a" in */env|env|*=*) ;; *) name=$(basename "$a"); break ;; esac; done; name=${name%.sh}
   fi
+  # 12-01 SKIP is not success: a check that SKIPped QUEUE_SKIP_MAX (3) times in a row for one reason isn't queued again
+  # silently - the reason is what it needs (on its board task as "needs: ..."); fix that, then QUEUE_SKIP_OK=1.
+  if [ "${QUEUE_SKIP_OK:-0}" != 1 ] && sn=$(skip_needs "$task" "$name"); then
+    echo "queue.sh: $name SKIPped ${QUEUE_SKIP_MAX:-3}+ times on $task for: $sn - it needs that, not another run. Fix it, then QUEUE_SKIP_OK=1 queue.sh add ..." >&2; exit 2
+  fi
+  [ "${QUEUE_SKIP_OK:-0}" = 1 ] && skip_note "$task" "$name" "" >/dev/null   # forced: the streak starts again
   # f94: a check queued as "kwin 3.26" ran on 3.25 - naming a version in --name/the task proves nothing unless the
   # check itself checks it. Refuse a version-looking claim (N.N) unless the command either enforces it (sources
   # kwin-up.sh's kwin_install/kwin_up, which FAILs when the installed one is older) or prints what it actually ran
@@ -650,13 +758,15 @@ pause)  # the CLI pause (also what the pill's tap writes, with its own why): the
   shift; why= until=
   while [ $# -gt 0 ]; do case "$1" in
     --why) why=${2:-}; shift 2 || shift ;; --why=*) why=${1#--why=}; shift ;;
-    --until) until=${2:-}; shift 2 || shift ;; --until=*) until=${1#--until=}; shift ;;
+    --until|--for) until=${2:-}; shift 2 || shift ;; --until=*|--for=*) until=${1#--*=}; shift ;;
     *) echo "queue.sh pause: unknown $1" >&2; exit 2 ;; esac; done
+  # 12-01: every pause ends (default QUEUE_PAUSE_DEFAULT_S, 2 h); --until never for one that must not.
+  pause_end "$until" >/dev/null || { echo "queue.sh pause: --until takes HH:MM, 30m, 2h, +N minutes, an epoch or never (got '$until')" >&2; exit 2; }
   [ -n "${why// }" ] || { echo "queue.sh pause: --why TEXT required (who's pausing and why, for list/ship.sh status - friction f114)" >&2; exit 2; }
   who=$(who_default); who=${who:-unknown}
-  printf 'who=%q\nwhy=%q\nuntil=%q\nat=%s\n' "$who" "$why" "$until" "$(date +%s)" > "$Q/paused"
+  pause_write "$who" "$why" "$until"; until=$(. "$Q/paused"; echo "$until")
   runner_up && phone_sh 'umask 022; : > /tmp/powos-verify-stop'
-  echo "paused (by $who: $why${until:+, until $until}): nothing runs until resume (queue.sh resume, or resume / test all on the AI page)" ;;
+  echo "paused (by $who: $why, until $until): nothing runs until then or resume (queue.sh resume, or resume / test all on the AI page)" ;;
 resume)  # the AI page's resume: the go flag (go=all) the runner's wait watches
   rm -f "$Q/paused"
   runner_up && phone_sh 'umask 022; printf all > /tmp/.powos-verify-go && mv -f /tmp/.powos-verify-go /tmp/powos-verify-go'
@@ -671,6 +781,8 @@ list)
   # Filenames sort chronologically (date-prefixed, see `add`'s `j=...`), so ls's default sort IS run order.
   ls "$E"/*.job >/dev/null 2>&1 && { i=0; for ej in $(ls "$E"/*.job | sort); do i=$((i + 1)); echo "    $i) $(basename "$ej" .job)"; done; }
   echo "last results:"; { ls -t "$Q/done" 2>/dev/null | grep "\.log$" | head -8 | while read -r f; do echo "  $f: $(tail -1 "$Q/done/$f")"; done; } || echo "  no results yet" ;;
+status)  # 12-01: one line - running/waiting/paused/idle, how many wait, the running job, the oldest job's age
+  status_line ;;
 summary)  # one line per finished job: finish time, id, PASS/FAIL/SKIP, first FAIL line (<=160 chars). Never grep runner.log.
   shift; since=; [ "${1:-}" = --since ] && since=${2:-}
   # f291: --since compares the full date-time. HH:MM is today's; a bare date is from its midnight.
@@ -849,8 +961,15 @@ EOS
   # pause <summary>: the user's stop - recorded (the runner stays, runs nothing until the phone's go flag), the pill gone.
   # who=the phone: this pause comes from the status pill's tap, not a CLI caller - still gets a why (friction f114:
   # a paused queue with no reason or owner shown).
-  pause() { printf 'who=the phone\nwhy=%q\nuntil=\nat=%s\n' "$1" "$(date +%s)" > "$Q/paused"
-    RSTATE=paused status "" "{\"done\":true,\"paused\":true,\"summary\":$(jstr "$1 · resume on the AI page")}"; }
+  # 12-01: it ends - the stop flag's minutes ("45"; "1" = the plain x: QUEUE_PAUSE_DEFAULT_S, 2 h). A CLI pause already
+  # on file (queue.sh pause mid-window) keeps its own who/why/until.
+  pause() { local v=
+    if [ ! -e "$Q/paused" ]; then
+      v=$(phone_sh 'cat /tmp/powos-verify-stop 2>/dev/null; :' | tr -cd '0-9' | cut -c1-5)
+      [ -n "$v" ] && [ "$v" -gt 1 ] || v=
+      pause_write "the phone" "$1" "$v"
+    fi
+    RSTATE=paused status "" "{\"done\":true,\"paused\":true,\"summary\":$(jstr "$1 · until $(. "$Q/paused"; echo "$until") · resume on the AI page")}"; }
   # wait_pill: while the wait for a window lasts past WAIT_PILL_S (the user is on the phone: a free phone ends it at
   # once) and checks could run, the pill says they wait - rewritten every 150 s with a 200 s life (VerifyRun's ttl), so
   # a runner gone without a word leaves it at most that long. Only the pill's file: the stop flag stays for the wait.
@@ -926,7 +1045,15 @@ EOS
     # Nothing runnable (every queued job waits for its ship): no window taken - the phone isn't woken or locked for
     # nothing; only a "test now" (the go flag) is waited for, NEED_POLL_S (60) s, then the queue is looked at again.
     nowin=; wmax=${WAIT_S:-7200}
-    if [ -e "$Q/paused" ]; then export GO_ONLY=1 VERIFY_STATE=paused; echo "$(date +%T) paused - waiting for resume on the phone"
+    # 12-01: jobs of done tasks queued over 3 days ago leave (once an hour: one board read), the pause's end, and a
+    # long pause said once to the coordinator and on the AI page (the phone's state word "pausedlong").
+    sq=$Q/stale-look; if [ -z "$(find "$sq" -mmin -60 2>/dev/null)" ]; then touch "$sq"; di=$(board_done_ids); drop_stale "$di"; drop_stale "$di" "" "$E"; fi
+    pause_over && echo "$(date +%T) the pause reached its end - checks run again"
+    if [ -e "$Q/paused" ]; then export GO_ONLY=1 VERIFY_STATE=paused; wmax=${QUEUE_PAUSE_POLL_S:-300}; echo "$(date +%T) paused ($(paused_info)) - waiting for resume or its end"
+      if pl=$(pause_long); then VERIFY_STATE=pausedlong
+        grep -q '^notified=1' "$Q/paused" || { echo notified=1 >> "$Q/paused"; echo "$(date +%T) $pl - mailed the coordinator"
+          user_sh "$(printf 'powos comms send %q %q --from verify-queue >/dev/null 2>&1 || true' "${QUEUE_PAUSE_MAIL_TO:-coordinator}" "$pl")"; }
+      fi
     elif ! ( select_jobs "" >/dev/null; [ ${#sel[@]} -gt 0 ] ); then export GO_ONLY=1 VERIFY_STATE=waiting; nowin=1; wmax=${NEED_POLL_S:-60}
     else unset GO_ONLY; export VERIFY_STATE=waiting; fi
     w0=$(date +%s)
@@ -1025,7 +1152,7 @@ EOS
         # Kept on disk before it runs: a job killed with the runner (TERM, crash) never reaches its game_left - the next
         # game_adopt reads this and still knows the run's window.
         [ "$g0" = - ] || echo "$n ${g0:-unknown} $(date +%s) $budget" > "$Q/job-game-before"
-        echo "$(date +%T) run $n: ${cmd[*]}"
+        echo "$(date +%T) run $n: ${cmd[*]}"; echo "$n $(date +%s)" > "$Q/running"   # queue.sh status
         js() { printf '{"name":%s,"task":%s,"k":%s,"n":%s,"screen":%s,"el":%s,"budget":%s,"prev":"@@HINT@@","step":"@@STEP@@","stepel":@@STEPEL@@}' \
           "$(jstr "${name:-$task}")" "$(jstr "$task")" $k $N "$(jstr "$screen")" "$1" "$budget"; }
         status "$n" "$(js 0)" "$([ $k = 1 ] && echo 'rm -f /tmp/powos-verify-go')"
@@ -1064,7 +1191,7 @@ EOS
         kill "$budp" 2>/dev/null; wait "$budp" 2>/dev/null
         [ -n "$why" ] || [ ! -e "$log.timedout" ] || why=timeout; rm -f "$log.timedout"
         [ -n "$why" ] && endjob $jp
-        wait $jp; rc=$?; vfold_reset
+        wait $jp; rc=$?; vfold_reset; rm -f "$Q/running"
         # A killed check's phone side keeps running (td-launch-phone.sh outlived its budget kill by 2 min and overlapped
         # the next check, 04:31): end every <check>-phone.sh of this job on the phone too.
         if [ -n "$why" ]; then
@@ -1180,8 +1307,14 @@ EOS
         # it, so a timeout or a later step's FAIL never loses numbers already taken (11-24: round 1124-0303's idle
         # paints/s were only in the log).
         meas=$(grep -a '^RESULT: ' "$log" | cut -c9- | cut -c1-220 | tr -d '\000-\037' | paste -sd ';' - | cut -c1-700)
+        # 12-01 SKIP is not success: the same reason QUEUE_SKIP_MAX (3) times in a row -> "needs: <reason>" on the task.
+        if [ $envskip = 1 ]; then sc=$(skip_note "$task" "${name:-$task}" "${r#SKIP }"); else sc=$(skip_note "$task" "${name:-$task}" ""); fi
         board "$task" "verify $r: $(printf %s "$line" | cut -c1-160)${ver:+ ($ver)}${meas:+ | measured: $meas} (log ~/.cache/powos-verify-queue/done/$n.log)" "$([ $rc = 0 ] && [ -z "$skipwhy" ] && echo $close || echo 0)" "$img"
         echo "$(date +%T) $n: $r"
+        if [ "${sc:-0}" -ge "${QUEUE_SKIP_MAX:-3}" ]; then
+          echo "$(date +%T) $n: SKIPped $sc times for the same reason - board task $task: needs: ${r#SKIP }"
+          user_sh "$(printf 'powos agents task set %q --step %q >/dev/null 2>&1 || true' "$task" "needs: $(printf %s "${r#SKIP }" | cut -c1-160) (${name:-check} SKIPped $sc times for it - not re-queued until fixed; QUEUE_SKIP_OK=1 to force)")"
+        fi
         case $r in PASS*) uc=pass ;; "FAIL timeout"*) uc=timeout ;; FAIL*|INVALID*) uc=fail ;; *) uc=skip ;; esac
         [ -n "$pfinal" ] && uc=precond   # its last try burnt the time like the others: no verdict worth the seconds
         util_rec J "$t0" "$t1" "$uc" "$n"; util_hourly
