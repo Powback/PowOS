@@ -18,6 +18,15 @@
 # Exit: 0 (FAIL lines = a FAIL); 3 a real touch / no window (re-queued); 5 can't run.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
+# Migrated parts run e2e-desktop.py (lib/e2e.py on lib/powcheck.py, 12-01: waits on state instead of fixed settles,
+# per-phase deadlines that end not judged); this shim only takes the free window and the verify lock for them. The
+# other parts stay below on e2e-lib.sh until they move.
+case " $* " in *" --part 2 "*)
+  L=$HOME/.cache/powos-verify.lock
+  . "$here/window-lock.sh"; window_lock e2e-desktop 120 "${MAX_WAIT:-10800}"
+  trap '[ "${LOCK_HELD:-0}" = 1 ] || rm -rf "$L"' EXIT
+  python3 "$here/e2e-desktop.py" "$@"; exit $? ;;
+esac
 . "$here/e2e-lib.sh"
 e2e_args "$@"; [ "$LAST" = 1 ] && LAST=3
 e2e_init desktop

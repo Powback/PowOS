@@ -619,5 +619,58 @@ class WwResizeDecisions(unittest.TestCase):
         self.assertEqual(self.m.end_kind(0, []), "pass")
 
 
+class E2eDesktopDecisions(unittest.TestCase):
+    """e2e-desktop.py part 2 + lib/e2e.py (12-01: 84% of e2e-desktop's FAILs in 35 days were the check): what a step
+    judges, what is not judged, and the steps.txt bookkeeping carried over from e2e-lib.sh."""
+
+    def setUp(self):
+        self.m = load_check("e2e-desktop")
+        sys.path.insert(0, str(ROOT / "tools/phone/verify/lib"))
+        self.e = importlib.import_module("e2e")
+
+    def test_drag_way_and_follow(self):
+        # 65 px of room down to the dock for a 165 px drag (WindowFrame.moved's clamp): go up; no room right: go left.
+        self.assertEqual(self.m.drag_way([100, 200, 900, 1900], 1965, 2268, 120, 60), (120, -60))
+        self.assertEqual(self.m.drag_way([776, 200, 2136, 1000], 2300, 2268, 120, 60), (-120, 60))
+        self.assertEqual(self.m.drag_way([100, 200, 900, 1000], None, 2268, 120, 60), (120, 60))
+        self.assertTrue(self.m.moved_with_finger([100, 200, 900, 1000], [184, 170, 984, 970], 120, -60))
+        self.assertFalse(self.m.moved_with_finger([100, 200, 900, 1000], [184, 230, 984, 1030], 120, -60))  # the wrong way
+        self.assertFalse(self.m.moved_with_finger(None, [0, 0, 1, 1], 120, 60))
+
+    def test_live_resize(self):
+        self.assertEqual(self.m.live_resize(800, [850, 900, 950, 1000]), (4, True))
+        self.assertEqual(self.m.live_resize(800, [800, 800, 900, 1000]), (2, True))
+        self.assertEqual(self.m.live_resize(800, [900, 850, 950, 1000]), (4, False))  # shrank mid-drag
+        self.assertEqual(self.m.live_resize(800, [900, None, 950, 1000])[1], False)  # an unread frame is no proof
+
+    def test_swipe_room(self):
+        self.assertEqual(self.m.swipe_room(1000, 793, 2268, -1), (207, 793))
+        self.assertEqual(self.m.swipe_room(300, 793, 2268, -1), (20, 280))  # E2E 194: a short room, judged by its length
+        self.assertEqual(self.m.swipe_room(2000, 793, 2268, 1), (2248, 248))
+
+    def test_floating_and_parts(self):
+        self.assertTrue(self.e.floating([100, 100, 1500, 1800], 2268))
+        self.assertFalse(self.e.floating([0, 0, 2268, 2440], 2268))
+        self.assertFalse(self.e.floating(None, 2268))
+        self.assertEqual(self.e.part_range(2), (26, 50))
+        a = self.e.parse_args(["--round", "301", "--part", "2", "--of", "3"])
+        self.assertEqual((a["round"], a["part"], a["of"], a["android_only"]), ("301", 2, 3, False))
+        with self.assertRaises(SystemExit):
+            self.e.parse_args(["--round", "a;b"])
+
+    def test_verdict(self):
+        self.assertEqual(self.e.end_kind(10, 1, 0), "fail")
+        self.assertEqual(self.e.end_kind(10, 0, 2), "pass")
+        self.assertEqual(self.e.end_kind(2, 0, 6), "notnow")  # round 251: mostly not judged went to done/ as a PASS
+        self.assertEqual(self.e.end_kind(0, 0, 0), "pass")
+
+    def test_shots_merged(self):
+        lines = ["26-start.png\tthe home\tPASS: ok", "27-dragged.png\tdragged\tFAIL: x", "28-x.png\tx\tPASS: y"]
+        out = self.e.merge_shots("26-start.png 0 ok\n27-dragged.png 4 nothing-drawn\n28-x.png 3 screen-Dozing", lines)
+        self.assertEqual(out[0], lines[0])
+        self.assertIn("(screenshot came back blank)", out[1])
+        self.assertIn("(no screenshot, rc 3: screen-Dozing)", out[2])
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=1)
