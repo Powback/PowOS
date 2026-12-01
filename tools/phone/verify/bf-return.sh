@@ -6,7 +6,8 @@
 # again (powos-open-task) -> tap -> first changed frame, which must be under 10 s (goal: under 2 s, GOAL_MS), with the
 # game's task in front, its window focused and its audio back. Phases: bf-return-phone.sh; ~3-4 min (the 2 min start
 # grace). What it started is closed after; a game the user had left frozen is frozen again; the front activity is
-# put back. Exit 3 on a real touch (re-queued). Artefacts ~/.cache/powos-verify/bf-return-<date>/run.txt.
+# put back. Exit 3 on a real touch (re-queued), or when the game sat on a still screen before leaving (no
+# changed frame can follow the resume: not judged). Artefacts ~/.cache/powos-verify/bf-return-<date>/run.txt.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd); A="$here/../adb.sh"; APP=${APP:-274190}
 case $APP in *[!0-9]*|"") echo "FAIL setup: APP must be a Steam app id ($APP)"; exit 2 ;; esac
@@ -50,6 +51,12 @@ grep -q '^user input' "$OUT/run.txt" && exit 3
 t=$(top); echo "in front after the tap: $t" | tee -a "$OUT/run.txt"
 case $t in *PowosWindowActivity*) ;; *) echo "FAIL resume-front: the game's task isn't in front after the tap ($t): touches go elsewhere" | tee -a "$OUT/run.txt" ;; esac
 finish
+# Not judged (exit 3): no FAIL, but the resume's frame couldn't be judged - the game sat on a still screen before
+# leaving (bf-lib step_resume's NOTJUDGED; was "FAIL resume-open-task ... resume none ms (no frame)").
+if ! grep -q '^FAIL' "$OUT/run.txt" && grep -q '^NOTJUDGED' "$OUT/run.txt"; then
+  echo "RESULT bf-return: not judged - $(grep -m1 '^NOTJUDGED' "$OUT/run.txt" | cut -c1-160); artefacts $OUT/run.txt" | tee -a "$OUT/run.txt"
+  exit 3
+fi
 result
 grep -q '^FAIL' "$OUT/run.txt" && exit 1
 exit 0

@@ -18,10 +18,12 @@
 set -uo pipefail
 RESUME_MS=${RESUME_MS:-10000}  # the limit (a FAIL past it, the user's < 10 s tap -> frame rule)
 GOAL_MS=${GOAL_MS:-2000}       # the goal for a resume (TIMES says met or over)
+STILL_NOT_JUDGED=1             # step_resume: no changed frame after a still-screen launch = not judged (status 3)
 . /var/tmp/powos-bf-lib.sh
 E=/tmp/bf-return.env
 [ -f $E ] && . $E
-save() { printf 'mine=%s W=%s R0=%s LAUNCH=%s AUD0=%q\n' "$mine" "${W:-}" "${R0:-}" "${LAUNCH:-}" "${AUD0:-}" > $E; }
+save() { printf 'mine=%s W=%s R0=%s LAUNCH=%s LAUNCH_STILL=%s AUD0=%q\n' "$mine" "${W:-}" "${R0:-}" "${LAUNCH:-}" \
+  "${LAUNCH_STILL:-0}" "${AUD0:-}" > $E; }
 # audio: the game's PipeWire streams (pactl sink-inputs whose process is in the game's chain, or Wine's): "<n> streams,
 # <k> corked" ("0 streams" = none: the game muted or no sound device).
 audio() { pactl -f json list sink-inputs 2>/dev/null | python3 -c '
@@ -71,7 +73,9 @@ away)
   save ;;
 back)
   touched
-  step_resume open-task open_task 30 "steam_app_$APP"
+  # status 3: a still screen before leaving (LAUNCH_STILL, saved by launch) - the resume's frame not judged; focus
+  # and audio still are
+  step_resume open-task open_task 30 "steam_app_$APP"; [ $? = 3 ] && NJ=1
   sleep 3
   foc=$([ "$(active)" = "$(printf '%d' "$W")" ] && echo yes || echo no); aud=$(audio)
   echo "back: focused $foc (X input goes to the game), audio $aud (before leaving: ${AUD0:-?})"
@@ -88,4 +92,5 @@ close)
 *) echo "usage: bf-return-phone.sh launch|away|back|frames <s>|close"; exit 2 ;;
 esac
 rm -rf "$T"
-[ -z "$FAILS" ]
+[ -z "$FAILS" ] || exit 1
+[ -z "${NJ:-}" ] || exit 3

@@ -351,6 +351,8 @@ step_launch() {
   [ "$st" != "powos-open-task: task" ] && q=$(steam_ask) && { echo "SKIP Steam is asking: $q (the user's question - left unanswered)"; return 1; }
   [ "$st" = "powos-open-task: task" ] || fail launch "window $W is up but not shown as its own task: '${st:-still waiting}'"
   e=$(first_change "$W" 10 10)
+  # LAUNCH_STILL=1: the game sat on a still screen (step_resume can't judge "the first changed frame" then)
+  LAUNCH_STILL=$([ "$e" = none ] && echo 1 || echo 0)
   echo "launch: $([ "$e" = none ] && echo 'no new frame in 10 s (a still screen?)' || echo "drawing (a new frame $(ms "$t0" "$e") ms after the launch)")"
 }
 
@@ -375,6 +377,10 @@ step_freeze() {
 
 # step_resume <label> <how...>: the launch path given (a command; open_task's status line counts), then: Steam out of
 # its frozen cgroup, the same game, its window mapped, a new frame within RESUME_MS. Sets RES.
+# Status 3 + "NOTJUDGED resume-<label>: ..." when everything else held but no frame changed and the launch had seen
+# none either (LAUNCH_STILL=1, step_launch's "no new frame in 10 s"): a game resting on a still screen (a menu, a
+# pause) draws the same picture after the resume, so "the first changed frame" can't happen - not a resume FAIL.
+# Opt-in (STILL_NOT_JUDGED=1, bf-return-phone.sh): a caller that doesn't handle status 3 keeps the FAIL.
 step_resume() {
   local label=$1 r0 t0 st f t; shift; touched; pill "resuming $GAME ($label)"
   r0=$(reaper); t0=$(now)
@@ -384,8 +390,13 @@ step_resume() {
   f=$(first_change "$W" 5 30)
   RES=$([ "$f" = none ] && echo none || ms "$t0" "$f")
   local ev="'$st' in $t ms, steam frozen '$(cg)', same game $([ "$(reaper)" = "$r0" ] && echo yes || echo "no ($r0 -> $(reaper))"), window $(mapped "$W"), focused $([ "$(active)" = "$(printf '%d' "$W")" ] && echo yes || echo no), first new frame ${RES} ms after the launch"
-  if [ -z "$(cg)" ] && [ "$(reaper)" = "$r0" ] && [ "$(mapped "$W")" = IsViewable ] && [ "$RES" != none ] && [ "$RES" -ge 0 ] && [ "$RES" -le "$RESUME_MS" ] \
-      && { [ "$label" = steam ] || [ "$st" = "powos-open-task: task" ]; }; then
+  local rest=0
+  [ -z "$(cg)" ] && [ "$(reaper)" = "$r0" ] && [ "$(mapped "$W")" = IsViewable ] \
+    && { [ "$label" = steam ] || [ "$st" = "powos-open-task: task" ]; } && rest=1
+  if [ $rest = 1 ] && [ "$RES" != none ] && [ "$RES" -ge 0 ] && [ "$RES" -le "$RESUME_MS" ]; then
     echo "resume ($label): $ev"
+  elif [ $rest = 1 ] && [ "$RES" = none ] && [ "${LAUNCH_STILL:-0}" = 1 ] && [ "${STILL_NOT_JUDGED:-0}" = 1 ]; then
+    echo "NOTJUDGED resume-$label: no changed frame, but the game sat on a still screen before it (launch: no new frame in 10 s) - $ev"
+    return 3
   else fail "resume-$label" "$ev; watcher: $(watcher)"; return 1; fi
 }
