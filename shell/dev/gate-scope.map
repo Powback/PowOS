@@ -21,6 +21,8 @@ ui/rich.*               none
 dev/join-check.js       ^join-.*$
 dev/updates-check.js    ^updates-.*$
 dev/glass-method-check.js  ^glass-method$
+dev/voice-settings-check.js  ^voice-settings$
+ui/voicesettings.tsx    ^voice-settings$
 ui/assist.*             ^(assist-draw-.*|assist-talk-.*|send-dictation-assist-.*)$
 dev/assist-draw-check.js  ^assist-draw-.*$
 dev/assist-talk-check.js  ^assist-talk-.*$

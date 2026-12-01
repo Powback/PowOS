@@ -100,7 +100,7 @@ same thread).
     end_of_speech, backchannel, barge_in, provider/model/voice; per session, never persisted) - the session no longer
     sends `config`, which wrote the server's saved preferences on every start. The server's `settings` reply is
     `voice.settings`.
-  - [ ] Settings > voice screen.
+  - [x] 12-01 Settings > voice screen (`shell/ui/voicesettings.tsx`, gate VO1); see Phase 3's settings row.
 - [x] 12-01 Assistant overlay uses `converse` with the **Local** brain (`shell/ui/assistvoice.tsx`): summoned, it starts
   converse with provider `vllm` + the store's `voice` settings (listener cues = its `backchannel`); one bubble per turn
   (live partial, then the reply as written), state pill listening / thinking / speaking; barge-in by talking over it or a
@@ -115,7 +115,17 @@ same thread).
 - [ ] VoiceAgent providers `powos-manager` and `claude`; `tool_use` forwarded to the PowOS manager / App API.
 - [ ] Auto routing (Local decides; filler line while Manager/Claude work).
 - [ ] Voice turns land in the PowOS AI conversation.
-- [ ] Settings → voice: every setting in the table below, sent on each session start.
+- [x] Settings → voice: every setting in the table below, sent on each session start. 12-01: `shell/ui/voicesettings.tsx`
+  (searchable: voice / speech / wake; gate VO1 `dev/voice-settings-check.js`). Stored as state.ts `voicePrefs` -> the
+  shell store `voice` (shell-data/voice.json: brains per surface + the shared fields) and `speech` {engine, offline}.
+  `VoiceSession` reads voice.json on every start (ShellBridge `voiceSettings`: converse = the "voice" surface's brain,
+  dictate = "keyboard"; the page's own start fields win) and sends every field on VoiceAgent's per-session `start`
+  (a conversation's start; dictation's stays bare), plus `wake_word` and `language`. Choices from
+  VoiceAgent via `powos.voice.catalog()` (/voices, /llm-providers, /models), preview via `voice.preview` (/tts-preview).
+  The keyboard reads engine + offline via KeyboardAi `voice.settings`.
+  - [ ] Brain choices Manager / Claude once VoiceAgent has those providers (Phase 2); routing rules row with them.
+  - [ ] "When unreachable" is stored and handed to the keyboard; the app's own dictation (GpuSpeech.kt) still fails
+    visibly regardless - wire "ask" / "on-device" there.
 
 ### Phase 3 — surfaces
 - [ ] Keyboard: voice edits, hold-to-reply into the AI drafts, live partials in the field.

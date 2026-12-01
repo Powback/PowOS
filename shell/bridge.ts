@@ -10,6 +10,7 @@ import type {
   AppShortcut,
   FilePlace,
   SearchContact,
+  VoiceCatalog,
   SearchFile,
   SearchSourceState,
   Clip,
@@ -506,6 +507,8 @@ function native(host: NonNullable<Window["PowosHost"]>): Bridge {
       start: (mode, settings) => call("voice.start", mode, settings ?? null),
       stop: () => call("voice.stop"),
       send: (message) => call("voice.send", JSON.stringify(message)),
+      catalog: () => call<VoiceCatalog>("voice.catalog"),
+      preview: (voice) => call<boolean>("voice.preview", voice),
     },
     keyboard: {
       // Logged like hide: the pull-up panel's search never reached an IME request (2026-10-28).
@@ -1372,7 +1375,7 @@ function mock(): Bridge {
     // A mock VoiceAgent (dev/gate scenes): a turn heard a word at a time, then (converse) the reply's tokens and its
     // speaking; window.__voiceMock: the starts, the last start's mode/settings, the messages sent, interrupt() barges in.
     voice: (() => {
-      const mock = { starts: 0, mode: "", settings: null as unknown, sent: [] as unknown[], open: false, interrupt: () => {} };
+      const mock = { starts: 0, mode: "", settings: null as unknown, sent: [] as unknown[], previews: [] as string[], open: false, interrupt: () => {} };
       (window as unknown as { __voiceMock: typeof mock }).__voiceMock = mock;
       let timers: number[] = [];
       const at = (ms: number, f: () => void) => timers.push(window.setTimeout(f, ms));
@@ -1411,6 +1414,15 @@ function mock(): Bridge {
         },
         stop: async () => end(null),
         send: async (message: unknown) => void mock.sent.push(message),
+        // Settings > voice's choices as VoiceAgent lists them; previews are counted (gate VO1).
+        catalog: async (): Promise<VoiceCatalog> => ({
+          voices: ["bf_emma", "af_heart", "am_adam", "velvet:anna"],
+          voice: "bf_emma",
+          providers: [{ id: "vllm", label: "vllm (voice-llm-gateway:8000)" }, { id: "litellm", label: "litellm (llm.pow)" }],
+          provider: "vllm",
+          models: { vllm: ["qwen3-8b"], litellm: ["general", "voice-fast", "claude-sonnet"] },
+        }),
+        preview: async (voice: string) => (mock.previews.push(voice), true),
       };
     })(),
     keyboard: { show: async () => {}, hide: async () => {} },

@@ -141,6 +141,8 @@
 .scr-seg button.on { background: var(--color-accent); color: var(--color-background); }
 .scr-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .scr-chips.scroll { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; touch-action: pan-x; margin: 0 calc(-1 * var(--edge)); padding: 0 var(--edge); flex: none; }
+/* In an option row (Settings > voice's brains and voices) the strip scrolls inside the row's control, not to the edges. */
+.scr-option-control > .scr-chips.scroll { margin: 0; padding: 0; }
 .scr-chip { flex: none; padding: 7px 12px; border: 1px solid var(--line); border-radius: 999px; font-size: var(--text-small); white-space: nowrap; background: var(--soft-fill); box-shadow: var(--lift); }
 .scr-chip.on { border-color: var(--color-accent); color: var(--accent-text); background: color-mix(in srgb, var(--color-accent) 15%, transparent); }
 

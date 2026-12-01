@@ -17,8 +17,10 @@ import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
 
 /**
- * Settings > voice (docs/VOICE.md "Everything is a setting"), the values a session sends on its start. Every field is
- * optional on the wire: an unset one leaves VoiceAgent's own (persisted) value.
+ * Settings > voice (docs/VOICE.md "Everything is a setting"), the values a session sends on its start - VoiceAgent applies
+ * them to that session only (docs/PROTOCOL.md `start`), never persisting them. An unset one ("" / null) leaves the
+ * server's own. The shell writes them to its store (shell/state.ts voicePrefs -> shell-data/voice.json); [stored] reads
+ * that on every start, the page's own start fields on top.
  */
 internal data class VoiceSettings(
     /** VoiceAgent's LLM provider (`/llm-providers`: "vllm" = Local, "litellm" = llm.pow's catalogue); "" = the server's. */
@@ -26,14 +28,20 @@ internal data class VoiceSettings(
     val model: String = "",
     /** A `/voices` id; "" = the server's default (bf_emma). */
     val voice: String = "",
-    /** The reply's speaking rate (0.5-2.0), the server's TTS `speed` (cues stay at 1.0). */
+    /** The reply's speaking rate (0.5-2), Kokoro's own `speed` on the server - no time-stretch here. */
     val speed: Float = 1f,
     val backchannel: Boolean = true,
     val bargeIn: Boolean = true,
     /** End-of-speech sensitivity: "short" / "adaptive" (the server's VAD) / "long". */
     val endOfSpeech: String = "adaptive",
+    /** Wake word: true = the session starts asleep and wakes on one; null = the server's own. */
+    val wakeWord: Boolean? = null,
+    /** STT language hint ("en", "no", ...); "" = the server's. */
+    val language: String = "",
 ) {
     companion object {
+        private val END_OF_SPEECH = setOf("short", "adaptive", "long")
+
         fun from(j: JSONObject?): VoiceSettings {
             if (j == null) return VoiceSettings()
             return VoiceSettings(
@@ -43,9 +51,32 @@ internal data class VoiceSettings(
                 speed = j.optDouble("speed", 1.0).toFloat().coerceIn(0.5f, 2f),
                 backchannel = j.optBoolean("backchannel", true),
                 bargeIn = j.optBoolean("bargeIn", true),
-                endOfSpeech = j.optString("endOfSpeech", "adaptive"),
+                endOfSpeech = j.optString("endOfSpeech", "adaptive").takeIf { it in END_OF_SPEECH } ?: "adaptive",
+                wakeWord = if (j.has("wakeWord") && !j.isNull("wakeWord")) j.optBoolean("wakeWord") else null,
+                language = j.optString("language"),
             )
         }
+
+        /**
+         * Settings > voice as stored (voice.json: the shared fields + "brains" {surface: {provider, model}}), [surface]'s
+         * brain picked, then [page]'s fields over them (a page's start can still name its own).
+         */
+        fun merged(
+            stored: JSONObject?,
+            surface: String,
+            page: JSONObject?,
+        ): JSONObject {
+            val out = JSONObject()
+            stored?.keys()?.forEach { k -> if (k != "brains") out.put(k, stored.get(k)) }
+            stored?.optJSONObject("brains")?.optJSONObject(surface)?.let { b ->
+                out.put("provider", b.optString("provider")).put("model", b.optString("model"))
+            }
+            page?.keys()?.forEach { k -> if (!page.isNull(k)) out.put(k, page.get(k)) }
+            return out
+        }
+
+        /** Settings > voice as the shell stored it (shell-data/voice.json), or null. */
+        fun stored(c: Context): JSONObject? = runCatching { JSONObject(java.io.File(c.filesDir, "shell-data/voice.json").readText()) }.getOrNull()
     }
 }
 
@@ -88,15 +119,21 @@ internal object VoiceProtocol {
         s: VoiceSettings,
     ): String =
         JSONObject().put("type", "start").put("mode", mode.wire).apply {
-            if (mode != Mode.CONVERSE) return@apply
-            if (s.provider.isNotEmpty()) put("provider", s.provider)
-            if (s.model.isNotEmpty()) put("model", s.model)
-            if (s.voice.isNotEmpty()) put("voice", s.voice)
-            put("speed", Math.round(s.speed * 100) / 100.0)
-            put("end_of_speech", s.endOfSpeech)
-            put("backchannel", s.backchannel)
-            put("barge_in", s.bargeIn)
+            if (mode == Mode.CONVERSE) settings(this, s)
         }.toString()
+
+    /** Settings > voice's fields onto a start; unset provider/model/voice/language/wake word left out (the server's). */
+    private fun settings(
+        j: JSONObject,
+        s: VoiceSettings,
+    ) {
+        mapOf("provider" to s.provider, "model" to s.model, "voice" to s.voice, "language" to s.language).forEach { (k, v) -> if (v.isNotEmpty()) j.put(k, v) }
+        j.put("speed", Math.round(s.speed * 100) / 100.0)
+        j.put("end_of_speech", s.endOfSpeech)
+        j.put("backchannel", s.backchannel)
+        j.put("barge_in", s.bargeIn)
+        s.wakeWord?.let { j.put("wake_word", it) }
+    }
 
     const val STOP = """{"type":"stop"}"""
     const val BARGE_IN = """{"type":"barge_in"}"""

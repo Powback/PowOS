@@ -55,6 +55,29 @@ class VoiceSessionTest {
         assertEquals(VoiceProtocol.Mode.DICTATE, VoiceProtocol.Mode.of("x"))
     }
 
+    @Test fun wakeWordAndLanguageOnAConversationsStart() {
+        val c = JSONObject(VoiceProtocol.start(VoiceProtocol.Mode.CONVERSE, VoiceSettings(wakeWord = true, language = "no")))
+        assertTrue(c.getBoolean("wake_word"))
+        assertEquals("no", c.getString("language"))
+        val unset = JSONObject(VoiceProtocol.start(VoiceProtocol.Mode.CONVERSE, VoiceSettings()))
+        assertFalse(unset.has("wake_word"))
+        assertFalse(unset.has("language"))
+        assertEquals("adaptive", VoiceSettings.from(JSONObject("""{"endOfSpeech":"x"}""")).endOfSpeech)
+    }
+
+    @Test fun storedSettingsPickTheSurfacesBrainAndThePageWins() {
+        val stored = JSONObject("""{"voice":"af_heart","speed":1.5,"wakeWord":false,"brains":{"voice":{"provider":"litellm","model":"general"},"keyboard":{"provider":"vllm","model":""}}}""")
+        val talk = VoiceSettings.from(VoiceSettings.merged(stored, "voice", null))
+        assertEquals("litellm", talk.provider)
+        assertEquals("general", talk.model)
+        assertEquals("af_heart", talk.voice)
+        assertEquals(1.5f, talk.speed)
+        assertEquals(false, talk.wakeWord)
+        assertEquals("vllm", VoiceSettings.from(VoiceSettings.merged(stored, "keyboard", null)).provider)
+        assertEquals("bf_emma", VoiceSettings.from(VoiceSettings.merged(stored, "voice", JSONObject("""{"voice":"bf_emma"}"""))).voice)
+        assertEquals(VoiceSettings(), VoiceSettings.from(VoiceSettings.merged(null, "voice", null)))
+    }
+
     @Test fun parsesEveryServerMessage() {
         assertEquals(VoiceProtocol.Msg.Transcript("Hi there.", true), VoiceProtocol.parse("""{"type":"transcript","text":" Hi there.","final":true}"""))
         assertEquals(VoiceProtocol.Msg.Token("Hel"), VoiceProtocol.parse("""{"type":"llm_token","token":"Hel"}"""))

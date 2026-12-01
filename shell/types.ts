@@ -27,6 +27,21 @@ export interface VoiceSettings {
   backchannel?: boolean;
   bargeIn?: boolean;
   endOfSpeech?: "short" | "adaptive" | "long";
+  /** On: the session starts asleep and wakes on a wake word. Unset: the server's own. */
+  wakeWord?: boolean;
+  /** STT language hint ("en", "no", ...). */
+  language?: string;
+}
+
+/** Settings > voice's choices from VoiceAgent (/voices, /llm-providers, /models), or why there are none. */
+export interface VoiceCatalog {
+  voices?: string[];
+  voice?: string | null;
+  providers?: { id: string; label: string }[];
+  provider?: string | null;
+  /** Each provider's models. */
+  models?: Record<string, string[]>;
+  error?: string;
 }
 
 export interface AppShortcut {
@@ -1708,6 +1723,10 @@ export interface Bridge {
     stop(): Promise<void>;
     /** A control message to the server as is ({ type: "barge_in" } also silences the reply here at once). */
     send(message: { type: string; [k: string]: unknown }): Promise<void>;
+    /** Settings > voice's choices from the owner's VoiceAgent (an older host: absent). */
+    catalog?(): Promise<VoiceCatalog>;
+    /** Plays [voice]'s short sample (/tts-preview); false when it couldn't be fetched. */
+    preview?(voice: string): Promise<boolean>;
   };
   keyboard: {
     /** "terminal": the field is a terminal's - the IME as Termux's (visible-password, no suggestions, keys at once). */

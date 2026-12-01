@@ -395,8 +395,41 @@ effect(() => void powos.store.set("pullOverApps", pullOverApps.value).catch(() =
  * GpuSpeech.kt SpeechEngines), so it's written there too.
  */
 export const speechEngine = stored("speechEngine", "gpu");
-// The object itself: a string is stored quoted (ShellBridge store.set), and the app reads {"engine": ...}.
-effect(() => void powos.store.set("speech", { engine: speechEngine.value }).catch(() => {}));
+/**
+ * Settings > voice (docs/VOICE.md "Everything is a setting"; ui/voicesettings.tsx): the brain per surface, the reply's
+ * voice and speed, listener cues, barge-in, end-of-speech sensitivity, wake word and what to do when the server is
+ * unreachable. Kept in the page's storage like the other style prefs, and written to the shell's store "voice"
+ * (shell-data/voice.json), which the voice client (VoiceSession.kt) reads on every session start.
+ */
+export type VoiceSurface = "keyboard" | "search" | "assistant" | "voice" | "apps";
+export interface VoicePrefs {
+  /** Each surface's brain: a VoiceAgent provider and model ("" = Auto, the server's). */
+  brains: Partial<Record<VoiceSurface, { provider: string; model: string }>>;
+  voice: string;
+  speed: number;
+  backchannel: boolean;
+  bargeIn: boolean;
+  endOfSpeech: "short" | "adaptive" | "long";
+  wakeWord: boolean;
+  /** When the voice server can't be reached: ask, dictate on the phone (shown), or say so. */
+  offline: "ask" | "on-device" | "error";
+}
+export const VOICE_DEFAULTS: VoicePrefs = { brains: {}, voice: "", speed: 1, backchannel: true, bargeIn: true, endOfSpeech: "adaptive", wakeWord: false, offline: "ask" };
+const voicePrefsRaw = stored("voicePrefs", "{}");
+export const voicePrefs = computed<VoicePrefs>(() => {
+  try {
+    return { ...VOICE_DEFAULTS, ...(JSON.parse(voicePrefsRaw.value) as Partial<VoicePrefs>) };
+  } catch {
+    return VOICE_DEFAULTS;
+  }
+});
+export function setVoicePrefs(change: Partial<VoicePrefs>) {
+  voicePrefsRaw.value = JSON.stringify({ ...voicePrefs.value, ...change });
+}
+effect(() => void powos.store.set("voice", voicePrefs.value).catch(() => {}));
+// The object itself: a string is stored quoted (ShellBridge store.set); the app (GpuSpeech.kt) and the keyboard
+// (KeyboardAi voice.settings) read {"engine", "offline"}.
+effect(() => void powos.store.set("speech", { engine: speechEngine.value, offline: voicePrefs.value.offline }).catch(() => {}));
 /** What's typed in PowOS AI's page and not sent yet: kept across reloads (an update mustn't lose it). */
 export const aiDraft = stored("powai.draft");
 /** PowOS AI's screen (powai.tsx): its chat, or one its ⋯ menu opened (aimenu.tsx) - Back goes back to the chat. */

@@ -217,4 +217,16 @@ class KeyboardAiTest {
         val after = items + JSONObject().put("kind", "note").put("text", "stopped")
         assertTrue(KeyboardAi.chatPage(KeyboardAi.ChatState(after, 0, 1, false, 0), KeyboardAi.ChatCursor(2, 1, 2)).getBoolean("stopped"))
     }
+
+    @Test fun voiceSettingsForTheKeyboard() {
+        val none = KeyboardAi.voiceSettings(null)
+        assertTrue(none.getBoolean("ok"))
+        assertEquals("gpu", none.getString("engine"))
+        assertEquals("ask", none.getString("offline"))
+        val chosen = KeyboardAi.voiceSettings(JSONObject("""{"engine":"ondevice","offline":"error"}"""))
+        assertEquals("on-device", chosen.getString("engine"))
+        assertEquals("error", chosen.getString("offline"))
+        assertEquals("gpu-http", KeyboardAi.voiceSettings(JSONObject("""{"engine":"gpu-http","offline":"x"}""")).getString("engine"))
+        assertTrue("voice.settings" in KeyboardAi.METHODS)
+    }
 }

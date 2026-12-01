@@ -17655,6 +17655,14 @@ try {
       await r.page.waitForFunction(() => window.__powosAlive === true, { timeout: READY_MS, polling: 50 });
       return (await r.page.evaluate(async () => (await importShim("./dev/glass-method-check.js")).glassReloaded("lens-sharp", 2))).fails;
     })));
+  // VO1 (dev/voice-settings-check.js; docs/VOICE.md "Everything is a setting"): Settings > voice - the catalogue's
+  // brains and voices, every row's pick stored at once (store "voice" / "speech"), the preview, found by the search.
+  if (process.env.SHELL_PAGES !== "0")
+    runs.push(open(browser, `${ORIGIN}/index.html`, "voice-settings").then((r) => whenReady(r, async () => {
+      const { fails } = await r.page.evaluate(async () => (await importShim("./dev/voice-settings-check.js")).voiceSettings());
+      await r.page.screenshot({ path: "/cache/voice-settings.png" });
+      return fails;
+    })));
   // SA1-SA3 (dev/align-check.js anchorPulls; ask-1a198007bff): "open where the finger starts" - off as before, on the
   // shade's content around where the pull began (top, middle, near the foot; the left and the right half), folded and unfolded.
   if (process.env.SHELL_PAGES !== "0")

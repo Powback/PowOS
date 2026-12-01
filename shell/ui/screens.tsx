@@ -41,7 +41,7 @@ import {
 import { Icon, type IconName } from "./icons.tsx";
 import { PACK_INFO, PackBar, packAction, packCancellable, packFrees, packSize, packStatus, usePacks, type Pack, type PackStatus } from "./packs.tsx";
 import { openApp } from "../apps/pages.ts";
-import { mobileDockPlacement, unfoldedDockPlacement, desktopDockPlacement, dockAlign, searchSpot, validDockPosition, apps, ccV3, pullOverApps, pullPanels, separatePanels, speechEngine, chat, openPanel } from "../state.ts";
+import { mobileDockPlacement, unfoldedDockPlacement, desktopDockPlacement, dockAlign, searchSpot, validDockPosition, apps, ccV3, pullOverApps, pullPanels, separatePanels, chat, openPanel } from "../state.ts";
 import { iconTint } from "./icontint.ts";
 import { endFocus, focusModes, focusOn, pkgOfKey, startFocus, type FocusMode } from "./focus.ts";
 import type { App, ApiActionRef, Automation, AutomationAction, AutomationTrigger } from "../types.ts";
@@ -56,85 +56,9 @@ import { ALIGNS, alignChoice, anchorPull, type AlignMode, type AlignSurface } fr
 const TINTS = ["hue", "mono"];
 import { azList, drawerRecents } from "./drawer.tsx";
 import { PetToggle } from "./pet.tsx";
+import { VoiceScreen, voiceLine } from "./voicesettings.tsx";
+import { Action, Frame, Option, Section, Segmented } from "./scrkit.tsx";
 import { pickSearchSpot } from "./searchwidget.tsx";
-
-/** Its touches are its own: home's swipes under it don't see them. */
-const own = {
-  onTouchStart: (e: TouchEvent) => e.stopPropagation(),
-  onTouchMove: (e: TouchEvent) => e.stopPropagation(),
-  onPointerDown: (e: PointerEvent) => e.stopPropagation(),
-};
-
-/** Search paths distinguish repeated controls such as left/right edge width. A disabled child reveals its parent. */
-function settingElement(root: HTMLElement, target: string): HTMLElement | null {
-  let current: HTMLElement | null = root;
-  for (const part of target.split("/")) {
-    const found: HTMLElement | undefined = [...current.querySelectorAll<HTMLElement>("[data-setting]")].find((e) => e.dataset.setting === part);
-    if (!found) return current === root ? null : current;
-    current = found;
-  }
-  return current;
-}
-
-/** A screen: back, its icon and title, [actions] at the far end; the body scrolls. */
-function Frame({
-  icon,
-  title,
-  actions,
-  onBack,
-  children,
-}: {
-  icon: IconName;
-  title: string;
-  actions?: ComponentChildren;
-  /** What the back arrow closes, when not the screen (a page inside it). */
-  onBack?: () => void;
-  children: ComponentChildren;
-}) {
-  const body = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => body.current?.scrollTo(0, 0), [title]);
-  useEffect(() => {
-    const target = screenTarget.value;
-    const root = body.current;
-    if (!target || !root) return;
-    let frame = 0;
-    let highlighted: HTMLElement | null = null;
-    const clear = () => { highlighted?.removeAttribute("data-search-highlight"); };
-    const reveal = () => {
-      const el = settingElement(root, target);
-      if (!el) return;
-      observer.disconnect();
-      highlighted = el;
-      el.dataset.searchHighlight = "true";
-      const offset = el.getBoundingClientRect().top - root.getBoundingClientRect().top;
-      root.scrollTop += offset - Math.max(0, (root.clientHeight - el.clientHeight) / 2);
-      el.tabIndex = -1;
-      el.focus({ preventScroll: true });
-    };
-    // Let child effects (theme strips, async settings state) finish before moving the settings scroller.
-    const schedule = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(() => { frame = requestAnimationFrame(reveal); }); };
-    const observer = new MutationObserver(schedule);
-    observer.observe(root, { childList: true, subtree: true });
-    root.addEventListener("pointerdown", clear, { once: true });
-    schedule();
-    return () => { observer.disconnect(); cancelAnimationFrame(frame); root.removeEventListener("pointerdown", clear); clear(); };
-  }, [title, screenTarget.value]);
-  return (
-    <div class="scr tile sheet" {...own}>
-      <header class="scr-top">
-        <button type="button" class="scr-back" aria-label="back" onClick={() => (onBack ? onBack() : closeScreen())}>
-          <Icon name="chevronLeft" size={26} />
-        </button>
-        <Icon name={icon} size={20} class="scr-icon" />
-        <span class="scr-title">{title}</span>
-        {actions}
-      </header>
-      <div class="scr-body" ref={body}>
-        {children}
-      </div>
-    </div>
-  );
-}
 
 /** An icon alone, with its word for screen readers and a long press's tooltip. */
 function IconButton({ icon, label, onClick, tone }: { icon: IconName; label: string; onClick: () => void; tone?: "danger" | "muted" }) {
@@ -142,44 +66,6 @@ function IconButton({ icon, label, onClick, tone }: { icon: IconName; label: str
     <button type="button" class={`scr-iconbtn ${tone ?? ""}`} aria-label={label} title={label} onClick={onClick}>
       <Icon name={icon} size={22} />
     </button>
-  );
-}
-
-/** An icon and a word, as a pill: an action on a row. */
-function Action({
-  icon,
-  label,
-  onClick,
-  tone,
-  disabled,
-  setting,
-}: {
-  icon: IconName;
-  label: string;
-  onClick?: () => void;
-  tone?: "danger" | "muted" | "primary";
-  disabled?: boolean;
-  /** Its name for the settings search's target (search.ts settingDestinations), when one opens on it. */
-  setting?: string;
-}) {
-  return (
-    <button type={onClick ? "button" : "submit"} class={`scr-act ${tone ?? ""}`} onClick={onClick} disabled={disabled} data-setting={setting}>
-      <Icon name={icon} size={16} />
-      <span>{label}</span>
-    </button>
-  );
-}
-
-function Section({ icon, title, actions, children }: { icon: IconName; title: string; actions?: ComponentChildren; children: ComponentChildren }) {
-  return (
-    <section class="scr-section" data-setting={title}>
-      <h3 class="scr-heading">
-        <Icon name={icon} size={16} />
-        <span>{title}</span>
-        {actions && <span class="scr-heading-actions">{actions}</span>}
-      </h3>
-      {children}
-    </section>
   );
 }
 
@@ -198,19 +84,6 @@ function JobLog({ job, lines = 4 }: { job: Job; lines?: number }) {
 
 function Loading() {
   return <div class="scr-note muted">loading…</div>;
-}
-
-/** An on/off choice as a segmented control: the picked half fills with the accent. */
-function Segmented({ options, picked, onPick }: { options: string[]; picked: number; onPick: (i: number) => void }) {
-  return (
-    <span class="scr-seg">
-      {options.map((o, i) => (
-        <button type="button" key={o} class={i === picked ? "on" : ""} onClick={() => onPick(i)}>
-          {o}
-        </button>
-      ))}
-    </span>
-  );
 }
 
 /** One surface's alignment for one mode: top / middle / bottom. */
@@ -258,16 +131,6 @@ function GlassOption() {
       </span>
       <div class={`scr-sub ${failed ? "" : "muted"} scr-glass-note`}>{failed || now[2]}</div>
     </Option>
-  );
-}
-
-/** A labeled option row: the label, then its control. */
-function Option({ label, children }: { label: string; children: ComponentChildren }) {
-  return (
-    <div class="scr-option" data-setting={label}>
-      <span class="scr-option-label muted">{label}</span>
-      <div class="scr-option-control">{children}</div>
-    </div>
   );
 }
 
@@ -512,17 +375,6 @@ function useAiTile(): [IconName, string, string, () => void] {
   return ["accountCircleOutline", "AI", auth === "endpoint" ? "this device's Claude endpoint" : "PowOS AI's Claude account", () => (closeScreens(), openPanel("ai"))];
 }
 
-/**
- * Dictation's engine: a tap cycles it - streamed to the GPU voice agent (the default), stt.pow's requests, the phone's
- * own (GpuSpeech.kt SpeechEngines).
- */
-function voiceTile(): [IconName, string, string, () => void] {
-  const line =
-    speechEngine.value === "ondevice" ? "transcription: on the phone" : speechEngine.value === "gpu-http" ? "transcription: GPU (stt.pow requests)" : "transcription: GPU (streaming)";
-  const next = () => (speechEngine.value = speechEngine.value === "ondevice" ? "gpu" : speechEngine.value === "gpu-http" ? "ondevice" : "gpu-http");
-  return ["microphoneOutline", "voice", line, next];
-}
-
 function SettingsScreen() {
   const s = useScreen<SettingsState>("settings");
   const ai = useAiTile();
@@ -549,7 +401,8 @@ function SettingsScreen() {
     ["robotOutline", "automations", automationsLine(), () => openScreen("automations")],
     ["lockOutline", "lock screen", "clock, background, glance, shortcuts", () => openScreen("lockscreen")],
     ["minusCircleOutline", "focus", focusOn.value ? `${focusOn.value.label.toLowerCase()} on` : "modes: which apps get through", () => openScreen("focus")],
-    voiceTile(),
+    // Settings > voice (voicesettings.tsx): every row of docs/VOICE.md's "Everything is a setting".
+    ["microphoneOutline", "voice", voiceLine(), () => openScreen("voice")],
     ["scaleBalance", "licenses", "open source in PowOS", () => openScreen("licenses")],
   ];
   return (
@@ -2242,6 +2095,7 @@ const SCREENS: Record<ScreenName, FunctionComponent> = {
   focus: FocusScreen,
   automations: AutomationsScreen,
   lockscreen: LockScreenSettings,
+  voice: VoiceScreen,
 };
 
 /** The top screen, over home; those under it wait (unwatched) until it closes. */

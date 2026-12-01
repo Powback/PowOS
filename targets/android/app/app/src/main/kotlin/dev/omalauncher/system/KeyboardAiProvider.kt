@@ -68,6 +68,7 @@ class KeyboardAiProvider : ContentProvider() {
             "outcome" -> outcome(ask)
             "cancel" -> cancel(ask.optString("shot"), drop = true)
             "release" -> KeyboardAi.ok().also { shots.drop(ask.optString("shot")) }
+            "voice.settings" -> KeyboardAi.voiceSettings(runCatching { JSONObject(java.io.File(c.filesDir, "shell-data/speech.json").readText()) }.getOrNull())
             else -> chat(c, method, ask)
         }
 

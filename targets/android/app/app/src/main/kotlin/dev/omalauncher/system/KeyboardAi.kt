@@ -32,6 +32,7 @@ import org.json.JSONObject
  *                                                      style. Never for password / incognito fields ([outcomeRequest])
  *  - cancel  {"shot"}                              -> {} the shot's running draft killed, the shot dropped
  *  - release {"shot"}                              -> {} the shot dropped (chips dismissed)
+ *  - voice.settings {}                             -> {"engine", "offline"}: Settings > voice's dictation ([voiceSettings])
  *
  * Chat (the keyboard's chat panel): the SAME PowOS AI conversation the AI page shows ([dev.omalauncher.PowosAiChat]: the
  * manager, which has the board and comms tools). Cursors count the conversation's items ([chatPage]):
@@ -144,8 +145,21 @@ object KeyboardAi {
     val METHODS =
         setOf(
             "probe", "capture", "drafts", "outcome", "cancel", "release", "chat.send", "chat.poll", "chat.stop", "chat.history",
-            "clip.push", "clip.offered", "clip.image", "clip.switch",
+            "clip.push", "clip.offered", "clip.image", "clip.switch", "voice.settings",
         )
+
+    /**
+     * voice.settings {} -> {"engine": "gpu"|"gpu-http"|"on-device", "offline": "ask"|"on-device"|"error"}: Settings >
+     * voice's STT engine and its when-unreachable choice, from the shell's store [speech] (shell-data/speech.json,
+     * shell/state.ts) - the keyboard's dictation follows them.
+     */
+    fun voiceSettings(speech: JSONObject?): JSONObject {
+        val engine = speech?.optString("engine").orEmpty()
+        val offline = speech?.optString("offline").orEmpty()
+        return ok()
+            .put("engine", if (engine == "ondevice" || engine == "on-device") "on-device" else if (engine == "gpu-http") "gpu-http" else "gpu")
+            .put("offline", if (offline == "on-device" || offline == "error") offline else "ask")
+    }
 
     /** The most messages one chat.poll / chat.history answers. */
     const val CHAT_PAGE = 50

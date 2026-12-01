@@ -80,6 +80,11 @@ export const settingDestinations: { screen: ScreenName; label: string; target?: 
   { screen: "style", label: "A-Z bar: the letter's apps as a list", target: "A-Z bar: the letter's apps as a list", keywords: "experimental alphabet letters drawer launcher scrub index full names titles centred centered" },
   { screen: "gestures", label: "Edge gestures", target: "edge gestures", keywords: "back swipe sensitivity handles" },
   { screen: "lockscreen", label: "Lock screen", keywords: "customize lock clock font colour color wallpaper background glance shortcuts torch camera" },
+  // Settings > voice (voicesettings.tsx): found by "voice", "speech", "wake" and what each row does.
+  { screen: "voice", label: "Voice", keywords: "voice speech talk microphone dictation brain model assistant wake word tts stt" },
+  ...["brain", "voice", "speed", "listener cues", "barge-in", "end of speech", "wake word", "transcription", "when unreachable"].map((label) => ({
+    screen: "voice" as const, label: `Voice: ${label}`, target: label, keywords: "voice speech talk speaking listening wake word dictation microphone",
+  })),
   { screen: "linux", label: "Linux", keywords: "install gpu driver" },
   { screen: "coding", label: "Coding agents", keywords: "assistant development" },
   { screen: "aur", label: "Packages", keywords: "install software aur pacman" },

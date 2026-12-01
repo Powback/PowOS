@@ -504,6 +504,7 @@ class ShellBridge(
             in LOOKUPS -> lookups
             in REALM -> realmIo
             "devices.findMy" -> findIo
+            "voice.catalog", "voice.preview" -> findIo
             else -> null
         }
 
@@ -885,6 +886,9 @@ class ShellBridge(
             "voice.start" -> voiceStart(a.optString(0, "dictate"), a.optJSONObject(1))
             "voice.stop" -> voice?.stop()
             "voice.send" -> voice?.sendJson(a.getString(0))
+            // Settings > voice's choices and a voice's sample (ui/VoiceCatalog.kt): network, so off main ([offMainPool]).
+            "voice.catalog" -> dev.omalauncher.ui.VoiceCatalog.catalog(context)
+            "voice.preview" -> dev.omalauncher.ui.VoiceCatalog.preview(context, a.getString(0))
             "speech.stop" -> speech.stop()
             "speech.hold" -> speech.hold()
             "speech.quiet" -> speech.quiet(a.optLong(0, 1500))
@@ -1756,13 +1760,22 @@ class ShellBridge(
         if (dev.omalauncher.ui.VoiceSession.url(context).isEmpty()) return "unconfigured"
         voice?.stop()
         val s =
-            dev.omalauncher.ui.VoiceSession(context, dev.omalauncher.ui.VoiceProtocol.Mode.of(mode), dev.omalauncher.ui.VoiceSettings.from(settings), onEvent = { name, data ->
+            dev.omalauncher.ui.VoiceSession(context, dev.omalauncher.ui.VoiceProtocol.Mode.of(mode), voiceSettings(mode, settings), onEvent = { name, data ->
                 emit(name, data)
             })
         voice = s
         s.begin()
         return "started"
     }
+
+    /**
+     * Settings > voice as stored (read on every start, so a change applies from the next session), the page's own fields
+     * over it; a conversation uses the "voice" surface's brain, dictation the keyboard's.
+     */
+    private fun voiceSettings(
+        mode: String,
+        page: JSONObject?,
+    ) = dev.omalauncher.ui.VoiceSettings.run { from(merged(stored(context), if (mode == "converse") "voice" else "keyboard", page)) }
 
     /** The answer to the mic permission request ([ShellActivity.onRequestPermissionsResult]). */
     fun micPermission(granted: Boolean) = emit("speech.permission", JSONObject().put("granted", granted))

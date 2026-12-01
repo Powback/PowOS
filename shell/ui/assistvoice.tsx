@@ -9,7 +9,7 @@
  */
 import { effect, signal } from "@preact/signals";
 import { powos } from "../bridge.ts";
-import { stored } from "../state.ts";
+import { stored, type VoicePrefs } from "../state.ts";
 import { speech } from "./dictation.ts";
 import type { VoiceSettings } from "../types.ts";
 
@@ -41,10 +41,14 @@ function record() {
   void powos.ai.record?.(user, reply).catch(() => {});
 }
 
-/** Settings > voice (the store's "voice"), with the assistant's brain: Local unless the user picked another. */
+/**
+ * The assistant's brain from Settings > voice (the store's "voice": state.ts voicePrefs, brains.assistant): Local unless
+ * the user picked another. The host adds the rest of Settings > voice itself (ShellBridge voiceSettings).
+ */
 async function settings(): Promise<VoiceSettings> {
-  const own = await powos.store.get<VoiceSettings>("voice").catch(() => null);
-  return { ...(own ?? {}), provider: own?.provider || "vllm" };
+  const own = await powos.store.get<VoicePrefs>("voice").catch(() => null);
+  const brain = own?.brains?.assistant;
+  return brain?.provider ? { provider: brain.provider, model: brain.model } : { provider: "vllm" };
 }
 
 /** Starts talking. False: no voice server here (the caller dictates instead). */
