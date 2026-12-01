@@ -626,7 +626,10 @@ drawercell() { local L
     isxy "$c" && [ "$c" = "$prev" ] && break
     prev=$c
   done
-  isxy "$c" || log >&2 "drawercell $1: $c, rect $(ev "(()=>{const e=($sel);if(!e)return 'none';const r=e.getBoundingClientRect();return [r.left,r.top,r.right,r.bottom].map(Math.round).join(' ')+' of '+innerWidth+'x'+innerHeight})()")"
+  if ! isxy "$c"; then
+    local rj="(()=>{const e=($sel);if(!e)return 'none';const r=e.getBoundingClientRect();return [r.left,r.top,r.right,r.bottom].map(Math.round).join(' ')+' of '+innerWidth+'x'+innerHeight})()" r
+    r=$(ev "$rj"); log >&2 "drawercell $1: $c, rect $r"
+  fi
   echo "$c"; }
 # taskdisp <activity regex>: "<task id> <display id> <bounds>" of the newest task whose top activity matches, or "".
 taskdisp() { local o; o=$(sh_ "am stack list"); awk -v re="$1" '/^RootTask id=/{d=$0; sub(/.*displayId=/,"",d); sub(/ .*/,"",d)} /taskId=[0-9]+:/ && $0 ~ re {t=$1; sub(/taskId=/,"",t); sub(/:/,"",t); b=$0; sub(/.*bounds=/,"",b); sub(/ .*/,"",b); print t, d, b; exit}' <<<"$o"; }
