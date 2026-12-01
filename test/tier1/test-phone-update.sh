@@ -3,6 +3,9 @@
 # tools/phone-files.sh's map of the session files powos-core packages.
 set -uo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+# The unit manifests are private fleet state (Powback/powos-fleet), linked at <PowOS>/units by
+# `powos units fleet sync`; a checkout without them (CI, a fresh clone) cannot run this test.
+[ -d "$ROOT/units" ] || { echo "SKIP - no fleet manifests at <PowOS>/units (private repo; powos units fleet sync)"; exit 0; }
 fail=0
 ok() { echo "  ok: $1"; }
 bad() { echo "  FAIL: $1"; fail=1; }

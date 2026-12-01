@@ -50,6 +50,9 @@ Hosts: phone (PowOS's root), phone-android (Android's side: Magisk, /data/powos,
 VM), mac, powstation (the Docker containers, checked where docker runs), gpu195 (192.168.50.195), pow58
 (192.168.50.58), desktop (any other PowOS desktop). POWOS_UNITS_HOST overrides it,
 POWOS_UNITS_DIR the directory. Docs: config/ai/context/capabilities.md (Units).
+
+The fleet's manifests (units/<host>/) are PRIVATE and live in Powback/powos-fleet, reached through <PowOS>/units
+(a link; gitignored in PowOS) or $POWOS_FLEET_DIR:  powos units fleet status | fleet sync [--dir D]
 """
 import fnmatch
 import glob
@@ -71,7 +74,24 @@ ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.@-]{0,80}$")
 PLATFORM_FILE = "/etc/powos/platform"
 AUTOSLEEP_STATUS = "/run/powos-containers/autosleep-status.json"   # powos-autosleep's (feat-autosleep)
 SUPERVISOR_STATUS = "/run/powos-system/status.json"
-REPO_UNITS = os.path.join(HERE, "..", "..", "units")              # the fleet's manifests, in the repo
+# The fleet's manifests. They are PRIVATE state (every host, what runs on it, where, how to remove it) and live in
+# their own repo, Powback/powos-fleet - never in the public PowOS repo, where `units/` is gitignored. A checkout of
+# PowOS reaches them through <PowOS>/units (a link into the fleet checkout; `powos units fleet sync` makes it), or
+# $POWOS_FLEET_DIR/units. The two fixed locations after that are where `fleet sync` clones when there is no checkout.
+FLEET_URL = os.environ.get("POWOS_FLEET_URL") or "https://github.com/Powback/powos-fleet.git"  # https: gh/credential helper or SSH insteadOf
+FLEET_CANDIDATES = ([os.environ["POWOS_FLEET_DIR"]] if os.environ.get("POWOS_FLEET_DIR") else []) + [
+    os.path.join(HERE, "..", ".."), "/var/lib/powos/fleet", os.path.expanduser("~/Projects/powos-fleet")]
+
+
+def fleet_dir():
+    """The first candidate holding units/, or None - the fleet repo is private, so a checkout may simply lack it."""
+    for d in FLEET_CANDIDATES:
+        if os.path.isdir(os.path.join(d, "units")):
+            return os.path.realpath(d)
+    return None
+
+
+REPO_UNITS = os.path.join(fleet_dir() or FLEET_CANDIDATES[-2], "units")
 
 
 def die(msg, code=1):
@@ -1458,7 +1478,45 @@ def main(argv):
     return COMMANDS[verb](rest) or 0
 
 
-COMMANDS = {"list": cmd_list, "ls": cmd_list, "show": cmd_show, "check": cmd_check, "remove": cmd_remove,
+def cmd_fleet(args):
+    """fleet status | fleet sync [--dir D]: the private manifests repo, and the <PowOS>/units link into it."""
+    sub = args[0] if args else "status"
+    link = os.path.realpath(os.path.join(HERE, "..", "..")) + "/units"
+    if sub == "status":
+        d = fleet_dir()
+        print(f"fleet: {d + '/units' if d else 'NOT FOUND'}  (private repo {FLEET_URL})")
+        print(f"link:  {link} -> {os.readlink(link) if os.path.islink(link) else ('a directory' if os.path.isdir(link) else 'missing')}")
+        if d:
+            print("hosts: " + " ".join(sorted(os.listdir(os.path.join(d, "units")))))
+            print(run("git", "-C", d, "log", "-1", "--format=%h %ad %s", "--date=short") or "(not a git checkout)")
+        else:
+            print("run: powos units fleet sync")
+        return 0 if d else 1
+    if sub != "sync":
+        die("fleet status | fleet sync [--dir D]")
+    dest = args[args.index("--dir") + 1] if "--dir" in args else None
+    d = fleet_dir()
+    if d and os.path.isdir(os.path.join(d, ".git")):
+        print(f"fleet: {d}\n" + run("git", "-C", d, "pull", "-q", "--ff-only", timeout=120))
+    else:
+        dest = os.path.expanduser(dest or ("/var/lib/powos/fleet" if os.access("/var/lib/powos", os.W_OK)
+                                           else "~/Projects/powos-fleet"))
+        print(f"fleet: cloning {FLEET_URL} -> {dest}")
+        r = subprocess.run(["git", "clone", "-q", FLEET_URL, dest])
+        if r.returncode:
+            die("clone failed - this repo is private; the SSH key on this host must be allowed to read it")
+        d = os.path.realpath(dest)
+    if os.path.realpath(link) != os.path.join(d, "units"):
+        if os.path.islink(link):
+            os.unlink(link)
+        elif os.path.exists(link):
+            die(f"{link} exists and is not a link; move it aside (its content belongs in the fleet repo)")
+        os.symlink(os.path.join(d, "units"), link)
+        print(f"link:  {link} -> {os.path.join(d, 'units')}")
+    return 0
+
+
+COMMANDS = {"fleet": cmd_fleet, "list": cmd_list, "ls": cmd_list, "show": cmd_show, "check": cmd_check, "remove": cmd_remove,
             "rm": cmd_remove, "register": cmd_register, "enforce": cmd_enforce, "baseline": cmd_baseline,
             "publish": cmd_publish, "enter": cmd_enter,
             "unregister": lambda a: 0 if a and unregister(a[0]) else die(f"no unit {a[0] if a else '?'}")}

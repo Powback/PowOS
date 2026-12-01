@@ -48,7 +48,7 @@ and secret contents. A failed engine render does not echo potentially secret-bea
 From `~/Projects`:
 
 ```sh
-PowStation/bin/pow-compose fleet --manifest PowOS/config/platform-fleet.json --json
+PowStation/bin/pow-compose fleet --manifest powos-fleet/platform-fleet.json --json
 ```
 
 The manifest lists the eight adopted Compose projects. The checker detects duplicate unit IDs, duplicate
@@ -247,7 +247,7 @@ Changes to Compose policy require `pow-compose check`, the fleet check, and refr
 manifests never contain credentials or destructive data-removal commands. Regenerate a project with:
 
 ```sh
-../PowStation/bin/pow-compose units --output ../PowOS/units/powstation
+../PowStation/bin/pow-compose units --output ../powos-fleet/units/powstation   # the PRIVATE fleet repo, not PowOS
 ```
 
 For the adopted fleet's initial registration, run `bash PowStation/scripts/register-platform-units.sh` from

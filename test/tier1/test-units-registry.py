@@ -30,6 +30,11 @@ from importlib.machinery import SourceFileLoader
 from importlib.util import module_from_spec, spec_from_loader
 
 ROOT = os.path.realpath(os.path.join(os.path.dirname(__file__), "..", ".."))
+# The unit manifests are private fleet state (Powback/powos-fleet), linked at <PowOS>/units by
+# `powos units fleet sync`; a checkout without them (CI, a fresh clone) cannot run this test.
+if not os.path.isdir(os.path.join(ROOT, "units")):
+    print("SKIP - no fleet manifests at <PowOS>/units (private repo; powos units fleet sync)")
+    sys.exit(0)
 PASS = FAIL = 0
 
 

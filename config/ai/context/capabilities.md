@@ -503,9 +503,13 @@ what it installs (`packages`, `files`, `edits` = shared files it changes, never 
   is unbounded. On the phone: `sh /data/powos/powos-units.sh ...` for Android's side.
 - **Dependencies belong inside an app or a container, not on the host.** Need a tool or a library? Put it in the
   app's container image (`backend.container.image`) or `powos containers run` it. A host install is the exception: it
-  needs a unit in `units/<host>/` in the same commit (`test/tier1/test-units-registry.py` fails a deploy script that
+  needs a unit in `units/<host>/` in the same change (`test/tier1/test-units-registry.py` fails a deploy script that
   installs anything no unit claims), and `powos units check` shows anything installed by hand.
-- What was removed or registered on a host, and how to undo it: `docs/UNITS-LOG.md` (one row per action). GPU
+- **The manifests are private fleet state, not PowOS source.** `units/`, `docs/UNITS-LOG.md` and
+  `config/platform-fleet.json` live in the private repo `Powback/powos-fleet` and are gitignored in PowOS;
+  `powos units fleet sync` clones it and links `<PowOS>/units` into it (`fleet status` shows where it is, or
+  `$POWOS_FLEET_DIR`). Commit manifest changes to the fleet repo, never to PowOS - it is public.
+- What was removed or registered on a host, and how to undo it: `UNITS-LOG.md` in the fleet repo (one row per action). GPU
   benchmarks on the phone belong in a container, not host packages: `powos-gpu-bench build|vk|gl` (unit `gpu-bench`;
   not run yet - see the log).
 

@@ -15,6 +15,11 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+# The unit manifests are private fleet state (Powback/powos-fleet), linked at <PowOS>/units by
+# `powos units fleet sync`; a checkout without them (CI, a fresh clone) cannot run this test.
+if not (ROOT / "units").is_dir():
+    print("SKIP - no fleet manifests at <PowOS>/units (private repo; powos units fleet sync)")
+    sys.exit(0)
 CONF = ROOT / 'targets/android/rootfs-packs.conf'
 
 

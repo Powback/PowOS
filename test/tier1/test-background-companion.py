@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Ownership/expiry using the real Java Lease; no device or Android build."""
+import sys
 import pathlib
 import shutil
 import subprocess
@@ -7,6 +8,11 @@ import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 ROOT = pathlib.Path(__file__).resolve().parents[2]
+# The unit manifests are private fleet state (Powback/powos-fleet), linked at <PowOS>/units by
+# `powos units fleet sync`; a checkout without them (CI, a fresh clone) cannot run this test.
+if not (ROOT / "units").is_dir():
+    print("SKIP - no fleet manifests at <PowOS>/units (private repo; powos units fleet sync)")
+    sys.exit(0)
 APP = ROOT / 'targets/android/verify-background/app'
 
 class Companion(unittest.TestCase):

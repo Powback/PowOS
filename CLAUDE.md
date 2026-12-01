@@ -9,7 +9,7 @@ manages accounts for exposed services. Keep native apps and GPU Quadlets in thei
 Use the shared `PowStation/bin/pow-compose` wrapper for Compose operations. From `~/Projects`:
 
 ```sh
-PowStation/bin/pow-compose fleet --manifest PowOS/config/platform-fleet.json --json
+PowStation/bin/pow-compose fleet --manifest powos-fleet/platform-fleet.json --json
 PowStation/bin/pow-compose --project-directory <project-dir> -f <project-dir>/docker-compose.yml check
 ```
 
@@ -33,11 +33,11 @@ is not approved for Mac mounts/exports. PowCDN's draft labels/publish API were d
 (2026-10-30) is the shared NAS folder `/mnt/nas/cdn` + read-only `cdn.pow` (see `PowCDN/docs/PLAN.md`).
 
 Changes require project `check`, the fleet check, and regeneration of that project's unit files under
-`PowOS/units/powstation/`. Existing containers receive label changes on their normal deployment, not by bulk
+`powos-fleet/units/powstation/` (the PRIVATE fleet repo, linked at `PowOS/units` - never commit them to PowOS). Existing containers receive label changes on their normal deployment, not by bulk
 restarting the infrastructure. Keep boot/runtime/trust/recovery prerequisites local so PowOS can start offline.
 
 Source: `lib/apps/powos-platform`; CLI: `bin/pow-compose` and `powos platform`; adopted fleet:
-`config/platform-fleet.json`. The Android deployment stages the adapter and wrapper with the `platform-adapter`
+`powos-fleet/platform-fleet.json` (private repo). The Android deployment stages the adapter and wrapper with the `platform-adapter`
 unit; the Containerfile already copies bin/ and lib/. Tests: `test/tier1/test-platform.py`.
 
 
@@ -113,9 +113,15 @@ fails otherwise). Cross-device channels (adb, ssh, root between hosts) and their
 Nothing is installed or left running on a host without a **unit** (`powos units`, `lib/apps/powos-units`): a
 manifest with owner, purpose, files/packages/processes, limits and how to remove it. **Prefer dependencies INSIDE an
 app or a container** (`backend.container.image`, `powos containers run`) over host installs. A host install needs its
-unit in `units/<host>/` in the same commit (`test-units-registry.py` fails a deploy script that installs anything no
+unit in `units/<host>/` in the same change (`test-units-registry.py` fails a deploy script that installs anything no
 unit claims); `powos units check` flags what was installed by hand, `powos units remove <id> --dry-run` shows the way
 out. Details: `config/ai/context/capabilities.md` (Units).
+
+**The manifests are PRIVATE fleet state and are NOT in this repo.** `units/`, `docs/UNITS-LOG.md` and
+`config/platform-fleet.json` are gitignored here and live in `Powback/powos-fleet` (private: it names every host,
+what runs on it, where, and how to remove it). `powos units fleet sync` clones it and links `<PowOS>/units` into it;
+commit manifest changes THERE, in their own commit, never to PowOS. A PowOS checkout without the link skips the
+unit tests with a SKIP line - that is expected in CI, not a pass.
 
 ## Shared checkouts: commit only your own paths (agents: READ THIS)
 

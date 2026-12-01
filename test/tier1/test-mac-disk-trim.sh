@@ -8,6 +8,9 @@
 # Usage:  bash test/tier1/test-mac-disk-trim.sh
 set -u
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
+# The unit manifests are private fleet state (Powback/powos-fleet), linked at <PowOS>/units by
+# `powos units fleet sync`; a checkout without them (CI, a fresh clone) cannot run this test.
+[ -d "$ROOT/units" ] || { echo "SKIP - no fleet manifests at <PowOS>/units (private repo; powos units fleet sync)"; exit 0; }
 PASS=0; FAIL=0
 ok()  { echo "  ok   - $1"; PASS=$((PASS+1)); }
 bad() { echo "  FAIL - $1"; [ -n "${2:-}" ] && echo "    $2"; FAIL=$((FAIL+1)); }

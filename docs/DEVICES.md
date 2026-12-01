@@ -320,8 +320,8 @@ curl -H 'Host: enroll.pow' http://192.168.50.100/healthz                       #
 
 - One route: `enroll.pow` (`/v1/*`, `/healthz`) on `local-only@docker`; the fleet-wide `pow-local-only` router
   (priority 1000000000) answers 403 to any non-LAN/VPN source before it. `enroll.powback.com` has no router (404).
-- In the fleet manifest `config/platform-fleet.json` (`../../PowStation/enroll/docker-compose.yml`, project
-  `powos-enroll`); `pow-compose fleet --manifest PowOS/config/platform-fleet.json --json` checks it with the others
+- In the fleet manifest `powos-fleet/platform-fleet.json` (private repo) (`../../PowStation/enroll/docker-compose.yml`, project
+  `powos-enroll`); `pow-compose fleet --manifest powos-fleet/platform-fleet.json --json` checks it with the others
   (ok 2026-11-07; the path resolves once PowStation `agent/devices-enroll` is merged into its main checkout).
 - Not deployed and not planned now: per-device AI (claude-rate-limiter `src/enrolled-devices.ts` is not in the
   deployed authority; `--apply-ai` / `ai-apply` are not available), PowAuth device principals / forwardAuth (those

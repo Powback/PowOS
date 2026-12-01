@@ -9,7 +9,7 @@ manages accounts for exposed services. Keep native apps and GPU Quadlets in thei
 Use the shared `PowStation/bin/pow-compose` wrapper for Compose operations. From `~/Projects`:
 
 ```sh
-PowStation/bin/pow-compose fleet --manifest PowOS/config/platform-fleet.json --json
+PowStation/bin/pow-compose fleet --manifest powos-fleet/platform-fleet.json --json
 PowStation/bin/pow-compose --project-directory <project-dir> -f <project-dir>/docker-compose.yml check
 ```
 
@@ -33,7 +33,7 @@ is not approved for Mac mounts/exports. PowCDN's draft labels/publish API were d
 (2026-10-30) is the shared NAS folder `/mnt/nas/cdn` + read-only `cdn.pow` (see `PowCDN/docs/PLAN.md`).
 
 Changes require project `check`, the fleet check, and regeneration of that project's unit files under
-`PowOS/units/powstation/`. Existing containers receive label changes on their normal deployment, not by bulk
+`powos-fleet/units/powstation/` (the PRIVATE fleet repo, linked at `PowOS/units` - never commit them to PowOS). Existing containers receive label changes on their normal deployment, not by bulk
 restarting the infrastructure. Keep boot/runtime/trust/recovery prerequisites local so PowOS can start offline.
 
 

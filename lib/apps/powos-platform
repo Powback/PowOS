@@ -677,7 +677,7 @@ def main(argv=None):
         units = unit_manifests(model, report, flags)
         if command == "register":
             if host_guard(report):
-                raise Failure(f"register on {report['host']} itself, or commit `units --output` into PowOS/units/")
+                raise Failure(f"register on {report['host']} itself, or commit `units --output` into the private fleet repo (powos-fleet/units/)")
             cli = Path(__file__).resolve().with_name("powos-units")
             if not cli.is_file(): raise Failure("powos-units is not installed alongside the platform adapter")
             for unit in units:

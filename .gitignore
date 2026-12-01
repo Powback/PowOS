@@ -75,3 +75,10 @@ build/.cache/
 backups/
 # tools/agents/land-watch writes why it could not land this worktree's committed HEAD here
 /.land-watch-failed
+
+# Fleet state is PRIVATE (Powback/powos-fleet): per-host unit manifests, the undo log, the Compose
+# fleet manifest. `powos units fleet sync` links the private checkout here. Never commit it.
+/units
+/units/
+/docs/UNITS-LOG.md
+/config/platform-fleet.json
