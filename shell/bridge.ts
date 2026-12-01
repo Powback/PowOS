@@ -7,6 +7,7 @@
 import type {
   ApiActionRef,
   Automation,
+  SystemToolResult,
   AppShortcut,
   FilePlace,
   SearchContact,
@@ -323,6 +324,10 @@ function native(host: NonNullable<Window["PowosHost"]>): Bridge {
       action: (key, index, text) => call("notifications.action", key, index, text ?? null),
       snooze: (key, ms) => call("notifications.snooze", key, ms), // detect: shown only when the list says snooze
       focus: (allow) => call("notifications.focus", allow), // detect: an older host rejects it (no banners through DND)
+    },
+    systemTools: {
+      tools: () => call<{ action: string; confirm: boolean }[]>("system.tools"),
+      tool: (action, args) => call<SystemToolResult>("system.tool", action, args ?? {}), // detect: an older APK rejects it
     },
     automations: {
       list: () => call<Automation[]>("automations.list"),

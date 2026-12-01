@@ -228,6 +228,15 @@ def enable(_q, b):
     return summary(path)
 
 
+# The "system" app (examples/system.appcap.json): the phone's own jobs, run by the PowOS app in its process
+# (systemtools/SystemTools.kt) - this runtime declares them for every brain and previews them, never sends them.
+IN_APP = "runs in the PowOS app: call it through the app (host.systemTools.tool, an automation, voice)"
+
+
+def in_app(s: dict) -> bool:
+    return str((s.get("base") or {}).get("url", "")).startswith("powos-app:")
+
+
 CONSUMERS = ("app", "widget", "automation", "voice")  # automation: Settings > automations (the app's Automations.kt); voice: VoiceSession's phone tools (PhoneTools.kt)
 
 
@@ -247,6 +256,8 @@ def call(q, b):
     if consumer not in CONSUMERS:
         raise ValueError(f"consumer: one of {', '.join(CONSUMERS)}")
     send = bool(b.get("send"))
+    if send and in_app(s):
+        return {"refused": IN_APP}
     if send and act["safety"] == "spend":
         return {"refused": "confirm in chat: a spend action is never sent from this app"}
     if send and act["safety"] != "read":

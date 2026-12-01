@@ -246,12 +246,13 @@ object CalendarPermission {
         if (andro.marchy.RootMode.enabled()) {
             val pkg = activity.packageName
             Executors.newSingleThreadExecutor().execute {
-                val r = andro.marchy.RootShell.run("pm grant $pkg ${Manifest.permission.READ_CALENDAR}")
+                val r = andro.marchy.RootShell.run("pm grant $pkg ${Manifest.permission.READ_CALENDAR}; pm grant $pkg ${Manifest.permission.WRITE_CALENDAR}")
                 Log.i("LockGlance", "pm grant READ_CALENDAR: ${if (r.code == 0) "ok" else r.output}")
             }
             return false
         }
-        activity.requestPermissions(arrayOf(Manifest.permission.READ_CALENDAR), REQUEST)
+        // WRITE too (same group, one dialog): the system tools' events (systemtools/CalendarTools.kt).
+        activity.requestPermissions(arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR), REQUEST)
         return true
     }
 }

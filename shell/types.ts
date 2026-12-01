@@ -1287,6 +1287,16 @@ export interface Bridge {
    * Settings > automations (ui/automations.ts): the list the app runs (Automations.kt: alarms, places, receivers - no
    * page needed). Phone hosts only: the desktop's and older APKs lack it (the screen says so).
    */
+  /**
+   * The App API "system" actions (docs/VOICE.md "Native tools"; tools/app-api/examples/system.appcap.json declares
+   * them): alarms, timers, calendar, reminders, device switches, run by the app (systemtools/SystemTools.kt). Phone
+   * hosts only; an older APK rejects it ("no such call").
+   */
+  systemTools?: {
+    tools(): Promise<{ action: string; confirm: boolean }[]>;
+    /** {ok, say, data?, undo?: {action, args}}; a destructive one without args.confirm: {ok: false, needs_confirm, say}. */
+    tool(action: string, args?: Record<string, unknown>): Promise<SystemToolResult>;
+  };
   automations?: {
     list(): Promise<Automation[]>;
     /** The whole list saved; the app re-arms its triggers and answers the stored list (with its last-run lines). */
@@ -2100,4 +2110,14 @@ export interface BarInput {
 export interface FilePlace {
   id: string;
   label: string;
+}
+
+/** A system tool's answer (systemtools/SystemToolCore.kt): `say` is the line a voice reads back. */
+export interface SystemToolResult {
+  ok: boolean;
+  say: string;
+  action?: string;
+  data?: unknown;
+  undo?: { action: string; args: Record<string, unknown> };
+  needs_confirm?: boolean;
 }

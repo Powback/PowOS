@@ -740,6 +740,9 @@ class ShellBridge(
             "automations.takeFocus" -> dev.omalauncher.automations.Automations.takeFocus(context)
             "automations.next" -> dev.omalauncher.automations.Automations.next(a.getJSONObject(0))
             "automations.actions" -> dev.omalauncher.automations.Automations.apiActions()
+            // App API "system" actions (systemtools/SystemTools.kt): the phone's alarms, timers, calendar, device switches.
+            "system.tools" -> dev.omalauncher.systemtools.SystemTools.catalog()
+            "system.tool" -> dev.omalauncher.systemtools.SystemTools.run(context, a.getString(0), a.optJSONObject(1) ?: JSONObject(), "app")
             // The face's edit (lockedit.tsx) only once the phone is unlocked (a biometric, a trusted device) with the face up.
             "lock.locked" -> context.getSystemService(android.app.KeyguardManager::class.java).isDeviceLocked
             // A corner shortcut set to an app: the unlock first (PIN pad / fingerprint), the app once it's done.
@@ -2444,7 +2447,7 @@ class ShellBridge(
         }
 
         /** The bridge calls that only touch files or re-serialize (perf.publish: the meter's own ~4 Hz cost): run by [callOffMain], never on the main thread. */
-        private val OFF_MAIN = setOf("store.get", "store.set", "perf.save", "perf.publish", "automations.actions")
+        private val OFF_MAIN = setOf("store.get", "store.set", "perf.save", "perf.publish", "automations.actions", "system.tool")
 
         /**
          * Calls that are package manager lookups, answered from [lookups] (not [fileIo]: a store read mustn't wait on

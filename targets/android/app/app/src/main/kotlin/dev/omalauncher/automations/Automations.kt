@@ -180,6 +180,21 @@ object Automations {
             prefs(ctx).edit().putString("list", l.toString()).commit()
         }
         tell?.invoke("automations.ran", JSONObject().put("id", id).put("result", line).toString())
+        if (a.optBoolean("once")) remove(ctx, id) // a reminder (systemtools/CalendarTools.kt): runs once, then goes
+    }
+
+    /** One automation added (a reminder from the system tools), everything re-armed. */
+    @Synchronized
+    fun add(c: Context, a: JSONObject) = save(c, list(c).put(a))
+
+    /** [id] gone (a reminder cancelled or run); false when there was none. */
+    @Synchronized
+    fun remove(c: Context, id: String): Boolean {
+        val l = list(c)
+        val keep = JSONArray((0 until l.length()).map { l.getJSONObject(it) }.filterNot { it.optString("id") == id })
+        if (keep.length() == l.length()) return false
+        save(c, keep)
+        return true
     }
 
     private fun find(c: Context, id: String): JSONObject? {
@@ -194,7 +209,7 @@ object Automations {
             "open" -> open(c, x.optString("target"))
             "toggle" -> toggle(c, x.optString("what"), x.optBoolean("on", true))
             "focus" -> focus(c, x.optString("mode"))
-            "appapi" -> appApi(x)
+            "appapi" -> if (x.optString("app") == "system") system(c, x) else appApi(x)
             else -> "unknown action"
         }
 
@@ -209,7 +224,7 @@ object Automations {
     /** Wi-Fi / Bluetooth / Do not disturb: the no-root calls targetSdk 28 keeps (the control center's direct path). */
     @SuppressLint("MissingPermission")
     @Suppress("DEPRECATION")
-    private fun toggle(c: Context, what: String, on: Boolean): String {
+    internal fun toggle(c: Context, what: String, on: Boolean): String {
         val ok =
             when (what) {
                 "wifi" -> c.getSystemService(WifiManager::class.java)?.setWifiEnabled(on) == true
@@ -221,7 +236,7 @@ object Automations {
     }
 
     /** The page owns the focus (ui/focus.ts): told now, or on its next start (automations.takeFocus). */
-    private fun focus(c: Context, mode: String): String {
+    internal fun focus(c: Context, mode: String): String {
         prefs(c).edit().putString("focus", mode.ifEmpty { "off" }).apply()
         dnd(mode.isNotEmpty())
         tell?.invoke("automations.focus", JSONObject.quote(mode.ifEmpty { "off" }))
@@ -249,6 +264,10 @@ object Automations {
         )
         return "notified"
     }
+
+    /** A system action (systemtools/SystemTools.kt) runs here in the app, not through the Linux runtime. */
+    private fun system(c: Context, x: JSONObject): String =
+        dev.omalauncher.systemtools.SystemTools.run(c, x.optString("action"), x.optJSONObject("args") ?: JSONObject(), "automation").optString("say")
 
     /** An App API action through the device's runtime; its own refusal words when it says no. */
     private fun appApi(x: JSONObject): String {

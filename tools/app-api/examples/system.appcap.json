@@ -1,0 +1,1104 @@
+{
+  "spec": "powos.appcap/v1",
+  "app": "system",
+  "name": "Phone",
+  "description": "The phone's own jobs - alarms, timers, stopwatch, calendar, reminders, Wi-Fi/Bluetooth/DND/focus, flashlight, volume, brightness, rotation, battery, screenshot, screen record, lock, Find my - run by the PowOS app itself (targets/android/.../systemtools/SystemTools.kt), no root. Every answer has a spoken line (say) and an undo call where there is one; destructive ones (spend) ask first. docs/VOICE.md 'Native tools'.",
+  "enabled": true,
+  "origin": "official",
+  "base": {
+    "kind": "on-device",
+    "url": "powos-app://system",
+    "tls": "none"
+  },
+  "defaults": {
+    "rate_limit": {
+      "per_minute": 60
+    }
+  },
+  "actions": {
+    "alarm_set": {
+      "summary": "Set an alarm in the clock app: time, repeat days, label. Says 'Alarm set for 7:30 on weekdays'.",
+      "safety": "reversible-write",
+      "origin": "official",
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "time": {
+            "type": "string",
+            "description": "7:30, 07:30, 7pm"
+          },
+          "days": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 6
+            },
+            "description": "repeat days, 0 = Sunday"
+          },
+          "label": {
+            "type": "string"
+          }
+        }
+      },
+      "endpoint": {
+        "method": "POST",
+        "path": "/system/alarm_set"
+      },
+      "undo": "alarm_delete"
+    },
+    "alarm_list": {
+      "summary": "The alarms PowOS set (time, days, label) and the phone's next alarm from any app.",
+      "safety": "read",
+      "origin": "official",
+      "inputs": {
+        "type": "object",
+        "properties": {}
+      },
+      "endpoint": {
+        "method": "POST",
+        "path": "/system/alarm_list"
+      },
+      "widget": false
+    },
+    "alarm_change": {
+      "summary": "Change a PowOS-set alarm's time, days or label (new_label).",
+      "safety": "reversible-write",
+      "origin": "official",
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string",
+            "description": "the alarm's label (its handle); empty = the only one"
+          },
+          "time": {
+            "type": "string"
+          },
+          "days": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 6
+            },
+            "description": "repeat days, 0 = Sunday"
+          },
+          "new_label": {
+            "type": "string"
+          }
+        }
+      },
+      "endpoint": {
+        "method": "POST",
+        "path": "/system/alarm_change"
+      },
+      "undo": "inverse"
+    },
+    "alarm_delete": {
+      "summary": "Delete a PowOS-set alarm.",
+      "safety": "spend",
+      "origin": "official",
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string",
+            "description": "the alarm's label (its handle); empty = the only one"
+          },
+          "confirm": {
+            "type": "boolean"
+          }
+        }
+      },
+      "endpoint": {
+        "method": "POST",
+        "path": "/system/alarm_delete"
+      },
+      "confirm": true,
+      "confirm_template": "Delete the {label} alarm?",
+      "undo": "inverse"
+    },
+    "alarm_skip_next": {
+      "summary": "Skip an alarm's next ring (a repeating one rings again on its next day).",
+      "safety": "reversible-write",
+      "origin": "official",
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "label": {
+            "type": "string",
+            "description": "the alarm's label (its handle); empty = the only one"
+          }
+        }
+      },
+      "endpoint": {
+        "method": "POST",
+        "path": "/system/alarm_skip_next"
+      },
+      "undo": "alarm_set"
+    },
+    "timer_start": {
+      "summary": "Start a timer (several at once, each named). Says '10 minutes timer for pasta, starting now'.",
+      "safety": "reversible-write",
+      "origin": "official",
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "seconds": {
+            "type": "integer"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "endpoint": {
+        "method": "POST",
+        "path": "/system/timer_start"
+      },
+      "undo": "timer_cancel"
+    },
+    "timer_list": {
+      "summary": "Running and paused timers with the time left.",
+      "safety": "read",
+      "origin": "official",
+      "inputs": {
+        "type": "object",
+        "properties": {}
+      },
+      "endpoint": {
+        "method": "POST",
+        "path": "/system/timer_list"
+      },
+      "widget": false
+    },
+    "timer_add": {
+      "summary": "Add time to a timer.",
+      "safety": "reversible-write",
+      "origin": "official",
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "the timer's name; empty = the only / soonest one"
+          },
+          "seconds": {
+            "type": "integer"
+          }
+        }
+      },
+      "endpoint": {
+        "method": "POST",
+        "path": "/system/timer_add"
+      },
+      "undo": "inverse"
+    },
+    "timer_pause": {
+      "summary": "Pause a timer.",
+      "safety": "reversible-write",
+      "origin": "official",
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "the timer's name; empty = the only / soonest one"
+          }
+        }
+      },
+      "endpoint": {
+        "method": "POST",
+        "path": "/system/timer_pause"
+      },
+      "undo": "timer_resume"
+    },
+    "timer_resume": {
+      "summary": "Resume a paused timer.",
+      "safety": "reversible-write",
+      "origin": "official",
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "the timer's name; empty = the only / soonest one"
+          }
+        }
+      },
+      "endpoint": {
+        "method": "POST",
+        "path": "/system/timer_resume"
+      },
+      "undo": "timer_pause"
+    },
+    "timer_cancel": {
+      "summary": "Cancel a timer (undo restarts it with the time it had left).",
+      "safety": "reversible-write",
+      "origin": "official",
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "the timer's name; empty = the only / soonest one"
+          }
+        }
+      },
+      "endpoint": {
+        "method": "POST",
+        "path": "/system/timer_cancel"
+      },
+      "undo": "timer_start"
+    },
+    "stopwatch": {
+      "summary": "The stopwatch: start, stop, lap, reset or read.",
+      "safety": "reversible-write",
+      "origin": "official",
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "op": {
+            "enum": [
+              "start",
+              "stop",
+              "lap",
+              "reset",
+              "read"
+            ]
+          }
+        }
+      },
+      "endpoint": {
+        "method": "POST",
+        "path": "/system/stopwatch"
+      },
+      "undo": "inverse"
+    },
+    "event_create": {
+      "summary": "Add a calendar event (the phone's primary writable calendar).",
+      "safety": "reversible-write",
+      "origin": "official",
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string"
+          },
+          "start": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "ISO local date-time (2026-12-01T15:00), a time of day (15:00: today, or tomorrow when past), or epoch ms"
+          },
+          "end": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "ISO local date-time (2026-12-01T15:00), a time of day (15:00: today, or tomorrow when past), or epoch ms"
+          },
+          "minutes": {
+            "type": "integer"
+          },
+          "location": {
+            "type": "string"
+          }
+        }
+      },
+      "endpoint": {
+        "method": "POST",
+        "path": "/system/event_create"
+      },
+      "undo": "event_cancel"
+    },
+    "event_move": {
+      "summary": "Move a calendar event; its length kept unless end is given.",
+      "safety": "reversible-write",
+      "origin": "official",
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "start": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "ISO local date-time (2026-12-01T15:00), a time of day (15:00: today, or tomorrow when past), or epoch ms"
+          },
+          "end": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "ISO local date-time (2026-12-01T15:00), a time of day (15:00: today, or tomorrow when past), or epoch ms"
+          }
+        }
+      },
+      "endpoint": {
+        "method": "POST",
+        "path": "/system/event_move"
+      },
+      "undo": "inverse"
+    },
+    "event_cancel": {
+      "summary": "Delete a calendar event (undo re-creates it).",
+      "safety": "spend",
+      "origin": "official",
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "confirm": {
+            "type": "boolean"
+          }
+        }
+      },
+      "endpoint": {
+        "method": "POST",
+        "path": "/system/event_cancel"
+      },
+      "confirm": true,
+      "confirm_template": "Cancel {id}?",
+      "undo": "inverse"
+    },
+    "events_next": {
+      "summary": "What's next: the coming events of the next week.",
+      "safety": "read",
+      "origin": "official",
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "n": {
+            "type": "integer"
+          }
+        }
+      },
+      "endpoint": {
+        "method": "POST",
+        "path": "/system/events_next"
+      },
+      "widget": false
+    },
+    "free_at": {
+      "summary": "Am I free at T: the events overlapping T for minutes (default 60).",
+      "safety": "read",
+      "origin": "official",
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "start": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "ISO local date-time (2026-12-01T15:00), a time of day (15:00: today, or tomorrow when past), or epoch ms"
+          },
+          "minutes": {
+            "type": "integer"
+          }
+        }
+      },
+      "endpoint": {
+        "method": "POST",
+        "path": "/system/free_at"
+      },
+      "widget": false
+    },
+    "reminder_set": {
+      "summary": "Remind me to X at a time, or arriving at / leaving a place (lat/lng or here:true) - a one-off automation.",
+      "safety": "reversible-write",
+      "origin": "official",
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "at": {
+            "type": [
+              "string",
+              "integer"
+            ],
+            "description": "ISO local date-time (2026-12-01T15:00), a time of day (15:00: today, or tomorrow when past), or epoch ms"
+          },
+          "place": {
+            "type": "object",
+            "properties": {
+              "lat": {
+                "type": "number"
+              },
+              "lng": {
+                "type": "number"
+              },
+              "radius": {
+                "type": "number"
+              },
+              "here": {
+                "type": "boolean"
+              },
+              "when": {
+                "enum": [
+                  "arrive",
+                  "leave"
+                ]
+              }
+            }
+          }
+        }
+      },
+      "endpoint": {
+        "method": "POST",
+        "path": "/system/reminder_set"
+      },
+      "undo": "reminder_cancel"
+    },
+    "reminder_cancel": {
+      "summary": "Cancel a reminder by its id.",
+      "safety": "reversible-write",
+      "origin": "official",
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          }
+        }
+      },
+      "endpoint": {
+        "method": "POST",
+        "path": "/system/reminder_cancel"
+      },
+      "undo": "reminder_set"
+    },
+    "wifi": {
+      "summary": "Wi-Fi on or off (no 'on': toggle).",
+      "safety": "reversible-write",
+      "origin": "official",
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "on": {
+            "type": "boolean"
+          }
+        }
+      },
+      "endpoint": {
+        "method": "POST",
+        "path": "/system/wifi"
+      },
+      "undo": "inverse"
+    },
+    "bluetooth": {
+      "summary": "Bluetooth on or off (no 'on': toggle).",
+      "safety": "reversible-write",
+      "origin": "official",
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "on": {
+            "type": "boolean"
+          }
+        }
+      },
+      "endpoint": {
+        "method": "POST",
+        "path": "/system/bluetooth"
+      },
+      "undo": "inverse"
+    },
+    "dnd": {
+      "summary": "Do not disturb on or off (no 'on': toggle).",
+      "safety": "reversible-write",
+      "origin": "official",
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "on": {
+            "type": "boolean"
+          }
+        }
+      },
+      "endpoint": {
+        "method": "POST",
+        "path": "/system/dnd"
+      },
+      "undo": "inverse"
+    },
+    "flashlight": {
+      "summary": "The flashlight on or off (no 'on': toggle).",
+      "safety": "reversible-write",
+      "origin": "official",
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "on": {
+            "type": "boolean"
+          }
+        }
+      },
+      "endpoint": {
+        "method": "POST",
+        "path": "/system/flashlight"
+      },
+      "undo": "inverse"
+    },
+    "focus": {
+      "summary": "A focus mode on (its name) or off (empty).",
+      "safety": "reversible-write",
+      "origin": "official",
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "type": "string"
+          }
+        }
+      },
+      "endpoint": {
+        "method": "POST",
+        "path": "/system/focus"
+      },
+      "undo": "inverse"
+    },
+    "volume": {
+      "summary": "A stream's volume (media, ring, alarm, call) in percent; no level = read it.",
+      "safety": "reversible-write",
+      "origin": "official",
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "stream": {
+            "enum": [
+              "media",
+              "ring",
+              "alarm",
+              "call"
+            ]
+          },
+          "level": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100,
+            "description": "percent"
+          }
+        }
+      },
+      "endpoint": {
+        "method": "POST",
+        "path": "/system/volume"
+      },
+      "undo": "inverse"
+    },
+    "ringer": {
+      "summary": "Ringer mode: normal, vibrate or silent.",
+      "safety": "reversible-write",
+      "origin": "official",
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "mode": {
+            "enum": [
+              "normal",
+              "vibrate",
+              "silent"
+            ]
+          }
+        }
+      },
+      "endpoint": {
+        "method": "POST",
+        "path": "/system/ringer"
+      },
+      "undo": "inverse"
+    },
+    "brightness": {
+      "summary": "Screen brightness in percent, or auto on/off.",
+      "safety": "reversible-write",
+      "origin": "official",
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "level": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100,
+            "description": "percent"
+          },
+          "auto": {
+            "type": "boolean"
+          }
+        }
+      },
+      "endpoint": {
+        "method": "POST",
+        "path": "/system/brightness"
+      },
+      "undo": "inverse"
+    },
+    "rotation": {
+      "summary": "Auto-rotate on or off.",
+      "safety": "reversible-write",
+      "origin": "official",
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "auto": {
+            "type": "boolean"
+          }
+        }
+      },
+      "endpoint": {
+        "method": "POST",
+        "path": "/system/rotation"
+      },
+      "undo": "inverse"
+    },
+    "battery": {
+      "summary": "Battery percent and whether it's charging.",
+      "safety": "read",
+      "origin": "official",
+      "inputs": {
+        "type": "object",
+        "properties": {}
+      },
+      "endpoint": {
+        "method": "POST",
+        "path": "/system/battery"
+      },
+      "widget": false
+    },
+    "screenshot": {
+      "summary": "Take a screenshot (PowOS's accessibility service).",
+      "safety": "reversible-write",
+      "origin": "official",
+      "inputs": {
+        "type": "object",
+        "properties": {}
+      },
+      "endpoint": {
+        "method": "POST",
+        "path": "/system/screenshot"
+      }
+    },
+    "screen_record": {
+      "summary": "Start (asks on screen) or stop a screen recording.",
+      "safety": "reversible-write",
+      "origin": "official",
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "on": {
+            "type": "boolean"
+          }
+        }
+      },
+      "endpoint": {
+        "method": "POST",
+        "path": "/system/screen_record"
+      },
+      "undo": "inverse"
+    },
+    "lock": {
+      "summary": "Lock the phone.",
+      "safety": "spend",
+      "origin": "official",
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "confirm": {
+            "type": "boolean"
+          }
+        }
+      },
+      "endpoint": {
+        "method": "POST",
+        "path": "/system/lock"
+      },
+      "confirm": true,
+      "confirm_template": "Lock the phone?",
+      "undo": "inverse"
+    },
+    "find_my": {
+      "summary": "This phone's Find my: ring loudly, stop, or locate.",
+      "safety": "reversible-write",
+      "origin": "official",
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "op": {
+            "enum": [
+              "ring",
+              "stop",
+              "locate"
+            ]
+          }
+        }
+      },
+      "endpoint": {
+        "method": "POST",
+        "path": "/system/find_my"
+      },
+      "undo": "inverse"
+    },
+    "apps.open": {
+      "summary": "Open an app by name, a settings page (wifi, bluetooth, battery, display...) or a link.",
+      "safety": "reversible-write",
+      "origin": "official",
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "app": {
+            "type": "string"
+          },
+          "setting": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          }
+        }
+      },
+      "endpoint": {
+        "method": "POST",
+        "path": "/system/apps.open"
+      }
+    },
+    "phone.search": {
+      "summary": "Search the phone: apps, contacts and files by name.",
+      "safety": "read",
+      "origin": "official",
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ]
+      },
+      "endpoint": {
+        "method": "POST",
+        "path": "/system/phone.search"
+      }
+    },
+    "livetext.open": {
+      "summary": "Open Live Text: pick text out of the camera view (or an image link) to copy, search or translate.",
+      "safety": "reversible-write",
+      "origin": "official",
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "image": {
+            "type": "string",
+            "description": "a content:// image to read instead of the camera"
+          }
+        }
+      },
+      "endpoint": {
+        "method": "POST",
+        "path": "/system/livetext.open"
+      }
+    },
+    "clipboard.get": {
+      "summary": "What's on the clipboard.",
+      "safety": "read",
+      "origin": "official",
+      "inputs": {
+        "type": "object",
+        "properties": {}
+      },
+      "endpoint": {
+        "method": "POST",
+        "path": "/system/clipboard.get"
+      }
+    },
+    "clipboard.set": {
+      "summary": "Copy text to the clipboard.",
+      "safety": "reversible-write",
+      "origin": "official",
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "text"
+        ]
+      },
+      "endpoint": {
+        "method": "POST",
+        "path": "/system/clipboard.set"
+      }
+    },
+    "drops.send": {
+      "summary": "Send text or a link to another of my devices (my PC, my laptop...): it waits there until opened.",
+      "safety": "reversible-write",
+      "origin": "official",
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "text": {
+            "type": "string",
+            "description": "the text or link; blank: the clipboard"
+          },
+          "to": {
+            "type": "string",
+            "description": "device name; blank: the only other one"
+          }
+        }
+      },
+      "endpoint": {
+        "method": "POST",
+        "path": "/system/drops.send"
+      }
+    },
+    "notifications.read": {
+      "summary": "Read the unread notifications in the shade (messages first), optionally from one app or person.",
+      "safety": "read",
+      "origin": "official",
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "app": {
+            "type": "string",
+            "description": "only this app (WhatsApp, Discord...)"
+          },
+          "from": {
+            "type": "string",
+            "description": "only from this person or chat"
+          }
+        }
+      },
+      "endpoint": {
+        "method": "POST",
+        "path": "/system/notifications.read"
+      }
+    },
+    "notifications.reply": {
+      "summary": "Reply to a message notification through its own reply field (WhatsApp, Discord, SMS...). Asks first.",
+      "safety": "spend",
+      "origin": "official",
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "to": {
+            "type": "string",
+            "description": "who or which chat"
+          },
+          "app": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string",
+            "description": "a notification key from notifications.read"
+          }
+        },
+        "required": [
+          "text"
+        ]
+      },
+      "endpoint": {
+        "method": "POST",
+        "path": "/system/notifications.reply"
+      },
+      "confirm": true,
+      "confirm_template": "Reply to a message notification through its own reply field (WhatsApp, Discord, SMS...). Asks first. Ask first; the yes is for the resolved args."
+    },
+    "contacts.find": {
+      "summary": "Find a contact by spoken name (fuzzy): their numbers.",
+      "safety": "read",
+      "origin": "official",
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "endpoint": {
+        "method": "POST",
+        "path": "/system/contacts.find"
+      }
+    },
+    "phone.call": {
+      "summary": "Call a contact (spoken name) or a number. Asks first.",
+      "safety": "spend",
+      "origin": "official",
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "to": {
+            "type": "string",
+            "description": "name or number"
+          },
+          "label": {
+            "type": "string",
+            "description": "mobile, work, home"
+          }
+        },
+        "required": [
+          "to"
+        ]
+      },
+      "endpoint": {
+        "method": "POST",
+        "path": "/system/phone.call"
+      },
+      "confirm": true,
+      "confirm_template": "Call a contact (spoken name) or a number. Asks first. Ask first; the yes is for the resolved args."
+    },
+    "sms.send": {
+      "summary": "Send a text message (SMS) to a contact or number. Asks first.",
+      "safety": "spend",
+      "origin": "official",
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "to": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "to",
+          "text"
+        ]
+      },
+      "endpoint": {
+        "method": "POST",
+        "path": "/system/sms.send"
+      },
+      "confirm": true,
+      "confirm_template": "Send a text message (SMS) to a contact or number. Asks first. Ask first; the yes is for the resolved args."
+    },
+    "media.now": {
+      "summary": "What's playing: title, artist, app, playing or paused.",
+      "safety": "read",
+      "origin": "official",
+      "inputs": {
+        "type": "object",
+        "properties": {}
+      },
+      "endpoint": {
+        "method": "POST",
+        "path": "/system/media.now"
+      }
+    },
+    "media.control": {
+      "summary": "Play, pause, skip to the next or previous track on what's playing (or one app's player).",
+      "safety": "reversible-write",
+      "origin": "official",
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "command": {
+            "type": "string",
+            "enum": [
+              "play",
+              "pause",
+              "toggle",
+              "next",
+              "previous"
+            ]
+          },
+          "app": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "command"
+        ]
+      },
+      "endpoint": {
+        "method": "POST",
+        "path": "/system/media.control"
+      }
+    },
+    "media.play": {
+      "summary": "Play a song, artist, album, playlist or podcast by name, in an app (Spotify, YouTube, YouTube Music...) or the default player.",
+      "safety": "reversible-write",
+      "origin": "official",
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string"
+          },
+          "app": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "query"
+        ]
+      },
+      "endpoint": {
+        "method": "POST",
+        "path": "/system/media.play"
+      }
+    },
+    "maps.directions": {
+      "summary": "Directions (with the travel time) to a place or address, by car, walking, bike or transit, in the maps app.",
+      "safety": "reversible-write",
+      "origin": "official",
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "to": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "driving",
+              "walking",
+              "bicycling",
+              "transit"
+            ]
+          }
+        },
+        "required": [
+          "to"
+        ]
+      },
+      "endpoint": {
+        "method": "POST",
+        "path": "/system/maps.directions"
+      }
+    },
+    "location.share": {
+      "summary": "Share where I am now as a maps link (the share sheet: the user picks who gets it).",
+      "safety": "reversible-write",
+      "origin": "official",
+      "inputs": {
+        "type": "object",
+        "properties": {}
+      },
+      "endpoint": {
+        "method": "POST",
+        "path": "/system/location.share"
+      }
+    }
+  }
+}
