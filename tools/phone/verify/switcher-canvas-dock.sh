@@ -122,8 +122,15 @@ pick_app() { local g
 pagelog() { sh_ "logcat -d" | grep -E "PowosCanvasDock|\[canvas\]|PowosSwitcher|OplusSplitScreenManagerService.*(PocketStudio|PairTask|shortcut|unSupports)|FlexibleWindowManagerService.*(PocketStudio|hortcut)|FATAL EXCEPTION|ANR in" | grep -v "getPocketStudioTaskRegion" > "$OUT/dock-log.txt"
   tail -"${1:-10}" "$OUT/dock-log.txt" | cut -c1-230; }
 
+# The inner screen first, confirmed (lib/powcheck.py be_on): wwc_start only unfolds when home shows no web windows, so
+# with web windows on the cover screen it ran there and tasks.canvas said false - 4 of its 8 FAILs (check-quality.md).
+# Not there after cmd device_state = not judged (the queue's virtual fold runs it again), never a FAIL.
+s0=$(python3 "$(dirname "$0")/lib/powcheck.py" screen)
+w=$(python3 "$(dirname "$0")/lib/powcheck.py" be-on screen=inner timeout=15) || { [ "$s0" = inner ] || fold reset; echo "INVALID: $NAME: $w"; exit 3; }
+[ "$s0" = inner ] || UNFOLDED=1   # wwc_clean resets the fold at the end
+say "on the inner screen (was ${s0:-unknown})"
 wwc_start
-# 1. Open Canvas available (unfolded: wwc_start unfolds).
+# 1. Open Canvas available (unfolded: be-on inner above).
 c=$(hcall tasks.canvas "[]" "v=>String(v)")
 case $c in true) say "canvas: available (unfolded)" ;; *"no such call"*|*"unknown"*) wwc_skip "this APK has no tasks.canvas yet ($c)" ;;
   *) bad "canvas: tasks.canvas says $c on the unfolded screen"; wwc_end "-" ;; esac
