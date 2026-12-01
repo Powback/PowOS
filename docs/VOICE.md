@@ -207,6 +207,12 @@ System actions (each with a JSON schema, a spoken confirmation line, and undo wh
   PC" (drops/Handoff), clipboard.
 - **Home**: lights/scenes (Hue), other PowStation devices.
 - **Navigation**: directions / ETA / share location (maps intents, FindMy locate).
+  Built 12-01 (app side, `system/actions/`): `SystemActions` = the registry ({name, summary, safety, input_schema},
+  run -> {ok, say, data, undo} / {confirm, say, args}: a CONFIRM action's yes is for the resolved args it asked about);
+  comms `notifications.read|reply`, `contacts.find`, `phone.call`, `sms.send` (dialer / Messages fallback without
+  CALL_PHONE / SEND_SMS); media `media.now|control|play`; `apps.open`, `phone.search`, `livetext.open`,
+  `clipboard.get|set`, `drops.send`; `maps.directions`, `location.share`. Home stays the `hue` App API app.
+  Not yet wired: the App API "system" spec + transport (POST /call writes) and VoiceSession's tool_use -> `run`.
 - Context the brain gets per turn: time, place (coarse), what's on screen (with the assist screenshot), what's playing,
   next event — so "remind me about this" and "reply yes" work.
 
