@@ -14,11 +14,12 @@ Wants=network-online.target
 ContainerName=voice-stt-nb
 Image=localhost/voice-stt-nb:latest
 Network=voice.network
-PublishPort=8005:8000
+PublishPort=8005:8005
 AddDevice=nvidia.com/gpu=GPU-1a118f88-9cb5-2316-ddda-1ea80ff0af37
 SecurityLabelDisable=true
 Volume=/var/lib/powos/models/ct2:/ct2:ro
 Environment=WHISPER__MODEL=/ct2/BuzzASR_norwegian
+Environment=PORT=8005
 Environment=WHISPER__INFERENCE_DEVICE=cuda
 Environment=WHISPER__COMPUTE_TYPE=int8_float16
 Environment=WHISPER_BEAM=1
