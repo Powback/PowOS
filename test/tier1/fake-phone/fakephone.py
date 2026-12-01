@@ -64,7 +64,7 @@ elif me == "dumpsys":
     elif w == "battery": out.append(f"  AC powered: {'true' if st['charging'] else 'false'}\n  USB powered: false")
     elif w == "power": out.append(f"  mWakefulness={st['power']}")
     elif w == "activity": out.append(f"  mResumedActivity: ActivityRecord{{1 u0 {st['front']} t1}}" if st.get("front") else "")
-    elif w == "notification": out += [f"  NotificationRecord(key={n['key']}: tag={n['tag']})" for n in st["notifs"]]
+    elif w == "notification": out += [f"  NotificationRecord(key={n['key']}: tag={n['tag']} text={n['text']})" for n in st["notifs"]]
 elif me == "settings":
     ns, key = a[1], a[2]
     if a[0] == "get": out.append(str(st["settings"][ns].get(key, "null")))
@@ -120,10 +120,20 @@ const methods = {
     throw "unknown tool " + name;
   },
   "automations.list": () => st.automations,
-  "automations.save": ([l]) => { if (!Array.isArray(l)) throw "Value " + JSON.stringify(l) + " cannot be converted to JSONArray"; st.automations = l; return l; },
+  "automations.save": ([l]) => {
+    if (!Array.isArray(l)) throw "Value " + JSON.stringify(l) + " cannot be converted to JSONArray";
+    // The app's exact alarm, at once: a time automation saved runs (lastRan = its minute + 1 s) and posts its text.
+    for (const a of l) if (st.automations_run && a.trigger?.kind === "time" && !a.lastRan) {
+      a.lastRan = fire(a.trigger.at) + 1000; a.lastResult = "notified";
+      st.notifs.push({ key: "0|com.powos.app|9|null|10200", pkg: "com.powos.app", title: "PowOS", text: a.actions[0].text, tag: "null" });
+    }
+    st.automations = l; return l;
+  },
+  "automations.next": ([t]) => fire(t.at),
   "qs.state": () => ({ dnd: !!st.dnd }),
   "lock.sensor": () => st.sensor || { kind: "side", enrolled: true },
 };
+function fire(at) { const [h, m] = at.split(":").map(Number), d = new Date(); d.setHours(h, m, 0, 0); if (+d <= Date.now()) d.setDate(d.getDate() + 1); return +d; }
 const host = { resolve: () => {}, reject: () => {} };
 const window = {
   __powosHost: host,
@@ -202,5 +212,5 @@ class FakePhone:
         except FileNotFoundError:
             return []
 
-    def run(self, argv, **kw):
-        return subprocess.run(argv, text=True, capture_output=True, env={**os.environ, **self.env}, timeout=60, **kw)
+    def run(self, argv, env=None, **kw):
+        return subprocess.run(argv, text=True, capture_output=True, env=env or {**os.environ, **self.env}, timeout=60, **kw)

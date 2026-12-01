@@ -513,6 +513,7 @@ class Check:
         atexit.register(self.run_cleanup)
         for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
             signal.signal(s, lambda n, f: sys.exit(128 + n))
+        budget_s = float(os.environ.get("POWCHECK_BUDGET_S") or budget_s or 0) or None  # override: tests, a slow lane
         self.budget = budget_s
         if budget_s:
             # Every call capped at what's left (Phone._cap); a hung local step still ends here, 10 s later, as a verdict.
@@ -546,6 +547,10 @@ class Check:
         return fn
 
     def run_cleanup(self):
+        # Undo gets its own grace past the budget (an over-budget end must still put the user's things back).
+        if self._undo and self.phone.deadline is not None:
+            self.phone.deadline = time.time() + 30
+            signal.alarm(45)
         while self._undo:
             fn, what = self._undo.pop()
             try:
