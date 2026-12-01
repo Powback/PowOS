@@ -19,6 +19,10 @@ import org.json.JSONObject
  *    for exactly the contact / message the question named (a fuzzy name is never re-resolved after the yes).
  *
  * Groups add their actions in their own file (CommsActions, MediaActions, AppsActions, NavActions); [all] joins them.
+ *
+ * Names: one style, snake_case ("phone_call", "alarm_set"), so every brain sees the same names (OpenAI function names
+ * allow no dots). The older dotted names ("phone.call") and VoiceSession's old wire form ("phone__call") still run:
+ * [resolve] maps them.
  */
 enum class Safety(
     /** The App API safety class (tools/app-api/schema): CONFIRM maps to "spend", the class that needs --confirm. */
@@ -75,6 +79,9 @@ object SystemActions {
         (CommsActions.list + MediaActions.list + AppsActions.list + NavActions.list + dev.omalauncher.systemtools.SystemToolActions.list).associateBy { it.name }
     }
 
+    /** [name] or one of its older spellings ("phone.call", "phone__call") -> the action; null: no such action. */
+    fun resolve(name: String): SystemAction? = all[name] ?: all[name.replace("__", "_").replace('.', '_')]
+
     /** The tool list: [{name, summary, safety, input_schema}] (App API spec, VoiceAgent's client tools, MCP). */
     fun schemas(): JSONArray =
         JSONArray().apply {
@@ -93,7 +100,7 @@ object SystemActions {
         args: JSONObject,
         confirmed: Boolean = false,
     ): JSONObject {
-        val a = all[name] ?: return fail("there's no phone action called $name")
+        val a = resolve(name) ?: return fail("there's no phone action called $name")
         a.required.firstOrNull { args.optString(it).isBlank() }?.let { return fail("${a.name} needs $it") }
         return try {
             if (a.safety == Safety.CONFIRM && !confirmed) {

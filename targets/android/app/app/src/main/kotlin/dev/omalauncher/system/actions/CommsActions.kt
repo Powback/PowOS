@@ -82,7 +82,7 @@ object CommsActions {
 
     private val read =
         object : SystemAction(
-            "notifications.read", "Read the unread notifications in the shade (messages first), optionally from one app or person.", Safety.READ,
+            "notifications_read", "Read the unread notifications in the shade (messages first), optionally from one app or person.", Safety.READ,
             """{"app": {"type": "string", "description": "only this app (WhatsApp, Discord...)"}, "from": {"type": "string", "description": "only from this person or chat"}}""",
         ) {
             override fun run(
@@ -106,8 +106,8 @@ object CommsActions {
 
     private val reply =
         object : SystemAction(
-            "notifications.reply", "Reply to a message notification through its own reply field (WhatsApp, Discord, SMS...). Asks first.", Safety.CONFIRM,
-            """{"to": {"type": "string", "description": "who or which chat"}, "app": {"type": "string"}, "text": {"type": "string"}, "key": {"type": "string", "description": "a notification key from notifications.read"}}""",
+            "notifications_reply", "Reply to a message notification through its own reply field (WhatsApp, Discord, SMS...). Asks first.", Safety.CONFIRM,
+            """{"to": {"type": "string", "description": "who or which chat"}, "app": {"type": "string"}, "text": {"type": "string"}, "key": {"type": "string", "description": "a notification key from notifications_read"}}""",
             listOf("text"),
         ) {
             override fun ask(
@@ -145,7 +145,7 @@ object CommsActions {
 
     private val lookup =
         object : SystemAction(
-            "contacts.find", "Find a contact by spoken name (fuzzy): their numbers.", Safety.READ,
+            "contacts_find", "Find a contact by spoken name (fuzzy): their numbers.", Safety.READ,
             """{"name": {"type": "string"}}""", listOf("name"),
         ) {
             override fun run(
@@ -161,7 +161,7 @@ object CommsActions {
 
     private val call =
         object : SystemAction(
-            "phone.call", "Call a contact (spoken name) or a number. Asks first.", Safety.CONFIRM,
+            "phone_call", "Call a contact (spoken name) or a number. Asks first.", Safety.CONFIRM,
             """{"to": {"type": "string", "description": "name or number"}, "label": {"type": "string", "description": "mobile, work, home"}}""", listOf("to"),
         ) {
             override fun ask(
@@ -188,7 +188,7 @@ object CommsActions {
 
     private val sms =
         object : SystemAction(
-            "sms.send", "Send a text message (SMS) to a contact or number. Asks first.", Safety.CONFIRM,
+            "sms_send", "Send a text message (SMS) to a contact or number. Asks first.", Safety.CONFIRM,
             """{"to": {"type": "string"}, "text": {"type": "string"}}""", listOf("to", "text"),
         ) {
             override fun ask(

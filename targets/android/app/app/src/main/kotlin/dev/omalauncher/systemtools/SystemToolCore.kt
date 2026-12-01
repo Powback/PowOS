@@ -60,6 +60,31 @@ object SystemToolCore {
 
     fun clock(min: Int): String = "%d:%02d".format(min / 60, min % 60)
 
+    private val WEEKDAYS = listOf("sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday")
+
+    /**
+     * A spoken day + time, "friday 09:00", "tomorrow at 3pm", "today 15:00", "monday 9" -> the local date-time (a
+     * weekday = its next one, today included); null when it isn't one. The voice brain names days better than it
+     * adds them to a date (tools/voice/bench, 12-01: Saturday passed as Friday's date).
+     */
+    fun dayTime(
+        s: String,
+        today: java.time.LocalDate,
+    ): java.time.LocalDateTime? {
+        val w = s.trim().lowercase().replace(Regex("\\s+at\\s+|,\\s*"), " ").split(Regex("\\s+"), limit = 2)
+        if (w.size != 2) return null
+        val d = w[0].removeSuffix("s")
+        val date = when (d) {
+            "today", "tonight", "morning", "afternoon", "evening", "night" -> today
+            "tomorrow" -> today.plusDays(1)
+            else -> WEEKDAYS.indexOfFirst { it == d || (d.length >= 3 && it.startsWith(d)) }.takeIf { it >= 0 }?.let { target ->
+                today.plusDays(((target - today.dayOfWeek.value % 7 + 7) % 7).toLong())
+            }
+        } ?: return null
+        val m = minutes(w[1]) ?: return null
+        return date.atTime(m / 60, m % 60)
+    }
+
     private val DAY_NAMES = listOf("Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday")
 
     /** Repeat days 0 = Sunday .. 6 = Saturday (the automations' convention), sorted, out-of-range dropped. */
@@ -187,7 +212,7 @@ object SystemToolCore {
 
     // --- calendar: am I free?
 
-    data class Busy(val title: String, val start: Long, val end: Long)
+    data class Busy(val title: String, val start: Long, val end: Long, val id: Long = 0)
 
     /** The events overlapping [start, end): empty = free. */
     fun clashes(

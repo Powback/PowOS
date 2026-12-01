@@ -130,6 +130,9 @@ internal object VoiceProtocol {
             if (mode == Mode.CONVERSE && tools != null && tools.length() > 0) put("tools", tools)
         }.toString()
 
+    /** The phone's state for the brain (PhoneTools.state): at the start, each new turn and after every tool run. */
+    fun phoneState(state: JSONObject): String = JSONObject().put("type", "phone_state").put("state", state).toString()
+
     /** The client's answer to a phone tool's `tool_call`. */
     fun toolResult(
         id: String,
@@ -518,6 +521,7 @@ internal class VoiceSession(
                 ws.connect()
                 ws.sendText(VoiceProtocol.start(mode, settings, if (mode == VoiceProtocol.Mode.CONVERSE) PhoneTools.schemas() else null))
                 up = true
+                sendPhoneState()
             } catch (e: Exception) {
                 // Dictation's words as before the move onto this session (shown in the bar's placeholder).
                 val what = if (mode == VoiceProtocol.Mode.DICTATE) "speech server" else "voice server"
@@ -621,12 +625,28 @@ internal class VoiceSession(
         toolRunner.execute {
             val r = tools.run(m.name, m.args)
             Log.i(TAG, "tool ${m.name} ${m.args} -> $r")
-            send { ws.sendText(VoiceProtocol.toolResult(m.id, r)) }
+            // The state first: the turn goes on with the result, so the brain's next call already sees the change.
+            val st = runCatching { PhoneTools.state(context) }.getOrNull()
+            send {
+                st?.let { ws.sendText(VoiceProtocol.phoneState(it)) }
+                ws.sendText(VoiceProtocol.toolResult(m.id, r))
+            }
             main.post { onEvent("voice.tool", JSONObject().put("tool", m.name).put("event", "completed").put("result", r)) }
         }
     }
 
+    /** A conversation's phone state to the server (PhoneTools.state), read off the main thread. */
+    private fun sendPhoneState() {
+        if (mode != VoiceProtocol.Mode.CONVERSE || toolRunner.isShutdown) return
+        toolRunner.execute {
+            val st = runCatching { PhoneTools.state(context) }.onFailure { Log.w(TAG, "phone state: ${it.message}") }.getOrNull() ?: return@execute
+            send { ws.sendText(VoiceProtocol.phoneState(st)) }
+        }
+    }
+
     private fun state(p: String) {
+        // Each new turn: the alarms/timers/events/playing as they are now (another app or the user may have changed them).
+        if (p == "listening" && phase != "listening") sendPhoneState()
         if (p == "processing" && phase != "processing") {
             endOfSpeechAt = SystemClock.elapsedRealtime()
             player?.nextTurn()

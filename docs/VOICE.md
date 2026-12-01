@@ -267,19 +267,39 @@ doc per change.
   change the last thing made by its id, ids only from results, "turn off" ≠ delete, ask when who/what is missing,
   needs_confirm → speak the question, confirm only after a yes). Also a typed turn: `{"type":"text"}`.
 - **PowOS** (`ui/PhoneTools.kt`, `VoiceSession`): the tool list is the system-actions core's own schemas at runtime
-  (`SystemActions.schemas()`, names `phone.call` → `phone__call`), run through the core as consumer `voice`
+  (`SystemActions.schemas()`; one naming style since 12-01: snake_case, `phone_call`, `media_control`, `alarm_set` -
+  the older `phone.call` / wire `phone__call` still run through `SystemActions.resolve`), run through the core as consumer `voice`
   (`appcap_serve.py`/`appcap_run.py` accept `voice`). CONFIRM actions: the first call answers needs_confirm with the
   core's question; only a later `confirm:true` runs it, with the args the question named.
+- **Phone state** (12-01): `PhoneTools.state` - PowOS's alarms (label = handle), running timers, the coming week's
+  events with their ids (`events_next` now returns ids), what's playing, the phone's clock - goes to VoiceAgent as
+  `phone_state` at the start, each time it listens for a new turn and before each `tool_result`; `phone_tools.py`
+  puts it in the prompt as "Phone now" (VoiceAgent docs/PROTOCOL.md). The model picks an existing alarm/event from it
+  instead of inventing an id.
 - **Benchmark** `tools/voice/bench/run.sh` (125 requests: alarms, timers, reminders, calendar, messages, calls, toggles,
   media, navigation, apps, home, follow-ups/corrections, chit-chat/unclear), text in through the Local brain
-  (Qwen3-8B-AWQ, thinking off, on gpu-195's voice-llm-gateway), phone mocked with the confirm guard. Its tools are a
-  stand-in list until the core exports its schemas (HACK row, docs/REMOTE-POWOS.md §4).
+  (Qwen3-8B-AWQ, thinking off, on gpu-195's voice-llm-gateway), phone mocked with the confirm guard. Since 12-01 its
+  tools are the real ones (`tools/app-api/examples/system.appcap.json`, 49 actions generated from SystemActions) and
+  the mocked phone feeds the same phone state; the cases moved to the real names/args (123 requests: things the
+  phone has no tool for - lights, another device's Find my, hotspot - now expect "can't" with no action).
+  `bench.py --rescore <results.json>` re-scores a run's calls after a scoring fix, without the LLM.
 
 | run (12-01) | success | wrong action | wrong destructive | tool call p50/p90 | reply p50/p90 |
 |---|---|---|---|---|---|
 | prompt v1 (alarm cases only) | 18/22 | 1 | 0 | 0.32 / 0.50 s | 0.50 / 0.65 s |
 | prompt v2 (ids, turn off ≠ delete, ask when unclear) | 105/125 (84.0%) | 13 | 0 | 0.29 / 0.45 s | 0.40 / 0.59 s |
 | prompt v3 (+ coming week's dates, am/pm defaults, event ≠ alarm, bare pause = media) | 111/125 (88.8%) | 9 | 0 | 0.30 / 0.48 s | 0.42 / 0.64 s |
+| **real tools** (system.appcap.json, 123 cases), prompt v3, no phone state - the new baseline | 100/123 (81.3%) | - | 0 | - | - |
+| real tools + phone state + prompt v4 (pick from "Phone now", new alarm copies nothing) | 101/123 (82.1%) | - | - | 0.38 / 0.64 s | 0.49 / 1.83 s |
+| + days as words (`friday 09:00`, resolved on the phone: `SystemToolCore.dayTime`), a bare time keeps an event's day, tool routing rule | 110/123 (89.4%) | 6 | 1 | 0.35 / 0.54 s | 0.51 / 1.77 s |
+
+Real-tools runs (12-01, `bench.py` results /tmp/voicebench-*.json): the id misses are gone - existing alarms/events
+are picked from the phone state by label/id (dentist moved/cancelled by id 101, "my seven o'clock alarm" = "work").
+Remaining misses (v4, 13): a tool call written as text instead of called (battery, sms_send, `<location_share />`: 3 -
+the next fix, a text-JSON fallback in VoiceAgent's tool loop), WhatsApp/Discord messages (no "new message in app X"
+action: notifications_reply only replies, so the model reaches for phone_call - the 1 wrong destructive, asked first
+and confirmed by the bench's "yes"), "resume" → command "resume" (enum: play), "open my calendar" → events_next,
+"no, 12" for a timer starts a second one, a place reminder with "at" words, a raw number call → phone_search.
 
 Latency = LLM request → first tool call (the action itself is the phone's, not in it). Remaining misses (v3): ids
 invented for existing alarms/events instead of listing first, calendar moves/deletes, "ring the office" →

@@ -32,10 +32,11 @@ internal object CalendarTools {
         p: String,
     ) = c.checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED
 
-    /** ISO local date-time, "HH:MM" (today, or tomorrow when past), or epoch ms. */
+    /** ISO local date-time, a day + time ("friday 09:00", "tomorrow 3pm"), "HH:MM" (today, or tomorrow when past). */
     fun parse(s: String): Long? {
         val z = ZoneId.systemDefault()
         runCatching { return LocalDateTime.parse(s).atZone(z).toInstant().toEpochMilli() }
+        SystemToolCore.dayTime(s, LocalDate.now())?.let { return it.atZone(z).toInstant().toEpochMilli() }
         val m = SystemToolCore.minutes(s) ?: return null
         var t = LocalDate.now().atTime(LocalTime.of(m / 60, m % 60))
         if (t.isBefore(LocalDateTime.now())) t = t.plusDays(1)
@@ -95,7 +96,12 @@ internal object CalendarTools {
     ): JSONObject {
         if (!can(c, Manifest.permission.WRITE_CALENDAR)) return fail(NO_CAL)
         val e = event(c, j.optLong("id")) ?: return fail("I can't find that event")
-        val start = at(j.opt("start")) ?: return fail("Move it to when?")
+        // A bare time of day ("move it to 3 pm") keeps the event's own day.
+        val sameDay = (j.opt("start") as? String)?.let(SystemToolCore::minutes)?.let { m ->
+            LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(e.getLong("start")), ZoneId.systemDefault()).toLocalDate()
+                .atTime(m / 60, m % 60).atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        }
+        val start = sameDay ?: at(j.opt("start")) ?: return fail("Move it to when?")
         val end = at(j.opt("end")) ?: (start + (e.getLong("end") - e.getLong("start")))
         val v = ContentValues().apply { put(CalendarContract.Events.DTSTART, start); put(CalendarContract.Events.DTEND, end) }
         c.contentResolver.update(ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, e.getLong("id")), v, null, null)
@@ -121,10 +127,10 @@ internal object CalendarTools {
         val b = CalendarContract.Instances.CONTENT_URI.buildUpon()
         ContentUris.appendId(b, from)
         ContentUris.appendId(b, to)
-        val cols = arrayOf(CalendarContract.Instances.TITLE, CalendarContract.Instances.BEGIN, CalendarContract.Instances.END, CalendarContract.Instances.ALL_DAY)
+        val cols = arrayOf(CalendarContract.Instances.TITLE, CalendarContract.Instances.BEGIN, CalendarContract.Instances.END, CalendarContract.Instances.ALL_DAY, CalendarContract.Instances.EVENT_ID)
         val out = mutableListOf<SystemToolCore.Busy>()
         c.contentResolver.query(b.build(), cols, null, null, "${CalendarContract.Instances.BEGIN} ASC")?.use { cur ->
-            while (cur.moveToNext()) if (cur.getInt(3) == 0) out += SystemToolCore.Busy(cur.getString(0).orEmpty(), cur.getLong(1), cur.getLong(2))
+            while (cur.moveToNext()) if (cur.getInt(3) == 0) out += SystemToolCore.Busy(cur.getString(0).orEmpty(), cur.getLong(1), cur.getLong(2), cur.getLong(4))
         }
         return out
     }
@@ -137,7 +143,7 @@ internal object CalendarTools {
         val now = System.currentTimeMillis()
         val next = instances(c, now, now + 7 * 24 * HOUR).filter { it.end > now }.take(j.optInt("n", 3).coerceIn(1, 20))
         val say = next.firstOrNull()?.let { "Next: ${it.title.ifBlank { "an event" }} at ${words(it.start)}" } ?: "Nothing in the next week"
-        return ok(say, JSONObject().put("events", JSONArray(next.map { JSONObject().put("title", it.title).put("start", it.start).put("end", it.end) })))
+        return ok(say, JSONObject().put("events", JSONArray(next.map { JSONObject().put("id", it.id).put("title", it.title).put("start", it.start).put("end", it.end) })))
     }
 
     fun freeAt(

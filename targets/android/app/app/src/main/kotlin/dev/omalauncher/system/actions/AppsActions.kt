@@ -27,7 +27,7 @@ object AppsActions {
 
     private val open =
         object : SystemAction(
-            "apps.open", "Open an app by name, a settings page (wifi, bluetooth, battery, display...) or a link.", Safety.WRITE,
+            "apps_open", "Open an app by name, a settings page (wifi, bluetooth, battery, display...) or a link.", Safety.WRITE,
             """{"app": {"type": "string"}, "setting": {"type": "string"}, "url": {"type": "string"}}""",
         ) {
             override fun run(
@@ -59,7 +59,7 @@ object AppsActions {
 
     private val search =
         object : SystemAction(
-            "phone.search", "Search the phone: apps, contacts and files by name.", Safety.READ,
+            "phone_search", "Search the phone: apps, contacts and files by name.", Safety.READ,
             """{"query": {"type": "string"}}""", listOf("query"),
         ) {
             override fun run(
@@ -83,7 +83,7 @@ object AppsActions {
         }
 
     private val liveText =
-        object : SystemAction("livetext.open", "Open Live Text: pick text out of the camera view (or an image link) to copy, search or translate.", Safety.WRITE,
+        object : SystemAction("livetext_open", "Open Live Text: pick text out of the camera view (or an image link) to copy, search or translate.", Safety.WRITE,
             """{"image": {"type": "string", "description": "a content:// image to read instead of the camera"}}""") {
             override fun run(
                 c: Context,
@@ -102,7 +102,7 @@ object AppsActions {
         clip(c).primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(c)?.toString().orEmpty()
 
     private val clipGet =
-        object : SystemAction("clipboard.get", "What's on the clipboard.", Safety.READ) {
+        object : SystemAction("clipboard_get", "What's on the clipboard.", Safety.READ) {
             override fun run(
                 c: Context,
                 args: JSONObject,
@@ -113,20 +113,20 @@ object AppsActions {
         }
 
     private val clipSet =
-        object : SystemAction("clipboard.set", "Copy text to the clipboard.", Safety.WRITE, """{"text": {"type": "string"}}""", listOf("text")) {
+        object : SystemAction("clipboard_set", "Copy text to the clipboard.", Safety.WRITE, """{"text": {"type": "string"}}""", listOf("text")) {
             override fun run(
                 c: Context,
                 args: JSONObject,
             ): Done {
                 val before = clipText(c)
                 clip(c).setPrimaryClip(ClipData.newPlainText("PowOS", args.optString("text")))
-                return Done("Copied.", undo = "clipboard.set" to JSONObject().put("text", before))
+                return Done("Copied.", undo = "clipboard_set" to JSONObject().put("text", before))
             }
         }
 
     private val sendTo =
         object : SystemAction(
-            "drops.send", "Send text or a link to another of my devices (my PC, my laptop...): it waits there until opened.", Safety.WRITE,
+            "drops_send", "Send text or a link to another of my devices (my PC, my laptop...): it waits there until opened.", Safety.WRITE,
             """{"text": {"type": "string", "description": "the text or link; blank: the clipboard"}, "to": {"type": "string", "description": "device name; blank: the only other one"}}""",
         ) {
             override fun run(

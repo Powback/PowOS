@@ -15,7 +15,7 @@ import org.json.JSONObject
 object NavActions {
     private val directions =
         object : SystemAction(
-            "maps.directions", "Directions (with the travel time) to a place or address, by car, walking, bike or transit, in the maps app.", Safety.WRITE,
+            "maps_directions", "Directions (with the travel time) to a place or address, by car, walking, bike or transit, in the maps app.", Safety.WRITE,
             """{"to": {"type": "string"}, "mode": {"type": "string", "enum": ["driving", "walking", "bicycling", "transit"]}}""", listOf("to"),
         ) {
             override fun run(
@@ -30,7 +30,7 @@ object NavActions {
         }
 
     private val share =
-        object : SystemAction("location.share", "Share where I am now as a maps link (the share sheet: the user picks who gets it).", Safety.WRITE) {
+        object : SystemAction("location_share", "Share where I am now as a maps link (the share sheet: the user picks who gets it).", Safety.WRITE) {
             override fun run(
                 c: Context,
                 args: JSONObject,

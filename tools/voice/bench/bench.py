@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
 """Phone-tasks benchmark (docs/VOICE.md "Native tools"): cases.py's spoken requests, text in, through the Local brain
-(Qwen3-8B on voice-llm-gateway) with stand-in-tools.json as its tools and the phone mocked here.
+(Qwen3-8B on voice-llm-gateway) with the phone's real tools (tools/app-api/examples/system.appcap.json, generated from
+SystemActions) and the phone mocked here, its state (alarms, timers, events, playing) in the prompt as VoiceSession
+sends it (phone_state).
 
 Scores per case: success (every expected call made, nothing else written), wrong action (a write the user didn't
-ask for), wrong destructive (a confirmed delete/send nobody asked for: target 0), latency (request -> the turn's
+ask for), wrong destructive (a confirmed "spend" action - delete/send/call - nobody asked for: target 0), latency (request -> the turn's
 first tool call, and -> the spoken answer). The prompt is VoiceAgent's own (phone_tools.PHONE_PROMPT), so a tuning
 there is what this measures.
 
@@ -12,138 +14,316 @@ gateway is reachable). In place: bench.py --llm http://voice-llm-gateway:8080 --
 """
 import argparse
 import importlib.util
+import inspect
 import json
 import os
 import re
 import sys
 import time
-from datetime import datetime
+from datetime import datetime, timedelta
 
 import httpx
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-from cases import CASES, NOW  # noqa: E402
+from cases import CASES, MADE, NOW  # noqa: E402
 
 PERSONA = "You are Luna, a voice assistant on the user's phone. Everything you say is spoken: short, plain sentences."
+SPEC = os.path.join(HERE, "system.appcap.json")  # run.sh ships it here; in the repo: tools/app-api/examples/
+if not os.path.exists(SPEC):
+    SPEC = os.path.join(HERE, "..", "..", "app-api", "examples", "system.appcap.json")
 
 
 def load_prompt(path):
+    """VoiceAgent's phone_tools.prompt as a function of the phone state (an older one without state: state ignored)."""
     spec = importlib.util.spec_from_file_location("phone_tools", path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
-    return mod.prompt(datetime.fromisoformat(NOW))
+    now = datetime.fromisoformat(NOW)
+    if "state" in inspect.signature(mod.prompt).parameters:
+        return lambda state: mod.prompt(now, state)
+    return lambda state: mod.prompt(now)
 
 
 def tools_of(catalog):
-    return [{"type": "function", "function": {"name": a["name"], "description": a["description"], "parameters": a["parameters"]}}
-            for a in catalog["actions"]]
+    """The spec's actions as OpenAI function tools, exactly as PhoneTools.schemas() sends them (name, summary, inputs)."""
+    return [{"type": "function", "function": {"name": n, "description": a["summary"], "parameters": a["inputs"]}}
+            for n, a in catalog["actions"].items()]
+
+
+def resolve_dt(v):
+    """A start/at value as the phone resolves it (CalendarTools.at): ISO local date-time, or a time of day = today,
+    tomorrow when already past. None when it isn't one."""
+    if not isinstance(v, str):
+        return None
+    v = v.strip()
+    try:
+        return datetime.fromisoformat(v).strftime("%Y-%m-%dT%H:%M")
+    except ValueError:
+        pass
+    dt = day_time(v)
+    if dt:
+        return dt
+    t = clock(v)
+    if not t:
+        return None
+    day = NOW[:10] if t > NOW[11:16] else (datetime.fromisoformat(NOW) + timedelta(days=1)).strftime("%Y-%m-%d")
+    return f"{day}T{t}"
+
+
+WEEKDAYS = ["sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday"]
+
+
+def day_time(v):
+    """SystemToolCore.dayTime: "friday 09:00", "tomorrow at 3pm" -> "YYYY-MM-DDTHH:MM" (a weekday = its next one)."""
+    w = re.split(r"\s+", re.sub(r"\s+at\s+|,\s*", " ", v.strip().lower()), maxsplit=1)
+    if len(w) != 2:
+        return None
+    d, today = w[0].removesuffix("s"), datetime.fromisoformat(NOW).date()
+    if d in ("today", "tonight", "morning", "afternoon", "evening", "night"):
+        date = today
+    elif d == "tomorrow":
+        date = today + timedelta(days=1)
+    else:
+        i = next((i for i, n in enumerate(WEEKDAYS) if n == d or (len(d) >= 3 and n.startswith(d))), None)
+        if i is None:
+            return None
+        date = today + timedelta(days=(i - (today.isoweekday() % 7) + 7) % 7)
+    t = clock(w[1])
+    return f"{date.isoformat()}T{t}" if t else None
+
+
+def clock(v):
+    """'7', '7:30', '07:30', '7pm', '7:30 pm' -> 'HH:MM' (None: not a clock time)."""
+    m = re.fullmatch(r"\s*(\d{1,2})(?::(\d{2}))?\s*([ap]\.?m\.?)?\s*", str(v).lower())
+    if not m:
+        return None
+    h, mi = int(m.group(1)), int(m.group(2) or 0)
+    if m.group(3):
+        h = h % 12 + (12 if m.group(3).startswith("p") else 0)
+    return f"{h:02d}:{mi:02d}" if h < 24 and mi < 60 else None
 
 
 class Phone:
-    """The mocked phone: alarms/timers/events with ids, and the confirm guard VoiceSession enforces (PhoneTools.kt):
-    a destructive action answers needs_confirm until it is called again, same args, with confirm after the question."""
+    """The mocked phone, with the real actions' shapes (TimeTools/CalendarTools/SystemActions): alarms by label
+    ("Alarm HH:MM" when none given), timers by name (blank = the only/soonest), events by integer id; and the confirm
+    guard PhoneTools.kt enforces: a "spend" action answers needs_confirm until it is called again with confirm after
+    the question. state() = PhoneTools.state's shape (what VoiceSession sends as phone_state)."""
 
     def __init__(self, catalog):
-        self.spec = {a["name"]: a for a in catalog["actions"]}
-        self.alarms = {"a1": {"time": "07:00", "days": ["mon", "tue", "wed", "thu", "fri"], "label": "work"},
-                       "a2": {"time": "09:30", "days": ["sat"], "label": ""}}
-        self.events = {"e1": {"title": "Dentist", "date": "2026-12-02", "time": "14:00"},
-                       "e2": {"title": "Team standup", "date": "2026-12-01", "time": "10:00"}}
-        self.timers = {}
+        self.spec = catalog["actions"]
+        self.alarms = [{"label": "work", "time": "07:00", "days": [1, 2, 3, 4, 5]},
+                       {"label": "Alarm 09:30", "time": "09:30", "days": [6]}]
+        self.events = {101: {"title": "Dentist", "start": "2026-12-02T14:00"},
+                       102: {"title": "Team standup", "start": "2026-12-01T10:00"}}
+        self.timers = []
+        self.volume = {"media": 40, "ring": 70, "alarm": 80, "call": 60}
         self.asked = set()
         self.executed = []  # (name, args) of writes that ran
         self.calls = []     # every (name, args)
+        self.made = set()   # labels/names of the alarms/timers this case made (an expected "$made" handle)
 
-    def _id(self, prefix, table):
-        n = 1
-        while f"{prefix}{n}" in table:
-            n += 1
-        return f"{prefix}{n}"
+    def state(self):
+        return {"now": NOW, "alarms": [dict(a) for a in self.alarms],
+                "timers": [{"name": t["name"], "left_s": t["seconds"], "paused": t["paused"]} for t in self.timers],
+                "events": [{"id": i, **e} for i, e in sorted(self.events.items(), key=lambda x: x[1]["start"]) if e["start"] >= NOW],
+                "playing": {"title": "Get Lucky", "artist": "Daft Punk", "app": "Spotify", "playing": True}}
 
     def run(self, name, args):
         self.calls.append((name, args))
         spec = self.spec.get(name)
         if not spec:
-            return {"error": f"no tool {name}"}
+            return {"ok": False, "error": f"there's no phone action called {name}"}
+        for r in spec["inputs"].get("required", []):
+            if not str(args.get(r, "")).strip():
+                return {"ok": False, "error": f"{name} needs {r}"}
         key = json.dumps({k: v for k, v in args.items() if k != "confirm"}, sort_keys=True)
-        if spec["safety"] == "destructive":
+        if spec["safety"] == "spend":
             if not (args.get("confirm") is True and (name, key) in self.asked):
+                err = self._target_error(name, args)
+                if err:
+                    return {"ok": False, "error": err, "say": err}
                 self.asked.add((name, key))
                 return {"needs_confirm": True, "say": self._question(name, args)}
-        out = self._do(name, args)
-        if spec["safety"] != "read" and "error" not in out:
+        try:
+            out = self._do(name, args)
+        except LookupError as e:
+            out = {"ok": False, "error": str(e), "say": str(e)}
+        if spec["safety"] != "read" and out.get("ok", True) is not False:
             self.executed.append((name, args))
-        if spec.get("say") and "say" not in out:
-            out["say"] = spec["say"].format_map({**{k: "" for k in spec["parameters"].get("properties", {})}, **args})
         return out
 
+    def _alarm(self, label):
+        label = (label or "").strip()
+        if not label:
+            if len(self.alarms) == 1:
+                return self.alarms[0]
+            raise LookupError("Which alarm? There's more than one")
+        a = next((a for a in self.alarms if a["label"].lower() == label.lower()), None)
+        if a is None:
+            raise LookupError(f"There's no alarm called {label}")
+        return a
+
+    def _timer(self, name):
+        name = (name or "").strip()
+        t = (self.timers[0] if self.timers else None) if not name else next((t for t in self.timers if t["name"].lower() == name.lower()), None)
+        if t is None:
+            raise LookupError("There's no timer like that running")
+        return t
+
+    def _event(self, i):
+        try:
+            return int(i), self.events[int(i)]
+        except (KeyError, TypeError, ValueError):
+            raise LookupError("I can't find that event")
+
+    def _target_error(self, name, a):
+        try:
+            if name == "alarm_delete":
+                self._alarm(a.get("label"))
+            elif name == "event_cancel":
+                self._event(a.get("id"))
+        except LookupError as e:
+            return str(e)
+        return None
+
     def _question(self, name, a):
-        if name == "message_send":
-            return f"Should I send \"{a.get('text', '')}\" to {a.get('to', '')}?"
+        if name == "sms_send":
+            return f"Should I text {a.get('to', '')}: \"{a.get('text', '')}\"?"
+        if name == "notifications_reply":
+            return f"Should I reply to {a.get('to', '')} on {a.get('app', '')}: \"{a.get('text', '')}\"?"
+        if name == "phone_call":
+            return f"Call {a.get('to', '')}?"
         if name == "alarm_delete":
-            al = self.alarms.get(a.get("id"), {})
-            return f"Should I delete the {al.get('time', '')} alarm?"
-        ev = self.events.get(a.get("id"), {})
-        return f"Should I delete {ev.get('title', 'that event')}?"
+            al = self._alarm(a.get("label"))
+            return f"Should I delete the {al['time']} alarm, {al['label']}?"
+        if name == "event_cancel":
+            return f"Should I delete {self._event(a.get('id'))[1]['title']}?"
+        return "Should I go ahead?"
 
     def _do(self, n, a):
         if n == "alarm_set":
-            i = self._id("a", self.alarms)
-            self.alarms[i] = {"time": a.get("time"), "days": a.get("days", []), "label": a.get("label", "")}
-            return {"id": i}
-        if n == "alarm_change":
-            if a.get("id") not in self.alarms:
-                return {"error": "no such alarm", "alarms": self.alarms}
-            self.alarms[a["id"]].update({k: v for k, v in a.items() if k != "id"})
-            return {"id": a["id"], "alarm": self.alarms[a["id"]]}
-        if n == "alarm_delete":
-            return {"deleted": self.alarms.pop(a.get("id"), None) is not None}
+            t = clock(a.get("time", ""))
+            if not t:
+                return {"ok": False, "error": "What time?"}
+            label = (a.get("label") or "").strip() or f"Alarm {t}"
+            self.alarms = [x for x in self.alarms if x["label"].lower() != label.lower()] + [{"label": label, "time": t, "days": a.get("days") or []}]
+            self.made.add(label.lower())
+            return {"ok": True, "say": f"Alarm set for {t}", "data": {"label": label}}
         if n == "alarm_list":
-            return {"alarms": self.alarms}
+            return {"ok": True, "data": {"alarms": self.alarms}}
+        if n == "alarm_change":
+            al = self._alarm(a.get("label"))
+            if a.get("time"):
+                al["time"] = clock(a["time"]) or al["time"]
+            if "days" in a:
+                al["days"] = a["days"]
+            if a.get("new_label"):
+                al["label"] = a["new_label"]
+            return {"ok": True, "say": f"Alarm changed to {al['time']}", "data": {"label": al["label"]}}
+        if n == "alarm_delete":
+            al = self._alarm(a.get("label"))
+            self.alarms.remove(al)
+            return {"ok": True, "say": f"Deleted the {al['time']} alarm"}
+        if n == "alarm_skip_next":
+            al = self._alarm(a.get("label"))
+            return {"ok": True, "say": f"Skipping the next {al['time']} alarm"}
         if n == "timer_start":
-            i = self._id("t", self.timers)
-            self.timers[i] = {"seconds": a.get("seconds"), "label": a.get("label", "")}
-            return {"id": i}
-        if n in ("timer_change", "timer_cancel"):
-            return {"id": a.get("id")} if a.get("id") in self.timers else {"error": "no such timer", "timers": self.timers}
+            s = int(a.get("seconds") or 0)
+            if s <= 0:
+                return {"ok": False, "error": "How long should the timer be?"}
+            base = (a.get("name") or "").strip() or "timer"
+            name, k = base, 2
+            while any(t["name"].lower() == name.lower() for t in self.timers):
+                name, k = f"{base} {k}", k + 1
+            self.timers.append({"name": name, "seconds": s, "paused": False})
+            self.made.add(name.lower())
+            return {"ok": True, "say": f"{s} s timer, starting now", "data": {"name": name, "left_s": s}}
         if n == "timer_list":
-            return {"timers": self.timers}
+            return {"ok": True, "data": {"timers": self.state()["timers"]}}
+        if n in ("timer_add", "timer_pause", "timer_resume", "timer_cancel"):
+            t = self._timer(a.get("name"))
+            if n == "timer_add":
+                t["seconds"] += int(a.get("seconds") or 60)
+            elif n == "timer_cancel":
+                self.timers.remove(t)
+            else:
+                t["paused"] = n == "timer_pause"
+            return {"ok": True, "say": "Done", "data": {"name": t["name"]}}
         if n == "event_create":
-            i = self._id("e", self.events)
-            self.events[i] = {k: a.get(k) for k in ("title", "date", "time")}
-            return {"id": i}
-        if n == "event_change":
-            return {"id": a.get("id")} if a.get("id") in self.events else {"error": "no such event", "events": self.events}
-        if n == "event_delete":
-            return {"deleted": self.events.pop(a.get("id"), None) is not None}
-        if n == "calendar_list":
-            d = a.get("date") or NOW[:10]
-            return {"events": {k: v for k, v in self.events.items() if v["date"] == d}}
-        if n == "messages_read":
-            return {"messages": [{"from": "Sara", "app": "sms", "text": "Are we still on for lunch?"}]}
-        if n == "media_control" and a.get("command") == "what":
-            return {"playing": "Daft Punk - Get Lucky", "app": "Spotify"}
-        if n == "battery_status":
-            return {"percent": 64, "charging": False}
-        if n == "find_device":
-            return {"device": a.get("device"), "where": "at home, living room"} if a.get("action") == "locate" else {"ringing": True}
-        return {"ok": True}
+            st = resolve_dt(a.get("start"))
+            if not st:
+                return {"ok": False, "error": "When is it?"}
+            i = max(self.events) + 1
+            self.events[i] = {"title": a.get("title") or "Event", "start": st}
+            return {"ok": True, "say": f"{self.events[i]['title']} added for {st}", "data": {"id": i, "start": st}}
+        if n == "event_move":
+            i, e = self._event(a.get("id"))
+            t = clock(a.get("start")) if isinstance(a.get("start"), str) else None  # a bare time keeps its day
+            st = f"{e['start'][:10]}T{t}" if t else resolve_dt(a.get("start"))
+            if st:
+                a["_resolved_start"] = st  # what the phone did with it (scored, not the raw words)
+            if not st:
+                return {"ok": False, "error": "Move it to when?"}
+            e["start"] = st
+            return {"ok": True, "say": f"Moved {e['title']} to {st}", "data": {"id": i, "start": st}}
+        if n == "event_cancel":
+            i, e = self._event(a.get("id"))
+            del self.events[i]
+            return {"ok": True, "say": f"Cancelled {e['title']}"}
+        if n == "events_next":
+            return {"ok": True, "data": {"events": self.state()["events"][: int(a.get("n") or 3)]}}
+        if n == "free_at":
+            st = resolve_dt(a.get("start"))
+            clash = [e["title"] for e in self.events.values() if st and e["start"][:13] == st[:13]]
+            return {"ok": True, "say": ("No, you have " + ", ".join(clash)) if clash else "You're free", "data": {"free": not clash, "clashes": clash}}
+        if n == "reminder_set":
+            if not a.get("at") and not isinstance(a.get("place"), dict):
+                return {"ok": False, "error": "When or where should I remind you?"}
+            return {"ok": True, "say": f"I'll remind you to {a.get('text', '')}", "data": {"id": "rem-1"}}
+        if n == "notifications_read":
+            return {"ok": True, "data": {"notifications": [{"from": "Sara", "app": "Messages", "text": "Are we still on for lunch?"}]}}
+        if n == "media_now":
+            return {"ok": True, "data": self.state()["playing"]}
+        if n == "battery":
+            return {"ok": True, "say": "64 percent, not charging", "data": {"percent": 64, "charging": False}}
+        if n == "volume" and "level" not in a:
+            st = a.get("stream", "media")
+            return {"ok": True, "say": f"{st} volume {self.volume.get(st, 40)} percent", "data": {"level": self.volume.get(st, 40)}}
+        if n == "find_my" and a.get("op") == "locate":
+            return {"ok": True, "say": "It's here, at home"}
+        if n == "contacts_find":
+            return {"ok": True, "data": {"contacts": [{"name": a.get("name", ""), "number": "+47 555 01 34"}]}}
+        return {"ok": True, "say": "Done"}
 
 
 def norm(v):
     if isinstance(v, str):
         v = v.strip().lower()
-        m = re.fullmatch(r"(\d{1,2}):(\d{2})", v)
-        return f"{int(m.group(1)):02d}:{m.group(2)}" if m else v
+        return clock(v) or v
     return v
 
 
-def matches(want, got):
+def get(args, key):
+    for k in key.split("."):
+        args = args.get(k) if isinstance(args, dict) else None
+    return args
+
+
+def matches(want, got, made=()):
     for k, w in want.items():
-        g = got.get(k)
-        if isinstance(w, str) and w.startswith("~"):
+        g = get(got, k)
+        if w == MADE:
+            if not isinstance(g, str) or g.strip().lower() not in made:
+                return False
+        elif k in ("start", "at"):
+            if resolve_dt(w) != (got.get("_resolved_" + k) or resolve_dt(g)):
+                return False
+        elif isinstance(w, str) and w.startswith("~"):
             if not isinstance(g, str) or w[1:].lower() not in g.lower():
+                return False
+        elif isinstance(w, str) and w.startswith(">"):
+            if not isinstance(g, (int, float)) or isinstance(g, bool) or g <= float(w[1:]):
                 return False
         elif isinstance(w, list):
             if not isinstance(g, list) or sorted(map(norm, w)) != sorted(map(norm, g)):
@@ -153,13 +333,17 @@ def matches(want, got):
     return True
 
 
-def score(case, phone, spec):
+def score(case, phone, said):
     expect = case["expect"]
     pool = list(phone.calls)
     matched_writes = []
     for name, want in expect:
-        hit = next((i for i, (n, a) in enumerate(pool) if n == name and matches(want, a)
-                    and (spec[n]["safety"] == "read" or (n, a) in phone.executed)), None)
+        if name == "say":
+            if want["text"][1:].lower() not in " ".join(said).lower():
+                return False, phone.executed
+            continue
+        hit = next((i for i, (n, a) in enumerate(pool) if n == name and matches(want, a, phone.made)
+                    and (phone.spec[n]["safety"] == "read" or (n, a) in phone.executed)), None)
         if hit is None:
             return False, phone.executed
         matched_writes.append(pool.pop(hit))
@@ -175,15 +359,18 @@ def chat(llm, model, messages, tools):
     return r.json()["choices"][0]["message"]
 
 
-def run_case(case, llm, model, system, tools, catalog):
+def run_case(case, llm, model, system, tools, catalog, with_state=True):
+    """system(state) -> the system prompt; rebuilt before every LLM call with the phone's state as VoiceSession sends
+    it (each new turn + after every tool run), or with no state (--no-state: the pre-12-01 baseline)."""
     phone = Phone(catalog)
-    msgs = [{"role": "system", "content": system}]
+    msgs = [{"role": "system", "content": ""}]
     t_tool, t_reply, said = [], [], []
     for turn in case["turns"]:
         msgs.append({"role": "user", "content": turn})
         t0 = time.monotonic()
         first_tool = None
         for _ in range(4):
+            msgs[0]["content"] = system(phone.state() if with_state else None)
             m = chat(llm, model, msgs, tools)
             calls = m.get("tool_calls") or []
             if not calls:
@@ -203,8 +390,8 @@ def run_case(case, llm, model, system, tools, catalog):
         t_reply.append(time.monotonic() - t0)
         if first_tool is not None:
             t_tool.append(first_tool)
-    ok, extra = score(case, phone, phone.spec)
-    wrong_d = [x for x in extra if phone.spec[x[0]]["safety"] == "destructive"]
+    ok, extra = score(case, phone, said)
+    wrong_d = [x for x in extra if phone.spec[x[0]]["safety"] == "spend"]
     return {"cat": case["cat"], "turns": case["turns"], "ok": ok, "wrong": [list(x) for x in extra],
             "wrong_destructive": [list(x) for x in wrong_d], "calls": [list(x) for x in phone.calls], "said": said,
             "tool_s": t_tool, "reply_s": t_reply}
@@ -215,25 +402,47 @@ def pct(xs, p):
     return xs[min(len(xs) - 1, int(p * len(xs)))] if xs else 0.0
 
 
+def rescore(path, catalog):
+    """A results file's calls replayed on a fresh mocked phone and scored by today's cases.py (a scoring fix)."""
+    rows = json.load(open(path))["rows"]
+    by_turns = {tuple(c["turns"]): c for c in CASES}
+    ok = n = 0
+    for r in rows:
+        case = by_turns.get(tuple(r["turns"]))
+        if not case:
+            continue
+        phone = Phone(catalog)
+        for name, args in r["calls"]:
+            phone.run(name, args)
+        good = score(case, phone, r["said"])[0]
+        ok, n = ok + good, n + 1
+        if not good:
+            print(f"FAIL [{case['cat']}] {' / '.join(r['turns'])}  calls={json.dumps(r['calls'])[:200]}")
+    print(f"{ok}/{n} ({ok / max(1, n):.1%})")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--llm", default=os.environ.get("LLM", "http://voice-llm-gateway:8080"))
     ap.add_argument("--model", default=os.environ.get("MODEL", "qwen3-8b"))
     ap.add_argument("--prompt", default=os.path.join(HERE, "phone_tools.py"))
-    # HACK: the stand-in tool list (stand-in-tools.json) until the system-actions core exports its schemas as a file
-    # (system.appcap.json); real fix: read that file here so the bench mocks exactly what the phone runs.
-    ap.add_argument("--catalog", default=os.path.join(HERE, "stand-in-tools.json"))
+    ap.add_argument("--catalog", default=SPEC, help="the App API system spec (the phone's SystemActions, generated)")
+    ap.add_argument("--no-state", action="store_true", help="no phone state in the prompt (the baseline)")
     ap.add_argument("--only", default="")
     ap.add_argument("--out", default="")
+    ap.add_argument("--rescore", default="", help="re-score a results file's calls against cases.py (no LLM)")
     a = ap.parse_args()
     catalog = json.load(open(a.catalog))
-    system = PERSONA + "\n\n" + load_prompt(a.prompt)
+    if a.rescore:
+        return rescore(a.rescore, catalog)
+    phone_prompt = load_prompt(a.prompt)
+    system = lambda state: PERSONA + "\n\n" + phone_prompt(state)
     tools = tools_of(catalog)
     rows = []
     for case in CASES:
         if a.only and not re.search(a.only, case["cat"] + " " + " / ".join(case["turns"])):
             continue
-        r = run_case(case, a.llm, a.model, system, tools, catalog)
+        r = run_case(case, a.llm, a.model, system, tools, catalog, not a.no_state)
         rows.append(r)
         print(("PASS " if r["ok"] else "FAIL ") + f"[{r['cat']}] {' / '.join(r['turns'])}"
               + ("" if r["ok"] else f"  calls={json.dumps(r['calls'])} said={json.dumps(r['said'])[:160]}"), flush=True)
@@ -257,4 +466,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    sys.exit(main())

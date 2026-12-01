@@ -35,7 +35,7 @@ object MediaActions {
     ) = runCatching { c.packageManager.getApplicationLabel(c.packageManager.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg)
 
     private val now =
-        object : SystemAction("media.now", "What's playing: title, artist, app, playing or paused.", Safety.READ) {
+        object : SystemAction("media_now", "What's playing: title, artist, app, playing or paused.", Safety.READ) {
             override fun run(
                 c: Context,
                 args: JSONObject,
@@ -55,7 +55,7 @@ object MediaActions {
 
     private val control =
         object : SystemAction(
-            "media.control", "Play, pause, skip to the next or previous track on what's playing (or one app's player).", Safety.WRITE,
+            "media_control", "Play, pause, skip to the next or previous track on what's playing (or one app's player).", Safety.WRITE,
             """{"command": {"type": "string", "enum": ["play", "pause", "toggle", "next", "previous"]}, "app": {"type": "string"}}""", listOf("command"),
         ) {
             override fun run(
@@ -69,13 +69,13 @@ object MediaActions {
                 if (pkg != null && all.none { it.packageName == pkg }) throw ActionError("${args.optString("app")} isn't playing anything")
                 Media(c).control(cmd, pkg)
                 val say = mapOf("play" to "Playing.", "pause" to "Paused.", "toggle" to "Done.", "next" to "Next track.", "previous" to "Previous track.")[cmd]!!
-                return Done(say, JSONObject().put("command", cmd), SystemText.mediaUndo(cmd)?.let { "media.control" to JSONObject().put("command", it).put("app", args.optString("app")) })
+                return Done(say, JSONObject().put("command", cmd), SystemText.mediaUndo(cmd)?.let { "media_control" to JSONObject().put("command", it).put("app", args.optString("app")) })
             }
         }
 
     private val play =
         object : SystemAction(
-            "media.play", "Play a song, artist, album, playlist or podcast by name, in an app (Spotify, YouTube, YouTube Music...) or the default player.", Safety.WRITE,
+            "media_play", "Play a song, artist, album, playlist or podcast by name, in an app (Spotify, YouTube, YouTube Music...) or the default player.", Safety.WRITE,
             """{"query": {"type": "string"}, "app": {"type": "string"}}""", listOf("query"),
         ) {
             override fun run(
@@ -94,7 +94,7 @@ object MediaActions {
                 pkg?.let(i::setPackage)
                 if (i.resolveActivity(c.packageManager) == null) throw ActionError("$app can't play by name")
                 AppWindows.startActivity(c, i)
-                return Done("Playing $q on $app.", JSONObject().put("package", pkg.orEmpty()), "media.control" to JSONObject().put("command", "pause"))
+                return Done("Playing $q on $app.", JSONObject().put("package", pkg.orEmpty()), "media_control" to JSONObject().put("command", "pause"))
             }
         }
 

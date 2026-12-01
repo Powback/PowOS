@@ -16,7 +16,7 @@
     }
   },
   "actions": {
-    "apps.open": {
+    "apps_open": {
       "summary": "Open an app by name, a settings page (wifi, bluetooth, battery, display...) or a link.",
       "safety": "reversible-write",
       "origin": "official",
@@ -36,10 +36,10 @@
       },
       "endpoint": {
         "method": "POST",
-        "path": "/system/apps.open"
+        "path": "/system/apps_open"
       }
     },
-    "phone.search": {
+    "phone_search": {
       "summary": "Search the phone: apps, contacts and files by name.",
       "safety": "read",
       "origin": "official",
@@ -56,10 +56,10 @@
       },
       "endpoint": {
         "method": "POST",
-        "path": "/system/phone.search"
+        "path": "/system/phone_search"
       }
     },
-    "livetext.open": {
+    "livetext_open": {
       "summary": "Open Live Text: pick text out of the camera view (or an image link) to copy, search or translate.",
       "safety": "reversible-write",
       "origin": "official",
@@ -74,10 +74,10 @@
       },
       "endpoint": {
         "method": "POST",
-        "path": "/system/livetext.open"
+        "path": "/system/livetext_open"
       }
     },
-    "clipboard.get": {
+    "clipboard_get": {
       "summary": "What's on the clipboard.",
       "safety": "read",
       "origin": "official",
@@ -87,10 +87,10 @@
       },
       "endpoint": {
         "method": "POST",
-        "path": "/system/clipboard.get"
+        "path": "/system/clipboard_get"
       }
     },
-    "clipboard.set": {
+    "clipboard_set": {
       "summary": "Copy text to the clipboard.",
       "safety": "reversible-write",
       "origin": "official",
@@ -107,10 +107,10 @@
       },
       "endpoint": {
         "method": "POST",
-        "path": "/system/clipboard.set"
+        "path": "/system/clipboard_set"
       }
     },
-    "drops.send": {
+    "drops_send": {
       "summary": "Send text or a link to another of my devices (my PC, my laptop...): it waits there until opened.",
       "safety": "reversible-write",
       "origin": "official",
@@ -129,10 +129,10 @@
       },
       "endpoint": {
         "method": "POST",
-        "path": "/system/drops.send"
+        "path": "/system/drops_send"
       }
     },
-    "notifications.read": {
+    "notifications_read": {
       "summary": "Read the unread notifications in the shade (messages first), optionally from one app or person.",
       "safety": "read",
       "origin": "official",
@@ -151,10 +151,10 @@
       },
       "endpoint": {
         "method": "POST",
-        "path": "/system/notifications.read"
+        "path": "/system/notifications_read"
       }
     },
-    "notifications.reply": {
+    "notifications_reply": {
       "summary": "Reply to a message notification through its own reply field (WhatsApp, Discord, SMS...). Asks first.",
       "safety": "spend",
       "origin": "official",
@@ -173,7 +173,7 @@
           },
           "key": {
             "type": "string",
-            "description": "a notification key from notifications.read"
+            "description": "a notification key from notifications_read"
           },
           "confirm": {
             "type": "boolean",
@@ -186,12 +186,12 @@
       },
       "endpoint": {
         "method": "POST",
-        "path": "/system/notifications.reply"
+        "path": "/system/notifications_reply"
       },
       "confirm": true,
       "confirm_template": "Reply to a message notification through its own reply field (WhatsApp, Discord, SMS...). Asks first. Ask first; the yes is for the resolved args."
     },
-    "contacts.find": {
+    "contacts_find": {
       "summary": "Find a contact by spoken name (fuzzy): their numbers.",
       "safety": "read",
       "origin": "official",
@@ -208,10 +208,10 @@
       },
       "endpoint": {
         "method": "POST",
-        "path": "/system/contacts.find"
+        "path": "/system/contacts_find"
       }
     },
-    "phone.call": {
+    "phone_call": {
       "summary": "Call a contact (spoken name) or a number. Asks first.",
       "safety": "spend",
       "origin": "official",
@@ -237,12 +237,12 @@
       },
       "endpoint": {
         "method": "POST",
-        "path": "/system/phone.call"
+        "path": "/system/phone_call"
       },
       "confirm": true,
       "confirm_template": "Call a contact (spoken name) or a number. Asks first. Ask first; the yes is for the resolved args."
     },
-    "sms.send": {
+    "sms_send": {
       "summary": "Send a text message (SMS) to a contact or number. Asks first.",
       "safety": "spend",
       "origin": "official",
@@ -267,12 +267,12 @@
       },
       "endpoint": {
         "method": "POST",
-        "path": "/system/sms.send"
+        "path": "/system/sms_send"
       },
       "confirm": true,
       "confirm_template": "Send a text message (SMS) to a contact or number. Asks first. Ask first; the yes is for the resolved args."
     },
-    "media.now": {
+    "media_now": {
       "summary": "What's playing: title, artist, app, playing or paused.",
       "safety": "read",
       "origin": "official",
@@ -282,10 +282,10 @@
       },
       "endpoint": {
         "method": "POST",
-        "path": "/system/media.now"
+        "path": "/system/media_now"
       }
     },
-    "media.control": {
+    "media_control": {
       "summary": "Play, pause, skip to the next or previous track on what's playing (or one app's player).",
       "safety": "reversible-write",
       "origin": "official",
@@ -312,10 +312,10 @@
       },
       "endpoint": {
         "method": "POST",
-        "path": "/system/media.control"
+        "path": "/system/media_control"
       }
     },
-    "media.play": {
+    "media_play": {
       "summary": "Play a song, artist, album, playlist or podcast by name, in an app (Spotify, YouTube, YouTube Music...) or the default player.",
       "safety": "reversible-write",
       "origin": "official",
@@ -335,10 +335,10 @@
       },
       "endpoint": {
         "method": "POST",
-        "path": "/system/media.play"
+        "path": "/system/media_play"
       }
     },
-    "maps.directions": {
+    "maps_directions": {
       "summary": "Directions (with the travel time) to a place or address, by car, walking, bike or transit, in the maps app.",
       "safety": "reversible-write",
       "origin": "official",
@@ -364,10 +364,10 @@
       },
       "endpoint": {
         "method": "POST",
-        "path": "/system/maps.directions"
+        "path": "/system/maps_directions"
       }
     },
-    "location.share": {
+    "location_share": {
       "summary": "Share where I am now as a maps link (the share sheet: the user picks who gets it).",
       "safety": "reversible-write",
       "origin": "official",
@@ -377,7 +377,7 @@
       },
       "endpoint": {
         "method": "POST",
-        "path": "/system/location.share"
+        "path": "/system/location_share"
       }
     },
     "alarm_set": {
@@ -644,14 +644,14 @@
               "string",
               "integer"
             ],
-            "description": "ISO local date-time (2026-12-01T15:00), a time of day (15:00: today, or tomorrow when past), or epoch ms"
+            "description": "a day + time (friday 09:00, tomorrow 15:00), ISO local date-time (2026-12-01T15:00), or a time of day (15:00: today, or tomorrow when past)"
           },
           "end": {
             "type": [
               "string",
               "integer"
             ],
-            "description": "ISO local date-time (2026-12-01T15:00), a time of day (15:00: today, or tomorrow when past), or epoch ms"
+            "description": "a day + time (friday 09:00, tomorrow 15:00), ISO local date-time (2026-12-01T15:00), or a time of day (15:00: today, or tomorrow when past)"
           },
           "minutes": {
             "type": "integer"
@@ -667,7 +667,7 @@
       }
     },
     "event_move": {
-      "summary": "Move a calendar event; its length kept unless end is given.",
+      "summary": "Move a calendar event (a bare time of day keeps its day); its length kept unless end is given.",
       "safety": "reversible-write",
       "origin": "official",
       "inputs": {
@@ -681,14 +681,14 @@
               "string",
               "integer"
             ],
-            "description": "ISO local date-time (2026-12-01T15:00), a time of day (15:00: today, or tomorrow when past), or epoch ms"
+            "description": "a day + time (friday 09:00, tomorrow 15:00), ISO local date-time (2026-12-01T15:00), or a time of day (15:00: today, or tomorrow when past)"
           },
           "end": {
             "type": [
               "string",
               "integer"
             ],
-            "description": "ISO local date-time (2026-12-01T15:00), a time of day (15:00: today, or tomorrow when past), or epoch ms"
+            "description": "a day + time (friday 09:00, tomorrow 15:00), ISO local date-time (2026-12-01T15:00), or a time of day (15:00: today, or tomorrow when past)"
           }
         }
       },
@@ -721,7 +721,7 @@
       "confirm_template": "Delete a calendar event (undo re-creates it). Ask first; the yes is for the resolved args."
     },
     "events_next": {
-      "summary": "What's next: the coming events of the next week.",
+      "summary": "What's next: the coming events of the next week, with the ids event_move and event_cancel take.",
       "safety": "read",
       "origin": "official",
       "inputs": {
@@ -749,7 +749,7 @@
               "string",
               "integer"
             ],
-            "description": "ISO local date-time (2026-12-01T15:00), a time of day (15:00: today, or tomorrow when past), or epoch ms"
+            "description": "a day + time (friday 09:00, tomorrow 15:00), ISO local date-time (2026-12-01T15:00), or a time of day (15:00: today, or tomorrow when past)"
           },
           "minutes": {
             "type": "integer"
@@ -776,7 +776,7 @@
               "string",
               "integer"
             ],
-            "description": "ISO local date-time (2026-12-01T15:00), a time of day (15:00: today, or tomorrow when past), or epoch ms"
+            "description": "a day + time (friday 09:00, tomorrow 15:00), ISO local date-time (2026-12-01T15:00), or a time of day (15:00: today, or tomorrow when past)"
           },
           "place": {
             "type": "object",

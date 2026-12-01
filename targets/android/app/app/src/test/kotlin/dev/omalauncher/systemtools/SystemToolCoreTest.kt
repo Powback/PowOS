@@ -95,4 +95,17 @@ class SystemToolCoreTest {
         assertEquals(SystemToolCore.ACTIONS.toSet() + registry, acts.keys().asSequence().toSet())
         for (a in SystemToolCore.CONFIRM) assertEquals(a, "spend", acts.getJSONObject(a).getString("safety"))
     }
+
+    /** Spoken day + time (CalendarTools.parse): today 2026-12-01 is a Tuesday. */
+    @Test
+    fun dayTimeWords() {
+        val tue = java.time.LocalDate.of(2026, 12, 1)
+        assertEquals(java.time.LocalDateTime.of(2026, 12, 4, 9, 0), SystemToolCore.dayTime("friday 09:00", tue))
+        assertEquals(java.time.LocalDateTime.of(2026, 12, 5, 10, 0), SystemToolCore.dayTime("Saturday at 10am", tue))
+        assertEquals(java.time.LocalDateTime.of(2026, 12, 7, 9, 0), SystemToolCore.dayTime("monday 9", tue))
+        assertEquals(java.time.LocalDateTime.of(2026, 12, 2, 15, 0), SystemToolCore.dayTime("tomorrow 3pm", tue))
+        assertEquals(java.time.LocalDateTime.of(2026, 12, 1, 18, 30), SystemToolCore.dayTime("tuesday 18:30", tue))
+        assertEquals(null, SystemToolCore.dayTime("15:00", tue))
+        assertEquals(null, SystemToolCore.dayTime("someday 15:00", tue))
+    }
 }
