@@ -11,6 +11,9 @@ self-optimize loop runs this and fixes the worst miss.
 """
 import argparse, collections, datetime as dt, glob, json, os, re, subprocess, sys
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import transcripts  # the shared window-aware loader (mtime filter, block index, one parse per file)
+
 READ_TOOLS = {'Read', 'Grep', 'Glob'}
 EDIT_TOOLS = {'Edit', 'Write'}
 
@@ -53,11 +56,7 @@ def cat_of(tool):
 def scan(path, since):
     calls = {}  # message id -> [context tokens, category, output tokens]
     lo = hi = None  # first/last in-window timestamp seen (any event type) - this call's wall-clock span
-    for line in open(path, errors='replace'):
-        try:
-            e = json.loads(line)
-        except ValueError:
-            continue
+    for e in transcripts.events(path, since):
         ts = e.get('timestamp') or ''
         if ts and ts >= since:
             lo = ts if lo is None or ts < lo else lo
@@ -100,11 +99,7 @@ def call_timings(path, since=''):
     first_edit_seen = False
     reads_before_edit = 0
     reads_per_file = collections.Counter()
-    for line in open(path, errors='replace'):
-        try:
-            e = json.loads(line)
-        except ValueError:
-            continue
+    for e in transcripts.events(path, since):
         raw_ts = e.get('timestamp') or ''
         if since and raw_ts < since:
             continue
@@ -165,11 +160,7 @@ def queue_wait(path, since=''):
     (see the *_RE above). A result's gate wait counts once (its largest number: the summary repeats it)."""
     issued, cmds = {}, {}
     w = {'gate_s': 0, 'build_s': 0, 'verify_s': 0}
-    for line in open(path, errors='replace'):
-        try:
-            e = json.loads(line)
-        except ValueError:
-            continue
+    for e in transcripts.events(path, since):
         raw = e.get('timestamp') or ''
         if since and raw < since:
             continue
@@ -206,11 +197,7 @@ def commit_land_latency(path, since=''):
     the window -> minutes to the transcript's last entry, unlanded=True. None when the agent made no commit."""
     first_commit = landed = last = None
     pending = {}
-    for line in open(path, errors='replace'):
-        try:
-            e = json.loads(line)
-        except ValueError:
-            continue
+    for e in transcripts.events(path, since):
         raw = e.get('timestamp') or ''
         if since and raw < since:
             continue
@@ -291,11 +278,7 @@ def tool_waste(path, since=''):
     Small results (<1k tokens) count as useful unless they errored: their cost is the call, not the output.
     ctx_add * later_calls = the tokens this result is re-read as context by every later call (cache reads)."""
     evs = []
-    for line in open(path, errors='replace'):
-        try:
-            e = json.loads(line)
-        except ValueError:
-            continue
+    for e in transcripts.events(path, since):
         if (e.get('timestamp') or '') >= since and e.get('type') in ('assistant', 'user'):
             evs.append(e)
     uses, later_txt, offs, pos = {}, [], [], 0
@@ -412,7 +395,7 @@ def main():
     ap.add_argument('--tools', action='store_true', help='per-tool OUTPUT size + waste (errors, repeats, unreferenced, polls)')
     a = ap.parse_args()
     since = a.since or (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=a.hours)).strftime('%Y-%m-%dT%H:%M')
-    files = [f for f in glob.glob(a.root + '/*PowOS*/**/*.jsonl', recursive=True) if os.path.getmtime(f) > 0]
+    files = transcripts.window_files(glob.glob(a.root + '/*PowOS*/**/*.jsonl', recursive=True), since)
     if a.tools:
         tools_report(files, since, a.json); return
     agents, minutes, timings, qwait, cats, n = {}, {}, {}, {}, collections.Counter(), collections.Counter()

@@ -20,6 +20,7 @@ import argparse, collections, datetime as dt, glob, json, os, re, subprocess, sy
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import efficiency as eff  # CATS, cat_of, TOOL_CAT - one categorization, shared with efficiency.py
+import transcripts  # shared loader: window filter + on-disk cache of per-file results
 
 ROOT = os.path.expanduser('~/.claude/projects')
 MAX_LINES = 60
@@ -76,49 +77,44 @@ def load(path):
     raw_texts = []
     msg_ctx = {}
     last_result_ts = None
-    with open(path, errors='replace') as f:
-        for line in f:
-            try:
-                e = json.loads(line)
-            except ValueError:
-                continue
-            etype = e.get('type')
-            ts = eff.parse_ts(e.get('timestamp'))
-            m = e.get('message') or {}
-            if etype == 'assistant':
-                u = m.get('usage') or {}
-                ctx = u.get('input_tokens', 0) + u.get('cache_read_input_tokens', 0) + u.get('cache_creation_input_tokens', 0)
-                mid = m.get('id')
-                msg_ctx[mid] = ctx
-                content = m.get('content') or []
-                turn_tool_uses = [x for x in content if isinstance(x, dict) and x.get('type') == 'tool_use']
-                turn_model_s = (max(0.0, (ts - last_result_ts).total_seconds())
-                                 if turn_tool_uses and ts is not None and last_result_ts is not None else 0.0)
+    for e in transcripts.events(path):
+        etype = e.get('type')
+        ts = eff.parse_ts(e.get('timestamp'))
+        m = e.get('message') or {}
+        if etype == 'assistant':
+            u = m.get('usage') or {}
+            ctx = u.get('input_tokens', 0) + u.get('cache_read_input_tokens', 0) + u.get('cache_creation_input_tokens', 0)
+            mid = m.get('id')
+            msg_ctx[mid] = ctx
+            content = m.get('content') or []
+            turn_tool_uses = [x for x in content if isinstance(x, dict) and x.get('type') == 'tool_use']
+            turn_model_s = (max(0.0, (ts - last_result_ts).total_seconds())
+                             if turn_tool_uses and ts is not None and last_result_ts is not None else 0.0)
+            for x in content:
+                if not isinstance(x, dict):
+                    continue
+                if x.get('type') == 'text':
+                    raw_texts.append(redact(x.get('text', ''))[:4000])
+                elif x.get('type') == 'tool_use':
+                    c = {'id': x.get('id'), 'name': x.get('name'), 'input': x.get('input') or {},
+                         'msg_id': mid, 'ctx': ctx, 'is_error': None, 'result': '',
+                         'issued_ts': ts, 'model_s': turn_model_s, 'tool_s': 0.0}
+                    turn_model_s = 0.0  # only the first tool_use of a turn is charged the gap
+                    pending[x.get('id')] = c
+                    calls.append(c)
+        elif etype == 'user':
+            content = m.get('content')
+            if isinstance(content, list):
                 for x in content:
-                    if not isinstance(x, dict):
-                        continue
-                    if x.get('type') == 'text':
-                        raw_texts.append(redact(x.get('text', ''))[:4000])
-                    elif x.get('type') == 'tool_use':
-                        c = {'id': x.get('id'), 'name': x.get('name'), 'input': x.get('input') or {},
-                             'msg_id': mid, 'ctx': ctx, 'is_error': None, 'result': '',
-                             'issued_ts': ts, 'model_s': turn_model_s, 'tool_s': 0.0}
-                        turn_model_s = 0.0  # only the first tool_use of a turn is charged the gap
-                        pending[x.get('id')] = c
-                        calls.append(c)
-            elif etype == 'user':
-                content = m.get('content')
-                if isinstance(content, list):
-                    for x in content:
-                        if isinstance(x, dict) and x.get('type') == 'tool_result':
-                            c = pending.get(x.get('tool_use_id'))
-                            if c is not None:
-                                c['is_error'] = bool(x.get('is_error'))
-                                c['result'] = text_of(x.get('content'))
-                                if ts is not None and c.get('issued_ts') is not None:
-                                    c['tool_s'] = max(0.0, (ts - c['issued_ts']).total_seconds())
-                    if ts is not None:
-                        last_result_ts = ts
+                    if isinstance(x, dict) and x.get('type') == 'tool_result':
+                        c = pending.get(x.get('tool_use_id'))
+                        if c is not None:
+                            c['is_error'] = bool(x.get('is_error'))
+                            c['result'] = text_of(x.get('content'))
+                            if ts is not None and c.get('issued_ts') is not None:
+                                c['tool_s'] = max(0.0, (ts - c['issued_ts']).total_seconds())
+                if ts is not None:
+                    last_result_ts = ts
     for c in calls:  # ctx already set per message id
         c['ctx'] = msg_ctx.get(c['msg_id'], c['ctx'])
     return calls, raw_texts
@@ -206,6 +202,16 @@ def board_fixed_status(titles, timeout=3):
 
 
 def analyze(path, since=''):
+    """The digest of one transcript (`since` is accepted for the callers, the digest covers the whole file). The
+    file-only part is cached on disk by (path, size, mtime); the board lookup for logged friction stays live."""
+    d = transcripts.cached('retro', path, _analyze_file)
+    fr_titles = d.pop('_fr_titles')
+    fr_status = board_fixed_status(fr_titles)
+    d['friction'] = [{'title': t, 'status': fr_status.get(t, 'unknown')} for t in fr_titles]
+    return {k: d[k] for k in _KEYS}
+
+
+def _analyze_file(path):
     calls, raw_texts = load(path)
     for c in calls:
         c['cat'] = eff.cat_of(c)
@@ -265,7 +271,6 @@ def analyze(path, since=''):
             misled.append(snippet.strip())
 
     fr_titles = friction_logged(calls)
-    fr_status = board_fixed_status(fr_titles)
 
     # Time: model_s (thinking between a tool_result and the next tool_use) vs tool_s (tool_use -> its own
     # tool_result), summed from load()'s per-call timing - same method as efficiency.py's call_timings(),
@@ -289,11 +294,16 @@ def analyze(path, since=''):
         'reread_files': reread_files[:8],
         'waits': len(waits), 'long_sleeps': [short_cmd(c) for c in long_sleeps],
         'misled': misled[:5],
-        'friction': [{'title': t, 'status': fr_status.get(t, 'unknown')} for t in fr_titles],
+        'friction': None, '_fr_titles': fr_titles,
         'model_s': round(model_s), 'tool_s': round(tool_s),
         'sec_per_call': round(tool_s / len(calls), 1) if calls else 0.0,
         'time_by_cat': [(k, round(v)) for k, v in time_by_cat.most_common(6) if v > 0],
     }
+
+
+_KEYS = ('path', 'calls', 'ctx_tokens', 'wasted_tokens', 'permissions', 'perm_examples', 'errors', 'err_examples',
+         'retries', 'hunt_before_edit', 'first_edit_idx', 'reread_files', 'waits', 'long_sleeps', 'misled', 'friction',
+         'model_s', 'tool_s', 'sec_per_call', 'time_by_cat')
 
 
 def render(d, lines_budget=MAX_LINES):

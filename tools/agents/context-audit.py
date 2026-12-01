@@ -21,6 +21,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import importlib.util
 _spec = importlib.util.spec_from_file_location('retro', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'retro.py'))
 retro = importlib.util.module_from_spec(_spec); _spec.loader.exec_module(retro)
+import transcripts  # shared loader + on-disk per-file cache (efficiency.py, retro.py)
 
 ROOT = os.path.expanduser('~/.claude/projects')
 # ~/pw/<wt>/, ~/Projects/PowOS[/.claude/worktrees/<wt>]/, /tmp copies -> repo-relative
@@ -144,18 +145,26 @@ def agents(days):
     for f in glob.glob(os.path.join(ROOT, '*', '*', 'subagents', 'agent-*.jsonl')):
         if os.path.getmtime(f) < cut:
             continue
-        brief = first_prompt(f)
-        if not is_powos(brief):
-            continue
-        try:
-            calls, texts = retro.load(f)
-        except Exception:
-            continue
-        if not calls:
-            continue
-        out.append(digest(f, brief, calls, texts))
+        d = transcripts.cached('context-audit', f, _one)
+        if d is not None:
+            out.append(d)
     out.sort(key=lambda a: a['mtime'])
     return out
+
+
+def _one(f):
+    """One transcript's digest, or None (not a PowOS brief / unreadable / no calls) - a pure function of the file,
+    so transcripts.cached() keeps it on disk by (path, size, mtime)."""
+    brief = first_prompt(f)
+    if not is_powos(brief):
+        return None
+    try:
+        calls, texts = retro.load(f)
+    except Exception:
+        return None
+    if not calls:
+        return None
+    return digest(f, brief, calls, texts)
 
 
 def digest(f, brief, calls, texts):
