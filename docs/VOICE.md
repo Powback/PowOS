@@ -183,6 +183,30 @@ transcribe just to listen for the wake word."
   `voice: route:` log). Settings → voice → headset: "use headset mic during a session", "headset button starts PowOS"
   (off disables the activity, so the press goes to another app). Device check: `tools/phone/verify/bt-headset-route.sh`
   (read-only; skips without a headset). Dictation stays on the phone mic.
+- **Built 12-01** (`targets/android/app/.../wake/`):
+  - [x] Model: **microWakeWord** v2 (esphome/micro-wake-word-models, **Apache-2.0**, 52-60 KB int8 streaming TFLite each;
+    bundled `assets/wake/` hey_jarvis, okay_nabu, hey_mycroft + NOTICE). openWakeWord was rejected: its pretrained
+    wake-word heads are CC BY-NC-SA 4.0 (non-commercial) and it needs three models (~1.3 MB) per phrase. Runtime: LiteRT
+    1.0.1 (`com.google.ai.edge.litert`), one thread, CPU. No "hey luna" model exists yet: a custom phrase means training
+    one with microWakeWord's pipeline (left).
+  - [x] Features: `MicroFrontend.kt`, a 1:1 port of TFLite Micro's fixed-point microfrontend with pymicro-features'
+    settings (30 ms / 10 ms, 40 mel 125-7500 Hz, noise reduction, PCAN, log); unit-tested against pymicro-features on
+    `say "hey jarvis"` (WakeWordTest). Reference on the Mac (pymicro-features + ai-edge-litert): hey_jarvis scores
+    255/255 on that clip, 0/255 on 3 s of other speech.
+  - [x] `WakeWordService`: foreground service type microphone (Android's mic indicator), VOICE_RECOGNITION 16 kHz, 10 ms
+    reads into a 1.5 s RAM ring (`AudioRing`) + the detector; hit = mean of the last 5 probabilities over the model's
+    cutoff after 20 warm-up steps (ESPHome's rule). Yields the mic to every other recording (`MicGate.tryEnter`: never
+    preempts, any `enter` preempts it), listens again once the mic is free. A hit puts the last 0.5 s in `Preroll` and
+    opens the assistant (`PowosVoiceInteractionService.show`), whose converse sends that audio first.
+  - [x] Settings > voice: wake word on/off (default off), phrase, listens always / screen on / charging, and the cost
+    line from the listener's own thread CPU time (`shell-data/wake-stats.json`, store "wake-stats"). Wake keys stay on
+    the phone (never sent as VoiceAgent's `wake_word`). Gate VO1 covers the rows.
+  - Non-root path = the foreground service. `HotwordDetectionService` needs `CAPTURE_AUDIO_HOTWORD`/
+    `MANAGE_HOTWORD_DETECTION` (privileged, preinstalled assistant): on the rooted OnePlus that is the system module's
+    priv-app path (left); Android refuses a microphone service started from the background, so it starts from home
+    (the store write) and the app's start, and logs a refusal (tag `wakeword`).
+  - [ ] Measure on the OnePlus (queue.sh, no touch): CPU % + battery mA over 30 min screen off and on, wake word on vs
+    off; false accepts on 30 min of room/media audio; misses on spoken triggers; wake -> listening time. Results here.
 - Measure: battery/CPU of the wake-word loop per hour (screen off, screen on), false accepts per hour on a day of
   audio, misses on 50 spoken triggers; voice session start time from wake → listening.
 

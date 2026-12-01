@@ -3,8 +3,9 @@
  * mock bridge's voice.catalog / voice.preview (bridge.ts). The hub's voice tile opens the screen; the brains and voices
  * are the catalogue's; each pick lands at once in the shell's store "voice" (what VoiceSession.kt reads on every start)
  * and the engine + when-unreachable in "speech" (GpuSpeech.kt, the keyboard's voice.settings); the preview plays the
- * picked voice; the settings search finds the screen by "voice", "speech", "wake" and "headset" (its Bluetooth
- * headset rows: mic during a session, the button starts PowOS - assist/HeadsetVoiceActivity.kt).
+ * picked voice; the wake word's phrase and "listens" rows show once it's on; the settings search finds the screen by
+ * "voice", "speech", "wake" and "headset" (its Bluetooth headset rows: mic during a session, the button starts PowOS -
+ * assist/HeadsetVoiceActivity.kt).
  */
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -37,6 +38,8 @@ const PICKS = [
   ["barge-in", "off"],
   ["end of speech", "long"],
   ["wake word", "on"],
+  ["phrase", "Okay Nabu"],
+  ["listens", "screen on"],
   ["transcription", "on the phone"],
   ["when unreachable", "say so"],
   ["use headset mic during a session", "off"],
@@ -49,6 +52,8 @@ const WANT = {
   bargeIn: false,
   endOfSpeech: "long",
   wakeWord: true,
+  wakePhrase: "okay_nabu",
+  wakeWhen: "screen",
   offline: "error",
   headsetMic: false,
   headsetButton: false,

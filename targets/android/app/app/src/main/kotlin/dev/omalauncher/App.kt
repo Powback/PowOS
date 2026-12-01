@@ -24,6 +24,8 @@ class App : Application() {
             powosUpdates()
             // Every .pow site as a launcher app, kept in sync with PowStation's catalog (WebApps; the user 11-23).
             dev.omalauncher.shell.WebApps.start(this)
+            // The wake word listens again after the app restarts, when Settings > voice has it on (docs/VOICE.md).
+            dev.omalauncher.wake.WakeWordService.sync(this)
         }
         // SystemUI's binding to the recents service (and with it the gesture input) back after the process dies.
         dev.omalauncher.system.RecentsWatchdog.start(this)

@@ -1,0 +1,5 @@
+Wake word models (hey_jarvis, okay_nabu, hey_mycroft .tflite)
+microWakeWord v2 models by Kevin Ahrendt, from https://github.com/esphome/micro-wake-word-models
+Licensed under the Apache License, Version 2.0 (assets/licenses/apache-2.0.txt).
+Feature frontend in wake/MicroFrontend.kt is a port of TensorFlow Lite Micro's microfrontend
+(Copyright The TensorFlow Authors, Apache License 2.0).

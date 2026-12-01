@@ -629,6 +629,8 @@ class ShellBridge(
                     // A game's window task shows its own counter (the bar's meter is hidden under a full-screen game).
                     andro.marchy.GameFpsCounter.on = runCatching { JSONObject(it).optBoolean("on") }.getOrDefault(false)
                 }
+                // Settings > voice: the wake word's switch, phrase and "when" apply now (wake/WakeWordService.kt).
+                if (a.getString(0) == "voice") dev.omalauncher.wake.WakeWordService.sync(context)
                 Unit
             }
             // SI1: the one search/chat bar input home's bar (and its search widget) and the launcher overlay share (barsync.ts):

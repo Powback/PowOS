@@ -67,6 +67,19 @@ internal class MicGate(
         return turn
     }
 
+    /**
+     * A background listener's turn (the wake word, wake/WakeWordService.kt): only when nobody holds the mic - it never
+     * stops a recording, while any [enter] stops it. Null = the mic is in use, try later.
+     */
+    fun tryEnter(): Turn? =
+        synchronized(this) {
+            if (holder != null) return null
+            Turn().also {
+                holder = it
+                open++
+            }
+        }
+
     /** Its recorder is released: the next one may open. */
     fun leave(turn: Turn) {
         synchronized(this) {

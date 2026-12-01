@@ -788,6 +788,12 @@
             </intent-filter>
         </service>
 
+        <!-- The on-device wake word (wake/WakeWordService.kt, docs/VOICE.md): a microphone service, so the mic indicator shows. -->
+        <service
+            android:name=".wake.WakeWordService"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
+
         <service
             android:name=".LinuxService"
             android:exported="false"

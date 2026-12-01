@@ -30,6 +30,54 @@ const OFFLINE: [VoicePrefs["offline"], string][] = [
   ["error", "say so"],
 ];
 
+const WAKE_PHRASES: [VoicePrefs["wakePhrase"], string][] = [
+  ["hey_jarvis", "Hey Jarvis"],
+  ["okay_nabu", "Okay Nabu"],
+  ["hey_mycroft", "Hey Mycroft"],
+];
+const WAKE_WHEN: [VoicePrefs["wakeWhen"], string][] = [
+  ["always", "always"],
+  ["screen", "screen on"],
+  ["charging", "charging"],
+];
+
+/** What the wake word's listener measured on this phone (WakeWordService.kt WakeStats, store "wake-stats"). */
+interface WakeStats {
+  listenMs?: number;
+  cpuMs?: number;
+  hits?: number;
+}
+
+/** Its cost per day of listening, from its own measured CPU time; nothing until it has listened 10 minutes. */
+export function wakeCost(s: WakeStats | null): string {
+  if (!s?.listenMs || s.listenMs < 600_000) return "cost: measured after 10 minutes of listening";
+  const share = (s.cpuMs ?? 0) / s.listenMs;
+  const perDay = (share * 24 * 60).toFixed(1);
+  return `cost: ${perDay} min of CPU per day of listening (${(share * 100).toFixed(2)}% of a core) · ${s.hits ?? 0} wakes`;
+}
+
+/** The wake word's rows: the switch, then (on) its phrase, when it listens and what it costs. */
+function WakeRows({ p }: { p: VoicePrefs }) {
+  const [stats, setStats] = useState<WakeStats | null>(null);
+  useEffect(() => {
+    if (p.wakeWord) powos.store.get<WakeStats>("wake-stats").then(setStats, () => setStats(null));
+  }, [p.wakeWord]);
+  const toggle = <Segmented options={["off", "on"]} picked={p.wakeWord ? 1 : 0} onPick={(i) => setVoicePrefs({ wakeWord: i === 1 })} />;
+  if (!p.wakeWord) return <Option label="wake word">{toggle}</Option>;
+  return (
+    <>
+      <Option label="wake word">{toggle}</Option>
+      <Option label="phrase">
+        <Chips name="phrase" choices={WAKE_PHRASES} picked={p.wakePhrase} onPick={(v) => setVoicePrefs({ wakePhrase: v })} />
+      </Option>
+      <Option label="listens">
+        <Chips name="listens" choices={WAKE_WHEN} picked={p.wakeWhen} onPick={(v) => setVoicePrefs({ wakeWhen: v })} />
+      </Option>
+      <div class="scr-note muted">{`On the phone only: nothing is recorded or sent until it hears the phrase. ${wakeCost(stats)}`}</div>
+    </>
+  );
+}
+
 /** A brain choice: [label, provider, model]; "" = Auto (the server's). */
 type Brain = [string, string, string];
 
@@ -113,7 +161,7 @@ export function VoiceScreen() {
         <Option label="end of speech">
           <Segmented options={END_OF_SPEECH} picked={END_OF_SPEECH.indexOf(p.endOfSpeech)} onPick={(i) => setVoicePrefs({ endOfSpeech: END_OF_SPEECH[i] })} />
         </Option>
-        <Option label="wake word">{onOff(p.wakeWord, (on) => setVoicePrefs({ wakeWord: on }))}</Option>
+        <WakeRows p={p} />
         <Option label="transcription">
           <Chips name="transcription" choices={ENGINES} picked={speechEngine.value} onPick={(v) => (speechEngine.value = v)} />
         </Option>

@@ -410,7 +410,12 @@ export interface VoicePrefs {
   backchannel: boolean;
   bargeIn: boolean;
   endOfSpeech: "short" | "adaptive" | "long";
+  /** The on-device wake word (WakeWordService.kt): never recorded or sent until it's heard. */
   wakeWord: boolean;
+  /** Its phrase: a bundled model's id (WakeModels.kt). */
+  wakePhrase: "hey_jarvis" | "okay_nabu" | "hey_mycroft";
+  /** When it listens: always, only with the screen on, only while charging. */
+  wakeWhen: "always" | "screen" | "charging";
   /** When the voice server can't be reached: ask, dictate on the phone (shown), or say so. */
   offline: "ask" | "on-device" | "error";
   /** A conversation's mic and reply on a connected Bluetooth headset (VoiceSession.kt HeadsetRouter); off = the phone's. */
@@ -426,6 +431,8 @@ export const VOICE_DEFAULTS: VoicePrefs = {
   bargeIn: true,
   endOfSpeech: "adaptive",
   wakeWord: false,
+  wakePhrase: "hey_jarvis",
+  wakeWhen: "always",
   offline: "ask",
   headsetMic: true,
   headsetButton: true,

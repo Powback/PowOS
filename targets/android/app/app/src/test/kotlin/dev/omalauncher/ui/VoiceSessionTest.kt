@@ -72,7 +72,7 @@ class VoiceSessionTest {
         assertEquals("general", talk.model)
         assertEquals("af_heart", talk.voice)
         assertEquals(1.5f, talk.speed)
-        assertEquals(false, talk.wakeWord)
+        assertEquals(null, talk.wakeWord) // the phone's own wake word (wake/), never the server's
         assertEquals("vllm", VoiceSettings.from(VoiceSettings.merged(stored, "keyboard", null)).provider)
         assertEquals("bf_emma", VoiceSettings.from(VoiceSettings.merged(stored, "voice", JSONObject("""{"voice":"bf_emma"}"""))).voice)
         assertEquals(VoiceSettings(), VoiceSettings.from(VoiceSettings.merged(null, "voice", null)))

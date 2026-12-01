@@ -71,7 +71,8 @@ internal data class VoiceSettings(
             page: JSONObject?,
         ): JSONObject {
             val out = JSONObject()
-            stored?.keys()?.forEach { k -> if (k != "brains") out.put(k, stored.get(k)) }
+            // The wake word is the phone's own (wake/): the session it opens is already awake, so it never goes to the server.
+            stored?.keys()?.forEach { k -> if (k != "brains" && !k.startsWith("wake")) out.put(k, stored.get(k)) }
             stored?.optJSONObject("brains")?.optJSONObject(surface)?.let { b ->
                 out.put("provider", b.optString("provider")).put("model", b.optString("model"))
             }
@@ -445,6 +446,20 @@ internal class VoicePlayer(
  * is measured per turn ("voice.latency"). GPU dictation ([StreamSession]) runs on a DICTATE session: its events, its
  * mic through [source], [flush] at its stop.
  */
+/** Audio a wake-word hit hands to the conversation it opens: taken once, by the next converse start within [TTL_MS]. */
+internal object Preroll {
+    private const val TTL_MS = 8000L
+    private var pcm: ByteArray? = null
+    private var at = 0L
+
+    @Synchronized fun put(b: ByteArray) {
+        pcm = b
+        at = SystemClock.elapsedRealtime()
+    }
+
+    @Synchronized fun take(): ByteArray? = pcm.takeIf { SystemClock.elapsedRealtime() - at < TTL_MS }.also { pcm = null }
+}
+
 internal class VoiceSession(
     private val context: Context,
     val mode: VoiceProtocol.Mode,
@@ -509,6 +524,8 @@ internal class VoiceSession(
                 main.post { end("voice: $what unreachable (voiceagent.pow: ${e.message ?: e.javaClass.simpleName})") }
             }
         }
+        // The wake word's last ~0.5 s (wake/WakeWordService.kt), so the words said right after the name aren't cut.
+        if (mode == VoiceProtocol.Mode.CONVERSE) Preroll.take()?.let { p -> synchronized(chunks) { chunks.write(p, p.size) } }
         source.start { b, n -> synchronized(chunks) { chunks.write(b, n) } }
     }
 
