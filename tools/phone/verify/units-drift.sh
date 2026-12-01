@@ -7,7 +7,7 @@
 # 4 files of the drift). lib-install.sh removes its copy after each install since then. Read-only, no touch.
 # Exit 0 PASS, 1 FAIL, 5 SKIP (the phone can't be reached).
 set -uo pipefail
-here=$(cd "$(dirname "$0")" && pwd); T=$here/..; A="$T/adb.sh"
+here=$(cd "$(dirname "$0")" && pwd); T=$here/..
 . "$here/base.sh"
 NF=0; bad() { echo "FAIL: $*"; NF=$((NF + 1)); }
 a=$(sh_ "sh /data/powos/powos-units.sh check 2>&1 | tail -20")

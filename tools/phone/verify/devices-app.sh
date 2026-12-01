@@ -13,7 +13,7 @@
 # Touch-free (DOM reads + one toggle click in the app's page). Exit 0 PASS, 1 FAIL, 3 not now, 5 SKIP.
 set -uo pipefail
 CASE=${1:-}; case $CASE in missing|same) ;; *) echo "usage: devices-app.sh missing|same"; exit 2 ;; esac
-here=$(cd "$(dirname "$0")" && pwd); T=$here/..; A="$T/adb.sh"
+here=$(cd "$(dirname "$0")" && pwd); T=$here/..
 OUT=${OUT:-$HOME/.cache/powos-verify/devices-app-$CASE-$(date +%m%d-%H%M)}; mkdir -p "$OUT"
 . "$here/base.sh"
 . "$here/window-lock.sh"

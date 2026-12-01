@@ -13,7 +13,7 @@
 # The editor saves the layout on close - unchanged here (a tap selects, nothing moved). Screencaps are analysed on the
 # phone (PowOS's python, the raw file deleted after). Exit 0 PASS, 1 FAIL, 3 not now / touched, 5 SKIP.
 set -uo pipefail
-here=$(cd "$(dirname "$0")" && pwd); T=$here/..; A="$T/adb.sh"
+here=$(cd "$(dirname "$0")" && pwd); T=$here/..
 OUT=${OUT:-$HOME/.cache/powos-verify/gamepad-editor-$(date +%m%d-%H%M)}; mkdir -p "$OUT"
 . "$here/base.sh"
 . "$here/window-lock.sh"
