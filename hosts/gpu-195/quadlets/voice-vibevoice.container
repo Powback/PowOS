@@ -1,0 +1,40 @@
+# gpu-195 voice: VibeVoice-ASR (microsoft/VibeVoice-ASR-HF, Qwen2.5-7B decoder) - speech to text with speaker
+# diarization ("Who, When, What"), OpenAI /v1/audio/transcriptions + /v1/audio/diarize on :8003, GET /health.
+# ON DEMAND: nothing on the GPU at start (~0.3 GiB CUDA context); the first request loads the 4-bit nf4 model
+# (~6.4 GiB on GPU1, 8-20 s), VIBEVOICE_IDLE_S without requests frees it again. A load that doesn't fit GPU1's
+# free memory answers 503 (Retry-After) instead of running the shared card out of memory.
+# Code: VoiceAgent services/vibeVoice (image built by install.sh with CUDA torch + bitsandbytes).
+# Unit: powos units show voice-vibevoice  (repo units/gpu-195/voice-vibevoice.json)
+[Unit]
+Description=PowOS voice - STT with diarization (VibeVoice-ASR, GPU1, on demand)
+After=network-online.target
+Wants=network-online.target
+
+[Container]
+ContainerName=voice-vibevoice
+Image=localhost/voice-vibevoice:latest
+Network=voice.network
+PublishPort=8003:8003
+# GPU1 (PCI 02:00.0) by UUID, beside the other voice/stt residents and llm-pool's on-demand models.
+AddDevice=nvidia.com/gpu=GPU-1a118f88-9cb5-2316-ddda-1ea80ff0af37
+SecurityLabelDisable=true
+# Weights pre-downloaded into the shared HF cache (16.7 GB); offline at run time.
+Volume=/var/lib/powos/models/hf:/root/.cache/huggingface
+Environment=CACHE_DIR=/root/.cache/huggingface/hub
+Environment=HF_HUB_OFFLINE=1
+Environment=PORT=8003
+Environment=VIBEVOICE_QUANT=4bit
+Environment=VIBEVOICE_IDLE_S=600
+Environment=VIBEVOICE_NEED_MIB=8500
+Environment=OMP_NUM_THREADS=2
+Label=io.powos.unit=voice-vibevoice
+# Loading reads 16.7 GB of bf16 shards through host RAM before quantizing: 12 GB covers the peak.
+PodmanArgs=--memory=12g --memory-swap=12g --cpus=2 --cpu-shares=512 --pids-limit=512
+
+[Service]
+Restart=always
+RestartSec=5
+TimeoutStartSec=900
+
+[Install]
+WantedBy=default.target
