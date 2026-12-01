@@ -523,11 +523,12 @@ widened first; out of scope here. `tools/emu/emu.sh` otherwise needed no change 
   AVD shaped like the Open's inner screen (2268x2440, 442 dpi) with PowOS as a privileged system app + the recents
   overlay, as on the phone. The result goes onto the board task like a phone check ("emulator PASS: ..."); while the
   phone (the board) is unreachable it waits in ~/.cache/powos-verify-queue/emu/pending/. `queue.sh list` shows the lane.
-- The phone (no `--dev`) only for what needs its hardware or Linux session: games, Steam, fps/frame pacing, the fold
+- The phone (a `phone`-only `# lanes:` header, or `--dev phone`) only for what needs its hardware or Linux session: games, Steam, fps/frame pacing, the fold
   and cover screen, the kernel, Linux windows (kate, ffplay, Plasma), speech, real touch timing. `--dev emu` refuses
   games/Steam/fps/fold/kernel checks by filename AND refuses any check whose own `# lanes:` marker (below) says
   "phone" only, even when the filename doesn't give it away (launch-window.sh's Steam stage).
-- `--dev auto` picks the lane for you and never errors either way: emu when the check's `# lanes:` header line (its
+- `--dev auto` is the DEFAULT of `queue.sh add` since 12-01 (no `--dev` = auto; `--dev phone` forces the phone, `QUEUE_DEV`
+  changes the default): it picks the lane for you and never errors either way: emu when the check's `# lanes:` header line (its
   first ~6 lines) says "emu" (no condition) or "emu?" AND the run was TOLD, not guessed, to be Android-only (a literal
   `--android-only`, or window-max.sh's STAGE being calc/video) with no Linux app/stage named anywhere in the command;
   else phone. `queue.sh add --dev auto <task> tools/phone/verify/window-max.sh calc` picks emu; the same check with
@@ -605,6 +606,9 @@ widened first; out of scope here. `tools/emu/emu.sh` otherwise needed no change 
 | `window-chrome.sh` | emu + phone | a floating window's chrome (bar/grip) on Calculator - Android app only |
 | `window-live.sh` | emu + phone | a floating window's live content follow, on Calculator only (E2E_APPS has no Linux entry) |
 | `window-dock.sh` | emu + phone | a floating Calculator dragged onto the dock - Android app only, like window-chrome.sh (not yet proven on the emulator) |
+| `automations.sh` | emu + phone | a time automation's exact alarm + its notification - the app only (**proven on the emulator 12-01 PASS**) |
+| `search-sources.sh` | emu + phone | the launcher search's sources (math, units, web, files) - read-only bridge calls (**proven 12-01 PASS**; contacts SKIP: the AVD has none) |
+| `lock-charge.sh` | emu + phone | the lock face's charging line vs `dumpsys battery` - the AVD reports a charger too (**proven 12-01 PASS**) |
 | *(runs on the emulator only for an Android-only invocation - `--android-only` or, for window-max.sh, its STAGE)* |  |  |
 | `e2e-desktop.sh` | emu? + phone | `--android-only` skips part 1's Kate-from-search and Dolphin/Gwenview steps (a NOTE, not a FAIL); parts 2 (Calculator) and 3 (Chrome + drawer) need no Linux at all even without the flag - **proven: `--part 1 --android-only` and `--part 2`** |
 | `resize-probe.sh` | emu? + phone | its own `--apps` picks the app; `--apps calc` (or the new `--android-only`, same as `--apps "calc chrome"`) stays Android-only; default includes Kate (phone only) - **proven: `--apps calc`** |

@@ -1,5 +1,5 @@
 #!/bin/bash
-# lanes: phone
+# lanes: emu phone
 # search-sources.sh [OUT] (board search-finds-contacts-files-web-and-does-quick-m; 4d155bce shell/searchsources.ts,
 # searchmath.ts, host SearchSources.kt): the launcher search's own sources on the phone, read only, no touch - nothing is
 # opened, typed or dialled:

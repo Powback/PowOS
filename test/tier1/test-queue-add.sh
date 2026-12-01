@@ -203,6 +203,25 @@ rm -f "$VQ"/*.job
 out=$(run_queue add t2 dummy.sh 2>&1); j=$(ls "$VQ"/*.job 2>/dev/null | head -1)
 { [ -n "$j" ] && grep -q "^screen=''$" "$j"; } && ok "screen header: none -> either screen" || bad "screen header: none -> either screen" "$out $(cat "$j" 2>/dev/null)"
 
+# ============================================= 12-01: --dev auto is the default ================
+# A check whose "# lanes:" header says emu goes to the emulator lane without any --dev (so it never waits for the
+# phone); behind `env A=1` too; --dev phone still forces the phone; a phone-only or unmarked check stays on the phone.
+rm -rf "$VQ"/*.job "$VQ"/emu
+printf '#!/bin/bash\n# lanes: emu phone\necho hi\n' > "$VA/emu-check.sh"; chmod +x "$VA/emu-check.sh"
+rq() { (cd "$VA" && QUEUE_NO_RUN=1 QUEUE_DIR="$VQ" BOARD_STATE="$BOARD_STATE" BOARD_ADDED="$BOARD_ADDED" bash tools/phone/verify/queue.sh "$@") 2>&1; }
+out=$(rq add t2 emu-check.sh)
+{ ls "$VQ"/emu/*.job >/dev/null 2>&1 && ! ls "$VQ"/*.job >/dev/null 2>&1 && grep -q "lane emu" <<<"$out"; } && ok "default lane: an emu-marked check goes to the emulator" || bad "default lane: emu-marked -> emulator" "$out"
+rm -rf "$VQ"/*.job "$VQ"/emu
+out=$(rq add t2 env X=1 emu-check.sh)
+ls "$VQ"/emu/*.job >/dev/null 2>&1 && ok "default lane: found behind env" || bad "default lane: found behind env" "$out"
+rm -rf "$VQ"/*.job "$VQ"/emu
+out=$(rq add --dev phone t2 emu-check.sh)
+{ ls "$VQ"/*.job >/dev/null 2>&1 && ! ls "$VQ"/emu/*.job >/dev/null 2>&1; } && ok "default lane: --dev phone overrides" || bad "default lane: --dev phone overrides" "$out"
+rm -rf "$VQ"/*.job "$VQ"/emu
+out=$(rq add t2 inner-check.sh); out2=$(rq add t3 dummy.sh)
+{ [ "$(ls "$VQ"/*.job 2>/dev/null | wc -l)" -eq 2 ] && ! ls "$VQ"/emu/*.job >/dev/null 2>&1; } && ok "default lane: phone-only and unmarked checks stay on the phone" || bad "default lane: phone/unmarked stay on the phone" "$out $out2"
+rm -rf "$VQ"/*.job "$VQ"/emu
+
 echo ""
 if [ $fails -eq 0 ]; then
   echo "All tests passed"

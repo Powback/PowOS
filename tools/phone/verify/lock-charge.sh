@@ -1,5 +1,5 @@
 #!/bin/bash
-# lanes: phone
+# lanes: emu phone
 # lock-charge.sh (Mac side, board lock-charging-info; ask-1a209c7798a): the lock face's charging line against the
 # phone's own battery facts. Read-only: one bridge read (system.battery, as the lock face asks it) from home's page over
 # CDP, and `dumpsys battery` (no root). No taps, no settings, nothing on screen changes.

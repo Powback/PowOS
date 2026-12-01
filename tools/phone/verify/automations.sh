@@ -1,5 +1,5 @@
 #!/bin/bash
-# lanes: phone
+# lanes: emu phone
 # automations.sh [OUT] (Mac side; board automations-triggers-and-actions): a time-trigger automation made through home's
 # bridge (automations.save, as Settings > automations saves) for the phone's next minute, its one action a harmless
 # notification, runs from the app (Automations.kt's exact alarm - no page involved in the run): its last-run line

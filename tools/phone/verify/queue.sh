@@ -1,6 +1,6 @@
 #!/bin/bash
 # tools/phone/verify/queue.sh: ONE queue for every on-device check, so no agent waits on the phone itself.
-#   queue.sh add [--close] [--dev phone|emu|auto] [--name TEXT] [--title TEXT] [--screen inner|cover] [--budget S] <board-task> <cmd> [args...]
+#   queue.sh add [--close] [--dev auto|phone|emu] [--name TEXT] [--title TEXT] [--screen inner|cover] [--budget S] <board-task> <cmd> [args...]
 #        a board task that doesn't exist is created (status working, title --title or from the id; 12-01) - a done one is refused
 #        queue a Mac-side check (a tools/phone/verify/*.sh or any command that drives the phone) and return at once;
 #        starts the runner if none runs, and marks the board task's step "phone check queued" (the AI page's "test now")
@@ -18,7 +18,7 @@
 #             jobs in turn, own checkout ($POWOS_RUN_ROOT/emu-runner). Hardware checks stay phone-only (refused here:
 #             games, Steam, fps, fold, kernel). Results: the board as for phone checks (step "emulator PASS: ..."),
 #             kept and sent again later when the board (on the phone) can't be reached.
-#        --dev auto: never errors either way; reads the check's own `# lanes:` header line (its first ~6 lines) and
+#        --dev auto (THE DEFAULT since 12-01; QUEUE_DEV=phone|emu changes it): never errors either way; reads the check's own `# lanes:` header line (its first ~6 lines) and
 #             picks emu when it says "emu" (every check's does, or "phone" - what the emulator's AVD can ever stand
 #             in for: no Linux session, no hardware), or when it says "emu?" (conditionally capable) AND the run was
 #             TOLD, not guessed, to be Android-only: a literal --android-only in the command, OR (window-max.sh) its
@@ -451,12 +451,12 @@ supersede_key() {
 }
 case "${1:-}" in
 add)
-  shift; close=0; name=; screen=; budget=300; dev=phone; qtitle=
+  shift; close=0; name=; screen=; budget=300; dev=${QUEUE_DEV:-auto}; qtitle=
   while :; do case "${1:-}" in
     --close) close=1; shift ;; --name) name=${2:-}; shift 2 ;; --screen) screen=${2:-}; shift 2 ;; --dev) dev=${2:-}; shift 2 ;;
     --budget) budget=${2:-}; shift 2 ;; --title) qtitle=${2:-}; shift 2 ;; *) break ;; esac; done
   case "$dev" in phone|emu|auto) ;; *) echo "queue.sh: --dev phone|emu|auto"; exit 2 ;; esac
-  [ $# -ge 2 ] || { echo "usage: queue.sh add [--close] [--dev phone|emu] [--name TEXT] [--title TEXT] [--screen inner|cover] [--budget S] <board-task> <cmd> [args...]"; exit 2; }
+  [ $# -ge 2 ] || { echo "usage: queue.sh add [--close] [--dev auto|phone|emu] [--name TEXT] [--title TEXT] [--screen inner|cover] [--budget S] <board-task> <cmd> [args...]"; exit 2; }
   [[ $budget =~ ^[1-9][0-9]*$ ]] || { echo "queue.sh: --budget <seconds>"; exit 2; }
   # A budget over the 300 s default needs a reason (QUEUE_BUDGET_WHY): game checks were given 900/1500 s to "pass",
   # and the user's rule is that a game check over 300 s is a FAIL, never a reason to wait longer (friction f7).
@@ -537,15 +537,18 @@ except Exception: pass' 2>/dev/null)" ]; then
   done
   # --dev auto: emu only when the check's own marker allows it AND the run was told (not guessed) to be
   # Android-only - never errors either way (see the header; the table is in the handbook).
+  # The default since 12-01 (the user: "the on device tests really suck"): a check the emulator can judge never waits
+  # for a free phone window. The check is the first .sh past `env A=1 ...` (as screen_marker finds it).
   if [ "$dev" = auto ]; then
-    dev=phone
-    if ! basename -- "$1" 2>/dev/null | grep -qiE "$HW_ONLY"; then
-      case " $(lanes_marker "$1") " in
+    dev=phone; cs=$1
+    for a in "$@"; do case "$a" in *.sh) cs=$a; break ;; esac; done
+    if ! basename -- "$cs" 2>/dev/null | grep -qiE "$HW_ONLY"; then
+      case " $(lanes_marker "$cs") " in
         *" emu "*) dev=emu ;;                                                        # unconditional
-        *" emu? "*) android_only_request "$1" "${@:2}" && dev=emu ;;                 # only if told so
+        *" emu? "*) android_only_request "$cs" "${@:2}" && dev=emu ;;                # only if told so
       esac
     fi
-    echo "queue.sh: --dev auto picked $dev for $(basename -- "$1")"
+    echo "queue.sh: lane $dev for $(basename -- "$cs") (its # lanes: header; --dev phone|emu overrides)"
   fi
   [ -n "$screen" ] || [ "$dev" != phone ] || { screen=$(screen_marker "$@"); [ -z "$screen" ] || echo "queue.sh: $(basename -- "$1") needs the $screen screen (its # screen: header) - it waits for it"; }
   # The emulator has no phone hardware: a game, Steam, frame pacing, the hinge or the phone's kernel is the phone's.
