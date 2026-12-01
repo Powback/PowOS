@@ -202,6 +202,8 @@ class ShellBridge(
     fun pageStarted() {
         if (speech.listening) Log.i("speech", "${pageName()}: page reloaded mid-dictation, its dictation cancelled")
         speech.cancel()
+        voice?.stop()
+        voice = null
         // RL1: the old page's web windows wait for the new page to claim them (hidden if it doesn't).
         if (webWindowsMade) webWindows.pageStarted()
         // The first Android window's display helper started ahead of it (WebWindows.warmHelper), on home unfolded only:
@@ -877,6 +879,10 @@ class ShellBridge(
             "verify.stop" -> if (a.optBoolean(0)) Unit else VerifyRun.stop()
             "agents.interrupt" -> dev.omalauncher.AgentsSpool.interrupt(a.getString(0))
             "speech.start" -> listen(a.optBoolean(0))
+            // The one voice client (ui/VoiceSession.kt, docs/VOICE.md): VoiceAgent's /ws, dictate or converse.
+            "voice.start" -> voiceStart(a.optString(0, "dictate"), a.optJSONObject(1))
+            "voice.stop" -> voice?.stop()
+            "voice.send" -> voice?.sendJson(a.getString(0))
             "speech.stop" -> speech.stop()
             "speech.hold" -> speech.hold()
             "speech.quiet" -> speech.quiet(a.optLong(0, 1500))
@@ -1730,6 +1736,32 @@ class ShellBridge(
         return "started"
     }
 
+    private var voice: dev.omalauncher.ui.VoiceSession? = null
+
+    /**
+     * A voice session ([dev.omalauncher.ui.VoiceSession]): [mode] "dictate" | "converse", [settings] Settings > voice's
+     * values; its events go to the page as "voice.*" (voice.end last). One at a time: a new start ends the last.
+     */
+    private fun voiceStart(
+        mode: String,
+        settings: JSONObject?,
+    ): String {
+        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            val asker = activity ?: return "unavailable"
+            asker.requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), MIC_REQUEST)
+            return "asked"
+        }
+        if (dev.omalauncher.ui.VoiceSession.url(context).isEmpty()) return "unconfigured"
+        voice?.stop()
+        val s =
+            dev.omalauncher.ui.VoiceSession(context, dev.omalauncher.ui.VoiceProtocol.Mode.of(mode), dev.omalauncher.ui.VoiceSettings.from(settings), onEvent = { name, data ->
+                emit(name, data)
+            })
+        voice = s
+        s.begin()
+        return "started"
+    }
+
     /** The answer to the mic permission request ([ShellActivity.onRequestPermissionsResult]). */
     fun micPermission(granted: Boolean) = emit("speech.permission", JSONObject().put("granted", granted))
 
@@ -2275,6 +2307,7 @@ class ShellBridge(
         quick.close()
         media.close()
         speech.cancel()
+        voice?.stop()
         applyObserver.dispose()
         termViews.removeAll()
         runCatching { clipboard().removePrimaryClipChangedListener(clipChanged) }

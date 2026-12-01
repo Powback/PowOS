@@ -87,6 +87,13 @@ same thread).
 
 ### Phase 1 — speak back + one client (first slice, this week)
 - [ ] `VoiceSession` client: full `/ws` protocol incl. TTS playback, `interrupt`, `state`, `llm_token`; dictation moves onto it (no behaviour change).
+  - [x] 12-01 `ui/VoiceSession.kt`: `VoiceProtocol` (config + start from Settings > voice values, every server message,
+    WAV chunks), `VoicePlayer` (streaming AudioTrack, assistant usage, low latency; `interrupt` = pause+flush within one
+    20 ms write; `playback_complete` when drained; cues on a second track; speed applied client-side - VoiceAgent has
+    none), converse records VOICE_COMMUNICATION (echo-cancelled, so the reply doesn't barge in on itself). Shell:
+    `powos.voice.start(mode, settings)/stop/send` + `voice.*` events (types.ts), mock VoiceAgent in bridge.ts
+    (`window.__voiceMock`). Measures end of speech -> first audio (`voice.latency`, logcat tag `voice`).
+  - [ ] dictation (`StreamSession`, GpuSpeech.kt) onto VoiceSession; assist.tsx on converse; Settings > voice screen.
 - [ ] Assistant overlay uses `converse` with the **Local** brain: it talks back with Kokoro, barge-in works.
 - [ ] Voice-latency check on the phone (end of speech → first audio), recorded in GPU-SERVERS-PLAN.md.
 - [ ] VoiceAgent `docs/PROTOCOL.md` + README rewrite.

@@ -305,8 +305,13 @@ internal interface PcmSource {
     fun stop()
 }
 
-/** The mic (the voice-recognition source: Android's own tuning for speech). */
-internal class MicSource : PcmSource {
+/**
+ * The mic (the voice-recognition source: Android's own tuning for speech). A conversation ([VoiceSession] converse)
+ * records VOICE_COMMUNICATION instead: echo-cancelled, so its own reply on the speaker doesn't barge in on itself.
+ */
+internal class MicSource(
+    private val audioSource: Int = MediaRecorder.AudioSource.VOICE_RECOGNITION,
+) : PcmSource {
     @Volatile private var running = false
     private var thread: Thread? = null
 
@@ -333,7 +338,7 @@ internal class MicSource : PcmSource {
         val min = AudioRecord.getMinBufferSize(SttServer.RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT)
         val rec =
             runCatching {
-                AudioRecord(MediaRecorder.AudioSource.VOICE_RECOGNITION, SttServer.RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, 640 * 8))
+                AudioRecord(audioSource, SttServer.RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT, maxOf(min, 640 * 8))
             }.getOrNull()
         if (rec == null || rec.state != AudioRecord.STATE_INITIALIZED) {
             Log.w("speech", "the mic didn't open")

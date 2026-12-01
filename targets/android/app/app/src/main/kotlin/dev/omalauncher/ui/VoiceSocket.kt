@@ -136,6 +136,7 @@ internal class VoiceSocket(
     private val url: String,
     private val onText: (String) -> Unit,
     private val onClosed: (String?) -> Unit,
+    private val onBinary: (ByteArray) -> Unit = {},
 ) {
     companion object {
         const val CONNECT_MS = 3000
@@ -245,6 +246,7 @@ internal class VoiceSocket(
                 when (m.op) {
                     WsFrames.CLOSE -> return end("the server closed the connection")
                     WsFrames.TEXT -> onText(String(m.payload))
+                    WsFrames.BINARY -> onBinary(m.payload)
                 }
             }
         } catch (e: IOException) {

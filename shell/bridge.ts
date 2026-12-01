@@ -501,6 +501,11 @@ function native(host: NonNullable<Window["PowosHost"]>): Bridge {
       warm: () => call("speech.warm"),
       quiet: (ms) => call("speech.quiet", ms),
     },
+    voice: {
+      start: (mode, settings) => call("voice.start", mode, settings ?? null),
+      stop: () => call("voice.stop"),
+      send: (message) => call("voice.send", JSON.stringify(message)),
+    },
     keyboard: {
       // Logged like hide: the pull-up panel's search never reached an IME request (2026-10-28).
       show: (mode) => (console.info("keyboard.show from", new Error().stack?.split("\n").slice(2, 4).join(" <- ")), mode ? call("keyboard.show", mode) : call("keyboard.show")),
@@ -1357,6 +1362,50 @@ function mock(): Bridge {
         hold: async () => void (held = true),
         warm: async () => {},
         quiet: async () => {},
+      };
+    })(),
+    // A mock VoiceAgent (dev/gate scenes): a turn heard a word at a time, then (converse) the reply's tokens and its
+    // speaking; window.__voiceMock: the starts, the last start's mode/settings, the messages sent, interrupt() barges in.
+    voice: (() => {
+      const mock = { starts: 0, mode: "", settings: null as unknown, sent: [] as unknown[], open: false, interrupt: () => {} };
+      (window as unknown as { __voiceMock: typeof mock }).__voiceMock = mock;
+      let timers: number[] = [];
+      const at = (ms: number, f: () => void) => timers.push(window.setTimeout(f, ms));
+      const clear = () => (timers.forEach(clearTimeout), (timers = []));
+      const end = (error: string | null) => {
+        if (!mock.open) return;
+        mock.open = false;
+        clear();
+        events.emit("voice.end", { error });
+      };
+      return {
+        start: async (mode: "dictate" | "converse", settings?: unknown) => {
+          end(null);
+          mock.starts++;
+          mock.mode = mode;
+          mock.settings = settings ?? null;
+          mock.open = true;
+          const state = (phase: string) => events.emit("voice.state", { phase, mode });
+          const words = "what is the weather tomorrow".split(" ");
+          at(20, () => state("listening"));
+          words.forEach((_, i) => at(60 + i * 80, () => events.emit("voice.transcript", { text: words.slice(0, i + 1).join(" "), final: false })));
+          at(60 + words.length * 80, () => events.emit("voice.transcript", { text: "What is the weather tomorrow?", final: true }));
+          if (mode === "converse") {
+            const reply = "Sunny, around eighteen degrees.".split(" ");
+            at(120 + words.length * 80, () => state("processing"));
+            reply.forEach((w, i) => at(200 + words.length * 80 + i * 60, () => events.emit("voice.token", { token: (i ? " " : "") + w })));
+            at(260 + words.length * 80, () => (state("speaking"), events.emit("voice.latency", { ms: 140 })));
+            at(900 + words.length * 80, () => state("listening"));
+            mock.interrupt = () => {
+              clear();
+              events.emit("voice.interrupt", {});
+              state("listening");
+            };
+          }
+          return "started" as const;
+        },
+        stop: async () => end(null),
+        send: async (message: unknown) => void mock.sent.push(message),
       };
     })(),
     keyboard: { show: async () => {}, hide: async () => {} },

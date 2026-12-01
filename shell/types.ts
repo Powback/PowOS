@@ -13,6 +13,21 @@ export interface PageRect {
 }
 
 /** One of an Android app's own shortcuts (Bridge apps.shortcuts): [icon] a data URL, null: none. */
+export type VoiceMode = "dictate" | "converse";
+
+/** Settings > voice (docs/VOICE.md), sent on every voice session's start; unset = VoiceAgent's own. */
+export interface VoiceSettings {
+  /** VoiceAgent's LLM provider (/llm-providers: "vllm" = Local) and model (/models). */
+  provider?: string;
+  model?: string;
+  /** A /voices id (default bf_emma). */
+  voice?: string;
+  speed?: number;
+  backchannel?: boolean;
+  bargeIn?: boolean;
+  endOfSpeech?: "short" | "adaptive" | "long";
+}
+
 export interface AppShortcut {
   id: string;
   label: string;
@@ -1672,6 +1687,20 @@ export interface Bridge {
     warm(): Promise<void>;
     /** The dictation under way (a tap's) ends after [ms] with nothing heard instead of ~4 s. */
     quiet(ms: number): Promise<void>;
+  };
+  /**
+   * The one voice client (ui/VoiceSession.kt, docs/VOICE.md): a session on VoiceAgent's /ws. "dictate" transcribes;
+   * "converse" also answers out loud (barge-in: the user talking over the reply stops it). Events: "voice.transcript"
+   * ({ text, final }), "voice.token" ({ token }: the reply as it's written), "voice.state" ({ phase: listening |
+   * processing | speaking | idle, mode }), "voice.interrupt", "voice.backchannel" ({ text }), "voice.tool" ({ tool,
+   * event }), "voice.latency" ({ ms }: end of speech to first audio), "voice.error" ({ code, message }), and last
+   * "voice.end" ({ error: string | null }). One session at a time: a start ends the one before it.
+   */
+  voice: {
+    start(mode: VoiceMode, settings?: VoiceSettings): Promise<"started" | "asked" | "unavailable" | "unconfigured">;
+    stop(): Promise<void>;
+    /** A control message to the server as is ({ type: "barge_in" } also silences the reply here at once). */
+    send(message: { type: string; [k: string]: unknown }): Promise<void>;
   };
   keyboard: {
     /** "terminal": the field is a terminal's - the IME as Termux's (visible-password, no suggestions, keys at once). */
