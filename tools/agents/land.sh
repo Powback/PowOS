@@ -230,7 +230,7 @@ fi
 # §4, else refuse and print the rows to add (11-01: four files reached master with markers and no rows). File-scoped,
 # the test's own matcher (--files).
 if [ -f test/tier1/test-hack-registry.sh ]; then
-  hkpaths=(); for p in "${paths[@]}"; do [ $committed = 1 ] && [ ! -e "$p" ] && continue; hkpaths+=("$p"); done   # deleted in a commit
+  hkpaths=(); for p in "${paths[@]}"; do [ -e "$p" ] || continue; hkpaths+=("$p"); done   # a deletion has no markers
   if [ ${#hkpaths[@]} -gt 0 ] && ! hk=$(perl -e 'alarm 30; exec @ARGV' bash test/tier1/test-hack-registry.sh --files "${hkpaths[@]}" 2>&1); then
     printf '%s\n' "$hk" >&2
     echo "land.sh: refused - HACK markers without registry rows: fill in the rows above in docs/REMOTE-POWOS.md §4 and add it to this landing" >&2
@@ -240,8 +240,15 @@ fi
 
 # 2. commit by pathspec only. -f: a path under the gitignored .claude/ that's meant to be tracked (settings.json,
 # hooks, skills) needs it once to enter the index; already-tracked paths are unaffected either way.
+# A deletion already staged by `git rm` (gone from both disk and the index) is skipped here - `git add` would fail with
+# "pathspec did not match" (12-01, many agents) - and the path-limited commit below records it all the same; a plain
+# rm (still in the index) is staged as a deletion by git add.
 if [ $committed = 0 ]; then
-  git add -f -- "${paths[@]}" || { echo "land.sh: git add failed" >&2; exit 3; }
+  addpaths=()
+  for p in "${paths[@]}"; do
+    { [ -e "$p" ] || [ -L "$p" ] || [ -n "$(git ls-files -- "$p" 2>/dev/null | head -1)" ]; } && addpaths+=("$p")
+  done
+  [ ${#addpaths[@]} -eq 0 ] || git add -f -- "${addpaths[@]}" || { echo "land.sh: git add failed" >&2; exit 3; }
   if ! git commit -q -m "$msg" -- "${paths[@]}"; then
     echo "land.sh: nothing to commit for those paths (already committed?)" >&2; exit 3
   fi
@@ -319,6 +326,7 @@ check_pkg_dupes() {
         return 1
       fi ;;
     */pkgs/*/PKGBUILD)
+      [ -f "$f" ] || continue   # deleted
       dir=$(dirname "$f")
       newrel=$(sed -n 's/^pkgrel=//p' "$f" | head -1)
       oldrel=$(git show "$REMOTE/$BASE:$f" 2>/dev/null | sed -n 's/^pkgrel=//p' | head -1)
@@ -337,14 +345,41 @@ check_pkg_dupes() {
 try_land() {
   git fetch -q "$REMOTE" "$BASE" || { echo "land.sh: fetch failed" >&2; return 1; }
   check_pkg_dupes || return 3
+  local mb
+  mb=$(git merge-base HEAD "$REMOTE/$BASE" 2>/dev/null)
   if ! git rebase -q "$REMOTE/$BASE" >/tmp/land-rebase.$$ 2>&1; then
+    report_conflict "$mb"
     git rebase --abort >/dev/null 2>&1
-    echo "land.sh: rebase onto $REMOTE/$BASE conflicts - resolve by hand, your commit is still local ($sha)" >&2
-    cat /tmp/land-rebase.$$ >&2; rm -f /tmp/land-rebase.$$
+    sed 's/^/  git: /' /tmp/land-rebase.$$ | tail -5 >&2; rm -f /tmp/land-rebase.$$
     return 2
   fi
   rm -f /tmp/land-rebase.$$
+  # A union-merged shell test (.gitattributes merge=union) that no longer parses is refused, never pushed - union keeps
+  # both sides of an overlapping edit, which in code can mean a broken line rather than two appended cases.
+  local f bad=
+  for f in $(git diff --name-only "$REMOTE/$BASE" HEAD -- 2>/dev/null); do
+    case "$f" in *.sh) ;; *) continue ;; esac
+    [ -f "$f" ] && [ "$(git check-attr merge -- "$f" | sed 's/.*: //')" = union ] || continue
+    bash -n "$f" 2>/dev/null || { bad=1; echo "land.sh: $f was union-merged with $REMOTE/$BASE and no longer parses (bash -n) - fix: git rebase $REMOTE/$BASE, edit $f so both sides' cases are whole, commit, land again" >&2; }
+  done
+  [ -z "$bad" ] || return 2   # nothing pushed: the rebased commit stays local for the fix
   git push -q "$REMOTE" "HEAD:$BASE"
+}
+# report_conflict <merge-base>: during a stopped rebase - each conflicted file, the origin commits that changed it, the
+# first conflict hunk and the one-line resolution (12-01: agents had only git's raw "could not apply" to go on).
+report_conflict() {
+  local mb=$1 f n
+  local files; files=$(git diff --name-only --diff-filter=U 2>/dev/null)
+  echo "land.sh: rebase onto $REMOTE/$BASE conflicts - nothing pushed, your commit is still local ($sha)" >&2
+  for f in $files; do
+    echo "land.sh: conflict in $f - origin changed it in:" >&2
+    git log --format='    %h %s' "${mb:+$mb..}$REMOTE/$BASE" -- "$f" 2>/dev/null | head -5 | cut -c1-160 >&2
+    n=$(grep -c '^<<<<<<<' "$f" 2>/dev/null); echo "  ${n:-0} conflict hunk(s); the first:" >&2
+    awk '/^<<<<<<</{on=1} on{print "    " $0; c++} /^>>>>>>>/{exit} c>=30{print "    ..."; exit}' "$f" 2>/dev/null >&2
+  done
+  [ -n "$files" ] || return 0
+  echo "land.sh: resolve: cd $top && git fetch $REMOTE && git rebase $REMOTE/$BASE, edit $(echo $files) (keep both sides' intent), git add $(echo $files) && git rebase --continue, then tools/agents/land.sh --committed" >&2
+  echo "land.sh: an append-only doc or test case list that keeps conflicting belongs in .gitattributes as merge=union" >&2
 }
 if try_land; then
   echo "land: rebased onto $REMOTE/$BASE and pushed to $BASE"

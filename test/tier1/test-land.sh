@@ -367,6 +367,56 @@ sed -i.bak "/^|---|/r $TMP/row" "$WH/docs/REMOTE-POWOS.md" && rm -f "$WH/docs/RE
 out=$(cd "$WH" && "$LAND" "add a hack" -- hacky.sh docs/REMOTE-POWOS.md --no-ship 2>&1); rc=$?
 [ $rc -eq 0 ] && ok "the marker with its row in the same landing lands" || bad "the marker with its row in the same landing lands" "rc=$rc: $out"
 
+# == 17. 12-01: a deletion lands - `git rm` (staged D, gone from the index: `git add -- <path>` says "pathspec did not
+# match"), a plain rm (unstaged D), a `git rm -r` directory, together with an ordinary change, and in --committed mode ===
+WD="$TMP/w_del"; new_worktree "$WD"
+mkdir -p "$WD/deldir"; echo a > "$WD/gone-staged.txt"; echo b > "$WD/gone-plain.txt"; echo c > "$WD/deldir/x.txt"
+git -C "$WD" add . && git -C "$WD" commit -q -m "files to delete" && git -C "$WD" push -q origin "$LAND_BASE"
+git -C "$WD" rm -q gone-staged.txt; rm "$WD/gone-plain.txt"; git -C "$WD" rm -rq deldir; echo del17 > "$WD/tracked.txt"
+out=$(cd "$WD" && "$LAND" "delete files" -- gone-staged.txt gone-plain.txt deldir tracked.txt --no-ship 2>&1); rc=$?
+rtree=$(git -C "$BARE" ls-tree -r --name-only "$LAND_BASE")
+{ [ $rc -eq 0 ] && ! grep -qE '^(gone-staged.txt|gone-plain.txt|deldir/x.txt)$' <<<"$rtree" && [ "$(git -C "$BARE" show "$LAND_BASE:tracked.txt")" = del17 ]; } \
+  && ok "deletions (git rm, plain rm, git rm -r dir) land with a change" || bad "deletions land" "rc=$rc: $out"
+WDC="$TMP/w_delc"; new_worktree "$WDC"
+echo d > "$WDC/gone-committed.txt"; git -C "$WDC" add . && git -C "$WDC" commit -q -m add-d && git -C "$WDC" push -q origin "$LAND_BASE"
+git -C "$WDC" rm -q gone-committed.txt && git -C "$WDC" commit -q -m "delete d"
+out=$(cd "$WDC" && "$LAND" --committed --no-ship 2>&1); rc=$?
+{ [ $rc -eq 0 ] && ! git -C "$BARE" cat-file -e "$LAND_BASE:gone-committed.txt" 2>/dev/null; } \
+  && ok "--committed lands a commit that deletes a file" || bad "--committed lands a deletion" "rc=$rc: $out"
+
+# == 18. 12-01: append-only docs merge by union (.gitattributes merge=union): two worktrees each append a line at the
+# same end of docs/LOG.md - a plain rebase conflict; with the union driver the land succeeds and keeps both lines ===
+WU="$TMP/w_union"; new_worktree "$WU"; mkdir -p "$WU/docs"
+printf 'docs/*.md merge=union\n' > "$WU/.gitattributes"; printf '# log\n- one\n' > "$WU/docs/LOG.md"
+git -C "$WU" add . && git -C "$WU" commit -q -m "union docs" && git -C "$WU" push -q origin "$LAND_BASE"
+WU2="$TMP/w_union2"; new_worktree "$WU2"
+echo '- theirs' >> "$WU2/docs/LOG.md"; (cd "$WU2" && "$LAND" "theirs" -- docs/LOG.md --no-ship >/dev/null 2>&1)
+echo '- mine' >> "$WU/docs/LOG.md"
+out=$(cd "$WU" && "$LAND" "mine" -- docs/LOG.md --no-ship 2>&1); rc=$?
+rdoc=$(git -C "$BARE" show "$LAND_BASE:docs/LOG.md")
+{ [ $rc -eq 0 ] && grep -qx -- '- theirs' <<<"$rdoc" && grep -qx -- '- mine' <<<"$rdoc" && ! grep -q '^<<<<<<<' <<<"$rdoc"; } \
+  && ok "union-merged doc conflict lands with both lines" || bad "union-merged doc conflict lands" "rc=$rc: $out / $rdoc"
+
+# == 19. a real conflict (no union driver) names the file, the origin commit that changed it and a one-line fix ===
+WC="$TMP/w_conf"; new_worktree "$WC"; WC2="$TMP/w_conf2"; new_worktree "$WC2"
+echo theirs19 > "$WC2/tracked.txt"; (cd "$WC2" && "$LAND" "theirs19 subject" -- tracked.txt --no-ship >/dev/null 2>&1)
+echo mine19 > "$WC/tracked.txt"
+out=$(cd "$WC" && "$LAND" "mine19" -- tracked.txt --no-ship 2>&1); rc=$?
+{ [ $rc -ne 0 ] && grep -q "conflict in tracked.txt" <<<"$out" && grep -q "theirs19 subject" <<<"$out" && grep -q "git rebase $LAND_REMOTE/$LAND_BASE" <<<"$out" \
+  && [ -z "$(git -C "$WC" status --porcelain --untracked-files=no)" ] && [ "$(git -C "$WC" log -1 --format=%s)" = mine19 ]; } \
+  && ok "a rebase conflict prints the file, origin's commit and the resolution line" || bad "rebase conflict message" "rc=$rc: $out"
+
+# == 20. a union-merged shell test that no longer parses (both sides edited the same line: union keeps both) is not pushed ===
+WS="$TMP/w_unsh"; new_worktree "$WS"
+printf 'test-*.sh merge=union\n' > "$WS/.gitattributes"; printf 'f() {\n  echo base\n}\n' > "$WS/test-x.sh"
+git -C "$WS" add . && git -C "$WS" commit -q -m "union sh" && git -C "$WS" push -q origin "$LAND_BASE"
+WS2="$TMP/w_unsh2"; new_worktree "$WS2"
+printf 'g() {\n  echo base\n}\n' > "$WS2/test-x.sh"; (cd "$WS2" && "$LAND" "theirs20" -- test-x.sh --no-ship >"$TMP/t20" 2>&1)
+printf 'h() {\n  echo base\n}\n' > "$WS/test-x.sh"
+out=$(cd "$WS" && "$LAND" "mine20" -- test-x.sh --no-ship 2>&1); rc=$?
+{ [ $rc -ne 0 ] && grep -q "no longer parses" <<<"$out" && [ "$(git -C "$BARE" log -1 --format=%s "$LAND_BASE")" = theirs20 ]; } \
+  && ok "a union-merged .sh that no longer parses is refused, not pushed" || bad "union .sh parse guard" "rc=$rc: $out / theirs: $(cat "$TMP/t20") / $(git -C "$BARE" log -3 --format=%s "$LAND_BASE")"
+
 echo ""
 echo "== Results: $PASS passed, $FAIL failed =="
 [ $FAIL -eq 0 ]
