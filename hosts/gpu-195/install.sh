@@ -49,7 +49,7 @@ fi
 chmod 600 "$CONF/secrets.env"
 
 if [[ "${1:-}" != "--no-build" ]]; then
-    [[ -d "$VA/.git" ]] || { echo "no VoiceAgent checkout at $VA (git clone it, branch server-gpu195)" >&2; exit 1; }
+    [[ -d "$VA/.git" ]] || { echo "no VoiceAgent checkout at $VA (git clone it, branch master)" >&2; exit 1; }
     podman build -t localhost/voice-stt-fast:latest "$VA/services/whisper-fast"
     podman build -t localhost/voiceagent-backend:latest "$VA/VoiceAgentWeb/services/voice-agent"
     podman build -t localhost/voice-llm-gateway:latest -f "$HERE/voice-llm-gateway/Containerfile" "$HERE/voice-llm-gateway"

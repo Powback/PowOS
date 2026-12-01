@@ -134,7 +134,7 @@ SSH `powos@192.168.50.195` and `powos@192.168.50.58` (keys installed, no sudo). 
 | .195 GPU0 | voice-stt | 8000 | whisper-fast large-v3-turbo | 2.3 GiB |
 | .195 GPU0 | voice-tts | 8880 | Kokoro bf_emma | 1.0 GiB |
 | .195 GPU0 | voice-llm | 8100 | vLLM Qwen3-8B-AWQ as qwen3-8b, util 0.45, 16 seqs | 10.9 GiB |
-| .195 CPU | voice-agent / voice-web | 9000 / 4321 | VoiceAgent (`~/Projects/VoiceAgent`, branch server-gpu195, unpushed) | - |
+| .195 CPU | voice-agent / voice-web | 9000 / 4321 | VoiceAgent (`~/Projects/VoiceAgent`, branch master) | - |
 | .195 GPU1 | stt-batch | 8001 | whisper-fast for files (stt.pow) | 2.4 GiB resident |
 | .195 GPU1 | llm-pool | 9292 | llama-swap v265 + vLLM, TTL 600 s: general (Qwen3-14B-AWQ, 0.70), vision (Qwen2.5-VL-7B-AWQ, 0.70), embed (bge-m3, 0.10); matrix `general&embed` / `vision&embed` | <= 19.2 GiB |
 | .58 5090 | llama-swap-58 | 9292 | llama-swap v240 -> `run-vllm-32b.sh`: Qwen3-32B-AWQ as qwen-32b-vllm/coder-32b, 64k, TTL 300 s | 29.3 GiB |
