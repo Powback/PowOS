@@ -209,7 +209,7 @@ out=$(run_queue add t2 dummy.sh 2>&1); j=$(ls "$VQ"/*.job 2>/dev/null | head -1)
 # phone); behind `env A=1` too; --dev phone still forces the phone; a phone-only or unmarked check stays on the phone.
 rm -rf "$VQ"/*.job "$VQ"/emu
 printf '#!/bin/bash\n# lanes: emu phone\necho hi\n' > "$VA/emu-check.sh"; chmod +x "$VA/emu-check.sh"
-rq() { (cd "$VA" && QUEUE_NO_RUN=1 QUEUE_DIR="$VQ" BOARD_STATE="$BOARD_STATE" BOARD_ADDED="$BOARD_ADDED" bash tools/phone/verify/queue.sh "$@") 2>&1; }
+rq() { (cd "$VA" && QUEUE_UNPUSHED_OK=1 QUEUE_NO_RUN=1 QUEUE_DIR="$VQ" BOARD_STATE="$BOARD_STATE" BOARD_ADDED="$BOARD_ADDED" bash tools/phone/verify/queue.sh "$@") 2>&1; }
 out=$(rq add t2 emu-check.sh)
 { ls "$VQ"/emu/*.job >/dev/null 2>&1 && ! ls "$VQ"/*.job >/dev/null 2>&1 && grep -q "lane emu" <<<"$out"; } && ok "default lane: an emu-marked check goes to the emulator" || bad "default lane: emu-marked -> emulator" "$out"
 rm -rf "$VQ"/*.job "$VQ"/emu
