@@ -424,7 +424,7 @@ vu_write_wrapper() {
     mkdir -p "$(dirname "$VU_WRAPPER")"
     cat > "$VU_WRAPPER" <<EOF
 #!/bin/bash
-# powos: Venice Unleashed launcher — runs vu.com under GE-Proton (no Bottles).
+# powos: Venice Unleashed launcher — runs vu.exe under GE-Proton (no Bottles).
 set -uo pipefail
 VU_CLIENT_DIR="${VU_CLIENT_DIR}"
 VU_PREFIX="${VU_PREFIX}"
@@ -462,7 +462,10 @@ mkdir -p "$VU_PREFIX"
 export STEAM_COMPAT_DATA_PATH="$VU_PREFIX"
 export STEAM_COMPAT_CLIENT_INSTALL_PATH="${STEAM_COMPAT_CLIENT_INSTALL_PATH:-$HOME/.steam/steam}"
 
-exec "$PROTON" run "$VU_CLIENT_DIR/vu.com" "${args[@]}" "$@"
+# The GUI build. vu.com is the console-subsystem variant; the client is meant to run as
+# vu.exe. (The dedicated server still uses vu.com on purpose -- it runs headless and its
+# console output is what gets captured to logs/server.log.)
+exec "$PROTON" run "$VU_CLIENT_DIR/vu.exe" "${args[@]}" "$@"
 EOF
     chmod +x "$VU_WRAPPER"
     case ":$PATH:" in
