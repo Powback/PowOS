@@ -1,18 +1,26 @@
 #!/bin/bash
 # lanes: phone
 # live-island.sh (board live-activities-around-the-camera-ring; shell ui/chrome.tsx LiveIsland, host
-# system/LiveActivities.kt): the status bar's live pill round the camera. Read-only - nothing is started on the phone
-# (a timer would ring later, media would play aloud): it compares what is live NOW in the shade (dumpsys notification:
-# an ongoing chronometer / progress notification, a playing media session) with the status bar page's chrome state
-# ("live") and the drawn pill (CDP, statusbar): something live -> a pill hugging the camera's hole (4 px round it,
-# top/bottom), inside the screen, naming the app; nothing live -> no pill.
-# Exit 0 PASS, 1 FAIL, 3 no free window, 5 SKIP (nothing live on the phone to show).
+# system/LiveActivities.kt): the status bar's live pill round the camera. It compares what is live NOW in the shade
+# (dumpsys notification: an ongoing chronometer / progress notification, a playing media session) with the status bar
+# page's chrome state ("live") and the drawn pill (CDP, statusbar): something live -> a pill hugging the camera's hole
+# (4 px round it, top/bottom), inside the screen, naming the app; nothing live -> no pill.
+# Nothing live on the phone (the usual case in a free window) used to SKIP every run (11-28..12-01): then it starts
+# PowOS's OWN 1-minute timer "live check <id>" through home's bridge (system.tool timer_start, e57bfae8 - the same call
+# system-tools.sh makes; no clock app, no sound, no media) and judges again with that countdown live. The trap cancels
+# the timer on any exit, long before it could ring. No touch.
+# Exit 0 PASS, 1 FAIL, 3 no free window, 5 SKIP (nothing live and the timer couldn't be started).
 set -uo pipefail
-here=$(cd "$(dirname "$0")" && pwd); T=$here/..; A=$T/adb.sh
+here=$(cd "$(dirname "$0")" && pwd); T=$here/..
 OUT=${OUT:-$HOME/.cache/powos-verify/live-island-$(date +%m%d-%H%M%S)}; mkdir -p "$OUT"
-sh_() { "$A" shell "$*" 2>/dev/null | tr -d '\r'; }
+. "$here/base.sh"
 . "$here/window-lock.sh"
 window_lock live-island.sh 60
+TNAME="live check $(date +%s)"; started=0
+tool() { hcall system.tool "['$1',$2]" "${3:-v=>JSON.stringify(v)}"; }
+cleanup() { [ "$started" = 1 ] && tool timer_cancel "{name:'$TNAME'}" 'v=>String(v.ok)' >/dev/null; wl_release; }
+trap cleanup EXIT
+judge() {
 # Ground truth: the shade's ongoing chronometer / progress notifications and the playing sessions (package names).
 sh_ "dumpsys notification --noredact" > "$OUT/notification.txt"
 sh_ "dumpsys media_session" > "$OUT/media_session.txt"
@@ -59,5 +67,17 @@ elif not truth and not live: print("SKIP nothing live on the phone now (no timer
 else: print("OK %d live (%s), pill %s" % (len(live), ", ".join(l["kind"] + ":" + l["app"] for l in live), "drawn" if pill else "none (no camera hole on this screen)"))
 PY
 )
-echo "$verdict"; echo "out: $OUT"
+echo "$verdict"
+}
+judge
+case $verdict in
+SKIP*)
+  r=$(tool timer_start "{seconds:60,name:'$TNAME'}"); echo "nothing live: PowOS timer '$TNAME' started: $r"
+  case "$r" in *'"ok":true'*) started=1 ;; *) echo "SKIP nothing live and PowOS's timer didn't start ($r)"; echo "out: $OUT"; exit 5 ;; esac
+  for _ in 1 2 3 4 5; do sleep 2; judge; case $verdict in OK*) break ;; esac; done
+  case $verdict in SKIP*) verdict="FAIL PowOS's own timer runs but nothing is live: the shade has no countdown and the bar no pill" ;; esac
+  case $verdict in OK*) case $got in *'"kind":"timer"'*) ;; *) verdict="FAIL with PowOS's timer running the bar's live state has no timer: $got" ;; esac ;; esac
+  echo "with the timer: $verdict" ;;
+esac
+echo "out: $OUT"
 case $verdict in OK*) exit 0 ;; SKIP*) exit 5 ;; *) exit 1 ;; esac
