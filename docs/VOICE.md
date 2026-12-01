@@ -74,9 +74,10 @@ same thread).
 
 ### 5. Security, reach, ownership
 
-- **Auth**: `/ws` takes a PowAuth device identity on the handshake (the device token PowAuth already issues; VoiceAgent
-  verifies with PowAuth, stores nothing). Then a `voiceagent.powback.com` route with an Authelia **bypass for `/ws` only**
-  (own auth on the upgrade, the CLAUDE.md pattern) → voice works off-LAN.
+- **Reach: `.pow` only (owner decision 12-01).** No public `voiceagent.powback.com` route. Off-LAN voice goes through
+  WireGuard (the phones are peers), so the same `ws://voiceagent.pow/ws` works everywhere.
+- **Auth**: `/ws` still takes a PowAuth device identity on the handshake (VoiceAgent verifies with PowAuth, stores nothing),
+  so a LAN/VPN device that isn't ours can't use the voice server or the Manager/Claude brains behind it.
 - **Ownership**: VoiceAgent repo = the voice server (pipeline, providers, protocol). PowOS = the client, surfaces,
   routing to brains, deployment (`hosts/gpu-195`). The protocol gets a written spec in VoiceAgent (`docs/PROTOCOL.md`),
   and its README is rewritten to what's deployed.
@@ -101,13 +102,13 @@ same thread).
 - [ ] Launcher/search mic splits search vs command.
 
 ### Phase 4 — reach and polish
-- [ ] PowAuth on `/ws` + `voiceagent.powback.com` with `/ws` bypass (needs the owner's OK: public route).
+- [ ] PowAuth device identity on `/ws` (no public route: `.pow` + WireGuard only, owner 12-01).
 - [ ] Visible on-device fallback (Android STT/TTS) when offline.
 - [ ] PowOS desktop: the same client in the desktop shell.
 - [ ] Glasses/headset, wake word (opt-in).
 
 ## Open decisions (owner)
 1. Default brain: **Auto** (proposed) or Local / Manager / Claude.
-2. Public voice route (Phase 4): `voiceagent.powback.com` with PowAuth on `/ws`.
+2. ~~Public voice route~~ — decided 12-01: `.pow` only, off-LAN via WireGuard.
 3. Wake word on the phone: off (proposed) or opt-in.
 4. Voice/persona: keep `bf_emma` ("Luna") for PowOS, or a PowOS voice.
