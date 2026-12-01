@@ -1,5 +1,6 @@
 #!/bin/bash
-# test-queue-add.sh: friction f164/f165 - unknown task id refusal and list with no results.
+# test-queue-add.sh: friction f164/f165 - unknown task id (created on the board since 12-01; refused when that
+# fails or the task is done) and list with no results.
 # f164: queue.sh add should refuse unknown task IDs when the board can answer, and allow with a
 #       warning when the board is unreachable and there's no cache.
 # f165: queue.sh list should exit 0 with "no results yet" when there are no done logs.
@@ -23,6 +24,7 @@ git clone -q "$T/origin.git" "$VA" 2>/dev/null
 (cd "$VA" && git checkout -q -b main
   mkdir -p tools/phone/verify lib/ai/agents
   cp "$src/tools/phone/verify/queue.sh" tools/phone/verify/queue.sh
+  mkdir -p tools/agents && cp "$src/tools/agents/board-task-ensure" tools/agents/
   echo "#!/bin/bash" > lib/ai/agents/powos-agents-cli
   chmod +x lib/ai/agents/powos-agents-cli
   echo "#!/bin/bash" > dummy.sh && chmod +x dummy.sh
@@ -43,11 +45,24 @@ import os
 
 state = open(os.environ.get("BOARD_STATE", "/dev/null")).read().strip() if os.environ.get("BOARD_STATE") else "up"
 
+# Tasks added with `task add` (12-01 auto-create) live in $BOARD_ADDED, one JSON object per line.
+added_f = os.environ.get("BOARD_ADDED", "")
+added = [json.loads(l) for l in open(added_f)] if added_f and os.path.exists(added_f) else []
+if len(sys.argv) > 2 and sys.argv[1] == 'task' and sys.argv[2] == 'add':
+    if state in ("down", "noadd"):
+        sys.exit(1)
+    a = sys.argv[3:]
+    tid = a[a.index("--id") + 1]
+    note = a[a.index("--note") + 1] if "--note" in a else ""
+    with open(added_f, "a") as f:
+        f.write(json.dumps({"id": tid, "title": a[0], "status": a[a.index("--status") + 1], "note": note}) + "\n")
+    print(tid)
+    sys.exit(0)
 # Handle both 'task list' and 'task list --all' / 'task list --json'
 if len(sys.argv) > 2 and sys.argv[1] == 'task' and sys.argv[2] == 'list':
     if state == "down":
         sys.exit(1)
-    tasks = [{"id": "t1"}, {"id": "t2"}, {"id": "t3"}]
+    tasks = [{"id": "t1"}, {"id": "t2"}, {"id": "t3"}] + added
     # --id: done tasks too (the real list shows a done task only when named)
     if "--id" in sys.argv:
         want = sys.argv[sys.argv.index("--id") + 1]
@@ -58,14 +73,34 @@ else:
 EOF
 chmod +x "$VA/lib/ai/agents/powos-agents-cli"
 
-run_queue() { (cd "$VA" && QUEUE_DIR="$VQ" BOARD_STATE="$BOARD_STATE" bash tools/phone/verify/queue.sh "$@") 2>&1; }
+BOARD_ADDED="$T/board-added"; : > "$BOARD_ADDED"
+run_queue() { (cd "$VA" && QUEUE_DIR="$VQ" BOARD_STATE="$BOARD_STATE" BOARD_ADDED="$BOARD_ADDED" bash tools/phone/verify/queue.sh "$@") 2>&1; }
 
-# ============================================= f164: unknown task id =========================
-# Test 1: board is up, task doesn't exist - should refuse
+# ============================================= 12-01: unknown task id is created ===============
+# Test 1: board is up, task doesn't exist - created on the board (working, title from the id, note names the check),
+# one line says so, and the check is queued against it.
 echo "up" > "$BOARD_STATE"
+out=$(run_queue add voice-dictate_aec dummy.sh echo test 2>&1); rc=$?
+row=$(grep '"voice-dictate_aec"' "$BOARD_ADDED")
+{ [ $rc -eq 0 ] && grep -q "board task 'voice-dictate_aec' created" <<<"$out" && grep -q '"title": "Voice dictate aec"' <<<"$row" \
+  && grep -q '"status": "working"' <<<"$row" && grep -q '"note": "created by queue for dummy"' <<<"$row" \
+  && grep -q "the result goes to board task voice-dictate_aec" <<<"$out" && grep -qx "task=voice-dictate_aec" "$VQ"/*.job; } \
+  && ok "12-01: an unknown task is created (title from the id, working, note) and the check queued on it" \
+  || bad "12-01: an unknown task is created and the check queued on it" "rc=$rc: $out | $row"
+# Created once: a second add finds it.
+out=$(run_queue add --name other voice-dictate_aec dummy.sh echo test2 2>&1)
+{ ! grep -q "created" <<<"$out" && [ "$(grep -c voice-dictate_aec "$BOARD_ADDED")" = 1 ]; } \
+  && ok "12-01: the created task isn't created again" || bad "12-01: the created task isn't created again" "$out"
+# --title names it.
+out=$(run_queue add --title "Wake word on cover screen" wake-word dummy.sh echo test 2>&1); rc=$?
+{ [ $rc -eq 0 ] && grep -q '"id": "wake-word", "title": "Wake word on cover screen"' "$BOARD_ADDED"; } \
+  && ok "12-01: --title names the created task" || bad "12-01: --title names the created task" "rc=$rc: $out"
+# The create fails (board answers lists, refuses adds): refused as before, with the did-you-mean.
+echo "noadd" > "$BOARD_STATE"
 out=$(run_queue add no-such-task dummy.sh echo test 2>&1); rc=$?
-[ $rc -ne 0 ] && grep -q "no board task 'no-such-task'" <<<"$out" && ok "f164: refuses unknown task when board is up" \
-  || bad "f164: refuses unknown task when board is up" "rc=$rc: $out"
+[ $rc -ne 0 ] && grep -q "no board task 'no-such-task'.*couldn't be created" <<<"$out" && ok "f164: refuses an unknown task it can't create" \
+  || bad "f164: refuses an unknown task it can't create" "rc=$rc: $out"
+echo "up" > "$BOARD_STATE"
 
 # Test 1b (11-28): a DONE task - refused with how to reopen it (an agent bypassed with QUEUE_NEW_TASK=1)
 out=$(run_queue add old-done dummy.sh echo test 2>&1); rc=$?
@@ -86,11 +121,8 @@ else
   bad "f164: allows when board is unreachable, with warning" "rc=$rc: $out"
 fi
 
-# Test 4: can force with QUEUE_NEW_TASK=1 even when board is up
+# Test 4: QUEUE_NEW_TASK=1 still skips the board lookup
 echo "up" > "$BOARD_STATE"
-out=$(run_queue add no-such-task dummy.sh echo test 2>&1); rc=$?
-[ $rc -ne 0 ] && ok "f164: refuses without QUEUE_NEW_TASK=1" || bad "f164: refuses without QUEUE_NEW_TASK=1" "rc=$rc"
-
 out=$(cd "$VA" && QUEUE_DIR="$VQ" QUEUE_NEW_TASK=1 bash tools/phone/verify/queue.sh add no-such-task dummy.sh echo test 2>&1); rc=$?
 [ $rc -eq 0 ] && ok "f164: QUEUE_NEW_TASK=1 allows unknown task" || bad "f164: QUEUE_NEW_TASK=1 allows unknown task" "rc=$rc: $out"
 

@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# board-task-ensure <id> [--title TEXT] [--note TEXT] - make sure the board has an open task <id>; print its id.
+# Every agent needs a board task: queue.sh add / land.sh --queue put their check results on it, and land.sh sets its
+# step. 12-01 every agent (voice-dictate, voice-aec, bt-headset, wake-word, ...) hit "no board task" and fell back to
+# QUEUE_NEW_TASK=1 by hand, skipping land's ship/queue steps. So a missing task is created here (status working,
+# project inferred by the CLI from id+title, title from --title or the id: "voice-dictate" -> "Voice dictate").
+#   stdout: the task id (the one asked for, or the open task with a near-identical title the CLI attached to)
+#   stderr: one line when it created/attached one; nothing when the task was already there
+#   exit 0  there or created;  3  the task is done (reopen it first - never silently, a done task's checks decided);
+#        4  board unreachable / CLI missing (callers carry on, as they did before).
+# BOARD_CLI overrides the CLI (tests); default: this checkout's lib/ai/agents/powos-agents-cli.
+set -uo pipefail
+id=${1:-}; shift || true
+[[ $id =~ ^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$ ]] || { echo "board-task-ensure: bad task id: ${id:-(none)}" >&2; exit 2; }
+title= note=
+while [ $# -gt 0 ]; do case "$1" in
+  --title) title=${2:-}; shift 2 ;; --note) note=${2:-}; shift 2 ;;
+  *) echo "board-task-ensure: unknown option $1" >&2; exit 2 ;; esac; done
+top=$(git -C "$(dirname "$0")" rev-parse --show-toplevel 2>/dev/null) || top=$(cd "$(dirname "$0")/../.." && pwd)
+cli=${BOARD_CLI:-$top/lib/ai/agents/powos-agents-cli}
+[ -x "$cli" ] || { echo "board-task-ensure: no board CLI ($cli)" >&2; exit 4; }
+out=$("$cli" task list --json --id "$id" 2>/dev/null) || { echo "board-task-ensure: board not reachable" >&2; exit 4; }
+st=$(python3 -c 'import json,sys
+try: d=json.loads(sys.argv[1])
+except Exception: sys.exit(1)
+print(next((t.get("status") or "open" for t in d if t.get("id") == sys.argv[2]), ""))' "$out" "$id") ||
+  { echo "board-task-ensure: board answered no JSON" >&2; exit 4; }
+if [ "$st" = done ]; then
+  echo "board-task-ensure: board task '$id' is done. If it isn't, reopen it first - powos agents task set $id --status working --step \"reopened: <why>\"" >&2
+  exit 3
+fi
+[ -n "$st" ] && { echo "$id"; exit 0; }
+[ -n "$title" ] || title=$(printf %s "$id" | tr '_.:-' '    ' | sed 's/  */ /g; s/^ //; s/ $//' | awk '{ print toupper(substr($0,1,1)) substr($0,2) }')
+new=$("$cli" task add "$title" --id "$id" --status working ${note:+--note "$note"} 2>/dev/null | tail -1) && [ -n "$new" ] ||
+  { echo "board-task-ensure: could not add board task '$id'" >&2; exit 4; }
+if [ "$new" = "$id" ]; then echo "board task '$id' created (\"$title\", working)${note:+ - $note}" >&2
+else echo "board task '$id': an open task with that title is already there - using '$new'" >&2; fi
+echo "$new"

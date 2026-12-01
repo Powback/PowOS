@@ -14,7 +14,7 @@ to them. Scripts read the branch from one variable, `POWOS_BASE` (default `main`
 land.sh/pkg-claim.sh for tests).
 
 ## Index (`grep -n '^## ' docs/AGENT-HANDBOOK.md` to get live line numbers; ranges below are approximate)
-- Loading a skill from a worktree (top, before any `## `) — the scoped-skill-name workaround.
+- Skills are files you Read; every agent has a board task (top, before any `## `).
 - Which expert owns what — the area -> skill table; route work here first.
 - Efficiency — one task per agent, context budgets (hand back 120k/150k), `land.sh`, caps, read narrowly.
 - Testing — tier-1 and phone checks.
@@ -35,28 +35,29 @@ land.sh/pkg-claim.sh for tests).
 - Rules that bite — git/process, pipeline bash (set -e/pipefail gotchas), the phone (never poll), rendering cost,
   the Mac (disk watchdog), comms (role resolution, consuming reads).
 
-**Loading a skill from inside a worktree:** `.claude/skills/<name>` is a tracked directory, so every
-`tools/agents/worktree.sh new` checkout gets its own on-disk copy - with dozens of worktrees alive at once, the bare
-name (`powos-shell`) has no single unscoped owner and `Skill` refuses it ("Unknown skill: powos-shell"). Call it
-with YOUR OWN worktree's scoped name instead: `<repo-dir>/.claude/worktrees/<your-worktree-name>:<skill-name>` (e.g.
-`PowOS/.claude/worktrees/emu-lanes:powos-shell`) - find the exact spelling for your worktree in the Skill tool's
-available-skills listing before calling it, never guess the bare name.
+**Skills are files you READ:** agents have no Skill tool for the PowOS skills (the catalog is fixed at session
+start and never sees a `~/pw/<name>` worktree; f143/f212). Read `.claude/skills/<name>/SKILL.md` with Read - start
+with its `## Quick recipe`. "The X skill" anywhere in a brief, agent card or this handbook means that file.
+
+**Every agent has a board task (12-01):** `tools/agents/worktree.sh new <name> [--task T]` attaches board task T, or
+the one named `<name>`, creating it when missing (status working, title from the id; `tools/agents/board-task-ensure`)
+and records it in the worktree (`land.sh --queue <cmd>` uses it when no task is named). `queue.sh add` and
+`land.sh --task/--queue` create a missing task too (`--title TEXT` names it), with one line saying so - no more
+`QUEUE_NEW_TASK=1` by hand. A DONE task is still refused: reopen it (`powos agents task set <id> --status working
+--step "reopened: <why>"`) first.
 
 ## Which expert owns what
-Route work to the owner's SKILL, not to a long-lived agent: each task is a FRESH agent that loads the owner's skill
-(.claude/skills/<skill>/SKILL.md + .claude/agents/<agent>.md), does that one task, writes what it learned into the
-skill, and exits (see Efficiency). The Skill tool's catalog is fixed at session start, so it can't see a worktree
-`tools/agents/worktree.sh new` just created in THIS session - it errors "Unknown skill" or lists only other
-worktrees' scoped variants even though the new worktree has an identical SKILL.md; `Read` the file directly
-(`.claude/skills/<skill>/SKILL.md`) instead of waiting on the Skill tool (friction f143). Changing another owner's file: message the owner (with numbers), or make the
+Route work to the owner's SKILL, not to a long-lived agent: each task is a FRESH agent that reads the owner's skill
+(Read `.claude/skills/<skill>/SKILL.md` + `.claude/agents/<agent>.md` - files, not a Skill tool; f143), does that one
+task, writes what it learned into the skill, and exits (see Efficiency). Changing another owner's file: message the owner (with numbers), or make the
 minimal change and tell them. Default subagent model is **Sonnet**; reach for Opus only for hard debugging (a root
 cause that resists two Sonnet passes), not routine work - it costs more and the context budget below is the same
 either way. Keep briefs SHORT: point at this handbook and the owner's skill rather than re-explaining what they
 already cover; a brief that restates handbook/skill content is itself a hand-off that will drift from the source.
 
 **2026-10-24: 18 skills merged into 7** (`.claude/skills/`) - agent names below are unchanged, but several now
-load a skill with a different, shared name (the skill covers more than one agent's area). The table's "skill"
-column names the file to load; `.claude/skills/<skill>/SKILL.md` has a `## <old-name>` section per folded-in area.
+read a skill with a different, shared name (the skill covers more than one agent's area). The table's "skill"
+column names the file to Read; `.claude/skills/<skill>/SKILL.md` has a `## <old-name>` section per folded-in area.
 
 | area | agent | skill |
 |---|---|---|

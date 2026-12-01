@@ -102,6 +102,15 @@ qcase "quoted cmd line, task from --task" "$(printf 'add\nt1\ntools/phone/verify
   --task t1 --step s --queue "tools/phone/verify/fake.sh --round 1"
 qcase "a different explicit task than --task is kept" "$(printf 'add\nother-task\ntools/phone/verify/fake.sh')" \
   --task t1 --step s --queue other-task tools/phone/verify/fake.sh
+qcase "--title is forwarded (names a task queue.sh creates)" "$(printf 'add\n--title\nWake word\nt1\ntools/phone/verify/fake.sh')" \
+  --task t1 --step s --queue --title "Wake word" tools/phone/verify/fake.sh
+# 12-01: no task named, but the worktree has one (worktree.sh new wrote <git-dir>/powos-task) - that one is used.
+WQT="$TMP/wq_wt"; new_worktree "$WQT"; echo wt > "$WQT/tracked.txt"; QT="$TMP/queue_wt.sh"; stub "$QT"
+echo wt-task > "$(git -C "$WQT" rev-parse --absolute-git-dir)/powos-task"
+out=$(cd "$WQT" && LAND_QUEUE="$QT" "$LAND" "wt task" -- tracked.txt --no-ship --queue tools/phone/verify/fake.sh 2>&1); rc=$?
+got=$(cat "$QT.log" 2>/dev/null)
+[ $rc -eq 0 ] && [ "$got" = "$(printf 'add\nwt-task\ntools/phone/verify/fake.sh')" ] \
+  && ok "--queue with no task uses the worktree's own board task" || bad "--queue with no task uses the worktree's own board task" "rc=$rc argv=[$got] $out"
 # No task id anywhere: refused BEFORE anything lands, with the fix in the message, and queue.sh never called.
 WQ="$TMP/wq_none"; new_worktree "$WQ"; echo none > "$WQ/tracked.txt"; QSTUB="$TMP/queue_none.sh"; stub "$QSTUB"
 out=$(cd "$WQ" && LAND_QUEUE="$QSTUB" "$LAND" "no task" -- tracked.txt --no-ship --queue tools/phone/verify/fake.sh 2>&1); rc=$?
@@ -181,6 +190,26 @@ chmod +x "$DOWN_CLI"
 out=$(cd "$W5" && LAND_AGENTS_CLI="$DOWN_CLI" "$LAND" "board is down" -- tracked.txt --task t5 --step "x" 2>&1); rc=$?
 [ $rc -eq 0 ] && ok "an unreachable board does not fail the landing" || bad "an unreachable board does not fail the landing" "rc=$rc: $out"
 grep -qi "board unreachable, skipped" <<<"$out" && ok "reports the board was skipped" || bad "reports the board was skipped" "$out"
+
+# == 5b. 12-01: --task not on the board yet - created (board-task-ensure), then its step set ===================
+W5B="$TMP/w5b"; new_worktree "$W5B"; echo change5b > "$W5B/tracked.txt"
+NEW_CLI="$TMP/cli-new.sh"
+cat > "$NEW_CLI" <<'EOF'
+#!/bin/bash
+echo "$*" >> "$0.log"
+case "$1 $2" in
+  "task set") [ -e "$0.added" ] || { echo "powos agents: no task has the id 't5b'" >&2; exit 1; }; echo t5b ;;
+  "task list") [ -e "$0.added" ] && echo '[{"id":"t5b","status":"working"}]' || echo '[]' ;;
+  "task add") touch "$0.added"; echo t5b ;;
+esac
+EOF
+chmod +x "$NEW_CLI"
+out=$(cd "$W5B" && LAND_AGENTS_CLI="$NEW_CLI" LAND_TASK_ENSURE="$ROOT/tools/agents/board-task-ensure" \
+  "$LAND" "new task" -- tracked.txt --no-ship --task t5b --step "landed" 2>&1); rc=$?
+log=$(cat "$NEW_CLI.log" 2>/dev/null)
+{ [ $rc -eq 0 ] && grep -q 'board task t5b step set' <<<"$out" && grep -q '^task add T5b --id t5b --status working' <<<"$log" \
+  && [ "$(grep -c '^task set t5b --step landed' <<<"$log")" = 2 ]; } \
+  && ok "a --task not on the board is created, then its step set" || bad "a --task not on the board is created, then its step set" "rc=$rc $out | $log"
 
 # == 6. a new file under a gitignored dir (like the real .claude/) still lands - AGENT-HANDBOOK.md's documented
 # exception (`git add` refuses it, `git commit -m ... -- <path>` works) ===============================

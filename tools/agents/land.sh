@@ -17,13 +17,16 @@
 #      before the push - tools/agents/pkg-claim.sh reserves a free one ahead of time so this never fires;
 #   4. pushes to origin/main (never --force); on a push race (someone
 #      landed meanwhile) it fetches + rebases + pushes ONE more time, then gives up rather than loop;
-#   5. sets the board task's step (python3 lib/ai/agents/powos-agents-cli task set), skipped with a note if
-#      the board isn't reachable - never fails the landing over that;
+#   5. sets the board task's step (python3 lib/ai/agents/powos-agents-cli task set), creating the task first when
+#      it isn't on the board (tools/agents/board-task-ensure), skipped with a note if the board isn't reachable -
+#      never fails the landing over that;
 #   6. requests a ship automatically for critical paths (shell/, targets/android/, apps/, lib/, tools/app-api/),
 #      or if --ship "note" is given; use --no-ship to suppress automatic ship requests.
 #   7. queues phone/emulator checks (tools/phone/verify/queue.sh add), if asked: --queue [flags] <board-task> <cmd>
-#      [args...], forwarded as separate words; the board task may be left out when --task gives it, and a quoted
-#      command line is split (checked before anything lands - see "--queue args" below).
+#      [args...], forwarded as separate words; the board task may be left out when --task gives it (or, with
+#      neither, it's this worktree's own task - worktree.sh new records it), and a quoted command line is split
+#      (checked before anything lands - see "--queue args" below). A task not on the board is created by queue.sh;
+#      --queue --title TEXT names it.
 # Prints ONE summary line per step it ran. Never touches the shared base worktree (powos-multiplatform; old
 # path .claude/worktrees/powos-multiplatform, new $POWOS_RUN_ROOT/powos-multiplatform) directly - this is a
 # per-agent worktree tool (tools/agents/worktree.sh new <name>).
@@ -113,7 +116,7 @@ if [ ${#queue_args[@]} -gt 0 ]; then
   set -- "${queue_args[@]}"
   while [ $# -gt 0 ]; do case "$1" in
     --close) qflags+=("$1"); shift ;;
-    --name|--screen|--dev|--budget) [ $# -ge 2 ] || { echo "land.sh: --queue $1 needs a value" >&2; exit 2; }; qflags+=("$1" "$2"); shift 2 ;;
+    --name|--title|--screen|--dev|--budget) [ $# -ge 2 ] || { echo "land.sh: --queue $1 needs a value" >&2; exit 2; }; qflags+=("$1" "$2"); shift 2 ;;
     *) break ;; esac; done
   # One remaining word with whitespace, or <task> + one such word: a quoted command line - split it.
   if [ $# -eq 1 ] && [[ $1 == *[[:space:]]* ]]; then
@@ -126,6 +129,8 @@ if [ ${#queue_args[@]} -gt 0 ]; then
     qrest=("$@")                                  # <task> <cmd> [args...] (or a lone id: refused just below)
   elif [ -n "$task_id" ]; then
     qrest=("$task_id" "$@")                       # board task left out: --task's
+  elif wt_task=$(cat "$(git rev-parse --absolute-git-dir 2>/dev/null)/powos-task" 2>/dev/null) && [ -n "$wt_task" ]; then
+    qrest=("$wt_task" "$@")                       # neither: this worktree's own task (worktree.sh new wrote it)
   else
     echo "land.sh: --queue needs the board task first: --queue <board-task> $* (or give --task <id>)" >&2; exit 2
   fi
@@ -405,7 +410,12 @@ fi
 # 5. board task step - never fails the landing; the board can be unreachable.
 if [ -n "$task_id" ]; then
   cli=${LAND_AGENTS_CLI:-"$top/lib/ai/agents/powos-agents-cli"}
-  if out=$("$cli" task set "$task_id" --step "$step_text" 2>&1); then
+  # 12-01: a --task nobody added yet is created first (tools/agents/board-task-ensure), then its step set - the
+  # agent's land no longer loses its step (and --queue its check) over a task id that wasn't on the board.
+  ens=${LAND_TASK_ENSURE:-"$top/tools/agents/board-task-ensure"}
+  if out=$("$cli" task set "$task_id" --step "$step_text" 2>&1) ||
+     { grep -qi "no task" <<<"$out" && [ -x "$ens" ] && BOARD_CLI="$cli" "$ens" "$task_id" --note "created by land.sh" >/dev/null &&
+       out=$("$cli" task set "$task_id" --step "$step_text" 2>&1); }; then
     echo "land: board task $task_id step set: \"$step_text\""
   else
     echo "land: board unreachable, skipped task step (reason: $(echo "$out" | tail -1))"

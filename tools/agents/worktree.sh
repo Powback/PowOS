@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # One worktree per task, removed when it is pushed.
-#   worktree.sh new <name>   worktree at $POWOS_WT_ROOT/<name> (default ~/pw/<name>, OUTSIDE the repo - an agent
+#   worktree.sh new <name> [--task T]   worktree at $POWOS_WT_ROOT/<name> (default ~/pw/<name>, OUTSIDE the repo - an agent
 #                            in it never picks up ~/Projects/CLAUDE.md or any ancestor .claude/ skill catalog) on
 #                            branch agent/<name>, from origin's tip, shell/node_modules linked from
 #                            powos-multiplatform (no per-worktree install), the APK's gitignored inputs staged
 #                            (targets/android/prep-app.sh: PowStream natives, bundled apps - cached, seconds), and a
-#                            "ready: ..." self-check line on stderr
+#                            "ready: ..." self-check line on stderr; attaches board task T (default: the one
+#                            named <name>, created when missing - tools/agents/board-task-ensure)
 #   worktree.sh ready [name] that self-check line again (this worktree when no name)
 #   worktree.sh done <name>  remove it; refuses while it has uncommitted or unpushed work; lists the phone checks
 #                            queued from it (they run in the verify checkout, so removing it is fine); looks under
@@ -113,6 +114,8 @@ ready_line() {
 case "${1:-}" in
 new)
   n=${2:?name}; d=$WTR/$n
+  # --task T: the board task this worktree works on (default: one named like the worktree, created when missing).
+  wtask=$n; [ "${3:-}" = --task ] && wtask=${4:?--task needs a board task id}
   { [ -e "$d" ] || [ -e "$WT/$n" ]; } && { echo "exists: $(find_wt "$n")" >&2; exit 1; }
   mkdir -p "$WTR"
   git -C "$REPO" fetch -q origin "$BASE"
@@ -153,17 +156,30 @@ new)
     echo "worktree.sh: prep-app.sh in $((SECONDS - t0)) s" >&2
   fi
   ready_line "$d" >&2
+  # The board task (12-01: every agent hit queue.sh's "no board task" and bypassed it by hand, so land's ship/queue
+  # steps were skipped): attach the given/same-named one, or create it (board-task-ensure: status working, title
+  # from the id). Recorded in the worktree's git dir (powos-task) - land.sh --queue uses it when no task is named.
+  # Never fails `new`; POWOS_WT_TASK=0 skips it.
+  if [ "${POWOS_WT_TASK:-1}" != 0 ] && [ -x "$d/tools/agents/board-task-ensure" ]; then
+    if tid=$("$d/tools/agents/board-task-ensure" "$wtask" --note "created by worktree.sh new $n") && [ -n "$tid" ]; then
+      echo "$tid" > "$(git -C "$d" rev-parse --absolute-git-dir)/powos-task"
+      echo "board task: $tid (land.sh --task $tid --step ...; --queue uses it by default)" >&2
+      wtask=$tid
+    else
+      echo "board task: none attached (board-task-ensure above) - pass --task <id> to land.sh / queue.sh" >&2
+    fi
+  fi
   # The hint goes to stderr: stdout stays just the path, for callers that capture it (d=$(worktree.sh new x)).
   echo "committed work auto-lands after 8 min — commit only working steps (tools/agents/land-watch runs land.sh --committed; land.sh it yourself first)" >&2
   echo "find code fast: cd $d && tools/agents/where \"<what>\" (top files + line + why; --files <path> = its tests), never a wide grep" >&2
   # The context pack (tools/agents/context, docs/research/agent-context-gathering.md: agents spent a median 18 calls /
   # 19k tok / 155 s before their first edit): when <name> is a board task, its pack is written now; else the hint.
   # Kept out of git status by the shared info/exclude. POWOS_WT_CONTEXT=0 skips it; it never fails `new`.
-  # ($2, not $n: ready_line reuses n.)
+  # ($wtask, not $n: ready_line reuses n.)
   ex="$(git -C "$d" rev-parse --path-format=absolute --git-common-dir)/info/exclude"
   grep -qx '.powos-context.md' "$ex" 2>/dev/null || { mkdir -p "$(dirname "$ex")"; echo '.powos-context.md' >> "$ex"; }
   if [ "${POWOS_WT_CONTEXT:-1}" != 0 ] && [ -x "$d/tools/agents/context" ] &&
-     (cd "$d" && tools/agents/context --task "$2" --out "$d/.powos-context.md" >/dev/null 2>&1) && [ -s "$d/.powos-context.md" ]; then
+     (cd "$d" && tools/agents/context --task "$wtask" --out "$d/.powos-context.md" >/dev/null 2>&1) && [ -s "$d/.powos-context.md" ]; then
     echo "context pack: $d/.powos-context.md ($(( $(wc -c < "$d/.powos-context.md") / 4 )) tok) - Read it first: files+lines, tests, skill recipe, history, rules" >&2
   else
     echo "context pack: cd $d && tools/agents/context \"<your brief>\" (one call instead of ~18 reads: files+lines, tests, skill recipe, history, rules)" >&2

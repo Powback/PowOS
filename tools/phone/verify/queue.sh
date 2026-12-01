@@ -1,6 +1,7 @@
 #!/bin/bash
 # tools/phone/verify/queue.sh: ONE queue for every on-device check, so no agent waits on the phone itself.
-#   queue.sh add [--close] [--dev phone|emu|auto] [--name TEXT] [--screen inner|cover] [--budget S] <board-task> <cmd> [args...]
+#   queue.sh add [--close] [--dev phone|emu|auto] [--name TEXT] [--title TEXT] [--screen inner|cover] [--budget S] <board-task> <cmd> [args...]
+#        a board task that doesn't exist is created (status working, title --title or from the id; 12-01) - a done one is refused
 #        queue a Mac-side check (a tools/phone/verify/*.sh or any command that drives the phone) and return at once;
 #        starts the runner if none runs, and marks the board task's step "phone check queued" (the AI page's "test now")
 #        env vars: queue them through env, e.g. `queue.sh add t env PROFILE=1 shell/dev/perf/drag-raster.sh 12`
@@ -450,12 +451,12 @@ supersede_key() {
 }
 case "${1:-}" in
 add)
-  shift; close=0; name=; screen=; budget=300; dev=phone
+  shift; close=0; name=; screen=; budget=300; dev=phone; qtitle=
   while :; do case "${1:-}" in
     --close) close=1; shift ;; --name) name=${2:-}; shift 2 ;; --screen) screen=${2:-}; shift 2 ;; --dev) dev=${2:-}; shift 2 ;;
-    --budget) budget=${2:-}; shift 2 ;; *) break ;; esac; done
+    --budget) budget=${2:-}; shift 2 ;; --title) qtitle=${2:-}; shift 2 ;; *) break ;; esac; done
   case "$dev" in phone|emu|auto) ;; *) echo "queue.sh: --dev phone|emu|auto"; exit 2 ;; esac
-  [ $# -ge 2 ] || { echo "usage: queue.sh add [--close] [--dev phone|emu] [--name TEXT] [--screen inner|cover] [--budget S] <board-task> <cmd> [args...]"; exit 2; }
+  [ $# -ge 2 ] || { echo "usage: queue.sh add [--close] [--dev phone|emu] [--name TEXT] [--title TEXT] [--screen inner|cover] [--budget S] <board-task> <cmd> [args...]"; exit 2; }
   [[ $budget =~ ^[1-9][0-9]*$ ]] || { echo "queue.sh: --budget <seconds>"; exit 2; }
   # A budget over the 300 s default needs a reason (QUEUE_BUDGET_WHY): game checks were given 900/1500 s to "pass",
   # and the user's rule is that a game check over 300 s is a FAIL, never a reason to wait longer (friction f7).
@@ -465,8 +466,8 @@ add)
   task=$1; shift
   [[ $task =~ ^[A-Za-z0-9][A-Za-z0-9_.:-]{0,63}$ ]] || { echo "queue.sh: bad task id: $task"; exit 2; }
   # f112: a board task id that doesn't exist was accepted and queued anyway - its result then had nowhere real to
-  # land. Refuse it, with a did-you-mean from the open board, unless QUEUE_NEW_TASK=1 (the task is made for real,
-  # `powos agents task add`, before or right after - never implicitly by queuing a check against a name nobody added).
+  # land. Now (12-01) it's created on the board first (below), so the result always has a real task; QUEUE_NEW_TASK=1
+  # skips the board lookup entirely.
   # f164: when the board is unreachable, try the offline cache (lib/ai/agents/powos-agents-cli has one as of commit
   # 1e618e92); only if that's also gone, allow with a warning.
   if [ -z "${QUEUE_NEW_TASK:-}" ] && command -v python3 >/dev/null; then
@@ -497,8 +498,20 @@ except Exception: pass' 2>/dev/null)" ]; then
       # A done task (11-28: an agent got "no board task" for one and bypassed with QUEUE_NEW_TASK=1): say how to reopen.
       echo "queue.sh: board task '$task' is done. If it isn't, reopen it first - powos agents task set $task --status working --step \"reopened: <why>\" - then queue again (its old checks stop deciding; this check's result does)." >&2; exit 2
     elif [ -n "$ids" ] && ! grep -qxF "$task" <<<"$ids"; then
-      like=$(grep -i "${task:0:8}" <<<"$ids" | head -3 | tr '\n' ' ')
-      echo "queue.sh: no board task '$task'${like:+ - did you mean: $like}. Add it first (powos agents task add ...), or QUEUE_NEW_TASK=1 to queue against it anyway." >&2; exit 2
+      # 12-01: every agent hit this refusal and fell back to QUEUE_NEW_TASK=1 by hand (land.sh's ship/queue steps
+      # then got skipped). A missing task is now created (tools/agents/board-task-ensure: status working, project
+      # inferred, title --title or from the id, a note naming this check) - one line says so. A done task is still
+      # refused above. Only when the create fails is it refused, with the did-you-mean.
+      ens=${WT:-${REPO:-}}/tools/agents/board-task-ensure
+      [ -x "$ens" ] || ens=${REPO:+$REPO/tools/agents/board-task-ensure}
+      chk=; for a in "$@"; do case "$a" in */env|env|*=*) ;; *) chk=$(basename "$a"); break ;; esac; done
+      if [ -n "$ens" ] && [ -x "$ens" ] && newid=$(BOARD_CLI="$CLI" "$ens" "$task" ${qtitle:+--title "$qtitle"} \
+           --note "created by queue for ${name:-${chk%.sh}}") && [ -n "$newid" ]; then
+        task=$newid
+      else
+        like=$(grep -i "${task:0:8}" <<<"$ids" | head -3 | tr '\n' ' ')
+        echo "queue.sh: no board task '$task'${like:+ - did you mean: $like} and it couldn't be created. Add it (powos agents task add ...), or QUEUE_NEW_TASK=1 to queue against it anyway." >&2; exit 2
+      fi
     elif [ -z "$ids" ] && [ $board_answered = 0 ]; then
       echo "queue.sh: board not reachable and no offline cache - queuing $task anyway, but the result may not land if it doesn't exist." >&2
     fi
