@@ -87,7 +87,7 @@ in_powos() { asu "chroot /data/powos/root /usr/bin/env -i PATH=/usr/local/bin:/u
 case "${1:-}" in
 install)
   [ -f "$ROOTFS" ] || { echo "no $ROOTFS (targets/android/build-rootfs.sh)"; exit 1; }
-  asu id | grep -q uid=0 || { echo "no root (Magisk)"; exit 1; }
+  grep -q uid=0 <<<"$(asu id)" || { echo "no root (Magisk)"; exit 1; }
   want=$(awk '{print $1}' "$ROOTFS.sha256")
   adb push "$ROOTFS" /data/local/tmp/powos-rootfs.tar.gz
   got=$(asu "sha256sum /data/local/tmp/powos-rootfs.tar.gz" | awk '{print $1}')
@@ -232,8 +232,13 @@ deploy)
   adb push -q "$HERE/../../../lib/self-phone.sh" /data/local/tmp/self-phone.sh
   # The units: what this deploy installs and runs, with owner, purpose, limits and how to remove it (units/phone,
   # units/phone-android; lib/apps/powos-units). powos-deploy.sh registers them on both sides.
+  # units/ is a link into the private powos-fleet checkout since 5a630fa4 (`powos units fleet sync` makes it).
+  [[ -d "$HERE/../../../units/phone" ]] || {
+    echo "rooted.sh: units/ is missing - run 'bin/powos units fleet sync' in this checkout (links the private powos-fleet repo)" >&2
+    exit 1
+  }
   adb shell rm -rf /data/local/tmp/powos-units
-  adb push -q "$HERE/../../../units" /data/local/tmp/powos-units
+  adb push -q "$HERE/../../../units/" /data/local/tmp/powos-units
   # The ship gate's secret + url (tools/phone/ship-gate.py on the Mac, ship-deploy.sh gate-install makes the secret):
   # pushed as FILES (never on a command line), installed by powos-deploy.sh only when missing/different, then removed.
   adb shell rm -f /data/local/tmp/ship-gate.secret /data/local/tmp/ship-gate.conf
