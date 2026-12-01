@@ -94,7 +94,8 @@ same thread).
 ### Phase 2 — brains
 - [ ] VoiceAgent providers `powos-manager` and `claude`; `tool_use` forwarded to the PowOS manager / App API.
 - [ ] Auto routing (Local decides; filler line while Manager/Claude work).
-- [ ] Voice turns land in the PowOS AI conversation; Settings → voice: brain per surface.
+- [ ] Voice turns land in the PowOS AI conversation.
+- [ ] Settings → voice: every setting in the table below, sent on each session start.
 
 ### Phase 3 — surfaces
 - [ ] Keyboard: voice edits, hold-to-reply into the AI drafts, live partials in the field.
@@ -107,8 +108,22 @@ same thread).
 - [ ] PowOS desktop: the same client in the desktop shell.
 - [ ] Glasses/headset, wake word (opt-in).
 
-## Open decisions (owner)
-1. Default brain: **Auto** (proposed) or Local / Manager / Claude.
-2. ~~Public voice route~~ — decided 12-01: `.pow` only, off-LAN via WireGuard.
-3. Wake word on the phone: off (proposed) or opt-in.
-4. Voice/persona: keep `bf_emma` ("Luna") for PowOS, or a PowOS voice.
+## Everything is a setting (owner 12-01: "it should all be configurable")
+
+Nothing above is a fixed product decision; each is a setting with a default, in **Settings → voice** (synced with the
+other style prefs), and every surface reads it live:
+
+| Setting | Default | Choices |
+|---|---|---|
+| Brain, per surface (keyboard reply, search/command, assistant, voice mode, apps) | Auto | Auto / Local / Manager / Claude / any model from the AI catalogue (docs/AI-BRAINS.md) |
+| Auto routing rules | Local decides | which intents go to Manager / Claude; "always ask before acting" |
+| Voice (TTS) | `bf_emma` | every voice VoiceAgent's `/voices` lists, with a preview button |
+| Speech speed / listener cues / barge-in | 1.0 / on / on | slider / on-off / on-off |
+| End-of-speech sensitivity | adaptive (250–500 ms) | short / adaptive / long |
+| Wake word | off | off / on with the phrase list VoiceAgent supports |
+| STT engine | gpu (`/ws`) | gpu / gpu-http (stt.pow) / on-device |
+| When the server is unreachable | ask | ask / use on-device (shown) / error |
+| Reach | `.pow` (LAN + WireGuard) | fixed: no public route (owner 12-01) |
+
+The VoiceAgent server already takes most of these per session (`/ws` start message: mode, provider, voice, VAD,
+backchannel); the client sends the current settings on every session start, so changing one applies to the next turn.
