@@ -617,7 +617,17 @@ drawercell() { local L
   ev 'importShim("./state.ts").then(s=>{s.drawer.value=1;return "ok"})' >/dev/null; sleep 1.2
   L=$(ev "importShim('./state.ts').then(s=>{const a=s.apps.value.find(a=>a.key==='$1');return a?String(a.label||'').trim().charAt(0).toUpperCase():'none'})")
   [ -n "$L" ] && [ "$L" != none ] && { ev "importShim('./ui/drawer.tsx').then(d=>{d.launcherLetter.value='$L';return 'ok'})" >/dev/null; sleep 1; }
-  pt "[...document.querySelectorAll('.drawer-page [data-view=letter] .app[data-key]')].find(a=>a.dataset.key==='$1')"; }
+  # 1201-1006 "no cell ... (off)": Clock's cell sat outside the letter list's view (a long C list) - scrolled into
+  # view first, then read once still (the scroll settled), up to ~3 s; the log names where it was when still off.
+  local sel="[...document.querySelectorAll('.drawer-page [data-view=letter] .app[data-key]')].find(a=>a.dataset.key==='$1')" c="" prev="" i
+  ev "(()=>{const e=($sel);if(!e)return 'none';e.scrollIntoView({block:'center',inline:'nearest',behavior:'instant'});return 'ok'})()" >/dev/null
+  for i in 1 2 3 4 5 6 7 8 9 10; do
+    sleep 0.3; c=$(pt "$sel")
+    isxy "$c" && [ "$c" = "$prev" ] && break
+    prev=$c
+  done
+  isxy "$c" || log >&2 "drawercell $1: $c, rect $(ev "(()=>{const e=($sel);if(!e)return 'none';const r=e.getBoundingClientRect();return [r.left,r.top,r.right,r.bottom].map(Math.round).join(' ')+' of '+innerWidth+'x'+innerHeight})()")"
+  echo "$c"; }
 # taskdisp <activity regex>: "<task id> <display id> <bounds>" of the newest task whose top activity matches, or "".
 taskdisp() { local o; o=$(sh_ "am stack list"); awk -v re="$1" '/^RootTask id=/{d=$0; sub(/.*displayId=/,"",d); sub(/ .*/,"",d)} /taskId=[0-9]+:/ && $0 ~ re {t=$1; sub(/taskId=/,"",t); sub(/:/,"",t); b=$0; sub(/.*bounds=/,"",b); sub(/ .*/,"",b); print t, d, b; exit}' <<<"$o"; }
 if [ "$CASE" = plasma-drag ]; then

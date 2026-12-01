@@ -91,6 +91,11 @@ QJS = 'parseFloat(getComputedStyle(document.querySelector(".notif-panel")).getPr
 EDGE_JS = 'Math.round(document.querySelector(".notif-panel").getBoundingClientRect().bottom*devicePixelRatio)'
 
 
+def moved(u, was):
+    """Chrome's tree read (Part3.ui) and its hash not the one before (an unread dump never counts as a move)."""
+    return bool(u and was and u[0] and was[0] and u[0] != was[0])
+
+
 class Parts:
     """What every part does with home: a dock tap, the drawer, a window put away in the dock, closed by its bar."""
 
@@ -427,7 +432,7 @@ class Part1(Parts):
     def chrome(self):
         """Chrome from the drawer: its A-Z cell (the letter bar's C first when it's off the list's view)."""
         j = self.j
-        ch = None
+        ch, windowed = None, True
         with j.phase("chrome", 70):
             if not self.open_drawer():
                 j.step("drawer", "a swipe up from empty space: the drawer")
@@ -449,16 +454,40 @@ class Part1(Parts):
                 j.fail(f"Chrome's drawer cell isn't on screen ({p})")
                 return j.back()
             j.step("drawer-chrome", "Chrome's cell in the drawer's A-Z list")
+            # dfa974e2 (the user 11-30: "Apps tapped in the drawer open as a small window, not full screen"): a drawer
+            # tap opens an app with no web window FULL SCREEN; one with a window comes back in it (mig13: "window
+            # None" judged the old rule, then home stayed hidden under Chrome and Kate/Calculator/Dolphin cascaded).
+            had = j.win(CHROME, "id")
+            windowed = isinstance(had, str) and had.startswith("w")
             if not j.tap(p[0], p[1], "Chrome in the drawer"):
                 return
-            ch = j.waitwin(CHROME, 8)
-            self.floats(ch, "Chrome", "the drawer", "chrome", "Chrome opened from the drawer")
+            if windowed:
+                ch = j.waitwin(CHROME, 8)
+                self.floats(ch, "Chrome", "the drawer", "chrome", f"Chrome back in its window ({had}) from the drawer")
+            else:
+                front, f = j.until(self.p.front, lambda v: str(v).startswith(CHROME + "/"), 8)
+                ww = j.win(CHROME, "id")
+                j.step("chrome", "Chrome opened from the drawer: full screen")
+                j.check(front and not str(ww).startswith("w"), "Chrome opened full screen (in front, no web window)",
+                        f"Chrome from the drawer isn't full screen: in front {f!r}, web window {ww}")
             shut, _ = j.until(j.isopen, lambda v: v is False, 3)
             if not shut:
                 j.fail("the drawer is still up behind Chrome")
         if ch:
             with j.phase("chrome-away", 30):
                 self.put_away(CHROME, f"a:{CHROME}/", "Chrome", "chrome-away")
+        elif not windowed:
+            self.home_again("Chrome")
+
+    def home_again(self, name):
+        """Home over a full-screen app (the Home key): Kate's search and the dock taps after it need home's page."""
+        j = self.j
+        with j.phase("home-again", 20):
+            self.p.shell("input keyevent 3")
+            j.hemit("system.home")
+            up, v = j.until(lambda: j.ev("document.visibilityState"), lambda s: s == "visible", 6)
+            j.step("home-again", f"Home pressed over full-screen {name}: home again")
+            j.check(up, "home is on screen again", f"home isn't on screen after Home over {name} ({v})")
 
     def kate(self):
         """Kate from search: the field focused before anything is typed (never into a terminal)."""
@@ -540,9 +569,17 @@ class Part1(Parts):
 
 class Part3(Parts):
     def ui(self):
-        """Chrome's view tree's hash (uiautomator, one call): it changes when the page inside moves."""
-        return self.p.shell("uiautomator dump /data/local/tmp/e2e-ui.xml >/dev/null 2>&1; md5sum /data/local/tmp/e2e-ui.xml; "
-                            "rm -f /data/local/tmp/e2e-ui.xml").out[:12]
+        """Chrome's view tree (uiautomator, one call) -> (hash, its nodes, its scrollable web views). The hash is of
+        Chrome's nodes alone (mig13: the whole dump's hash also moved with home's clock/fps text); with no Chrome node
+        in the dump, of the whole dump as before (nodes 0)."""
+        out = self.p.shell(
+            "f=/data/local/tmp/e2e-ui.xml; uiautomator dump $f >/dev/null 2>&1; "
+            f"c=$(grep -o '<node [^>]*package=\"{CHROME}\"[^>]*' $f); "
+            "n=$(printf '%s' \"$c\" | grep -c .); "
+            "s=$(printf '%s' \"$c\" | grep -c 'class=\"android.webkit.WebView\".*scrollable=\"true\"'); "
+            "if [ \"$n\" -gt 0 ]; then h=$(printf '%s' \"$c\" | md5sum); else h=$(md5sum < $f); fi; "
+            "rm -f $f; echo ${h%% *} $n $s").out.split()
+        return (out[0][:12], int(out[1]), int(out[2])) if len(out) == 3 and out[1].isdigit() and out[2].isdigit() else (None, 0, 0)
 
     def scroll(self):
         """Scrolling inside a window: Chrome's page, down and up (the touches the app's, not home's)."""
@@ -558,16 +595,22 @@ class Part3(Parts):
             if j.check(ch and floating(b, j.W), f"Chrome floats ({ch}, {b})", f"no floating Chrome ({ch}, {b})"):
                 x, y1, y2 = (b[0] + b[2]) // 2, b[1] + (b[3] - b[1]) * 80 // 100, b[1] + (b[3] - b[1]) * 35 // 100
                 u0, pg = self.ui(), j.hpage()
-                if j.swipe(x, y1, x, y2, 400, "up inside Chrome's page (scroll down)"):
-                    _, u1 = j.until(self.ui, lambda u: u != u0, 6, 0.5)
+                if u0[1] and not u0[2]:
+                    # mig13: the user's tab was a download URL (android.pow/apk/...): a blank page, nothing to scroll
+                    # - the touch reached Chrome (display 55, down/up logged) and the page had nowhere to go.
+                    j.step("scrolled-down", "a swipe up inside Chrome: its page scrolled down")
+                    j.notjudged("a check limit", f"Chrome's tab has nothing to scroll (no scrollable web view in its "
+                                f"{u0[1]} nodes) - the user's tab is kept, never navigated")
+                elif j.swipe(x, y1, x, y2, 400, "up inside Chrome's page (scroll down)"):
+                    _, u1 = j.until(self.ui, lambda u: moved(u, u0), 6, 0.5)
                     _, hs = j.until(lambda: (j.hpage(), j.isopen()), lambda v: v == (pg, False), 2)
                     j.step("scrolled-down", "a swipe up inside Chrome: its page scrolled down")
-                    j.check(u1 != u0, "Chrome's content moved", "Chrome's content didn't move (its view tree is the same)")
+                    j.check(moved(u1, u0), "Chrome's content moved", "Chrome's content didn't move (its view tree is the same)")
                     j.check(hs == (pg, False), f"home didn't take it (page {pg}, drawer shut)", f"home took the swipe: page, drawer open = {hs}")
                     if j.swipe(x, y2, x, y1, 400, "down inside Chrome's page (scroll up)"):
-                        _, u2 = j.until(self.ui, lambda u: u != u1, 6, 0.5)
+                        _, u2 = j.until(self.ui, lambda u: moved(u, u1), 6, 0.5)
                         j.step("scrolled-up", "a swipe down inside Chrome: back up")
-                        j.check(u2 != u1, "Chrome's content moved back", "Chrome's content didn't move back")
+                        j.check(moved(u2, u1), "Chrome's content moved back", "Chrome's content didn't move back")
         # Put away, not closed by its bar: the drawer's stages below pull on home, and a Chrome left up took both pulls.
         if ch:
             with j.phase("chrome-away", 30):
