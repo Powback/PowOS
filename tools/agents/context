@@ -235,6 +235,18 @@ def where_hits(repo, query, n):
         return []
 
 
+def ui_hits(repo, ask, n=5, floor=0.6):
+    """The screens/tiles/settings the brief names ("Settings > style > glass", "lock screen") -> the files that draw
+    them, from where's UI vocabulary (labels, titles, screen ids, settings keys, lead doc lines - read from the code)."""
+    try:
+        idx = repo.widx
+        res = repo.W.ui_lookup(ask[:4000], idx, n)
+        return [r for r in res if r[3] >= floor and r[0] in repo.fileset and not BINARY.search(r[0])]
+    except Exception as e:
+        print(f"context: ui lookup failed: {e}", file=sys.stderr)
+        return []
+
+
 def where_files(repo, path):
     try:
         res = repo.W.covers(path, None if repo.rev == 'HEAD' else repo.sha, idx=repo.widx)
@@ -471,8 +483,6 @@ def neighbours(repo, files, exclude, per=4, limit=24):
 # ---- perf briefs: the measuring tools, so an agent doesn't grep for how to trace (12-01: the swipe-jank agent read
 # cdp.ts + 4 verify scripts before its first measurement)
 
-PERF_RE = re.compile(r'\b(measur\w*|profil\w*|perf|performance|fps|jank\w*|stutter\w*|frame ?(?:time|drop|rate)s?|'
-                     r'dropped frames|trace|tracing|laggy|smoothness)\b', re.I)
 PERF_TOOLS = [
     ('tools/phone/cdp.sh', 'tools/phone/cdp.sh idle [secs] [page]: frames/paints/layouts/script ms per WebView page while '
      'idle (0 frames = idle page); `pages`, `eval <page> <js>` (runs tools/phone/cdp.ts)'),
@@ -497,8 +507,15 @@ PERF_TOOLS = [
 ]
 
 
+# Only a brief that asks to measure/trace, or names a felt slowness, gets the tools - not one that quotes numbers or
+# says "perf"/"fps" in passing (12-01: context-v2's own brief got them for "3.5-7 s" and "perf section").
+PERF_ASK = re.compile(r"(?<!asks to )(?<!brief )\b(measure|profile|benchmark|trace|record)\b(?! (?:numbers?|section)\b)|"
+                      r"\b(jank\w*|stutter\w*|laggy|lags|choppy|dropped frames|frame drops?|smoothness|"
+                      r"(?:is|feels?|got|gets|are|too|so) (?:slow|sluggish))\b", re.I)
+
+
 def perf_tools(repo, ask):
-    if not PERF_RE.search(ask):
+    if not PERF_ASK.search(ask):
         return ''
     rows = [f"- {p}  {u}" for p, u in PERF_TOOLS if p in repo.fileset]
     return ('measuring tools (queue the verify ones: `tools/phone/verify/queue.sh add --dev phone <task> '
@@ -640,13 +657,16 @@ def build(repo, brief, task, budget):
         add(f, 'named in the brief (by name)')
     for f in refs[n_direct:]:
         add(f, 'in a commit the brief names')
+    anchor = {}
     defs = defined_in(repo, idents)
     for f, x, main in defs:
         if main:
             add(f, f'defines {x}')
+    for f, line, label, sc in ui_hits(repo, ask):
+        anchor.setdefault(f, line)
+        add(f, f"UI '{label}' (line {line})")
     hits = where_hits(repo, ask, 12)
     seg_hits = [where_hits(repo, q, 4) for q in segments_of(ask)]
-    anchor = {}
     for h in hits:
         anchor.setdefault(h['file'], h['line'])
         add(h['file'], f"where {h['score']}: {h['why'][:110]}")

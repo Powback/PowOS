@@ -69,6 +69,12 @@ def main():
     check("one hop: bin/powos dispatch (powos-agents-cli)", "lib/ai/agents/powos-agents-cli" in pack)
     check("perf brief -> perf tools", "## perf" in pack and "tools/phone/cdp.sh idle" in pack)
     check("co-change counts (--full-diff)", "## together" in pack)
+    quoted = ("PowOS agent. `tools/agents/worktree.sh new x`.\n\nUSER ASK: the control center's fps tile shows 60 fps; "
+              "pack was 3.5-7 s. Settings > style > glass gets a frosted option.")
+    rc, pack, err = run("--rev", HOP_REV, "--no-cache", "-", inp=quoted)
+    check("numbers quoted, no ask to measure -> no perf section", "## perf" not in pack, err[-300:])
+    check("UI words -> their code (control center)", "- shell/ui/control.tsx" in pack and "UI 'control center'" in pack)
+    check("UI words -> their code (style glass)", "UI 'style glass'" in pack)
 
     cases = json.load(open(os.path.join(FIX, "cases.json")))
     recalls = []

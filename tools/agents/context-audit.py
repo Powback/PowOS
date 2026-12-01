@@ -6,6 +6,10 @@
   tools/agents/context-audit.py --replay N [--days 5]        run the N most recent agents' briefs through
                                                              tools/agents/context --brief and score recall of the
                                                              files each agent actually edited (pack size in tokens)
+  tools/agents/context-audit.py --replay 0 --agents FIXTURE  the same over a pinned set of agent ids (a JSON list,
+                                                             test/tier1/fixtures/context/agents-1201.json = the 10
+                                                             agents of 12-01), so before/after compare exactly;
+                                                             --tool DIR replays another copy of context (+ where)
 
 Transcripts: subagent sessions under ~/.claude/projects/*/<session>/subagents/agent-*.jsonl (what the coordinator's
 /private/tmp/claude-501/.../tasks/*.output symlinks point at), filtered to PowOS briefs. Reuses retro.py's load()
@@ -274,10 +278,10 @@ def git(*a):
     return subprocess.run(['git', *a], capture_output=True, text=True).stdout.strip()
 
 
-def replay(ags, n, skip=0):
+def replay(ags, n, skip=0, tool=None):
     """Each agent's brief through `context --rev <origin/main when it started>` (no peeking at its own fix): recall
     of the files it edited that existed at that rev (new files can't be in any pack), and the pack's size."""
-    tool = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'context')
+    tool = os.path.join(tool or os.path.dirname(os.path.abspath(__file__)), 'context')
     picks = []
     for a in reversed(ags):
         rev = git('rev-list', '-1', '--before=' + start_ts(a['path']), 'origin/main')
@@ -319,14 +323,26 @@ def first_ask(brief):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--days', type=float, default=5)
-    ap.add_argument('--agents', action='store_true')
+    ap.add_argument('--agents', nargs='?', const=True, help='list agents; with --replay: a JSON fixture of agent ids')
+    ap.add_argument('--tool', help='replay this directory\'s context/where (e.g. an old copy, for before/after)')
     ap.add_argument('--replay', type=int)
     ap.add_argument('--skip', type=int, default=0)
     ap.add_argument('--json', action='store_true')
     a = ap.parse_args()
+    if isinstance(a.agents, str):  # pinned set: every transcript, matched by id prefix, in the fixture's order
+        ids = json.load(open(a.agents))
+        ids = [i['id'] if isinstance(i, dict) else i for i in ids]
+        pool = {os.path.basename(x['path'])[6:]: x for x in agents(a.days if a.days != 5 else 60)}
+        ags = []
+        for i in ids:
+            hit = [x for k, x in pool.items() if k.startswith(i)]
+            if not hit:
+                print(f"{i}: transcript gone", file=sys.stderr)
+            ags += hit[:1]
+        replay(list(reversed(ags)), len(ags), 0, a.tool); return
     ags = agents(a.days)
     if a.replay:
-        replay(ags, a.replay, a.skip); return
+        replay(ags, a.replay, a.skip, a.tool); return
     if a.agents:
         for x in ags:
             print(f"{os.path.basename(x['path'])[6:16]} calls {x['n_calls']:3} pre {len(x['pre']):3} "

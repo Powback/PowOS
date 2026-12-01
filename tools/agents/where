@@ -20,6 +20,9 @@ was disabled on 10-24 and nothing replaced it. This combines three signals, rank
 Index: <git-common-dir>/powos-where/ (shared by every worktree, never committed). History is appended for commits
 not seen yet; symbols are cached per blob sha, so a new HEAD re-reads only the files that changed. Stdlib only.
 Eval (fixed commit range, 8 real tasks from 11-23..11-26): test/tier1/test-where.py - 8/8 tasks hit, 50% recall@8.
+  4. UI vocabulary (12-01 context-v3): labels/titles/JSX text/screen ids/settings keys/lead doc lines -> file:line
+     (ui_lookup), so "Settings > style > glass", "lock screen", "control center tile" find the code that draws them.
+     Costs test-where one task (control-center tiles: screens.tsx's "control center" option outranks QuickSettings.kt): 7/8, 46%.
 """
 
 import json
@@ -36,10 +39,11 @@ CODE_EXT = {".ts", ".tsx", ".js", ".mjs", ".kt", ".java", ".sh", ".py", ".css", 
             ".md", ".xml", ".toml", ".service", ".desktop", ".conf", ""}
 SYM_EXT = {".ts", ".tsx", ".js", ".mjs", ".kt", ".java", ".sh", ".py", ".rs", ".c", ".cpp", ".h", ""}
 MAX_FILES_PER_COMMIT = 60          # a sweep/rename commit says nothing about any one file
-VERSION = 3
+VERSION = 6
 # Ranking weights (history, symbols/path, docs) and the damping for files many commits touch: tuned on
 # test/tier1/test-where.py (8/8 tasks hit, 50% recall@8); env overrides are for re-tuning only.
 W = [float(x) for x in os.environ.get('WHERE_W', '1,0.7,0.15').split(',')]
+W_UI = float(os.environ.get('WHERE_UI', '0.6'))
 TOUCH_EXP = float(os.environ.get('WHERE_TOUCH', '0.3'))
 DEBUG = {} if os.environ.get('WHERE_DEBUG') else None
 
@@ -136,6 +140,8 @@ def extract(path, text):
     lang = LANG.get(ext)
     if lang is None or (ext == "" and not text.startswith("#!")):
         return out
+    if lang in ("ts", "kt"):
+        out += ui_vocab(ext, lines)
     res = SYM_RES[lang]
     for i, ln in enumerate(lines, 1):
         if len(ln) > 400:
@@ -148,6 +154,100 @@ def extract(path, text):
                         continue
                     out.append((kind, i, name, words(name)))
     return out
+
+
+# UI vocabulary, read from the code: what the user sees and says ("Settings > style > glass", "lock screen", "the
+# control center's focus tile", "AI page Devices tab") -> the line that draws it. Briefs name screens, not files; 12-01
+# (context-v3) these resolved to nothing. Labels/titles, JSX text, screen/route ids (string unions, act("style",
+# "glass")), settings keys, and each file's lead doc line ("The control center: ..." -> "control center").
+UI_RES = [
+    re.compile(r"""\b(?:title|label|aria-label|heading|placeholder|hint|caption|section|tab|word)\s*[=:]\s*\{?\s*["'`]"""
+               r"""([A-Za-z][A-Za-z0-9 &'/+-]{1,48})["'`]"""),
+    re.compile(r"""\bact\(\s*["']([a-z][\w-]*)["']\s*,\s*["']([a-z][\w.-]*)["']"""),
+    re.compile(r"""(?:\btype\s+\w+\s*=\s*|\|\s*)["']([a-z][\w-]{2,24})["'](?=\s*[|;]|\s*$)"""),
+    re.compile(r"""\b(?:Key|key|KEY|PREF\w*|const val \w+)\s*[(=]\s*"([a-z][a-z0-9]*(?:[._][a-z0-9]+)+)\""""),
+]
+JSX_TEXT = re.compile(r">\s*([A-Za-z][A-Za-z0-9 &'’,+-]{2,40}?)\s*<")
+LEAD_DOC = re.compile(r"^\s*(?:/\*\*|//|\*)\s*(?:The |PowOS's |Its )?([A-Z]?[A-Za-z][\w' -]{2,60}?)(?=[:(.;,]| - | —)")
+
+
+def ui_vocab(ext, lines):
+    out, seen = [], set()
+
+    def add(i, label, kind="ui"):
+        ws = words(label)
+        if ws and len(ws) <= 6 and (kind, label) not in seen:
+            seen.add((kind, label))
+            out.append((kind, i, label, ws))
+    lead = True
+    for i, ln in enumerate(lines, 1):
+        if len(ln) > 400:
+            continue
+        if lead and i <= 40:
+            if re.match(r"\s*(import|package|@file|#!|/\*\*?\s*$|\*\s*$|$)", ln):
+                pass
+            elif re.match(r"\s*(/\*\*|//|\*)", ln):
+                m = LEAD_DOC.match(ln)
+                if m:
+                    # its head noun: "Settings and the screens it opens" -> "Settings"
+                    head = re.split(r"\s+(?:and|or|that|which|for|of|in|on|with|it|its|is)\s+", m.group(1).strip())[0]
+                    if len(head.split()) <= 5:
+                        add(i, head, "uidoc")
+                lead = False
+            else:
+                lead = False
+        for rx in UI_RES:
+            for m in rx.finditer(ln):
+                add(i, " ".join(g for g in m.groups() if g))
+        if ext == ".tsx":
+            for m in JSX_TEXT.finditer(ln):
+                t = m.group(1)
+                if not re.search(r"[=;(){}]|&&", t):
+                    add(i, t)
+    return out
+
+
+def ui_lookup(query, idx, n=8, rev=None):
+    """Brief -> files whose UI words it says as a phrase: [(file, line, label, score)]. A label matches when its words
+    are adjacent in the query (one word: 4+ letters and in few files); rarer labels and lead doc lines weigh more."""
+    commits, tree, syms, df, touch, cwi, paths, pwi = prepared(idx)
+    ui = getattr(idx, "_ui", None)
+    if ui is None:
+        ui = idx._ui = defaultdict(list)   # first word -> [(path, line, label, words, kind)]
+        nf = defaultdict(set)
+        for p, ents, _, _ in paths:
+            for kind, line, name, ws in ents:
+                if kind in ("ui", "uidoc"):
+                    ui[ws[0]].append((p, line, name, tuple(ws), kind))
+                    nf[tuple(ws)].add(p)
+                    if kind == "uidoc":
+                        nf[(tuple(ws), 1)].add(p)
+        idx._uidf = {k: len(v) for k, v in nf.items()}
+    qs = words(query)
+    pos = defaultdict(list)
+    for k, w in enumerate(qs):
+        pos[w].append(k)
+    best = {}
+    for w in set(qs):
+        for p, line, label, ws, kind in ui.get(w, ()):
+            d = idx._uidf.get((ws, 1) if kind == "uidoc" else ws, 1)
+            if len(ws) == 1:
+                if len(w) < 4 or d > 3 or kind != "uidoc" and d > 2:
+                    continue
+                sc = 0.6 if kind == "uidoc" else 0.35
+            elif any(all(k + j in pos[ws[j]] for j in range(1, len(ws))) for k in pos[w]):
+                sc = 0.5 * len(ws)
+            else:
+                continue
+            sc *= (2.0 if kind == "uidoc" else 1.0) / math.log2(1 + d)
+            if "/dev/" in p or "/test/" in p or p.startswith("test/") or "Test." in p:
+                sc *= 0.5   # a check's doc names the screen it checks: the screen's code first
+            b = best.setdefault(p, [0.0, line, label, 0.0])
+            b[0] += sc
+            if sc > b[3]:
+                b[1], b[2], b[3] = line, label, sc
+    out = sorted(((p, b[1], b[2], round(b[0], 2)) for p, b in best.items() if p in tree), key=lambda x: -x[3])
+    return out[:n]
 
 
 # ---------------------------------------------------------------- index
@@ -480,7 +580,7 @@ def rank(query, rev=None, n=8, idx=None):
         pcov, _ = coverage(pw)
         dcov, _ = coverage(dw)
         for kind, line, name, ws in ents:
-            if kind == "ref" or kind == "head" or not ws:
+            if kind in ("ref", "head", "ui", "uidoc") or not ws:
                 continue
             c, _ = coverage(set(ws))
             if kind == "bridge":
@@ -512,13 +612,16 @@ def rank(query, rev=None, n=8, idx=None):
                             docs[t] = c
                             doc_why[t] = (0, "%s:%d" % (p, line))
 
+    # 4. UI vocabulary: the screens/tiles/settings the query names as phrases
+    uim = {f: (line, label, sc) for f, line, label, sc in ui_lookup(query, idx, 12)}
+
     hmax = max(hist.values(), default=0) or 1.0
     scores = {}
-    for f in set(hist) | set(stat) | set(docs):
+    for f in set(hist) | set(stat) | set(docs) | set(uim):
         h = hist.get(f, 0) / hmax
         s = stat.get(f, 0)
         d = docs.get(f, 0)
-        sc = W[0] * math.sqrt(h) + W[1] * s ** 2 + W[2] * d
+        sc = W[0] * math.sqrt(h) + W[1] * s ** 2 + W[2] * d + W_UI * min(1.0, uim[f][2] if f in uim else 0)
         if DEBUG is not None: DEBUG[f] = (round(h, 3), round(s, 3), round(d, 3))
         if is_hub(f):
             sc *= 0.6
@@ -537,6 +640,9 @@ def rank(query, rev=None, n=8, idx=None):
             why.append("name")
         if f in hist:
             why.append("%s '%s'" % (hist_why[f][1], hist_why[f][2][:70]))
+        if f in uim:
+            why.append("ui '%s'" % uim[f][1][:40])
+            line = line or uim[f][0]
         if f in docs:
             why.append(doc_why[f][1])
             if not line and doc_why[f][0]:
