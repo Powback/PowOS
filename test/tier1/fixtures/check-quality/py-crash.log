@@ -1,0 +1,7 @@
+Traceback (most recent call last):
+  File "/Users/macback/pw/verify-runner/tools/phone/verify/bf-frames.py", line 106, in <module>
+    main()
+  File "/Users/macback/pw/verify-runner/tools/phone/verify/bf-frames.py", line 52, in stale
+    w, h = int(wh[0]) // 16 * 2, int(wh[1]) // 16 * 2
+ValueError: invalid literal for int() with base 10: ''
+FAIL rc=1: ValueError: invalid literal for int() with base 10: ''

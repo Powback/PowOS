@@ -19,11 +19,13 @@ Sources (read only):
 A FAIL (incl. "FAIL timeout" / "FAIL precondition") is classed, first match wins:
   env      the log says the phone could not run it: offline/unauthorized adb, asleep/locked/screen off, the user's
            touch, battery, no CDP answer, a missing test app (queue.sh's ENV: line and friends)
-  check    a follow-up commit changed the check itself (tools/phone/verify/<script>), or changed the shared check
+  check    the check's own code died (rc 126/127, or a bash/Python error from its own file - check_died), or
+           a follow-up commit changed the check itself (tools/phone/verify/<script>), or changed the shared check
            code (base.sh, *-lib.sh, adb.sh, cdp.*, su-quote.sh, queue.sh, preflight.sh, shell-pitfalls) and names
            the script, and no product commit naming it came first
   product  a follow-up commit outside tools/ test/ docs/ names the script (or two of the job's task words), or
            changed the script together with product code (unless its subject is "<script> check:"/"verify <script>")
+           ... or, with no commit deciding it, its verdict is a structured "RESULT <check>: FAIL <step>"
   flaky    it PASSed again within 48 h with no commit naming it in between (the check lied once, or a race)
   open     nothing changed and it never passed again in 48 h (still failing, or never re-run)
 false-fail rate = (check + env) / FAILs: a FAIL that said nothing about the product.
@@ -46,9 +48,21 @@ ENV = re.compile(
     r"(?m)^ENV: .*|phone offline|adb: device unauthorized|device offline|no devices/emulators|screen is (?:off|locked)"
     r"|shot: refused - the screen is \S+|cdp: no answer within \d+ s|user active \d+ s ago|touched by the user"
     r"|SKIP phone in use|ERR app absent")
-# the check's own code died: a missing script/command, a shell or Python syntax error, an unset variable
-SCRIPT_ERR = re.compile(r"No such file or directory$|command not found|syntax error|SyntaxError|unbound variable"
-                        r"|Traceback \(most recent call last\)|bad substitution", re.M)
+# The check's own code died (12-01 tightening, was any "No such file"/"command not found"/... anywhere in the log,
+# which read bf-lib's /proc/<pid>/cmdline race and a grep of a vanished temp file as 'the check died' and turned 8
+# real bf-coldstart frame-* FAILs into "check"; e44de58f): only
+#   - the runner could not exec it: the verdict is "FAIL rc=126|127" (not pushed to origin / no exec bit), or
+#   - bash reports "<path>: line N: ... unbound variable|syntax error|command not found|bad substitution" from a
+#     check file (below), or
+#   - a Python error whose frames ("File X, line N") are in a check file or inline python3 -c/heredoc code,
+# and never when the verdict names a product step ("RESULT <check>: FAIL <step>", "FAIL step: ...") - noise beside a
+# product verdict leaves it to the commits.
+SHELL_DIED = re.compile(r"^(?P<path>[^\s:]+): line \d+: (?:.*: )?(?P<what>unbound variable|syntax error.*|command not found"
+                        r"|bad substitution)$", re.M)
+PY_FRAME = re.compile(r'^\s*File "(?P<path>[^"]+)", line \d+', re.M)
+PY_ERR = re.compile(r"^(?:\w+\.)*\w*(?:Error|Exception)\b.*$", re.M)
+RESULT_STEP = re.compile(r"RESULT [\w.-]+: FAIL (?P<step>[a-z][\w-]*)")
+PRODUCT_STEP = re.compile(RESULT_STEP.pattern + r"|FAIL step: ")
 SHARED = re.compile(r"^tools/phone/(?:verify/(?:base|[a-z0-9-]*-lib|queue|preflight|su-quote)\.sh|adb\.sh|cdp\.(?:sh|ts)"
                     r"|su-quote\.sh|idle\.sh|shot\.sh)$|^tools/agents/shell-pitfalls\.py$")
 NOT_PRODUCT = re.compile(r"^(?:tools/|test/|docs/|\.claude/|\.github/)")
@@ -125,14 +139,44 @@ def commits(repo, since):
     return res
 
 
+def own_code(path, script):
+    """True when path is check code: the job's script, a file of tools/phone/verify/ (also as the /var/tmp/powos-<x>
+    copy checks push to the phone), or inline python (<string>/<stdin>, what python3 -c and heredocs report)."""
+    if path in ("<string>", "<stdin>"):
+        return True
+    base = path.rsplit("/", 1)[-1]
+    if base == script or "tools/phone/verify/" in path:
+        return True
+    return path.startswith("/var/tmp/powos-") and os.path.exists(os.path.join(HERE, base[len("powos-"):]))
+
+
+def check_died(job):
+    """'' or what showed the check's own code died (see SHELL_DIED above)."""
+    line, text, script = job["line"], job["text"], job["script"]
+    if PRODUCT_STEP.search(line):
+        return ""
+    m = re.match(r"FAIL rc=(126|127)\b", line)
+    if m:
+        return f"rc {m.group(1)}: " + line[len(m.group(0)):].strip(": ")[:60]
+    for m in SHELL_DIED.finditer(text):
+        if own_code(m.group("path"), script):
+            return f"{m.group('path').rsplit('/', 1)[-1]}: {m.group('what')}"[:80]
+    frames = [m for m in PY_FRAME.finditer(text) if own_code(m.group("path"), script)]
+    if frames:
+        e = PY_ERR.search(text, frames[-1].end())
+        if e:
+            return f"{frames[-1].group('path').rsplit('/', 1)[-1]}: {e.group(0)}"[:80]
+    return ""
+
+
 def classify(job, runs_of, cms):
     """(class, reason) of one FAIL job."""
     m = ENV.search(job["text"])
     if m:
         return "env", m.group(0)[:80]
-    m = SCRIPT_ERR.search(job["text"])
-    if m:
-        return "check", "the check's own code died: " + m.group(0)
+    died = check_died(job)
+    if died:
+        return "check", "the check's own code died: " + died
     s = job["script"]
     stem = s.rsplit(".", 1)[0]
     words = [w for w in re.split(r"[^a-z0-9]+", job["task"].lower()) if len(w) > 4][:4]
@@ -156,6 +200,12 @@ def classify(job, runs_of, cms):
             return "product", subj[:90]
         if prod and (says or (words and sum(w in body.lower() for w in words) >= 2)):
             return "product", body.split("\n", 1)[0][:90]
+    m = RESULT_STEP.search(job["line"])
+    if m:
+        # a structured "RESULT <check>: FAIL <step>" verdict is the check's claim about that product step (frame-cold:
+        # the game never drew); with no check fix after it, a later PASS makes it an intermittent product fault, not
+        # a check that lied (12-01: bf-coldstart's frame-* FAILs were real)
+        return "product", f"verdict names product step {m.group('step')}; no check change followed"
     if nxt and nxt <= job["end"] + WINDOW:
         return "flaky", "passed again with no relevant change"
     return "open", job["line"][:90]

@@ -1,0 +1,3 @@
+/var/tmp/powos-bf-lib.sh: line 235: LAUNCH_S: unbound variable
+RESULT bf-return: FAIL freeze-auto resume-open-task - tap -> first changed frame: resume none ms (no frame)
+FAIL rc=1: RESULT bf-return: FAIL freeze-auto resume-open-task - tap -> first changed frame: resume none ms (no frame)

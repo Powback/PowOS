@@ -1,0 +1,4 @@
+PASS step: 12-home.png
+/Users/macback/pw/verify-runner/tools/phone/verify/e2e-desktop.sh: line 321: $1: unbound variable
+e2e-desktop part 3 ended early (rc 1) - 0 passed, 1 failed, 0 skipped (interrupted)
+FAIL rc=1: e2e-desktop part 3 ended early (rc 1) - 0 passed, 1 failed, 0 skipped (interrupted)

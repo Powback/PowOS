@@ -1,0 +1,6 @@
+== steam #1
+/var/tmp/powos-bf-coldstart-phone.sh: line 107: /proc/25617/cmdline: No such file or directory
+/var/tmp/powos-bf-coldstart-phone.sh: line 107: /proc/25776/cmdline: No such file or directory
+grep: /tmp/bf-check.iEu7/open.out: No such file or directory
+RESULT bf-coldstart: FAIL frame-steam -  steam#1 window 9521 frame -;
+FAIL rc=1: RESULT bf-coldstart: FAIL frame-steam -  steam#1 window 9521 frame -;

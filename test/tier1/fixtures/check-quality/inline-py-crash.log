@@ -1,0 +1,5 @@
+  File "<string>", line 10
+    if p["n"] != 1: bad.append(f"{tab}: {p[\"n\"]} headers, want 1"); continue
+                                            ^
+SyntaxError: unexpected character after line continuation character
+FAIL rc=1: SyntaxError: unexpected character after line continuation character

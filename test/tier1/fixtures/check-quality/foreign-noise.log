@@ -1,0 +1,8 @@
+running KWin is the installed 6.7.5-3.77: kwin=31262 kwin_new=1
+awk: syntax error at source line 1
+/system/bin/sh: line 1: fooctl: command not found
+adb: error: cannot stat 'targets/android/out/pkgs/kwin-6.7.5-3.63-aarch64.pkg.tar.xz': No such file or directory
+Traceback (most recent call last):
+  File "/usr/lib/python3/dist-packages/powos/tool.py", line 9, in <module>
+KeyError: 'x'
+FAIL rc=1: restored; files in /Users/macback/.cache/powos-verify/plasma-modes-plasma-1110-0500
