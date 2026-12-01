@@ -413,8 +413,23 @@ export interface VoicePrefs {
   wakeWord: boolean;
   /** When the voice server can't be reached: ask, dictate on the phone (shown), or say so. */
   offline: "ask" | "on-device" | "error";
+  /** A conversation's mic and reply on a connected Bluetooth headset (VoiceSession.kt HeadsetRouter); off = the phone's. */
+  headsetMic: boolean;
+  /** A headset's long press (AirPods, Galaxy Buds, ...) starts PowOS's assistant talking (assist/HeadsetVoiceActivity.kt). */
+  headsetButton: boolean;
 }
-export const VOICE_DEFAULTS: VoicePrefs = { brains: {}, voice: "", speed: 1, backchannel: true, bargeIn: true, endOfSpeech: "adaptive", wakeWord: false, offline: "ask" };
+export const VOICE_DEFAULTS: VoicePrefs = {
+  brains: {},
+  voice: "",
+  speed: 1,
+  backchannel: true,
+  bargeIn: true,
+  endOfSpeech: "adaptive",
+  wakeWord: false,
+  offline: "ask",
+  headsetMic: true,
+  headsetButton: true,
+};
 const voicePrefsRaw = stored("voicePrefs", "{}");
 export const voicePrefs = computed<VoicePrefs>(() => {
   try {

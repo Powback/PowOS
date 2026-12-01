@@ -175,5 +175,13 @@ transcribe just to listen for the wake word."
   converse. During a session, mic + TTS route to the headset (AudioManager.setCommunicationDevice: LE Audio where
   available, else SCO/HFP); outside a session the headset link stays A2DP (no always-open SCO — it drains the buds and
   drops music quality). The wake word keeps listening on the phone mic while buds are worn; replies go to the buds.
+  **Built (12-01):** `assist/HeadsetVoiceActivity.kt` takes HFP's voice recognition (`VOICE_COMMAND`) and the media
+  button's long press (`VOICE_SEARCH_HANDS_FREE` / `WEB_SEARCH`) to the assistant session (`PowosVoiceInteractionService.show`,
+  which talks as the side button does; PowOS must hold the assistant role). `ui/HeadsetRoute.kt` routes a converse
+  session (LE Audio > SCO), plays the reply as voice communication while routed, falls back to the phone when the headset
+  drops mid-session, takes up one that connects, and clears the device at the session's end ("voice.route" event,
+  `voice: route:` log). Settings → voice → headset: "use headset mic during a session", "headset button starts PowOS"
+  (off disables the activity, so the press goes to another app). Device check: `tools/phone/verify/bt-headset-route.sh`
+  (read-only; skips without a headset). Dictation stays on the phone mic.
 - Measure: battery/CPU of the wake-word loop per hour (screen off, screen on), false accepts per hour on a day of
   audio, misses on 50 spoken triggers; voice session start time from wake → listening.

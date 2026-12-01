@@ -80,7 +80,7 @@ class PowosAssistSession(
         PowerKey.start()
         android.util.Log.i(
             "speech",
-            "assist: shown (flags $showFlags, side button ${if (PowerKey.down) "down ${SystemClock.elapsedRealtime() - PowerKey.downAt} ms: held" else "up: quick"})",
+            "assist: shown (flags $showFlags${if (args?.getBoolean(PowosVoiceInteractionService.HEADSET) == true) ", headset button" else ""}, side button ${if (PowerKey.down) "down ${SystemClock.elapsedRealtime() - PowerKey.downAt} ms: held" else "up: quick"})",
         )
         if (PowerKey.down) {
             host?.bridge?.emit("assist.held", null)

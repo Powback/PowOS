@@ -27,14 +27,18 @@ class PowosVoiceInteractionService : VoiceInteractionService() {
     companion object {
         private var running: PowosVoiceInteractionService? = null
 
+        /** showSession's args: summoned by a headset's button (its summoning talks, on the headset - ui/HeadsetRoute.kt). */
+        const val HEADSET = "powos.headset"
+
         /**
          * Opens the assistant over the screen as the side button does (with the screen's text and screenshot, for
-         * circle-to-select): an edge gesture's. False when PowOS isn't the assistant (or it isn't ready yet).
+         * circle-to-select): an edge gesture's, a headset button's ([headset], HeadsetVoiceActivity: logged as such). False
+         * when PowOS isn't the assistant (or it isn't ready yet).
          */
-        fun show(): Boolean {
+        fun show(headset: Boolean = false): Boolean {
             val s = running ?: return false
             return runCatching {
-                s.showSession(Bundle(), VoiceInteractionSession.SHOW_WITH_ASSIST or VoiceInteractionSession.SHOW_WITH_SCREENSHOT)
+                s.showSession(Bundle().apply { putBoolean(HEADSET, headset) }, VoiceInteractionSession.SHOW_WITH_ASSIST or VoiceInteractionSession.SHOW_WITH_SCREENSHOT)
                 true
             }.getOrDefault(false)
         }

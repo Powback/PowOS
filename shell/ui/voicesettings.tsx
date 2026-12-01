@@ -121,6 +121,10 @@ export function VoiceScreen() {
           <Chips name="when unreachable" choices={OFFLINE} picked={p.offline} onPick={(v) => setVoicePrefs({ offline: v })} />
         </Option>
       </Section>
+      <Section icon="bluetooth" title="headset">
+        <Option label="use headset mic during a session">{onOff(p.headsetMic, (on) => setVoicePrefs({ headsetMic: on }))}</Option>
+        <Option label="headset button starts PowOS">{onOff(p.headsetButton, (on) => setVoicePrefs({ headsetButton: on }))}</Option>
+      </Section>
       <div class="scr-note muted">Reach: the voice server is on your network only (LAN and WireGuard), never public.</div>
     </Frame>
   );

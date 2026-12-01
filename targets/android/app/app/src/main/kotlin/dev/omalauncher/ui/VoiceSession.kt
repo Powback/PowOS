@@ -38,6 +38,8 @@ internal data class VoiceSettings(
     val wakeWord: Boolean? = null,
     /** STT language hint ("en", "no", ...); "" = the server's. */
     val language: String = "",
+    /** A conversation's mic and reply on a connected Bluetooth headset (HeadsetRouter); off = always the phone's. Not sent. */
+    val headsetMic: Boolean = true,
 ) {
     companion object {
         private val END_OF_SPEECH = setOf("short", "adaptive", "long")
@@ -54,6 +56,7 @@ internal data class VoiceSettings(
                 endOfSpeech = j.optString("endOfSpeech", "adaptive").takeIf { it in END_OF_SPEECH } ?: "adaptive",
                 wakeWord = if (j.has("wakeWord") && !j.isNull("wakeWord")) j.optBoolean("wakeWord") else null,
                 language = j.optString("language"),
+                headsetMic = j.optBoolean("headsetMic", true),
             )
         }
 
@@ -285,6 +288,13 @@ internal class VoicePlayer(
     @Volatile private var running = true
 
     @Volatile private var volume = 1f
+
+    /**
+     * The reply's usage: assistant (the phone's speaker) or, routed to a headset (HeadsetRouter), voice communication -
+     * the usage that follows the communication device. A change takes the next chunk onto a new track.
+     */
+    @Volatile var usage = AudioAttributes.USAGE_ASSISTANT
+    private var trackUsage = 0
     private var playedAny = false
     private val thread = Thread({ loop() }, "voice-play").apply { isDaemon = true }
 
@@ -340,7 +350,7 @@ internal class VoicePlayer(
             val min = AudioTrack.getMinBufferSize(r, AudioFormat.CHANNEL_OUT_MONO, AudioFormat.ENCODING_PCM_16BIT)
             AudioTrack.Builder()
                 .setAudioAttributes(
-                    AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ASSISTANT).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build(),
+                    AudioAttributes.Builder().setUsage(usage).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build(),
                 ).setAudioFormat(
                     AudioFormat.Builder().setSampleRate(r).setEncoding(AudioFormat.ENCODING_PCM_16BIT).setChannelMask(AudioFormat.CHANNEL_OUT_MONO).build(),
                 ).setTransferMode(mode)
@@ -350,9 +360,10 @@ internal class VoicePlayer(
         }.onFailure { Log.w("voice", "no AudioTrack: ${it.message}") }.getOrNull()
 
     private fun streamTrack(r: Int): AudioTrack? {
-        if (track != null && rate == r) return track
+        if (track != null && rate == r && trackUsage == usage) return track
         track?.release()
         rate = r
+        trackUsage = usage
         track =
             newTrack(r, AudioTrack.MODE_STREAM, 0)?.also { t -> t.setVolume(volume) }
         return track
@@ -450,10 +461,23 @@ internal class VoiceSession(
         }
     private val chunks = VoiceProtocol.Rechunker { f -> send { ws.send(f) } }
 
+    /** A conversation's mic + reply on a Bluetooth headset while one is connected (Settings > voice), else the phone. */
+    private val router: HeadsetRouter? =
+        if (mode == VoiceProtocol.Mode.CONVERSE) {
+            HeadsetRouter(context, settings.headsetMic) { headset, info ->
+                player?.usage = if (headset) AudioAttributes.USAGE_VOICE_COMMUNICATION else AudioAttributes.USAGE_ASSISTANT
+                onEvent("voice.route", info)
+            }
+        } else {
+            null
+        }
+
     fun begin() {
         val u = url(context)
         Log.i(TAG, "session (${mode.name.lowercase()}): start, $settings")
         if (u.isEmpty()) return end("voice: no voice server configured")
+        // Before the mic opens, so its first frame already comes from the headset.
+        router?.start()
         io.execute {
             try {
                 ws.connect()
@@ -571,6 +595,7 @@ internal class VoiceSession(
         ended = true
         source.stop()
         player?.release()
+        router?.release()
         send { ws.sendText(VoiceProtocol.STOP) }
         runCatching { io.execute { ws.close() } }
         io.shutdown()

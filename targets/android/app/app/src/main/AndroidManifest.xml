@@ -281,6 +281,23 @@
             android:name="dev.omalauncher.assist.PowosAssistSessionService"
             android:exported="true"
             android:permission="android.permission.BIND_VOICE_INTERACTION" />
+        <!-- A headset's button (AirPods, Galaxy Buds, any BT headset): HFP voice recognition (VOICE_COMMAND) and the media
+             button's long press (VOICE_SEARCH_HANDS_FREE / WEB_SEARCH) open the assistant session above, talking
+             (docs/VOICE.md "Wake word and headsets"). Disabled when Settings > voice turns it off. -->
+        <activity
+            android:name="dev.omalauncher.assist.HeadsetVoiceActivity"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.VOICE_COMMAND" />
+                <action android:name="android.speech.action.VOICE_SEARCH_HANDS_FREE" />
+                <action android:name="android.speech.action.WEB_SEARCH" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+        </activity>
         <activity
             android:name="dev.omalauncher.assist.LiveConsentActivity"
             android:theme="@android:style/Theme.Translucent.NoTitleBar"

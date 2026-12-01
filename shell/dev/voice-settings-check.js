@@ -3,7 +3,8 @@
  * mock bridge's voice.catalog / voice.preview (bridge.ts). The hub's voice tile opens the screen; the brains and voices
  * are the catalogue's; each pick lands at once in the shell's store "voice" (what VoiceSession.kt reads on every start)
  * and the engine + when-unreachable in "speech" (GpuSpeech.kt, the keyboard's voice.settings); the preview plays the
- * picked voice; the settings search finds the screen by "voice", "speech" and "wake".
+ * picked voice; the settings search finds the screen by "voice", "speech", "wake" and "headset" (its Bluetooth
+ * headset rows: mic during a session, the button starts PowOS - assist/HeadsetVoiceActivity.kt).
  */
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -38,8 +39,20 @@ const PICKS = [
   ["wake word", "on"],
   ["transcription", "on the phone"],
   ["when unreachable", "say so"],
+  ["use headset mic during a session", "off"],
+  ["headset button starts PowOS", "off"],
 ];
-const WANT = { voice: "af_heart", speed: 1.2, backchannel: false, bargeIn: false, endOfSpeech: "long", wakeWord: true, offline: "error" };
+const WANT = {
+  voice: "af_heart",
+  speed: 1.2,
+  backchannel: false,
+  bargeIn: false,
+  endOfSpeech: "long",
+  wakeWord: true,
+  offline: "error",
+  headsetMic: false,
+  headsetButton: false,
+};
 
 /** The hub's voice tile opens the screen with the catalogue's brains; null or why not. */
 async function openVoice() {
@@ -67,7 +80,7 @@ async function stored(fails) {
 /** The settings search finds the screen by "voice", "speech" and "wake". */
 async function searchable(fails) {
   const { settingDestinations } = await window.__gw.mod("./search.ts");
-  for (const word of ["voice", "speech", "wake"]) {
+  for (const word of ["voice", "speech", "wake", "headset"]) {
     const hit = settingDestinations.some((d) => d.screen === "voice" && `${d.label} ${d.keywords ?? ""}`.toLowerCase().includes(word));
     if (!hit) fails.push(`VO1: the settings search doesn't find the voice screen by "${word}"`);
   }

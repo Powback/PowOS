@@ -621,6 +621,8 @@ class ShellBridge(
             "store.get" -> store(a.getString(0)).takeIf { it.isFile }?.readText()?.let { RawJson(it) }
             "store.set" -> {
                 store(a.getString(0)).writeText(a.get(1).let { if (it is String) JSONObject.quote(it) else it.toString() })
+                // Settings > voice's "headset button starts PowOS": the headset intents taken or let go (HeadsetVoiceActivity).
+                if (a.getString(0) == "voice") dev.omalauncher.assist.HeadsetVoiceActivity.apply(context, a.optJSONObject(1))
                 // The fps meter's switch takes effect in every shell window at once (status bar, home), not on its next poll.
                 if (a.getString(0) == "perf.meter") runCatching { JSONObject(a.get(1).toString()).toString() }.getOrNull()?.let {
                     broadcast("perf.meter", it)
