@@ -174,7 +174,6 @@ test/tier1/test-app-quit.sh SC1007 2
 test/tier1/test-app-quit.sh SC2034 1
 test/tier1/test-askpass.sh SC2010 2
 test/tier1/test-askpass.sh SC2034 2
-test/tier1/test-bf-boost-probe.sh SC2034 1
 test/tier1/test-bf-resize-fits.sh SC1090 1
 test/tier1/test-boot-menu-default.sh SC2034 1
 test/tier1/test-build-tiers.sh SC2034 1

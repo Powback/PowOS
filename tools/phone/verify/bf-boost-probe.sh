@@ -4,7 +4,8 @@
 # "category_4 at a hot gear" from "a hook APK without reevaluateOnMarker"): the holder's log, the oplus-hook APK on the
 # phone, when com.oplus.battery started, every vendor category evaluation and hook line since the check began.
 # Read-only (Android side: the holder's own log, dumpsys, ps, logcat). Was a heredoc inside bf-coldstart.sh.
-since=$1
+set -u
+since=${1:?usage: bf-boost-probe.sh <since epoch>}
 S=/data/powos/state/game-boost; from=$(date -d @$since '+%F %T' 2>/dev/null || echo 0)
 awk -v f="$from" '($1 " " $2) >= f' $S/log 2>/dev/null | tail -n 30 | sed 's/^/holder /'
 echo "hook $(dumpsys package com.powos.oplushook 2>/dev/null | grep -m2 -E 'versionName|lastUpdateTime' | tr -s ' ' | tr '\n' ' ')"
