@@ -524,9 +524,15 @@ internal class VoiceSession(
                 main.post { end("voice: $what unreachable (voiceagent.pow: ${e.message ?: e.javaClass.simpleName})") }
             }
         }
-        // The wake word's last ~0.5 s (wake/WakeWordService.kt), so the words said right after the name aren't cut.
-        if (mode == VoiceProtocol.Mode.CONVERSE) Preroll.take()?.let { p -> synchronized(chunks) { chunks.write(p, p.size) } }
+        preroll()
         source.start { b, n -> synchronized(chunks) { chunks.write(b, n) } }
+    }
+
+    /** The wake word's last ~0.5 s (wake/WakeWordService.kt), so the words said right after the name aren't cut. */
+    private fun preroll() {
+        if (mode != VoiceProtocol.Mode.CONVERSE) return
+        val p = Preroll.take() ?: return
+        synchronized(chunks) { chunks.write(p, p.size) }
     }
 
     /**
