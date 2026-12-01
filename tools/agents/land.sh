@@ -181,7 +181,9 @@ if [ $committed = 1 ]; then
   [ ${#unl[@]} -gt 0 ] || { echo "land: nothing unlanded here"; exit 0; }
   while IFS= read -r p; do [ -n "$p" ] && paths+=("$p"); done < <(for c in "${unl[@]}"; do git diff-tree --no-commit-id --name-only -r "$c"; done | sort -u)
   sha=$(git rev-parse --short HEAD)
-  tmpwt=$(mktemp -d "${TMPDIR:-/tmp}/powos-land.XXXXXX")/wt
+  # Under $HOME, not $TMPDIR: the pre-push lint runs in a container that only sees the home mount (/var/folders isn't).
+  mkdir -p "${LAND_TMP_ROOT:-$HOME/.cache/powos-land}"
+  tmpwt=$(mktemp -d "${LAND_TMP_ROOT:-$HOME/.cache/powos-land}/$(basename "$top").XXXXXX")/wt
   git worktree add -q --detach "$tmpwt" HEAD || { echo "land.sh: couldn't make the detached landing copy" >&2; exit 3; }
   cd "$tmpwt" || exit 3
   echo "land: --committed: ${#unl[@]} unlanded commit(s) up to $sha, ${#paths[@]} path(s) - landing from a detached copy, this tree untouched"
