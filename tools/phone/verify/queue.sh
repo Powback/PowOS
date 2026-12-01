@@ -368,7 +368,7 @@ pause_write() { local now=${4:-$(date +%s)} e u
   printf 'who=%q\nwhy=%q\nuntil=%q\nuntil_s=%s\nat=%s\n' "$1" "$2" "$u" "$e" "$now" > "$Q/paused"; }
 # pause_over [now]: the pause has reached its until_s - removed, one runner.log line, rc 0. A pause file from before
 # until_s (or a bare touch) ends QUEUE_PAUSE_DEFAULT_S after its at= (else its mtime): no pause is forever by accident.
-pause_over() { local now=${1:-$(date +%s)} who= why= until= until_s= at= end
+pause_over() { local now=${1:-$(date +%s)} who='' why='' until='' until_s='' at='' end
   [ -e "$Q/paused" ] || return 1
   . "$Q/paused" 2>/dev/null
   [ -n "$at" ] || at=$(stat -f %m "$Q/paused" 2>/dev/null || stat -c %Y "$Q/paused" 2>/dev/null || echo "$now")
@@ -378,7 +378,7 @@ pause_over() { local now=${1:-$(date +%s)} who= why= until= until_s= at= end
   echo "$(date +%T) pause by ${who:-unknown}${why:+ ($why)} ended by itself after $(( (now - at) / 60 )) min (until ${until:-the default end}) - checks run again" >> "$Q/runner.log"; }
 # pause_long [now]: paused over QUEUE_PAUSE_ALERT_S (3600) with phone jobs waiting -> prints the one line for the AI
 # page and the coordinator ("phone checks paused 1 h 12 min by the phone (...) - 5 waiting; resume on the AI page").
-pause_long() { local now=${1:-$(date +%s)} who= why= until= until_s= at= n
+pause_long() { local now=${1:-$(date +%s)} who='' why='' until='' until_s='' at='' n
   [ -e "$Q/paused" ] || return 1
   . "$Q/paused" 2>/dev/null
   [ -n "$at" ] || at=$(stat -f %m "$Q/paused" 2>/dev/null || stat -c %Y "$Q/paused" 2>/dev/null || echo "$now")
@@ -427,7 +427,7 @@ except Exception: pass' 2>/dev/null; }
 # status_line [now]: `queue.sh status` - one line: the runner's state, waiting (phone + emulator), paused (by, until),
 # the running job and its time, the oldest waiting job's age.
 dur() { local s=$1; if [ "$s" -ge 86400 ]; then echo "$((s / 86400))d$((s % 86400 / 3600))h"; elif [ "$s" -ge 3600 ]; then echo "$((s / 3600))h$((s % 3600 / 60))m"; else echo "$((s / 60))m"; fi; }
-status_line() { local now=${1:-$(date +%s)} st n ne old=0 a j r= who= why= until= at= rn= rt= ff
+status_line() { local now=${1:-$(date +%s)} st n ne old=0 a j r='' who='' why='' until='' at='' rn='' rt='' ff
   n=0; for j in "$Q"/*.job; do [ -f "$j" ] || continue; n=$((n + 1)); a=$(job_age "$j" "$now"); [ "$a" -le "$old" ] || old=$a; done
   ne=$(ls "$E"/*.job 2>/dev/null | wc -l | tr -d ' ')
   if [ -e "$Q/paused" ]; then st=paused; elif ! runner_up; then st=idle
@@ -798,7 +798,7 @@ list)
   ls "$E"/*.job >/dev/null 2>&1 && { i=0; for ej in $(ls "$E"/*.job | sort); do i=$((i + 1)); echo "    $i) $(basename "$ej" .job)"; done; }
   echo "last results:"; { ls -t "$Q/done" 2>/dev/null | grep "\.log$" | head -8 | while read -r f; do echo "  $f: $(tail -1 "$Q/done/$f")"; done; } || echo "  no results yet" ;;
 status)  # 12-01: one line - running/waiting/paused/idle, how many wait, the running job, the oldest job's age
-  status_line ;;
+  status_line "$(date +%s)" ;;
 summary)  # one line per finished job: finish time, id, PASS/FAIL/SKIP, first FAIL line (<=160 chars). Never grep runner.log.
   shift; since=; [ "${1:-}" = --since ] && since=${2:-}
   # f291: --since compares the full date-time. HH:MM is today's; a bare date is from its midnight.
@@ -1063,10 +1063,10 @@ EOS
     nowin=; wmax=${WAIT_S:-7200}
     # 12-01: jobs of done tasks queued over 3 days ago leave (once an hour: one board read), the pause's end, and a
     # long pause said once to the coordinator and on the AI page (the phone's state word "pausedlong").
-    sq=$Q/stale-look; if [ -z "$(find "$sq" -mmin -60 2>/dev/null)" ]; then touch "$sq"; di=$(board_done_ids); drop_stale "$di"; drop_stale "$di" "" "$E"; fi
-    pause_over && echo "$(date +%T) the pause reached its end - checks run again"
+    sq=$Q/stale-look; if [ -z "$(find "$sq" -mmin -60 2>/dev/null)" ]; then touch "$sq"; di=$(board_done_ids "$VR/lib/ai/agents/powos-agents-cli"); drop_stale "$di"; drop_stale "$di" "" "$E"; fi
+    pause_over "$(date +%s)" && echo "$(date +%T) the pause reached its end - checks run again"
     if [ -e "$Q/paused" ]; then export GO_ONLY=1 VERIFY_STATE=paused; wmax=${QUEUE_PAUSE_POLL_S:-300}; echo "$(date +%T) paused ($(paused_info)) - waiting for resume or its end"
-      if pl=$(pause_long); then VERIFY_STATE=pausedlong
+      if pl=$(pause_long "$(date +%s)"); then VERIFY_STATE=pausedlong
         grep -q '^notified=1' "$Q/paused" || { echo notified=1 >> "$Q/paused"; echo "$(date +%T) $pl - mailed the coordinator"
           user_sh "$(printf 'powos comms send %q %q --from verify-queue >/dev/null 2>&1 || true' "${QUEUE_PAUSE_MAIL_TO:-coordinator}" "$pl")"; }
       fi

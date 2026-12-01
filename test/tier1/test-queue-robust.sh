@@ -82,7 +82,7 @@ expect "status idle, empty" "$(status_line $now)" "queue: idle · 0 waiting · o
 [ "$(wc -l <<<"$(status_line $now)" | tr -d ' ')" = 1 ] && ok "status is one line" || bad "one line"
 
 # The runner and add use them (the runner itself needs a phone).
-for w in 'pause_over &&' 'pause_long)' 'drop_stale "$di"' 'skip_note "$task"' 'skip_needs "$task" "$name"' 'needs: ' 'status_line ;;' 'pause_write "the phone"' 'pausedlong' '> "$Q/running"' 'check not runnable (rc $rc)' "isn't on origin/\$BASE" 'quality.py" --days 1'; do
+for w in 'pause_over "$(date +%s)" &&' 'pause_long "$(date +%s)")' 'drop_stale "$di"' 'skip_note "$task"' 'skip_needs "$task" "$name"' 'needs: ' 'status_line "$(date +%s)" ;;' 'pause_write "the phone"' 'pausedlong' '> "$Q/running"' 'check not runnable (rc $rc)' "isn't on origin/\$BASE" 'quality.py" --days 1'; do
   grep -qF -- "$w" "$src" && ok "wired: $w" || bad "wired: $w"
 done
 bash -n "$src" && ok "queue.sh parses" || bad "queue.sh parses"
