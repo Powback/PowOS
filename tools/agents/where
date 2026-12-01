@@ -354,7 +354,30 @@ def prepared(idx):
         for _, (_, _, ws, _) in commits:
             for w in ws:
                 df[w] += 1
-        idx._prep = (commits, tree, syms, df)
+        # inverted indexes (word -> commits / paths) so a rank scores only what shares a word with the query: a
+        # pack ranks ~10 queries against one index (12-01: 0.8 s a rank scanning every commit and symbol)
+        touch = defaultdict(int)
+        cwi = defaultdict(list)
+        for i, (_, (_, _, ws, files)) in enumerate(commits):
+            for f in files:
+                touch[f] += 1
+            if files and len(files) <= MAX_FILES_PER_COMMIT:
+                for w in ws:
+                    cwi[w].append(i)
+        paths, pwi = [], defaultdict(list)
+        for p, ents in syms.items():
+            if "node_modules/" in p:
+                continue
+            pw = set(words(os.path.splitext(os.path.basename(p))[0]))
+            dw = set(words(os.path.dirname(p))[-3:])
+            i = len(paths)
+            paths.append((p, ents, pw, dw))
+            seen = pw | dw
+            for _, _, _, ws in ents:
+                seen.update(ws)
+            for w in seen:
+                pwi[w].append(i)
+        idx._prep = (commits, tree, syms, df, touch, cwi, paths, pwi)
     return idx._prep
 
 
@@ -366,7 +389,7 @@ def rank(query, rev=None, n=8, idx=None):
             qw.append(w)
     if not qw:
         return idx, [], []
-    commits, tree, syms, df = prepared(idx)
+    commits, tree, syms, df, touch, cwi, paths, pwi = prepared(idx)
     ncom = max(1, len(commits))
 
     # Query word q matches indexed word w (match_strength > 0) only when q == w or one is a 3+-char prefix of the
@@ -420,14 +443,13 @@ def rank(query, rev=None, n=8, idx=None):
     # 1. history
     hist = defaultdict(float)
     hist_why = {}
-    touch = defaultdict(int)
     newest = max((c[0] for _, c in commits), default=0)
-    for sha, (ct, subj, ws, files) in commits:
-        for f in files:
-            touch[f] += 1
-    for sha, (ct, subj, ws, files) in commits:
-        if not files or len(files) > MAX_FILES_PER_COMMIT:
-            continue
+    cand = set()
+    for w in cwi:
+        if matches(w):
+            cand.update(cwi[w])
+    for i in sorted(cand):
+        sha, (ct, subj, ws, files) = commits[i]
         cov, _ = coverage(ws)
         if cov < 0.34:
             continue
@@ -448,14 +470,15 @@ def rank(query, rev=None, n=8, idx=None):
     by_base = defaultdict(list)
     for p in tree:
         by_base[os.path.basename(p)].append(p)
-    for p, ents in syms.items():
-        if "node_modules/" in p:
-            continue
-        pw = words(os.path.splitext(os.path.basename(p))[0])
-        dw = words(os.path.dirname(p))[-3:]
+    pcand = set()
+    for w in pwi:
+        if matches(w):
+            pcand.update(pwi[w])
+    for i in sorted(pcand):
+        p, ents, pw, dw = paths[i]
         best_s, best_line, best_name = 0.0, 0, ""
-        pcov, _ = coverage(set(pw))
-        dcov, _ = coverage(set(dw))
+        pcov, _ = coverage(pw)
+        dcov, _ = coverage(dw)
         for kind, line, name, ws in ents:
             if kind == "ref" or kind == "head" or not ws:
                 continue

@@ -154,6 +154,11 @@ def explicit_refs(repo, brief):
         if m in repo.fileset:
             add(m)
     # directories the brief names (apps/devices, shell/ui/...) -> nothing by themselves; where handles them
+    def pos(f):  # order of first mention (path, else basename) so the brief's lead file is the top file
+        i = brief.find(f)
+        return i if i >= 0 else (brief.find(os.path.basename(f)) % (len(brief) + 1))
+    out.sort(key=pos)
+    n_direct = len(out)
     shas = []
     for m in re.findall(r'(?<![\w/.-])([0-9a-f]{7,12})(?![\w-])', brief):
         if re.search(r'[a-f]', m) and re.search(r'\d', m):
@@ -163,21 +168,38 @@ def explicit_refs(repo, brief):
             continue  # unknown, or newer than --rev (a replay must not see the answer)
         for f in git('show', '--format=', '--name-only', s).split('\n')[:12]:
             add(f)
-    return out, shas
+    return out, shas, n_direct
 
 
 def defined_in(repo, idents):
-    """Files that DEFINE the brief's identifiers (`sh_`, `setPage`, `FindMy`): what agents grep for first."""
-    out = []
-    for x in idents[:10]:
+    """Files that DEFINE the brief's identifiers (`sh_`, `setPage`, `FindMy`): what agents grep for first. One git grep
+    for all of them (one per identifier over a --rev tree was ~1.5 s each, 14 s a pack, 12-01)."""
+    pats = {}
+    for x in [i for i in idents if re.fullmatch(r'[A-Za-z_$][\w$]{2,}', i)][:10]:
         e = re.escape(x)
-        pat = (rf'^\s*(export\s+)?(async\s+)?(function\s+{e}\b|(const|let|class|interface|type)\s+{e}\b)|'
-               rf'^\s*{e}\s*\(\)|^\s*function\s+{e}\b|^\s*(def|class)\s+{e}\b|'
-               rf'\b(fun|class|object|interface)\s+{e}\b')
-        found = [ln.split(':', 2)[1] for ln in git('grep', '-l', '-E', pat, repo.sha).split('\n') if ln.count(':') >= 1]
-        found = [f for f in found if not f.startswith(('docs/', 'targets/web/third_party/'))]
-        if 0 < len(found) <= 20:  # <= 4: detailed files; more (sh_ in 15 verify scripts): the one-line list
-            out += [(f, x, len(found) <= 4) for f in found if f not in [o[0] for o in out]]
+        pats[x] = (rf'^\s*(export\s+)?(async\s+)?(function\s+{e}\b|(const|let|class|interface|type)\s+{e}\b)|'
+                   rf'^\s*{e}\s*\(\)|^\s*function\s+{e}\b|^\s*(def|class)\s+{e}\b|'
+                   rf'\b(fun|class|object|interface)\s+{e}\b')
+    if not pats:
+        return []
+    # fixed-string prefilter (git's ERE over 9 alternations of 5 branches each took 8.7 s on a --rev tree), the
+    # definition patterns in Python on the matching lines only
+    args = ['grep', '-I', '-F', '-w']
+    for x in pats:
+        args += ['-e', x]
+    found = {x: [] for x in pats}
+    for ln in git(*args, repo.sha, '--', '.', ':!docs', ':!targets/web/third_party').split('\n'):
+        parts = ln.split(':', 2)
+        if len(parts) < 3:
+            continue
+        f, text = parts[1], parts[2]
+        for x, p in pats.items():
+            if f not in found[x] and re.search(p, text):
+                found[x].append(f)
+    out = []
+    for x in pats:
+        if 0 < len(found[x]) <= 20:  # <= 4: detailed files; more (sh_ in 15 verify scripts): the one-line list
+            out += [(f, x, len(found[x]) <= 4) for f in found[x] if f not in [o[0] for o in out]]
     return out
 
 
@@ -268,15 +290,219 @@ def cochanged(repo, files, exclude, limit=10):
     """Files most often in the same commits as `files` (last 40 commits each, sweeps damped)."""
     score = {}
     for f in files[:6]:
-        log = git('log', '-n', '40', '--format=@%h', '--name-only', repo.sha, '--', f)
-        for block in log.split('@')[1:]:
-            names = [x for x in block.split('\n')[1:] if x.strip()]
-            if not names or len(names) > 25:
-                continue
+        for names in commit_sets(repo, f)[:40]:
             for x in names:
-                if x not in exclude and x in repo.fileset:
+                if x not in exclude and x in repo.fileset and not BINARY.search(x):
                     score[x] = score.get(x, 0) + 1.0 / len(names) ** 0.5
     return sorted(score.items(), key=lambda kv: -kv[1])[:limit]
+
+
+# ---- one hop: imports / importers (agents' misses were mostly files one hop from the named ones, 12-01)
+
+BINARY = re.compile(r'\.(png|jpe?g|webp|gif|mp4|bin|jar|so|ttf|woff2?|ico)$', re.I)
+TS_EXT = ('.ts', '.tsx', '.mjs', '.js')
+KT_DEF = r'^\s*(?:(?:private|internal|public|data|sealed|abstract|open|enum|annotation|inline|value)\s+)*(?:class|object|interface)\s+([A-Z]\w+)'
+
+
+def commit_sets(repo, f, n=60):
+    """name lists of the last n commits touching f (sweeps > 25 files dropped), memoised per file."""
+    c = repo.__dict__.setdefault('_csets', {})
+    if f not in c:
+        # --full-diff: without it a path-limited log lists only f itself, so every co-change count was 0 (12-01)
+        log = git('log', '-n', str(n), '--full-diff', '--format=@%h', '--name-only', repo.sha, '--', f)
+        c[f] = [names for names in ([x for x in b.split('\n')[1:] if x.strip()] for b in log.split('@')[1:])
+                if names and len(names) <= 25]
+    return c[f]
+
+
+def grep_files(repo, pattern, paths, fixed=False, word=False):
+    args = ['grep', '-l', '-I'] + (['-F'] if fixed else ['-E']) + (['-w'] if word else []) + ['-e', pattern, repo.sha, '--']
+    return [ln.split(':', 1)[1] for ln in git(*args, *paths).split('\n') if ':' in ln]
+
+
+def resolve_ts(repo, f, spec):
+    if not spec.startswith('.'):
+        return None
+    base = os.path.normpath(os.path.join(os.path.dirname(f), spec))
+    for ext in ('', '.ts', '.tsx', '.mjs', '.js', '/index.ts', '/index.tsx'):
+        if base + ext in repo.fileset:
+            return base + ext
+    if base.endswith('.js') and base[:-3] + '.ts' in repo.fileset:
+        return base[:-3] + '.ts'
+    return None
+
+
+def ts_imports(repo, f):
+    out = []
+    for m in re.finditer(r'(?:\bfrom\s*|\bimport\s*\(?\s*)["\']([^"\']+)["\']', repo.blob(f)):
+        r = resolve_ts(repo, f, m.group(1))
+        if r and r != f and r not in out:
+            out.append(r)
+    return out
+
+
+def kt_classes(repo):
+    """class/object/interface name -> its file, for targets/android (names defined once only)."""
+    if not hasattr(repo, '_ktc'):
+        seen = {}
+        out = git('grep', '-E', '-e', KT_DEF, repo.sha, '--', 'targets/android/*.kt')
+        for ln in out.split('\n'):
+            parts = ln.split(':', 2)
+            if len(parts) < 3:
+                continue
+            m = re.match(KT_DEF, parts[2])
+            if m:
+                seen.setdefault(m.group(1), set()).add(parts[1])
+        repo._ktc = {k: next(iter(v)) for k, v in seen.items() if len(v) == 1}
+    return repo._ktc
+
+
+def sh_sources(repo, f):
+    out = []
+    for m in re.finditer(r'^\s*(?:source|\.)\s+["\']?([^"\'\s;)]+)', repo.blob(f), re.M):
+        tail = re.sub(r'^.*\}?/', '', m.group(1)) if '$' in m.group(1) else m.group(1)
+        tail = tail.rsplit('/', 1)[-1]
+        sib = os.path.join(os.path.dirname(f), tail)
+        r = sib if sib in repo.fileset else next(iter(repo.by_base.get(tail, [])), None) \
+            if len(repo.by_base.get(tail, [])) == 1 else None
+        if r and r != f and r not in out:
+            out.append(r)
+    return out
+
+
+def path_refs(repo, f):
+    """Repo paths a script names (bin/powos, tools/agents/where), sibling scripts it runs by name ('where'), and the
+    lib/ program behind each `powos <sub>` it calls (bin/powos's dispatch)."""
+    text = repo.blob(f)
+    out = []
+    def add(r):
+        if r and r != f and r in repo.fileset and r not in out:
+            out.append(r)
+    for m in re.findall(r'(?<![\w.-])((?:[\w.-]+/)+[\w.-]+\w)', text):
+        m = m.lstrip('./')
+        if m in repo.fileset:
+            add(m)
+    d = os.path.dirname(f)
+    for m in re.findall(r'["\']([\w.-]{4,})["\']', text):
+        add(os.path.join(d, m))
+    disp = powos_dispatch(repo)
+    for sub in re.findall(r'\bpowos[\'"]?,?\s+[\'"]?([a-z][\w-]+)', text):
+        add(disp.get(sub))
+    return out
+
+
+def powos_dispatch(repo):
+    if not hasattr(repo, '_disp'):
+        repo._disp = {}
+        cur = None
+        for ln in repo.blob('bin/powos').split('\n'):
+            m = re.match(r'^\s{4,8}([a-z][\w|-]*)\)\s*$', ln)
+            if m:
+                cur = m.group(1).split('|')
+                continue
+            m = re.search(r'\$POWOS_LIB/([\w./-]+)', ln)
+            if cur and m:
+                for c in cur:
+                    repo._disp.setdefault(c, 'lib/' + m.group(1))
+                cur = None
+    return repo._disp
+
+
+def neighbours(repo, files, exclude, per=4, limit=24):
+    """One hop from the top files: TS imports/importers (shell/, apps/), Kotlin classes used/using (targets/android),
+    sourced/sourcing shell scripts, paths a script names and scripts naming it; ranked by co-change with the file."""
+    from concurrent.futures import ThreadPoolExecutor
+    def one(f):
+        c = []  # (relation, path)
+        if f.endswith(TS_EXT):
+            c += [('imports', g) for g in ts_imports(repo, f)]
+            stem = re.escape(os.path.splitext(os.path.basename(f))[0])
+            pat = r'(from|import)\s*\(?\s*["\'][^"\']*/' + stem + r'(\.[jt]sx?|\.mjs)?["\']'
+            for g in grep_files(repo, pat, ['*.ts', '*.tsx', '*.mjs', '*.js'])[:60]:
+                if g != f and f in ts_imports(repo, g):
+                    c.append(('imported by', g))
+        elif f.endswith('.kt') and f.startswith('targets/android/'):
+            kc = kt_classes(repo)
+            mine = {k for k, v in kc.items() if v == f}
+            used = set(re.findall(r'\b([A-Z]\w+)\b', repo.blob(f))) - mine
+            c += [('uses', kc[u]) for u in sorted(used) if u in kc]
+            if mine:
+                pat = '|'.join(sorted(mine, key=len)[:12])
+                c += [('used by', g) for g in grep_files(repo, r'\b(' + pat + r')\b', ['targets/android/*.kt'])
+                      if g != f]
+        else:
+            if f.endswith('.sh'):
+                c += [('sources', g) for g in sh_sources(repo, f)]
+                b = re.escape(os.path.basename(f))
+                c += [('sourced by', g) for g in grep_files(repo, r'^\s*(source|\.)\s+\S*' + b, ['*.sh', 'tools/*'])
+                      if g != f]
+            if not f.endswith(('.md', '.json', '.css', '.xml', '.txt', '.png')):
+                c += [('names', g) for g in (path_refs(repo, f) if not f.startswith('test/') else [])
+                      if not g.endswith('.md') and not g.startswith('test/tier1/fixtures/')]
+                c += [('named by', g) for g in grep_files(repo, f, ['tools/*', 'bin/*', 'lib/*', 'test/*', 'shell/dev/*'],
+                                                         fixed=True)
+                      if g != f and not g.endswith('.md') and '/fixtures/' not in g]
+        sets = commit_sets(repo, f)
+        best = {}
+        for rel, g in c:
+            if g in exclude or g not in repo.fileset:
+                continue
+            n = sum(1 for names in sets if g in names)
+            if g not in best or n > best[g][0]:
+                best[g] = (n, rel)
+        return f, sorted(((n, rel, g) for g, (n, rel) in best.items()), key=lambda x: (-x[0], x[2]))
+    with ThreadPoolExecutor(6) as ex:
+        res = list(ex.map(one, files))
+    out, seen = [], set()
+    for rnd in range(per):  # round-robin so the first file can't take every slot
+        for f, lst in res:
+            row = [x for x in lst if x[2] not in seen][:1] if rnd < len(lst) else []
+            for n, rel, g in row:
+                seen.add(g)
+                out.append((f, rel, g, n))
+    # anything co-changed but beyond the per-file share still beats an unrelated line
+    for f, lst in res:
+        for n, rel, g in lst:
+            if g not in seen and n >= 2:
+                seen.add(g); out.append((f, rel, g, n))
+    return sorted(out, key=lambda x: -x[3])[:limit] if len(out) > limit else out
+
+
+# ---- perf briefs: the measuring tools, so an agent doesn't grep for how to trace (12-01: the swipe-jank agent read
+# cdp.ts + 4 verify scripts before its first measurement)
+
+PERF_RE = re.compile(r'\b(measur\w*|profil\w*|perf|performance|fps|jank\w*|stutter\w*|frame ?(?:time|drop|rate)s?|'
+                     r'dropped frames|trace|tracing|laggy|smoothness)\b', re.I)
+PERF_TOOLS = [
+    ('tools/phone/cdp.sh', 'tools/phone/cdp.sh idle [secs] [page]: frames/paints/layouts/script ms per WebView page while '
+     'idle (0 frames = idle page); `pages`, `eval <page> <js>` (runs tools/phone/cdp.ts)'),
+    ('tools/phone/verify/swipe-trace.sh', 'queue: what every page does while home switches pages (cdp idle trace per '
+     'switch, no touch); research docs/research/swipe-jank.md'),
+    ('tools/phone/verify/glass-cost.sh', 'queue: glass cost per mode (live/css/liquid) x scenario (idle/pages/shade), '
+     'SF missed frames; sum with glass-cost-sum.py'),
+    ('tools/phone/verify/perf-scenarios.sh', 'queue: page swipes, drawer, shade measured by the fps meter recorder '
+     '(fpsmeter.tsx), perf-*.json pulled + summarised (perf-summary.py)'),
+    ('tools/phone/verify/frames.sh', 'frames.sh <video.mp4> gaps|sheet T0 T1|overview: frame times / gaps > 50 ms '
+     'from a screenrecord'),
+    ('tools/phone/verify/game-fps-counter.sh', 'queue: the built-in game fps counter shows/hides with the meter switch'),
+    ('shell/dev/perf/run.sh', 'shell/dev/perf/run.sh <probe.js> [shell-dir] [scene]: headless Chromium metrics '
+     '(layouts, style recalcs, script ms) around a probe (slow.js drag.js open.js scroll.js check.js) - no device'),
+    ('shell/dev/perf/device.sh', 'shell/dev/perf/device.sh [probe.js]: the same metrics in the phone\'s live home page '
+     '(idle user + screen on only; tools/phone/idle.sh --wait first)'),
+    ('shell/dev/perf/replay.sh', 'shell/dev/perf/replay.sh <recording.json> [--gate|--emu]: replay + trace an fps-meter '
+     'recording ("Full data" file)'),
+    ('shell/dev/perf/trace.ts', 'trace.ts [secs]: WebView trace by what draws (paint by DOM node, raster, busiest '
+     'events); drag-raster.sh TRACE=1 runs it per drag'),
+    ('shell/dev/perf/drag-raster.sh', 'what a drawer drag costs to draw on the phone (raster/paint per frame)'),
+]
+
+
+def perf_tools(repo, ask):
+    if not PERF_RE.search(ask):
+        return ''
+    rows = [f"- {p}  {u}" for p, u in PERF_TOOLS if p in repo.fileset]
+    return ('measuring tools (queue the verify ones: `tools/phone/verify/queue.sh add --dev phone <task> '
+            '<script>`; the user\'s words decide what to measure):\n' + '\n'.join(rows)) if rows else ''
 
 
 def bridge_lines(repo, files):
@@ -394,23 +620,26 @@ def build(repo, brief, task, budget):
     if task:
         ttext, tbrief = board_task(task)
         brief = (brief + '\n' + tbrief) if brief else tbrief
+    brief = re.split(r'\n#+ Context pack\b', brief)[0]  # a brief that already carries a pack: not its file list
     ask = ask_text(brief)
     kw = words(ask)[:40]
     idents = [x for x in re.findall(r'`([^`\s]{4,60})`', brief) if not re.search(r'[/ ]', x)]
     idents += [x for x in re.findall(r'\b([a-z]+[A-Z]\w{3,}|[A-Z][a-z]+[A-Z]\w{2,})\b', ask) if x not in idents]
     idents = [x for x in idents if not x.endswith(('.sh', '.kt', '.ts', '.tsx', '.md', '.py'))][:12]
 
-    refs, shas = explicit_refs(repo, ask)
+    refs, shas, n_direct = explicit_refs(repo, ask)
     files, why = [], {}
     def add(f, w):
         if f not in files:
             files.append(f); why[f] = w
         elif w.startswith('where') and 'where' not in why[f]:
             why[f] += '; ' + w
-    for f in refs:
+    for f in refs[:n_direct]:
         add(f, 'named in the brief')
     for f in stem_refs(repo, ask):
         add(f, 'named in the brief (by name)')
+    for f in refs[n_direct:]:
+        add(f, 'in a commit the brief names')
     defs = defined_in(repo, idents)
     for f, x, main in defs:
         if main:
@@ -428,7 +657,7 @@ def build(repo, brief, task, budget):
     for hs in seg_hits:
         for h in hs:
             anchor.setdefault(h['file'], h['line'])
-            if h['file'] not in files and h['file'] not in extra:
+            if h['file'] not in files and h['file'] not in extra and not BINARY.search(h['file']):
                 extra.append(h['file']); why[h['file']] = f"where (part): {h['why'][:90]}"
     files = files[:16]
     extra = [f for f in extra if f not in files][:28]
@@ -449,10 +678,20 @@ def build(repo, brief, task, budget):
         fl += [f"- {f}{':' + str(anchor[f]) if f in anchor else ''}  {why[f]}" for f in extra]
     sections.append(('files', '\n'.join(fl), 7000))
 
+    pt = perf_tools(repo, ask)
+    if pt:
+        sections.append(('perf', pt, 900))
+
     tog = cochanged(repo, files, set(files), 16)
     if tog:
         sections.append(('together', 'usually changed in the same commits as the files above (weight):\n' +
                          '\n'.join(f"- {f} ({s:.1f})" for f, s in tog), 800))
+
+    nb = neighbours(repo, files[:6], set(files) | set(extra))
+    if nb:
+        sections.append(('one hop', 'imports/importers of the top files (Kotlin class refs, sourced scripts, paths a '
+                         'script names), most co-changed first:\n' +
+                         '\n'.join(f"- {g}  ({rel} {os.path.basename(f)}; co-changed {n}x)" for f, rel, g, n in nb), 1400))
 
     ch, seen = [], set()
     wf = [where_files(repo, f) for f in files[:8]]

@@ -287,22 +287,27 @@ def replay(ags, n, skip=0):
         tgt = [e for e in a['edited'] if e in have and not e.startswith('docs/research/')]
         if tgt:
             picks.append((a, rev, tgt))
-    rows = []
-    for a, rev, tgt in picks[skip:skip + n]:
+    def one(p):
+        a, rev, tgt = p
+        t0 = time.time()
         r = subprocess.run([tool, '--rev', rev, '--no-cache', '-'], input=a['brief'], capture_output=True, text=True)
         pack = r.stdout
         hit = [e for e in tgt if e in pack]
-        rows.append({'agent': os.path.basename(a['path'])[6:16], 'rev': rev[:8], 'edited': tgt, 'hit': hit,
-                     'recall': len(hit) / len(tgt), 'tokens': len(pack) // 4, 'head': first_ask(a['brief'])})
+        return {'agent': os.path.basename(a['path'])[6:16], 'rev': rev[:8], 'edited': tgt, 'hit': hit,
+                'recall': len(hit) / len(tgt), 'tokens': len(pack) // 4, 'head': first_ask(a['brief']),
+                's': time.time() - t0}
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(4) as ex:  # one pack is ~1 CPU; 4 at once keeps the Mac usable
+        rows = list(ex.map(one, picks[skip:skip + n]))
     for r in rows:
         print(f"{r['agent']} @{r['rev']}  recall {len(r['hit'])}/{len(r['edited'])} = {r['recall']:.0%}  "
-              f"pack {r['tokens']} tok  | {r['head'][:80]}")
+              f"pack {r['tokens']} tok  {r['s']:.1f} s  | {r['head'][:80]}")
         for e in r['edited']:
             print(f"    {'+' if e in r['hit'] else '-'} {e}")
     if rows:
         print(f"mean recall {statistics.mean(r['recall'] for r in rows):.0%} (file-weighted "
               f"{sum(len(r['hit']) for r in rows)}/{sum(len(r['edited']) for r in rows)}), "
-              f"max pack {max(r['tokens'] for r in rows)} tok")
+              f"max pack {max(r['tokens'] for r in rows)} tok, mean {statistics.mean(r['s'] for r in rows):.1f} s/pack")
     return rows
 
 
