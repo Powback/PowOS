@@ -74,7 +74,8 @@ EOF
 chmod +x "$VA/lib/ai/agents/powos-agents-cli"
 
 BOARD_ADDED="$T/board-added"; : > "$BOARD_ADDED"
-run_queue() { (cd "$VA" && QUEUE_DIR="$VQ" BOARD_STATE="$BOARD_STATE" BOARD_ADDED="$BOARD_ADDED" bash tools/phone/verify/queue.sh "$@") 2>&1; }
+# QUEUE_UNPUSHED_OK=1: the scripts these tests write aren't on origin (the 12-01 origin look has its own test below).
+run_queue() { (cd "$VA" && QUEUE_DIR="$VQ" BOARD_STATE="$BOARD_STATE" BOARD_ADDED="$BOARD_ADDED" QUEUE_UNPUSHED_OK=${QUEUE_UNPUSHED_OK:-1} bash tools/phone/verify/queue.sh "$@") 2>&1; }
 
 # ============================================= 12-01: unknown task id is created ===============
 # Test 1: board is up, task doesn't exist - created on the board (working, title from the id, note names the check),
@@ -221,6 +222,12 @@ rm -rf "$VQ"/*.job "$VQ"/emu
 out=$(rq add t2 inner-check.sh); out2=$(rq add t3 dummy.sh)
 { [ "$(ls "$VQ"/*.job 2>/dev/null | wc -l)" -eq 2 ] && ! ls "$VQ"/emu/*.job >/dev/null 2>&1; } && ok "default lane: phone-only and unmarked checks stay on the phone" || bad "default lane: phone/unmarked stay on the phone" "$out $out2"
 rm -rf "$VQ"/*.job "$VQ"/emu
+# 12-01 check-quality class 1 (15 rc 127 in 35 days): a script of this worktree that isn't on origin is refused - the
+# runner runs origin's copy and would die rc 127 there.
+rm -f "$VQ"/*.job
+printf '#!/bin/bash\n# lanes: phone\necho hi\n' > "$VA/unpushed-check.sh"; chmod +x "$VA/unpushed-check.sh"
+out=$(QUEUE_UNPUSHED_OK=0 run_queue add t2 unpushed-check.sh 2>&1); rc=$?
+{ [ $rc != 0 ] && grep -q "isn't on origin" <<<"$out" && ! ls "$VQ"/*.job >/dev/null 2>&1; } && ok "12-01: a script not on origin is refused (rc 127 on the runner)" || bad "12-01: unpushed script refused" "rc=$rc $out"
 
 echo ""
 if [ $fails -eq 0 ]; then

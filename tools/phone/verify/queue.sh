@@ -427,14 +427,18 @@ except Exception: pass' 2>/dev/null; }
 # status_line [now]: `queue.sh status` - one line: the runner's state, waiting (phone + emulator), paused (by, until),
 # the running job and its time, the oldest waiting job's age.
 dur() { local s=$1; if [ "$s" -ge 86400 ]; then echo "$((s / 86400))d$((s % 86400 / 3600))h"; elif [ "$s" -ge 3600 ]; then echo "$((s / 3600))h$((s % 3600 / 60))m"; else echo "$((s / 60))m"; fi; }
-status_line() { local now=${1:-$(date +%s)} st n ne old=0 a j r= who= why= until= at= rn= rt=
+status_line() { local now=${1:-$(date +%s)} st n ne old=0 a j r= who= why= until= at= rn= rt= ff
   n=0; for j in "$Q"/*.job; do [ -f "$j" ] || continue; n=$((n + 1)); a=$(job_age "$j" "$now"); [ "$a" -le "$old" ] || old=$a; done
   ne=$(ls "$E"/*.job 2>/dev/null | wc -l | tr -d ' ')
   if [ -e "$Q/paused" ]; then st=paused; elif ! runner_up; then st=idle
   elif [ -s "$Q/running" ]; then st=running; else st=waiting; fi
   [ "$st" = running ] && { read -r rn rt < "$Q/running"; r=" ($rn, $(dur $((now - ${rt:-$now}))))"; }
   [ "$st" = paused ] && { . "$Q/paused" 2>/dev/null; r=" (by ${who:-unknown}${why:+: $why}, $(dur $((now - ${at:-$now}))) so far, until ${until:-?})"; }
-  echo "queue: $st$r · $n waiting$([ "$ne" = 0 ] || echo " + $ne emu") · oldest $([ "$n" = 0 ] && echo - || dur "$old")"; }
+  # the checks' false-fail rate over the last day (quality.py: check bugs + environment + flaky / FAILs)
+  ff=$(perl -e 'alarm shift; exec @ARGV' 20 python3 -I "${here:-.}/quality.py" --days 1 --queue "$Q" --top 0 2>/dev/null | head -1 \
+    | sed -nE 's/.* ([0-9]+) FAIL .*False-fail rate ([0-9]+%).*/\2 of \1 FAILs/p')
+  case $ff in *" of 0 FAILs") ff= ;; esac
+  echo "queue: $st$r · $n waiting$([ "$ne" = 0 ] || echo " + $ne emu") · oldest $([ "$n" = 0 ] && echo - || dur "$old")${ff:+ · false-fail 1d $ff}"; }
 # --- end 12-01 queue robustness (test/tier1/test-queue-robust.sh evals this block) ---
 # phone_sh <script>: run it in PowOS as root; killed after 15 s (a hung adb never holds the runner). RSTATE set: the
 # runner's state word for the AI page goes to the phone's /data/local/tmp/powos-verify-runner first (its heartbeat).
@@ -696,6 +700,18 @@ except Exception: pass' 2>/dev/null)" ]; then
   # need: the queuing tree's commit - the check waits until the phone runs it (see shipped below), so a check queued
   # right after `ship.sh request` doesn't FAIL against the old build (prompt-glyph, icon-norm, 2026-10-23).
   need=; [ -n "$from" ] && need=$(git -C "$from" rev-parse HEAD 2>/dev/null || true)
+  # 12-01 check-quality (docs/research/check-quality.md): 15 rc 127 + 2 rc 126 in 35 days were checks that never ran -
+  # queued before the script reached origin, or without its exec bit there. The runner runs origin's copy: a script of
+  # this worktree must be on origin/$BASE, executable (QUEUE_UNPUSHED_OK=1 skips the look).
+  if [ -n "$from" ] && [ "${QUEUE_UNPUSHED_OK:-0}" != 1 ]; then
+    perl -e 'alarm shift; exec @ARGV' 20 git -C "$from" fetch -q origin "$BASE" 2>/dev/null || true
+    for a in "$@"; do case "$a" in *.sh|*.py) ;; *) continue ;; esac; [ -f "$a" ] || continue
+      ap=$(cd "$(dirname "$a")" && pwd -P)/$(basename "$a"); case "$ap" in "$from"/*) ;; *) continue ;; esac
+      rp=${ap#"$from"/}; m=$(git -C "$from" ls-tree "origin/$BASE" -- "$rp" 2>/dev/null | cut -d' ' -f1)
+      [ -n "$m" ] || { echo "queue.sh: $rp isn't on origin/$BASE - the runner runs origin's copy (it would die rc 127). Commit + push it first (land.sh ... --queue does both)." >&2; exit 2; }
+      [ "$m" = 100755 ] || { echo "queue.sh: $rp is mode $m on origin/$BASE - the runner can't exec it (rc 126). git update-index --chmod=+x $rp, commit, push." >&2; exit 2; }
+    done
+  fi
   # The same check already waiting (same task, same command): no second copy - one agent's urgent check waited ~80 min
   # behind 8 duplicates (friction f41, 2026-10-23). QUEUE_DUP=1 queues it anyway.
   cl="cmd=($(printf '%q ' "${cmd[@]}")"
@@ -1280,6 +1296,9 @@ EOS
           # A check's reason line may carry its own clock ("04:46:36 SKIP: ...", window-task-ime's log()): read past it.
           if [ $rc = 5 ]; then skipwhy="test error (rc 5): $(grep -m1 -E '^([0-9:]+ )?(SKIP|ENV|FAIL)' "$log" | sed -E 's/^[0-9:]+ //' | cut -c1-120)"
           elif [ $rc = 137 ] || [ $rc = 143 ]; then skipwhy="killed (rc $rc)"
+          # 12-01: 126/127 = the check never ran (no exec bit / not in the checkout / a command it calls is missing) -
+          # the check's own state, never a product FAIL (check-quality.md class 1).
+          elif [ $rc = 126 ] || [ $rc = 127 ]; then skipwhy="check not runnable (rc $rc): $(grep -m1 -E 'Permission denied|No such file|command not found|not found' "$log" | cut -c1-110)"
           elif grep -m1 -E '^(PASS|FAIL|SKIP)' "$log" | grep -q '^SKIP:'; then skipwhy="$(grep -m1 '^SKIP:' "$log" | cut -c7-126)"; fi
         fi
         [ -n "$skipwhy" ] && envskip=1
