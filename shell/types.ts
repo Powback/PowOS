@@ -1025,6 +1025,11 @@ export interface Bridge {
     newApp(description: string): Promise<boolean>;
     /** Back from a thread to the main conversation. False while a turn is under way. */
     closeThread(): Promise<boolean>;
+    /**
+     * A spoken turn (the side button's assistant talking, assistvoice.tsx) into the conversation as it was said: the
+     * user's words, then the reply ("" = none). Nothing is asked - the voice brain already answered. ?: older hosts.
+     */
+    record?(user: string, reply: string): Promise<void>;
     /** Asks again how it's signed in (Chat.auth, as "ai.changed"): after the sign-in terminal ends. ?: older hosts. */
     auth?(): Promise<void>;
     /** Install Claude (auth "install"): `powos manager --install`, its progress as Chat.install. ?: older hosts. */

@@ -101,6 +101,8 @@ function midStroke(p, cx, cy, fails) {
 export async function assistDrawStart() {
   const { powos } = await importShim("./bridge.ts");
   const fails = [];
+  // The summoning's dictation (talking off: assistvoice.tsx talks by default - dev/assist-talk-check.js covers that).
+  (await importShim("./ui/assistvoice.tsx")).talkMode.value = "off";
   const s = spy(powos.speech, fails);
   // The boot's own summoning dictation (the mock's) first: done, the mic off.
   await s.wait("the boot's dictation to end", () => mic() && !listening(), 5000);

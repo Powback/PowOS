@@ -322,6 +322,21 @@ object PowosAiChat {
     }
 
     /**
+     * A spoken turn (the side button's assistant talking to VoiceAgent, shell/ui/assistvoice.tsx) into the conversation
+     * as it was said - nothing is asked, the voice brain already answered - so it reads and continues like a typed one.
+     */
+    fun record(
+        context: Context,
+        user: String,
+        reply: String,
+    ) {
+        load(context)
+        if (user.isBlank()) return
+        add(Item.User(user.trim()))
+        if (reply.isNotBlank()) add(Item.Assistant(reply.trim()))
+    }
+
+    /**
      * Stops the turn under way (the chat's stop button): `powos manager --stop` in PowOS, which ends claude and what it
      * started; what it answered so far stays, a "stopped" line follows. Not ended within [STOP_GRACE_MS] (an old
      * PowOS without --stop, a wedged broker): the turn's process is destroyed. Queued messages still go after it.

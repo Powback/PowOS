@@ -690,6 +690,8 @@ class ShellBridge(
                 if (a.optBoolean(1, true)) PowosAiActivity.keepInRecents(context) else Unit
             }
             "ai.unqueue" -> PowosAiChat.unqueue(a.getLong(0))
+            // A spoken turn (assistvoice.tsx: the side button's assistant talking) into the conversation, nothing asked.
+            "ai.record" -> PowosAiChat.record(context.applicationContext, a.getString(0), a.optString(1))
             // The pill's stop button (it is the send button while a turn runs): ends the turn under way.
             "ai.stop" -> PowosAiChat.stop()
             // How it's signed in, asked again (after the sign-in terminal ends); Settings > AI's Sign out.

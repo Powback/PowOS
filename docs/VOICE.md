@@ -100,8 +100,14 @@ same thread).
     end_of_speech, backchannel, barge_in, provider/model/voice; per session, never persisted) - the session no longer
     sends `config`, which wrote the server's saved preferences on every start. The server's `settings` reply is
     `voice.settings`.
-  - [ ] assist.tsx on converse; Settings > voice screen.
-- [ ] Assistant overlay uses `converse` with the **Local** brain: it talks back with Kokoro, barge-in works.
+  - [ ] Settings > voice screen.
+- [x] 12-01 Assistant overlay uses `converse` with the **Local** brain (`shell/ui/assistvoice.tsx`): summoned, it starts
+  converse with provider `vllm` + the store's `voice` settings (listener cues = its `backchannel`); one bubble per turn
+  (live partial, then the reply as written), state pill listening / thinking / speaking; barge-in by talking over it or a
+  tap on the bubble (`barge_in`); typing or the mic ends the session; each finished turn lands in the PowOS AI
+  conversation via `ai.record` (PowosAiChat.record: shown in the thread, not yet in the manager's own context - Phase 2).
+  `assist.talk` = "off" keeps the old summoning dictation; no voice server (unavailable/unconfigured) falls back to it.
+  Gate: `assist-talk-*` (dev/assist-talk-check.js). Left: the on-device check (Kokoro audible, barge-in latency).
 - [ ] Voice-latency check on the phone (end of speech → first audio), recorded in GPU-SERVERS-PLAN.md.
 - [ ] VoiceAgent `docs/PROTOCOL.md` + README rewrite.
 

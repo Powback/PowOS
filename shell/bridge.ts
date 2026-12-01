@@ -228,6 +228,7 @@ function native(host: NonNullable<Window["PowosHost"]>): Bridge {
       pageShown: (shown) => call("ai.pageShown", shown),
       newApp: (description) => call<boolean>("ai.newApp", description),
       closeThread: () => call<boolean>("ai.closeThread"),
+      record: (user, reply) => call("ai.record", user, reply),
       auth: () => call("ai.auth"),
       install: () => call("ai.install"),
       signOut: () => call("ai.signOut"),
@@ -848,6 +849,10 @@ function mock(): Bridge {
         return true;
       },
       closeThread: async () => (events.emit("ai.changed", (chat = { busy: false, items: [], thread: null })), true),
+      record: async (user: string, reply: string) => {
+        const said: ChatItem[] = [{ kind: "user", text: user }, ...(reply ? [{ kind: "assistant" as const, text: reply }] : [])];
+        events.emit("ai.changed", (chat = { ...chat, items: [...chat.items, ...said] }));
+      },
       // The mock's sign-in (window.__aiAuthAsked counts the asks: the gate's ai-signin scene); it stays as the page set it.
       auth: async () => {
         const w = window as unknown as { __aiAuthAsked?: number };

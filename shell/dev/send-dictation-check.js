@@ -22,6 +22,13 @@ export async function sendDictationStart(form) {
   const mic = el.querySelector(".mic");
   const send = () => el.querySelector(".send");
   const FINAL = "how much battery is left";
+  // The assist talks when summoned (assistvoice.tsx, dev/assist-talk-check.js): this checks its dictation, so talking off
+  // and the boot's talk ended (its turn lands before the count starts).
+  if (form === ".assist-ask") {
+    const V = await importShim("./ui/assistvoice.tsx");
+    V.talkMode.value = "off";
+    V.stopTalk();
+  }
   // The assist's summoning dictates (and sends) by itself as it opens: that one ends first.
   await wait("the summoning's dictation to end", () => !mic.classList.contains("on"), 5000);
   await sleep(400);

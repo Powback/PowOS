@@ -21,8 +21,10 @@ ui/rich.*               none
 dev/join-check.js       ^join-.*$
 dev/updates-check.js    ^updates-.*$
 dev/glass-method-check.js  ^glass-method$
-ui/assist.*             ^(assist-draw-.*|send-dictation-assist-.*)$
+ui/assist.*             ^(assist-draw-.*|assist-talk-.*|send-dictation-assist-.*)$
 dev/assist-draw-check.js  ^assist-draw-.*$
+dev/assist-talk-check.js  ^assist-talk-.*$
+ui/assistvoice.*        ^(assist-draw-.*|assist-talk-.*|send-dictation-assist-.*)$
 dev/ai-tab-head-check.js  ^ai-tab-head-.*$
 dev/ai-devices-check.js  ^ai-devices-.*$
 dev/ai-counts-check.js  ^ai-counts-.*$

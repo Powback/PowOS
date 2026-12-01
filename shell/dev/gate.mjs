@@ -16511,6 +16511,18 @@ try {
       return sent;
     })));
   }
+  // The side button's assistant talks (docs/VOICE.md Phase 1, assistvoice.tsx): converse on the Local brain, one bubble
+  // per turn with the live partial and the reply, the state pill, the turn into the conversation, barge-in by a tap and
+  // by talking over it (__voiceMock.interrupt), typing taking over (dev/assist-talk-check.js). Render:
+  // /cache/assist-talk-<case>.png (the last turn barged, then typing).
+  for (const [name, viewport] of [["folded", { width: 404, height: 900 }], ["unfolded", { width: 821, height: 883 }]]) {
+    runs.push(open(browser, `${ORIGIN}/index.html?mode=assist`, `assist-talk-${name}`, viewport).then((r) => whenReady(r, async () => {
+      await r.page.waitForSelector("form.assist-ask .pill", { timeout: READY_MS });
+      const fails = await r.page.evaluate(async () => (await importShim("./dev/assist-talk-check.js")).assistTalk());
+      await r.page.screenshot({ path: `/cache/assist-talk-${name}.png` });
+      return fails;
+    })));
+  }
   // AI P0 (the user, 11-01: "AI overlay: no dock showing, full bar, same design as the AI page"): the side button's
   // overlay, once asked, draws the AI page's own chat (powai.tsx PageChat, .ai-page-chat - no chat.tsx ChatView of its
   // own), no dock anywhere in it, its field the panel's full width, no hold-to-talk hint. Folded and unfolded.

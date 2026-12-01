@@ -31,6 +31,7 @@ import { listeningFor, makeHold, release } from "./dictation.ts";
 import { askQueued, setAskContext } from "./assistant.ts";
 import { PageChat } from "./powai.tsx";
 import { Icon } from "./icons.tsx";
+import { TalkTurn, startTalk, stopTalk, talk, talked, talkMode } from "./assistvoice.tsx";
 
 /** The side button is held to talk (assist.held): its release sends at once. */
 let pushToTalk = false;
@@ -84,6 +85,8 @@ powos.on("assist.reset", () => {
   region.value = null;
   stroke.value = [];
   circledFor.clear();
+  stopTalk();
+  talked.value = false;
   summoned();
 });
 powos.on("assist.hidden", () => takeOver());
@@ -103,7 +106,7 @@ powos.on("assist.held", () => {
 // activate the transcription"). It used to end after QUICK_SILENCE_MS of nothing heard: before the first word, often.
 powos.on("assist.quick", () => {
   console.info(`assist.quick (autoSend=${autoSend} dictating=${listeningFor(mic)})`);
-  if (!autoSend || listeningFor(mic)) return;
+  if (!autoSend || listeningFor(mic) || talk.value.phase !== "off") return;
   // The summoning's dictation didn't start (the recognizer was busy or the page not up yet): it starts now.
   summoned();
 });
@@ -302,9 +305,20 @@ const mic: MicTarget = {
   },
 };
 
-/** The summoning's dictation: listens, and sends when it ends. */
+/**
+ * Summoned: it talks (assistvoice.tsx: VoiceAgent converse, the Local brain) - or, talking off or no voice server here,
+ * the summoning's dictation: listens, and sends when it ends.
+ */
 function summoned() {
   holdBack();
+  if (talkMode.value !== "off" && talk.value.phase === "off") {
+    void startTalk().then((ok) => !ok && dictateSummoned());
+    return;
+  }
+  if (talk.value.phase === "off") dictateSummoned();
+}
+
+function dictateSummoned() {
   autoSend = true;
   dictate(mic, true);
 }
@@ -312,6 +326,7 @@ function summoned() {
 /** The user took over the field: no sending by itself, what's heard stays there to edit. */
 function takeOver() {
   holdBack();
+  stopTalk();
   interrupt(mic);
 }
 
@@ -451,7 +466,9 @@ export function Assist() {
         {/* The one chat - the AI page's own (powai.tsx PageChat, the user 11-01: "same design as the AI page"), this
             conversation's newest, once something's asked here or a card is sent to it - until then the screen above
             stays free to circle. */}
-        {(asked.value || cardSince()) && <PageChat shown cls="assist-chat" />}
+        {(asked.value || talked.value || cardSince()) && <PageChat shown cls="assist-chat" />}
+        {/* Talking (assistvoice.tsx): the turn under way, one bubble, its state pill; a tap stops the reply. */}
+        <TalkTurn />
         <form
           class="assist-ask"
           onSubmit={(e) => {
