@@ -4,7 +4,8 @@
 12-01: a plain Settings toggle took ~30 min because its agent committed the working change early (445f74fb in
 ~/pw/glass-setting) and kept polishing/gating before running land.sh. The rule ("land within 10 min of your first
 working commit") lived only in briefs; this makes it a property of the tooling. Every 60 s (launchd
-com.powos.land-watch, tools/agents/land-watch-deploy.sh; unit units/mac/land-watch-mac.json), each pass:
+com.powos.land-watch, tools/agents/land-watch-deploy.sh tick: origin/main's copy of this + land.sh; unit
+units/mac/land-watch-mac.json), each pass:
 
   1. one `git fetch origin main`, then every agent worktree under $POWOS_WT_ROOT (default ~/pw): a worktree of THIS
      repo (same git common dir), on a branch agent/* (what tools/agents/worktree.sh new makes), never a runner's
@@ -27,7 +28,7 @@ Every action -> ~/.cache/powos-land-watch.log. `list` = what a pass would do, to
 Env (tests: test/tier1/test-land-watch.sh): LAND_WATCH_MIN, LAND_WATCH_MAX_H, LAND_WATCH_ROOT (default
 $POWOS_WT_ROOT or ~/pw), LAND_WATCH_REPO (repo whose worktrees count; default this script's checkout),
 LAND_WATCH_LOG, LAND_WATCH_INBOX (default ~/.cache/powos-coordinator-inbox.jsonl), LAND_WATCH_LAND (land.sh to run;
-default the worktree's own when it knows --committed, else this checkout's), LAND_WATCH_TIMEOUT_S (default 900),
+default the land.sh next to this script - origin's, under launchd - else the worktree's own), LAND_WATCH_TIMEOUT_S (default 900),
 LAND_BASE/LAND_REMOTE (main/origin).
 """
 import datetime as dt
@@ -94,7 +95,17 @@ def inbox(body, priority="normal"):
         f.write(f"{now} [{priority}] land-watch -> coordinator (id {rec['id']}): {short}\n")
 
 
+def _read(p):
+    try:
+        with open(p, encoding="utf-8", errors="replace") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
 def worktrees():
+    """(name, dir, branch) of every agent worktree of REPO under ROOT. Read from the .git files directly - ~100
+    worktrees x a few git processes each made a pass take ~20 s on this Mac; this is file reads only."""
     want = common_dir(REPO)
     try:
         names = sorted(os.listdir(ROOT))
@@ -102,16 +113,33 @@ def worktrees():
         return
     for n in names:
         d = os.path.join(ROOT, n)
-        if SKIP_NAMES.match(n) or not os.path.exists(os.path.join(d, ".git")):
-            continue
+        if SKIP_NAMES.match(n) or not os.path.isfile(os.path.join(d, ".git")):
+            continue  # a linked worktree has a .git FILE (gitdir: ...); a plain clone/dir is not one of ours
         if os.path.exists(os.path.join(d, ".powos-runner-checkout")):
             continue
-        if want is None or common_dir(d) != want:
-            continue  # another project's worktree (PowStation, PowMap, ...) - not ours to land
-        rc, br = git(d, "symbolic-ref", "--short", "-q", "HEAD")
-        if rc != 0 or not br.startswith("agent/"):
+        gd = _read(os.path.join(d, ".git"))
+        if not gd.startswith("gitdir:"):
             continue
-        yield n, d
+        gd = os.path.join(d, gd[len("gitdir:"):].strip())
+        cd = _read(os.path.join(gd, "commondir"))
+        if want is None or not cd or os.path.realpath(os.path.join(gd, cd)) != want:
+            continue  # another project's worktree (PowStation, PowMap, ...) - not ours to land
+        head = _read(os.path.join(gd, "HEAD"))
+        if not head.startswith("ref: refs/heads/agent/"):
+            continue
+        yield n, d, head[len("ref: refs/heads/"):]
+
+
+def ahead_map():
+    """{branch: commits not on origin} for every agent/* branch, one git call (for-each-ref's ahead-behind)."""
+    rc, out = git(REPO, "for-each-ref", f"--format=%(refname:short) %(ahead-behind:{REMOTE}/{BASE})", "refs/heads/agent/")
+    res = {}
+    if rc == 0:
+        for line in out.splitlines():
+            parts = line.split()
+            if len(parts) == 3 and parts[1].isdigit():
+                res[parts[0]] = int(parts[1])
+    return res
 
 
 def in_progress(d):
@@ -149,13 +177,15 @@ def unlanded(d):
 def land_script(d):
     if LAND:
         return LAND
-    own = os.path.join(d, "tools", "agents", "land.sh")
-    try:
-        if "--committed" in open(own, encoding="utf-8", errors="replace").read():
-            return own
-    except OSError:
-        pass
-    return OWN_LAND  # a worktree made before --committed existed: this (origin-fresh) checkout's copy, run in it
+    # origin's current land.sh (launchd's tick copies it next to this script) beats the worktree's possibly older one;
+    # both run with the worktree as cwd, so either lands that worktree.
+    for cand in (OWN_LAND, os.path.join(d, "tools", "agents", "land.sh")):
+        try:
+            if "--committed" in open(cand, encoding="utf-8", errors="replace").read():
+                return cand
+        except OSError:
+            pass
+    return OWN_LAND
 
 
 def state(d, name):
@@ -173,23 +203,28 @@ def set_state(d, name, val):
             f.write(val + "\n")
 
 
-def one(n, d, dry):
-    rc, head = git(d, "rev-parse", "HEAD")
-    if rc != 0:
+def one(n, d, dry, ahead):
+    rc, out = git(d, "log", "-1", "--format=%H %ct", "HEAD")
+    if rc != 0 or len(out.split()) != 2:
+        return
+    head, hct = out.split()
+    now = time.time()
+    short = head[:9]
+    # HEAD is the newest commit: an old HEAD with commits not on origin is abandoned work - decided before git cherry,
+    # which is slow on a branch weeks behind origin.
+    if rc == 0 and hct.isdigit() and now - int(hct) > MAX_S:
+        if state(d, "powos-land-watch-stale") != head:
+            msg = f"{n}: {ahead} commit(s) not on origin, newest {int((now - int(hct)) / 3600)} h old - abandoned, not auto-landed (HEAD {short})"
+            if dry:
+                print(msg)
+            else:
+                log(msg)
+                set_state(d, "powos-land-watch-stale", head)
         return
     commits = unlanded(d)
     if not commits:
         return
-    now = time.time()
     oldest = min(t for _, t in commits)
-    newest = max(t for _, t in commits)
-    short = head[:9]
-    if now - newest > MAX_S:
-        if state(d, "powos-land-watch-stale") != head:
-            log(f"{n}: {len(commits)} unlanded commit(s), newest {int((now - newest) / 3600)} h old - abandoned, not auto-landed (HEAD {short})")
-            if not dry:
-                set_state(d, "powos-land-watch-stale", head)
-        return
     age_m = (now - oldest) / 60
     if now - oldest < MIN_S:
         if dry:
@@ -275,9 +310,12 @@ def main(argv):
         if git(REPO, "fetch", "-q", REMOTE, BASE, timeout=180)[0] != 0:
             log(f"fetch {REMOTE} {BASE} failed - next pass")
             return 0
-        for n, d in worktrees():
+        am = ahead_map()
+        for n, d, br in worktrees():
+            if am.get(br, 1) == 0:
+                continue  # nothing on this branch that origin lacks (missing from the map: let one() look)
             try:
-                one(n, d, dry)
+                one(n, d, dry, am.get(br, "?"))
             except Exception as e:  # one broken worktree never stops the others
                 log(f"{n}: error {e!r}")
     finally:

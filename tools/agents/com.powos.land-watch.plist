@@ -3,8 +3,8 @@
 <!--
   Committed agent work auto-lands (tools/agents/land-watch; unit units/mac/land-watch-mac.json) every 60 s: a worktree
   whose oldest unlanded commit is 8+ min old gets `tools/agents/land.sh --committed` run in it.
-  Installed by tools/agents/land-watch-deploy.sh, which fills in @HOME@ and @R@ (the verify-runner checkout:
-  never a worktree that may be removed). LimitLoadToSessionType Background: this Mac is headless.
+  Installed by tools/agents/land-watch-deploy.sh, which fills in @HOME@ and @R@ (the PowOS repo) and copies itself to
+  ~/.cache/powos-land-watch; each tick runs origin/main's land-watch + land.sh (git show) - never a worktree's copy. LimitLoadToSessionType Background: this Mac is headless.
 -->
 <plist version="1.0">
 <dict>
@@ -12,10 +12,9 @@
   <string>com.powos.land-watch</string>
   <key>ProgramArguments</key>
   <array>
-    <string>/usr/bin/env</string>
-    <string>python3</string>
-    <string>@R@/tools/agents/land-watch</string>
-    <string>run</string>
+    <string>/bin/bash</string>
+    <string>@HOME@/.cache/powos-land-watch/land-watch-deploy.sh</string>
+    <string>tick</string>
   </array>
   <key>WorkingDirectory</key>
   <string>@R@</string>

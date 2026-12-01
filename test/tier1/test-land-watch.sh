@@ -20,7 +20,7 @@ export LAND_BASE=main LAND_REMOTE=origin LAND_WATCH_MIN=8 LAND_WATCH_MAX_H=12
 export LAND_WATCH_ROOT="$TMP/pw" LAND_WATCH_REPO="$TMP/repo" LAND_WATCH_LOG="$TMP/land-watch.log"
 export LAND_WATCH_INBOX="$TMP/inbox.jsonl" LAND_WATCH_LAND="$ROOT/tools/agents/land.sh"
 printf '#!/bin/bash\nprintf "%%s\\n" "$@" >> "$0.log"\n' > "$TMP/ship.sh"; chmod +x "$TMP/ship.sh"
-export LAND_SHIP="$TMP/ship.sh"
+export LAND_SHIP="$TMP/ship.sh" LAND_TMP_ROOT="$TMP/land-tmp"
 
 BARE="$TMP/origin.git"; git init -q --bare "$BARE"
 git clone -q "$BARE" "$TMP/repo" 2>/dev/null
