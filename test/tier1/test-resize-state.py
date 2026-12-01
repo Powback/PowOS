@@ -14,6 +14,9 @@ V = ROOT / 'tools/phone/verify'
 spec = importlib.util.spec_from_file_location('resize_state', V / 'resize-state.py')
 m = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(m)
+_wspec = importlib.util.spec_from_file_location('ww_resize', V / 'ww-resize.py')
+ww = importlib.util.module_from_spec(_wspec)
+_wspec.loader.exec_module(ww)  # its decisions only: main() runs under __main__
 
 
 # The device runs these scripts in Android's /system/bin/sh, which is mksh (read -t, no /tmp). Simulating them in the
@@ -58,13 +61,13 @@ class ResizeState(unittest.TestCase):
 
     def test_device_logcat_reader_is_killed(self):
         # 11-11: killing only the host's adb left the device's logcat running (7 orphans, ~1 core of logd+logcat).
-        script = (V / 'ww-resize.sh').read_text()
+        script = (V / 'ww-resize.py').read_text()
         self.assertIn("echo WWR_LOGPID $$; exec timeout", script)
-        restore = script[script.index('restore() {'):script.index('\n}\n', script.index('restore() {'))]
-        self.assertIn('pkill -P $devlog; kill $devlog', restore)
+        stop = script[script.index('def stop_logcat():'):script.index('c.cleanup(stop_logcat')]
+        self.assertIn('pkill -P {m.group(1)}; kill {m.group(1)}', stop)
 
     def test_no_corner_property_in_probe(self):
-        self.assertNotIn('ww_drag_round', (V / 'ww-resize.sh').read_text())
+        self.assertNotIn('ww_drag_round', (V / 'ww-resize.py').read_text())
 
     def test_blur(self):
         with self.assertRaisesRegex(ValueError, 'blur remains'):
@@ -135,16 +138,17 @@ exit 0
             m.validate('WWR_ERROR no-confirmed-resize\n' + text, 'WWR_59_241_37939', 59, True)
 
     def test_short_mode_and_owned_input_guards(self):
-        script = (V / 'ww-resize.sh').read_text()
-        loop = script[script.index('  for g in $GESTURES; do'):]
-        short = loop.index('if [ "$DIAG_ONLY" = 1 ]')
-        self.assertLess(short, loop.index('k0=$(klines)'))
-        self.assertIn('continue', loop[short:loop.index('k0=$(klines)')])
-        self.assertIn('already belongs to user; not moved or resized', script)
-        diag = script[script.index('diagnostic() {'):script.index('# record <x1')]
-        self.assertEqual(diag.count('hit=$(wwhit'), 2)
-        self.assertNotIn('input swipe $x2 $y2 $x1 $y1', diag)
-        self.assertIn('2> "$OUT/$tag-diagnostic.stderr"', diag)
+        script = (V / 'ww-resize.py').read_text()
+        loop = script[script.index('        for g in gestures:'):]
+        short = loop.index('if diag_only:')
+        self.assertLess(short, loop.index('k0, g0 = klines()'))
+        self.assertIn('continue', loop[short:loop.index('k0, g0 = klines()')])
+        # Only windows this check's launch made are moved/resized: the new ids, never one up before it.
+        self.assertIn('sorted(wwids() - before)', script)
+        diag = script[script.index('    def diagnostic('):script.index('    sw = p.size()')]
+        self.assertEqual(diag.count('zone_hit(zone'), 2)
+        self.assertNotIn('input swipe {x2} {y2} {x1} {y1}', diag)
+        self.assertIn('-diagnostic.stderr', diag)
 
     def device_run(self, stream_active, watch_s='8', helper_edit=None):
         """Run diag_device_cmd's exact string through adb-shell -> su -c with stubbed device tools."""
@@ -171,15 +175,11 @@ exit 0
                     'home LOG :18 WWR_63_88_83918 {"at":1794348781179,"active":false,"epoch":2,"off":false}\n')
             Path(d, 'backlog').write_text(real * 40000)
             Path(d, 'dump').write_text(''.join(raw.format(t, 'true', 1) + '\n' for t in (999, 1050, 1101)))
-            fn = (V / 'ww-resize.sh').read_text()
-            fn = fn[fn.index('diag_device_cmd() {'):]
-            fn = fn[:fn.index('\n}\n') + 3]
+            here = V
             if helper_edit:
-                v = Path(d, 'verify'); v.mkdir()
-                (v / 'resize-first-match.sh').write_text(helper_edit((V / 'resize-first-match.sh').read_text()))
-                fn = fn.replace('$here/resize-first-match.sh', str(v / 'resize-first-match.sh'))
-            script = f'here={V}\n' + fn + f'diag_device_cmd {token} 1 2 3 4'
-            cmd = subprocess.run(['bash', '-c', script], capture_output=True, text=True, check=True).stdout
+                here = Path(d, 'verify'); here.mkdir()
+                (here / 'resize-first-match.sh').write_text(helper_edit((V / 'resize-first-match.sh').read_text()))
+            cmd = ww.diag_device_cmd(str(here), token, 1, 2, 3, 4)
             env = dict(os.environ, PATH=f'{b}:' + os.environ['PATH'], D=d, TMPDIR=d, WWR_WATCH_S=watch_s)
             assert MKSH, "mksh (Android's /system/bin/sh) is missing: apt-get install mksh"
             out = subprocess.run([MKSH, '-c', cmd], capture_output=True, text=True, env=env, timeout=12)

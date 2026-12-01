@@ -467,7 +467,6 @@ tools/phone/verify/ww-opens.sh SC2034 1
 tools/phone/verify/ww-popup-x11.sh SC2034 2
 tools/phone/verify/ww-popups.sh SC2034 1
 tools/phone/verify/ww-popups.sh SC2154 1
-tools/phone/verify/ww-resize.sh SC2034 1
 tools/phone/verify/ww-shadow.sh SC2034 1
 tools/phone/verify/wwc-lib.sh SC2034 1
 tools/research/remoting/bin/app-start SC2046 2

@@ -1,0 +1,665 @@
+#!/usr/bin/env python3
+"""ww-resize.py [OUT] - the body of ww-resize.sh (its shim takes the window lock and runs this), on lib/powcheck.py.
+N4 of docs/WEB_WINDOWS.md "Native-glued windows": a web window resizes with no perf drop and no rendering issue (the
+user, 11-07: "I should be able to resize it flawlessly with no perf drop and no rendering issues ever"). For Kate,
+Dolphin (Linux, KWin's buffers) and Calculator (Android, its VirtualDisplay), each opened by THIS check through home's
+launch path (a window the user already had is never moved or resized), then an EDGE drag (right edge, 300 px in and
+back) and a CORNER drag (bottom right, 300x200 px in and back) at user speed (input swipe, 700 ms a way):
+  stats pass   home's frames on the display over each way (SurfaceFlinger --latency of home's buffer layer): MISSED
+               vsyncs (a gap of k periods under 100 ms = k-1 missed; budget 0), each "late" (home's buffer not
+               GPU-done 2 ms before it) or "held" (ready, shown later); gfxinfo jank (informative); the window's own
+               content layer; KWin's "window task N frames: C commits, D drawn" (a commit KWin never drew = a lost
+               frame) and "resized:" lines; the host's "resize: R relayouts" lines; per way a perfetto trace read by
+               resize-trace.py (the layer that owns the misses; other processes busy over half the drag named).
+  record pass  screenrecord over the same gesture: a BLANK frame in the part of the body that stays inside the window
+               (budget 0).
+  diagnostic   a slow replay with a device-side watcher (resize-first-match.sh) and resize-state.js/.py: the window
+               keeps its corner radius and (paused) home's blur regions are off through ONE confirmed resize.
+  closed       each Linux window's layers are gone from SurfaceFlinger within 3 s of its close.
+FAIL = a missed shell vsync while the finger moves, a blank frame, a commit KWin never drew, a drag that didn't resize
+the window, the diagnostic's radius/blur, a closed window's layer left. Everything about the CHECK (no safe zone, an
+unconfirmed diagnostic capture, the budget spent before a gesture could be measured) is not judged (exit 3), never a
+FAIL. Env: WWR_APPS="kate dolphin calc" (any subset; queue one a job), WWR_GESTURES="edge corner", WWR_REC=0,
+WWR_TRACE=0, WWR_DIAGNOSTIC_ONLY=1, WWR_GLASS_PAUSE=0|1 (RJ2 A/B), WWR_BUDGET_S (270).
+Exit 0 PASS, 1 FAIL, 3 not judged (folded / touched / a game up / over budget / inconclusive), 5 ENV.
+Migrated 12-01 from ww-resize.sh (35 days: 18 check FAILs - INCONCLUSIVE diagnostics and "budget: not measured"
+counted as FAILs - and 81 not-judged tries, 21 of them "SKIP folded": now be_on(screen=inner) forces the inner screen).
+Every fixed sleep is a wait on state (body live and still, KWin's next frame line, screenrecord running, layers gone),
+each with its own deadline inside the budget."""
+import json
+import os
+import re
+import signal
+import subprocess
+import sys
+import time
+
+HERE = os.environ.get("WWR_HERE") or os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "lib"))
+from powcheck import CdpError, BridgeError, Check  # noqa: E402
+
+T = os.path.dirname(HERE)
+KLOG = "/run/powos-app/hyprland.log"
+GESTURES = {"edge": (".ww-edge-e", -300, 0), "corner": (".ww-edge-se", -300, -200)}
+# Diagnostic rejects that are the PRODUCT (resize-state.py): the rest are the capture's, not judged.
+DIAG_PRODUCT = ("lost its corner radius", "blur remains")
+OWN = re.compile(r"com\.powos\.app|surfaceflinger|webview|system_server|app_process|logd|kwin|Xwayland|perfetto|traced|"
+                 r"composer|allocator|android\.hardware", re.I)
+
+
+# --- the decisions (pure: test/tier1/test-powcheck.py runs them without a phone) ------------------------------------
+def frames(lat):
+    """SurfaceFlinger --latency text -> (presented, missed vsyncs, longest gap in motion ms, late, held). Gaps over
+    100 ms are idle (nothing to draw), neither missed nor a hitch."""
+    rows = [ln.split() for ln in lat.splitlines() if ln.strip()]
+    if not rows:
+        return (0, 0, 0.0, 0, 0)
+    try:
+        p = int(rows[0][0]) or 8333333
+    except ValueError:
+        p = 8333333
+    a = sorted((tuple(map(int, r)) for r in rows[1:] if len(r) == 3 and all(x.isdigit() for x in r)
+                and 0 < int(r[1]) < (1 << 62)), key=lambda r: r[1])
+    miss = late = held = 0
+    mx = 0
+    for x, y in zip(a, a[1:]):
+        g = y[1] - x[1]
+        if g < 100e6:
+            k = max(0, round(g / p) - 1)
+            miss += k
+            mx = max(mx, g)
+            for j in range(1, k + 1):
+                if y[2] < x[1] + j * p - 2e6:
+                    held += 1
+                else:
+                    late += 1
+    return (len(a), miss, round(mx / 1e6, 1), late, held)
+
+
+def kwin_frames(lines):
+    """KWin's log lines -> (commits, drawn) summed over its "frames: last 5 s C commits, D drawn" lines."""
+    c = d = 0
+    for m in re.finditer(r"frames: last 5 s (\d+) commits, (\d+) drawn", lines):
+        c, d = c + int(m.group(1)), d + int(m.group(2))
+    return c, d
+
+
+def kwin_lost(commits, drawn):
+    """More commits than KWin drew (5% + 1 slack: a line's 5 s window straddles the gesture's ends)."""
+    return commits > 0 and commits - drawn > commits // 20 + 1
+
+
+def resized(b0, b1, dx, dy):
+    """The drag resized THIS window: its body's size followed the finger at least half its way (dx, dy < 0 = in)."""
+    if not b0 or not b1:
+        return False
+    ow = (b0[2] - b0[0]) - (b1[2] - b1[0])
+    oh = (b0[3] - b0[1]) - (b1[3] - b1[1])
+    return ow * 2 >= -dx and oh * 2 >= -dy
+
+
+def cpu_load(summary, app, prefix):
+    """Processes outside the shell's own pipeline (and the app under test) busy for over half of a way's drag, from
+    resize-trace.py's "CPU over the drag (D ms): name ms, ..." lines -> "name N ms of D ms; ..." or ""."""
+    own = re.compile(OWN.pattern + "|" + re.escape(app), re.I)
+    out = []
+    for ln in summary.splitlines():
+        if not (ln.startswith(prefix + " ") and " trace: CPU over the drag" in ln):
+            continue
+        m = re.search(r"CPU over the drag \((\d+) ms\): (.*)", ln)
+        d = int(m.group(1))
+        for part in m.group(2).split(", "):
+            name, _, ms = part.rpartition(" ")
+            if ms.isdigit() and int(ms) * 2 > d and not own.search(name):
+                out.append(f"{name} {ms} ms of {d} ms")
+    return "; ".join(dict.fromkeys(out))
+
+
+def blank_frames(rec):
+    """record()'s line -> the blank-frame count (None: no frames to judge - the check's, not judged)."""
+    m = re.search(r"(\d+) frames, (\d+) blank", rec)
+    return int(m.group(2)) if m else None
+
+
+def blank_count(fr, n):
+    """Gray crops (bytes, n px each), the first before the drag -> (blank, changed >25%, worst diff). BLANK: the crop
+    turned uniform where it showed content, or mostly black where it wasn't."""
+    def stats(px):
+        m = sum(px) / n
+        return m, (sum((v - m) ** 2 for v in px) / n) ** .5, sum(1 for v in px if v < 10) / n
+    ref = fr[0]
+    _, rsd, rblack = stats(ref)
+    blank = changed = 0
+    worst = 0.0
+    for px in fr[1:]:
+        _, sd, black = stats(px)
+        diff = sum(1 for a, b in zip(px, ref) if abs(a - b) > 48) / n
+        worst = max(worst, diff)
+        changed += diff > 0.25
+        blank += (diff > 0.5 and sd < 6 and rsd >= 6) or (black > 0.5 and rblack < 0.2)
+    return blank, changed, worst
+
+
+def blank_scan(mp4, sample, sw):
+    """The recording's frames, cropped to sample (l t r b device px), 96 px wide gray -> record()'s line."""
+    l, t, r, b = sample
+    pr = json.loads(subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                                    "stream=width,height", "-of", "json", mp4], capture_output=True, text=True).stdout or "{}")
+    vw = (pr.get("streams") or [{}])[0].get("width", 0)
+    if not vw:
+        return "no video"
+    k = vw / sw
+    cl, ct, cw, ch = int(l * k), int(t * k), max(8, int((r - l) * k)), max(8, int((b - t) * k))
+    W = 96
+    H = max(8, int(ch * W / cw))
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", mp4, "-vf", f"crop={cw}:{ch}:{cl}:{ct},scale={W}:{H},format=gray",
+                          "-fps_mode", "passthrough", "-f", "rawvideo", "-"], capture_output=True)
+    n = W * H
+    fr = [raw.stdout[i:i + n] for i in range(0, len(raw.stdout) - n + 1, n)]
+    if not fr:
+        err = raw.stderr.decode(errors="replace").strip().splitlines()
+        return f"no frames: crop {cw}x{ch}+{cl}+{ct} of {vw}: " + (err[-1][:160] if err else "ffmpeg gave no output")
+    blank, changed, worst = blank_count(fr, n)
+    return f"{len(fr)} frames, {blank} blank, {changed} changed >25%, worst diff {worst * 100:.0f}%"
+
+
+def diag_class(line, rc):
+    """resize-state.py's answer -> "valid" | "fail" (the product: radius lost, blur kept while paused) |
+    "inconclusive" (the capture: not judged)."""
+    if rc == 0 and line.startswith("VALID"):
+        return "valid"
+    return "fail" if any(s in line for s in DIAG_PRODUCT) else "inconclusive"
+
+
+def end_kind(fails, unjudged):
+    """The run's verdict: any measured FAIL stands; else something left unmeasured -> not judged; else PASS."""
+    return "fail" if fails else ("notnow" if unjudged else "pass")
+
+
+def gesture_cost(rec, trace, diag_only):
+    """Seconds a gesture takes with its passes (the "time:" lines: ~25 s ways + ~10 s record + diagnostic)."""
+    return 20 if diag_only else 30 + 10 * rec + 5 * trace
+
+
+def diag_device_cmd(here, token, x1, y1, x2, y2):
+    """The one device command string (adb shell -> su -c) of the diagnostic replay: a bounded device-side watcher
+    (quote-free <token>_ACTIVE marker, 11-10 22:59/23:03) already listening before the slow swipe, SF dumped with
+    device wall timestamps inside one confirmed resize, then the page's state lines."""
+    first = open(os.path.join(here, "resize-first-match.sh")).read().rstrip("\n")  # as $(cat) gave it
+    return (f"su -c '{first}\n"
+            f"    ( resize_first_match \"{token}\" &&\n"
+            "    { sleep 0.15; echo WWR_BEGIN $(date +%s%3N);\n"
+            "      echo WWR_SF_BEGIN; dumpsys SurfaceFlinger; echo WWR_SF_END;\n"
+            "      echo WWR_END $(date +%s%3N); } || echo WWR_ERROR no-confirmed-resize ) &\n"
+            f"    watcher=$!; sleep 0.2; input swipe {x1} {y1} {x2} {y2} 3000; wait ${{watcher}}; sleep 0.3\n"
+            f"    logcat -d -v raw -s PowosShell:I | grep \"{token}\"\n"
+            "    '")
+
+
+# --- the page (home's web windows over CDP) --------------------------------------------------------------------------
+def el(wid, fn):
+    return (f"(()=>{{const e=document.querySelector('.webwindow[data-wwid=\"{wid}\"]');"
+            f"return e?(({fn})(e)):null}})()")
+
+
+RECT = "r=>{const d=devicePixelRatio;return [r.left,r.top,r.right,r.bottom].map(v=>Math.round(v*d))}"
+BODY = ("e=>{const b=e.querySelector('.webwindow-body');if(!b)return null;const r=b.getBoundingClientRect();"
+        "if(r.width<2||r.height<2||r.right<1||r.bottom<1||r.left>innerWidth-1||r.top>innerHeight-1)return null;"
+        f"return ({RECT})(r)}}")
+
+
+def zone_pt(sel):
+    return (f"e=>{{const b=e.querySelector('{sel}');if(!b)return null;const r=b.getBoundingClientRect(),"
+            "d=devicePixelRatio;return r.width<1?null:[Math.round((r.left+r.width/2)*d),Math.round((r.top+r.height/2)*d)]}")
+
+
+def zone_hit(sel, x, y):
+    """"ok" when a press at x,y (device px) is that window's zone as RZ7 decides it, else what takes the press."""
+    return (f"e=>{{const d=devicePixelRatio,x={x}/d,y={y}/d,z=e.querySelector('{sel}'),l=document.elementsFromPoint(x,y);"
+            "if(!z||!l.length)return 'nothing at '+x+','+y;if(!z.contains(l[0]))return 'top is '+l[0].tagName+'.'+"
+            "String(l[0].className).split(' ')[0];const u=l.find(el=>!e.contains(el)),o=u&&u.closest('.webwindow[data-wwid]');"
+            "return o?'window w'+o.dataset.wwid+' under it (RZ7 passes the press on)':'ok'}")
+
+
+def main():
+    OUT = sys.argv[1] if len(sys.argv) > 1 else os.path.expanduser(
+        f"~/.cache/powos-verify/ww-resize-{time.strftime('%m%d-%H%M')}")
+    c = Check("ww-resize", out=OUT, budget_s=float(os.environ.get("WWR_BUDGET_S", "270")))
+    p = c.phone
+    A = p.adb
+    apps = os.environ.get("WWR_APPS", "kate dolphin calc").split()
+    gestures = os.environ.get("WWR_GESTURES", "edge corner").split()
+    diag_only = os.environ.get("WWR_DIAGNOSTIC_ONLY") == "1"
+    rec_on = os.environ.get("WWR_REC", "1") == "1" and not diag_only
+    trace_on_ = os.environ.get("WWR_TRACE", "1") == "1" and not diag_only
+    gp = os.environ.get("WWR_GLASS_PAUSE", "1")
+    calc = os.environ.get("TEST_APP", "com.oneplus.calculator")
+    cost = gesture_cost(rec_on, trace_on_, diag_only)
+    unjudged = []
+    summary = os.path.join(OUT, "summary.txt")
+
+    def note(line):
+        c.log(line)
+        with open(summary, "a") as f:
+            f.write(line + "\n")
+
+    def ev(js, timeout=None):
+        return p.eval("home", js, timeout)
+
+    def sess(script, as_root=False):
+        f = os.path.join(OUT, "r.sh" if as_root else "u.sh")
+        open(f, "w").write(script + "\n")
+        r = p._run([os.path.join(T, "root.sh" if as_root else "user.sh"), f], 40)
+        return "\n".join(ln for ln in r.out.splitlines() if "file pushed" not in ln)
+
+    def wwlist():
+        return p.bridge("webwindows.list", []) or []
+
+    def wwids(prefix=""):
+        return {w["id"] for w in wwlist() if str(w.get("key", "")).startswith(prefix)}
+
+    def body(wid):
+        try:
+            return ev(el(wid, BODY))
+        except (CdpError, BridgeError):
+            return None
+
+    def still(wid, timeout=5):
+        """Its body read the same twice 0.3 s apart (a resize/placement settled) -> the rect, None at the deadline."""
+        last = [None]
+
+        def same():
+            b = body(wid)
+            ok = b is not None and b == last[0]
+            last[0] = b
+            return b if ok else None
+        return p.wait(same, timeout, 0.3)
+
+    def zpt(wid, sel):
+        try:
+            return ev(el(wid, zone_pt(sel)))
+        except (CdpError, BridgeError):
+            return None
+
+    def layer(rx):
+        lst = p.root("dumpsys SurfaceFlinger --list").out
+        m = re.findall(r"^RequestedLayerState\{(" + rx + r"[^{}]*#[0-9]+)(?: parentId.*)?\}$", lst, re.M)
+        return m[-1] if m else ""
+
+    def klines():
+        v = sess(f"wc -l < {KLOG}", True).strip().splitlines()
+        return int(v[-1]) if v and v[-1].isdigit() else 0
+
+    def kwin_since(n):
+        return sess(f"tail -n +{n + 1} {KLOG} | grep -aE 'window task .* (frames|resized):'", True)
+
+    def left():
+        return p.left() or 1e9
+
+    c.step("where it runs: the inner screen, home in front, nobody's game up")
+    _, scr = p.idle()
+    if "Awake" not in scr:
+        c.notnow(f"screen not on ({scr}) - not judged")
+    c.be_on(screen="inner", page="home", timeout=20)
+    full = p.wait(lambda: [w.get("key") for w in wwlist() if w.get("state") == "full"] or ["-"], 20)
+    if full is None:
+        c.notnow("home's bridge didn't answer webwindows.list - not judged")
+    if full != ["-"]:
+        c.notnow(f"a full-screen window is up ({' '.join(map(str, full))}: a game left running) - not touched")
+    def chk(where):
+        c.stop_if_touched(where)
+
+    c.step("glass pause switch (RJ2 A/B)")
+    if gp not in ("0", "1"):
+        c.env(f"invalid resize switch WWR_GLASS_PAUSE={gp}")
+    prev = ev("typeof globalThis.__glassDragOff+':'+String(globalThis.__glassDragOff)")
+    restore_js = {"undefined:undefined": "delete globalThis.__glassDragOff", "boolean:true": "globalThis.__glassDragOff=true",
+                  "boolean:false": "globalThis.__glassDragOff=false"}.get(prev)
+    if not restore_js:
+        c.notnow(f"cannot save the glass override ({prev}) - not judged")
+
+    def put_glass_back():
+        r = ev(f"(()=>{{globalThis.__wwResizeProbe?.stop();{restore_js};return typeof globalThis.__glassDragOff+':'+String(globalThis.__glassDragOff)}})()", 8)
+        return f"glass override {r}" + ("" if r == prev else f" (wanted {prev})")
+    c.cleanup(put_glass_back, "glass override")
+    want = "true" if gp == "0" else "false"
+    eff = ev(f"(()=>{{globalThis.__glassDragOff={want};return String(globalThis.__glassDragOff)}})()")
+    open(os.path.join(OUT, "settings.txt"), "w").write(f"requested pause={gp}; glassDragOff={eff}; previous glass={prev}\n")
+    open(summary, "w").write(open(os.path.join(OUT, "settings.txt")).read())
+    if eff != want:
+        c.notnow(f"switch readback {eff} (wanted {want}) - an inconclusive A/B, not judged")
+
+    # The host's logcat reader; its DEVICE pid on the first line (11-11: killing only the host's adb left 7 orphaned
+    # device readers burning ~1 core). Cleanup kills both.
+    lcf = open(os.path.join(OUT, "logcat.txt"), "w")
+    lp = subprocess.Popen([A, "shell", "echo WWR_LOGPID $$; exec timeout 330 logcat -v time -s PowosWebWindows:I "
+                           "Andromarchy:I PowosShell:I"], stdout=lcf, stderr=subprocess.DEVNULL, start_new_session=True)
+
+    def stop_logcat():
+        m = re.search(r"^WWR_LOGPID (\d+)", open(os.path.join(OUT, "logcat.txt")).read(), re.M)
+        if m:
+            p.root(f"pkill -P {m.group(1)}; kill {m.group(1)}", 10)
+        lp.kill()
+        return "logcat reader stopped"
+    c.cleanup(stop_logcat, "logcat reader")
+
+    def logcat():
+        return open(os.path.join(OUT, "logcat.txt"), errors="replace").read()
+
+    # Windows this check opened (closed at the end, or by cleanup on any exit) and apps it started.
+    mine, started = [], []
+    before0 = None
+
+    def close_mine():
+        ids = set(mine)
+        if before0 is not None:
+            ids |= {i for k in started_keys for i in (wwids(k) - before0)}
+        if ids:
+            ev(f"importShim('./bridge.ts').then(b=>Promise.all({json.dumps(sorted(ids))}.map(i=>b.powos.webwindows.close(i))))"
+               ".then(()=>'ok',e=>'ERR '+e)", 8)
+        for s in started:
+            if s == "calc":
+                p.root(f"am force-stop {calc}", 10)
+            else:
+                sess(f"pkill -x {s}")
+        mine.clear()
+        return f"closed {sorted(ids)}, stopped {started}"
+    started_keys = []
+    c.cleanup(close_mine, "its windows")
+
+    TCFG = os.path.join(OUT, "trace.cfg")
+    open(TCFG, "w").write("\n".join([
+        'buffers { size_kb: 32768 fill_policy: RING_BUFFER }', 'buffers { size_kb: 4096 fill_policy: DISCARD }',
+        'data_sources { config { name: "linux.ftrace" ftrace_config { ftrace_events: "sched/sched_switch" ftrace_events: '
+        '"sched/sched_wakeup" ftrace_events: "power/cpu_frequency" atrace_categories: "gfx" atrace_categories: "view" '
+        'atrace_categories: "webview" atrace_categories: "input" atrace_apps: "com.powos.app" } } }',
+        'data_sources { config { name: "android.surfaceflinger.frametimeline" } }',
+        'data_sources { config { name: "track_event" track_event_config { enabled_categories: "cc" enabled_categories: '
+        '"viz" enabled_categories: "gpu" enabled_categories: "blink" enabled_categories: "skia" enabled_categories: '
+        '"benchmark" enabled_categories: "disabled-by-default-cc.debug" disabled_categories: "*" } } }',
+        'data_sources { config { name: "linux.process_stats" target_buffer: 1 process_stats_config { '
+        'scan_all_processes_on_start: true } } }', 'duration_ms: 10000']) + "\n")
+    cfg_sent = [False]
+
+    def trace_on():
+        if not trace_on_:
+            return
+        if not cfg_sent[0]:
+            subprocess.run([A, "shell", "su -c 'cat > /data/local/tmp/wwr-trace.cfg'"], stdin=open(TCFG, "rb"),
+                           capture_output=True, timeout=30)
+            cfg_sent[0] = True
+        p.root("rm -f /data/misc/perfetto-traces/wwr.pftrace; perfetto --txt -c /data/local/tmp/wwr-trace.cfg "
+               "-o /data/misc/perfetto-traces/wwr.pftrace --background >/dev/null")
+        p.wait(lambda: p.root("pgrep -f wwr.pftrace").out.strip(), 3, 0.1)
+
+    def trace_off(path):
+        if not trace_on_:
+            return
+        p.root("pkill -INT -f wwr.pftrace")
+        p.wait(lambda: not p.root("pgrep -f wwr.pftrace").out.strip(), 3, 0.1)
+        with open(path, "wb") as f:
+            z = subprocess.run([A, "exec-out", "su -c 'gzip -1 -c /data/misc/perfetto-traces/wwr.pftrace; "
+                                "rm -f /data/misc/perfetto-traces/wwr.pftrace'"], capture_output=True,
+                               timeout=max(5, min(60, left())))
+            g = subprocess.run(["gunzip"], input=z.stdout, capture_output=True)
+            f.write(g.stdout)
+        if not os.path.getsize(path):
+            os.remove(path)
+
+    def way(x1, y1, x2, y2, tag, HL, CL):
+        p.root(f'dumpsys SurfaceFlinger --latency-clear "{HL}"; dumpsys SurfaceFlinger --latency-clear "{CL}"')
+        trace_on()
+        p.root(f"input swipe {x1} {y1} {x2} {y2} 700")
+        trace_off(os.path.join(OUT, f"{tag}.pftrace"))
+        for which, L in (("home", HL), ("content", CL)):
+            open(os.path.join(OUT, f"{tag}-{which}.lat"), "w").write(p.root(f'dumpsys SurfaceFlinger --latency "{L}"').out)
+
+    def attrib(tag):
+        tr = os.path.join(OUT, f"{tag}.pftrace")
+        if not os.path.exists(tr):
+            return None
+        return subprocess.Popen(["uvx", "-q", "--with", "perfetto", "python3", os.path.join(HERE, "resize-trace.py"), tr,
+                                 os.path.join(OUT, f"{tag}-frames.csv")], stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, text=True, start_new_session=True)
+
+    def record(x1, y1, x2, y2, tag, sample, sw):
+        p.root("rm -f /data/local/tmp/wwr.mp4")
+        rp = subprocess.Popen([A, "shell", "su -c 'screenrecord --bit-rate 8000000 --time-limit 3 /data/local/tmp/wwr.mp4'"],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        if not p.wait(lambda: p.root("pidof screenrecord").out.strip(), 5, 0.1):
+            rp.kill()
+            return "no recording (screenrecord didn't start)"
+        p.root(f"input swipe {x1} {y1} {x2} {y2} 700; sleep 0.25; input swipe {x2} {y2} {x1} {y1} 700")
+        try:
+            rp.wait(timeout=max(1, min(15, left())))
+        except subprocess.TimeoutExpired:
+            rp.kill()
+        mp4 = os.path.join(OUT, f"{tag}.mp4")
+        with open(mp4, "wb") as f:
+            f.write(subprocess.run([A, "exec-out", "su -c 'cat /data/local/tmp/wwr.mp4; rm -f /data/local/tmp/wwr.mp4'"],
+                                   capture_output=True, timeout=max(5, min(60, left()))).stdout)
+        if not os.path.getsize(mp4):
+            return "no recording"
+        return blank_scan(mp4, sample, sw)
+
+    def diagnostic(tag, wid, zone, x1, y1, x2, y2):
+        """-> "valid" | "fail" | "inconclusive" (logged)."""
+        chk(f"{tag} before diagnostic")
+        hit = ev(el(wid, zone_hit(zone, x1, y1)))
+        if hit != "ok":
+            note(f"{tag} INCONCLUSIVE: unsafe diagnostic zone: {hit}")
+            return "inconclusive"
+        token = f"WWR_{wid}_{int(time.time()) % 100000}_{os.getpid()}"
+        js = open(os.path.join(HERE, "resize-state.js")).read().replace("TOKEN", f'"{token}"').replace("WINDOW_ID", str(wid))
+        if ev(js) != "ok":
+            note(f"{tag} INCONCLUSIVE: cannot install resize observer")
+            return "inconclusive"
+        hit = ev(el(wid, zone_hit(zone, x1, y1)))
+        if hit != "ok":
+            ev("(globalThis.__wwResizeProbe?.stop(),'ok')")
+            note(f"{tag} INCONCLUSIVE: zone changed: {hit}")
+            return "inconclusive"
+        cap = os.path.join(OUT, f"{tag}-diagnostic.txt")
+        with open(cap, "w") as fo, open(os.path.join(OUT, f"{tag}-diagnostic.stderr"), "w") as fe:
+            try:
+                subprocess.run([A, "shell", diag_device_cmd(HERE, token, x1, y1, x2, y2)], stdin=subprocess.DEVNULL,
+                               stdout=fo, stderr=fe, timeout=max(5, min(40, left())))
+            except subprocess.TimeoutExpired:
+                fe.write("timeout\n")
+        chk(f"{tag} after diagnostic")
+        ev("(globalThis.__wwResizeProbe?.stop(),'ok')")
+        r = subprocess.run([sys.executable, os.path.join(HERE, "resize-state.py"), cap, token, str(wid), gp],
+                           capture_output=True, text=True)
+        line = r.stdout.strip()
+        note(f"{tag} {line}")
+        k = diag_class(line, r.returncode)
+        if k == "fail":
+            c.fail(f"{tag} {line}")
+        return k
+
+    sw = p.size()[0]
+    diagnostics = 0
+    for app in apps:
+        if left() < 20 + cost:
+            unjudged.append(f"{app} not measured: {int(left())} s of budget left (queue one app a job: WWR_APPS={app})")
+            continue
+        c.step(f"{app}: open it")
+        if app in ("kate", "dolphin"):
+            key = f"l:org.kde.{app}"
+            if sess(f"pgrep -xc {app}").strip().splitlines()[-1:] == ["0"]:
+                started.append(app)
+        elif app == "calc":
+            key = ev(f"importShim('./state.ts').then(m=>(m.apps.value.find(a=>String(a.key).startsWith('a:{calc}'))||{{}}).key||'')")
+            if not key:
+                unjudged.append(f"calc: no drawer key for {calc}")
+                continue
+            if not p.shell(f"pidof {calc}").out.strip():
+                started.append("calc")
+        else:
+            c.env(f"unknown app {app}")
+        before = wwids()
+        if before0 is None:
+            before0 = before
+        started_keys.append(key)
+        r = ev(f"importShim('./state.ts').then(m=>m.launch('{key}')).then(()=>'ok',e=>'ERR '+e)")
+        if r != "ok":
+            c.fail(f"{app}: launch {key}: {r}")
+            continue
+        new = p.wait(lambda: sorted(wwids() - before), 30, 1)
+        if not new:
+            c.fail(f"{app}: no web window within 30 s of its launch")
+            continue
+        wid = new[-1]
+        mine.append(wid)
+        if not p.wait(lambda: ev(el(wid, "e=>!!e.querySelector('.webwindow-body.live')")), 15):
+            c.log(f"{app}: w{wid}'s body not live after 15 s (measured anyway)")
+        chk(f"{app} open")
+        HL = layer(r"com\.powos\.app/andro\.marchy\.HomeShell")
+        CL = layer(re.escape(calc) + "/") if app == "calc" else layer(rf"\[BBQ\] powos-ww-{wid}-linux")
+        placed = ev("importShim('./ui/webwindows.tsx').then(m=>{const a=m.workArea(),W=Math.round((a.right-a.left)*0.5),"
+                    f"H=Math.round((a.bottom-a.top)*0.5);m.placeWindow({wid},{{x:a.right-W-56,y:a.bottom-H-64,w:W,h:H}});"
+                    "return 'ok'},e=>'ERR '+e)")
+        if placed != "ok":
+            unjudged.append(f"{app}: placing w{wid} clear of the others: {placed}")
+            continue
+        b = still(wid, 8)
+        c.log(f"== {app}: window w{wid} ({key}), home layer '{HL}', content layer '{CL}', body {b}")
+        for g in gestures:
+            if g not in GESTURES:
+                c.env(f"unknown gesture {g}")
+            zone, dx, dy = GESTURES[g]
+            if left() < cost:
+                unjudged.append(f"{app} {g} not measured: {int(left())} s left, a gesture takes ~{cost} s")
+                continue
+            c.step(f"{app} {g}")
+            pt = zpt(wid, zone)
+            if not pt:
+                unjudged.append(f"{app} {g}: no {zone} on screen")
+                continue
+            px, py = pt
+            hit = ev(el(wid, zone_hit(zone, px, py)))
+            if hit != "ok":
+                unjudged.append(f"{app} {g}: no safe resize zone ({hit}); other windows untouched")
+                continue
+            if diag_only:
+                k = diagnostic(f"{app}-{g}", wid, zone, px, py, px + dx, py + dy)
+                diagnostics += k != "inconclusive"
+                if k == "inconclusive":
+                    unjudged.append(f"{app} {g}: diagnostic inconclusive")
+                continue
+            b0 = still(wid, 3) or body(wid)
+            k0, g0 = klines(), time.time()
+            host0 = len(re.findall(rf"window {wid}: resize:", logcat()))
+            p.root("dumpsys gfxinfo com.powos.app reset")
+            way(px, py, px + dx, py + dy, f"{app}-{g}-in", HL, CL)
+            b1 = still(wid, 3) or body(wid)
+            q = zpt(wid, zone) or (px + dx, py + dy)  # back from where the zone IS (a snap/min size moves it)
+            way(q[0], q[1], px, py, f"{app}-{g}-out", HL, CL)
+            if not resized(b0, b1, dx, dy):
+                c.fail(f"{app} {g}: the drag didn't resize it (body {b0} -> {b1})")
+            gend = time.time()
+            procs = {w_: attrib(f"{app}-{g}-{w_}") for w_ in ("in", "out")}
+            # KWin writes its frame line every 5 s: wait for the first one after the gesture's end (Linux), the host's
+            # resize lines in logcat (Android) - each on its own deadline, not a fixed 5.2 / 1.5 s.
+            if app != "calc":
+                k1 = klines()
+                p.wait(lambda: "frames:" in kwin_since(k1), 7, 0.5)
+            else:
+                p.wait(lambda: len(re.findall(rf"window {wid}: resize:", logcat())) > host0, 3, 0.3)
+            chk(f"{app} {g}")
+            gfx = p.root("dumpsys gfxinfo com.powos.app").out
+            jm = re.search(r"Janky frames: (\d+) \(([0-9.]+)%\)", gfx)
+            p90 = re.search(r"90th percentile: (\d+ms)", gfx)
+            p99 = re.search(r"99th percentile: (\d+ms)", gfx)
+            fi = frames(open(os.path.join(OUT, f"{app}-{g}-in-home.lat")).read())
+            fo = frames(open(os.path.join(OUT, f"{app}-{g}-out-home.lat")).read())
+            ci = frames(open(os.path.join(OUT, f"{app}-{g}-in-content.lat")).read())
+            co = frames(open(os.path.join(OUT, f"{app}-{g}-out-content.lat")).read())
+            kl = kwin_since(k0)
+            kc, kd = kwin_frames(kl)
+            kr = ";".join(re.findall(r"resized: .*", kl)[-2:])
+            hostl = ";".join(re.sub(r".*(window \d+: )", r"\1", ln) for ln in
+                             [ln for ln in logcat().splitlines() if re.search(rf"window {wid}: (resize:|body outgrew)", ln)][-2:])
+            note(f"{app} {g}: shell in {fi[0]} frames {fi[1]} missed ({fi[3]} late, {fi[4]} held; longest {fi[2]} ms), "
+                 f"out {fo[0]} frames {fo[1]} missed ({fo[3]} late, {fo[4]} held; longest {fo[2]} ms); gfxinfo janky "
+                 f"{jm and f'{jm.group(1)} ({jm.group(2)}%)' or '?'} p90 {p90 and p90.group(1) or '?'} p99 "
+                 f"{p99 and p99.group(1) or '?'} | content in {ci[0]} frames (max gap {ci[2]} ms), out {co[0]} (max gap "
+                 f"{co[2]} ms) | kwin commits/drawn {kc} {kd}, {kr or 'no resize line'} | host {hostl}")
+            for w_, pr in procs.items():
+                if pr is None:
+                    continue
+                try:
+                    out, _ = pr.communicate(timeout=max(1, min(60, left() - cost / 2)))
+                except subprocess.TimeoutExpired:
+                    os.killpg(pr.pid, signal.SIGKILL)
+                    out = "verdict: attribution timed out"
+                for ln in out.strip().splitlines()[-8:]:
+                    note(f"{app} {g} {w_} trace: {ln}")
+            load = cpu_load(open(summary).read(), app, f"{app} {g}")
+            if fi[1] + fo[1] > 0:
+                c.fail(f"{app} {g}: {fi[1] + fo[1]} missed shell vsyncs while the finger moved (want 0)"
+                       + (f" - load: {load}" if load else ""))
+            if app != "calc" and kwin_lost(kc, kd):
+                c.fail(f"{app} {g}: KWin drew {kd} of {kc} commits")
+            if rec_on and left() < 30:
+                unjudged.append(f"{app} {g}: record pass not run ({int(left())} s left)")
+            elif rec_on:
+                bb = still(wid, 3) or body(wid)
+                q = zpt(wid, zone)
+                if bb and q:
+                    rec = record(q[0], q[1], q[0] + dx, q[1] + dy, f"{app}-{g}",
+                                 (bb[0] + 24, bb[1] + 24, bb[2] + dx - 24, bb[3] + dy - 24), sw)
+                    note(f"{app} {g} record: {rec}")
+                    n = blank_frames(rec)
+                    if n is None:
+                        unjudged.append(f"{app} {g}: record pass gave no frames ({rec})")
+                    elif n:
+                        c.fail(f"{app} {g}: blank frames in the window ({rec})")
+                    chk(f"{app} {g} record")
+                else:
+                    unjudged.append(f"{app} {g}: no body/zone for the record pass")
+            if left() < 15:
+                unjudged.append(f"{app} {g}: no diagnostic budget")
+                continue
+            q = zpt(wid, zone)
+            if not q:
+                unjudged.append(f"{app} {g}: zone gone before the diagnostic")
+                continue
+            k = diagnostic(f"{app}-{g}", wid, zone, q[0], q[1], q[0] + dx, q[1] + dy)
+            diagnostics += k != "inconclusive"
+            if k == "inconclusive":
+                unjudged.append(f"{app} {g}: diagnostic inconclusive")
+            chk(f"{app} {g} diagnostic")
+            c.log(f"time: {app} {g} ways {int(gend - g0)} s, gesture {int(time.time() - g0)} s")
+
+    c.step("closed windows leave no layer behind")
+    lin = [w for w in mine if str(next((x.get("key") for x in wwlist() if x["id"] == w), "")).startswith("l:")]
+    for w in list(mine):
+        p.bridge("webwindows.close", [w])
+    mine.clear()
+    for n in lin:
+        rx = re.compile(rf"powos-ww-{n}-linux#")
+        gone = p.wait(lambda: not rx.search(p.root("dumpsys SurfaceFlinger --list").out), 3, 0.3)
+        lst = [ln for ln in p.root("dumpsys SurfaceFlinger --list").out.splitlines() if rx.search(ln)]
+        c.log(f"closed Linux window w{n}: {len(lst)} of its layers left in SurfaceFlinger")
+        if not gone and lst:
+            c.fail(f"closed Linux window w{n}: {len(lst)} layers left ({' '.join(lst)})")
+    for ln in logcat().splitlines():
+        if "consumer stop still blocked" in ln:
+            note(f"stop: {ln}")
+    for ln in [ln for ln in logcat().splitlines() if "pacing:" in ln][-4:]:
+        note(f"consumer: {ln}")
+    if not diagnostics and not c.fails:
+        unjudged.append("no safe diagnostic captured")
+    c.log(f"summary: {summary}")
+    for u in unjudged:
+        c.log(f"not judged: {u}")
+    kind = end_kind(c.fails, unjudged)
+    if kind == "notnow":
+        c.notnow(f"ww-resize: {len(unjudged)} part(s) not measured ({unjudged[0]}) - not judged")
+    c.result(f"{' '.join(apps)} resized by {' and '.join(gestures)} with no missed shell vsync, no blank frame, "
+             "every KWin commit drawn, radius kept, no layer left")
+
+
+if __name__ == "__main__":
+    main()
