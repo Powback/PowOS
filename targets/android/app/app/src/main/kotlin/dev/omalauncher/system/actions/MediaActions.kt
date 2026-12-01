@@ -55,8 +55,8 @@ object MediaActions {
 
     private val control =
         object : SystemAction(
-            "media_control", "Play, pause, skip to the next or previous track on what's playing (or one app's player).", Safety.WRITE,
-            """{"command": {"type": "string", "enum": ["play", "pause", "toggle", "next", "previous"]}, "app": {"type": "string"}}""", listOf("command"),
+            "media_control", "Play (resume), pause, skip to the next or previous track on what's playing (or one app's player).", Safety.WRITE,
+            """{"command": {"type": "string", "enum": ["play", "pause", "toggle", "next", "previous"], "description": "resume/continue = play, skip = next"}, "app": {"type": "string"}}""", listOf("command"),
         ) {
             override fun run(
                 c: Context,

@@ -16,7 +16,8 @@ import org.json.JSONObject
 /**
  * Communication (docs/VOICE.md): read unread notifications from PowOS's notification listener, reply through a
  * notification's own reply field (RemoteInput: WhatsApp, Discord, Signal, SMS - whatever the app offers), look up a
- * contact by spoken name, call, text. Calls and texts are CONFIRM: the question names the contact and number. Without
+ * contact by spoken name, call, text, start a new message in WhatsApp/Telegram/Signal/Discord/SMS (message_send: the
+ * app opens on the chat with the text in it; the user's tap sends). Calls and texts are CONFIRM: the question names the contact and number. Without
  * CALL_PHONE / SEND_SMS granted they fall back to the dialer / the messaging app with everything filled in (the user's
  * own tap sends), and say so.
  */
@@ -106,7 +107,7 @@ object CommsActions {
 
     private val reply =
         object : SystemAction(
-            "notifications_reply", "Reply to a message notification through its own reply field (WhatsApp, Discord, SMS...). Asks first.", Safety.CONFIRM,
+            "notifications_reply", "Reply to a message notification through its own reply field (WhatsApp, Discord, SMS...). Only an existing notification; a new message = message_send. Asks first.", Safety.CONFIRM,
             """{"to": {"type": "string", "description": "who or which chat"}, "app": {"type": "string"}, "text": {"type": "string"}, "key": {"type": "string", "description": "a notification key from notifications_read"}}""",
             listOf("text"),
         ) {
@@ -217,5 +218,60 @@ object CommsActions {
             }
         }
 
-    val list: List<SystemAction> = listOf(read, reply, lookup, call, sms)
+    /** [who]'s contact, or null when there's none / no contacts access (an app's own chat picker can still find them). */
+    private fun maybe(
+        c: Context,
+        who: String,
+    ): Contact? = try { one(c, who, "mobile") } catch (e: ActionError) { null }
+
+    private val message =
+        object : SystemAction(
+            "message_send",
+            "Start a new message to someone in WhatsApp, Telegram, Signal, Discord or SMS (\"message Tom on WhatsApp\"): the app opens with the text in the chat, the user taps send. Asks first.",
+            Safety.CONFIRM,
+            """{"app": {"type": "string", "description": "WhatsApp, Telegram, Signal, Discord, SMS"}, "to": {"type": "string", "description": "contact name or number"}, "text": {"type": "string"}}""",
+            listOf("app", "to", "text"),
+        ) {
+            override fun ask(
+                c: Context,
+                args: JSONObject,
+            ): Ask {
+                val (shown, pkg) = SystemText.messageApp(args.optString("app")) ?: throw ActionError("I can't send messages with ${args.optString("app")}")
+                if (pkg.isNotEmpty() && c.packageManager.getLaunchIntentForPackage(pkg) == null) throw ActionError("$shown isn't on this phone")
+                val to = args.optString("to").trim()
+                // SMS needs the number; WhatsApp/Signal open the chat by number when we have it; Telegram/Discord: the app's chat picker
+                val k = if (pkg.isEmpty()) one(c, to, "mobile") else if (shown == "WhatsApp" || shown == "Signal") maybe(c, to) else null
+                val text = args.optString("text").trim()
+                val who = k?.name ?: to
+                return Ask(
+                    "Start a $shown message to $who: \"$text\"?",
+                    JSONObject().put("app", shown).put("package", pkg).put("to", who).put("number", k?.number.orEmpty()).put("text", text),
+                )
+            }
+
+            override fun run(
+                c: Context,
+                args: JSONObject,
+            ): Done {
+                val shown = args.optString("app").ifBlank { throw ActionError("ask first: no app chosen") }
+                val pkg = args.optString("package")
+                val number = args.optString("number")
+                val text = args.optString("text")
+                val who = args.optString("to")
+                val intent =
+                    when {
+                        pkg.isEmpty() -> Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + Uri.encode(number))).putExtra("sms_body", text)
+                        number.isNotBlank() && shown == "WhatsApp" ->
+                            Intent(Intent.ACTION_VIEW, Uri.parse("https://api.whatsapp.com/send?phone=" + number.filter { it.isDigit() } + "&text=" + Uri.encode(text))).setPackage(pkg)
+                        number.isNotBlank() && shown == "Signal" -> Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + Uri.encode(number))).putExtra("sms_body", text).setPackage(pkg)
+                        else -> Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text).setPackage(pkg)
+                    }
+                AppWindows.startActivity(c, intent)
+                val chat = pkg.isEmpty() || number.isNotBlank()
+                val say = if (chat) "Your $shown message to $who is ready - tap send." else "$shown is open with your message - pick $who's chat and send."
+                return Done(say, JSONObject().put("app", shown).put("chat", chat))
+            }
+        }
+
+    val list: List<SystemAction> = listOf(read, reply, lookup, call, sms, message)
 }

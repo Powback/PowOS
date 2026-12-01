@@ -30,6 +30,15 @@ class SystemTextTest {
         assertFalse(SystemText.isNumber("12"))
     }
 
+    @Test fun messageApps() {
+        assertEquals("WhatsApp" to "com.whatsapp", SystemText.messageApp("WhatsApp"))
+        assertEquals("WhatsApp" to "com.whatsapp", SystemText.messageApp("whats app"))
+        assertEquals("Telegram" to "org.telegram.messenger", SystemText.messageApp("telegram"))
+        assertEquals("Messages" to "", SystemText.messageApp("SMS"))
+        assertEquals("Messages" to "", SystemText.messageApp(""))
+        assertEquals(null, SystemText.messageApp("carrier pigeon"))
+    }
+
     @Test fun mediaApps() {
         assertEquals("com.spotify.music", SystemText.mediaApp("Spotify"))
         assertEquals("com.google.android.apps.youtube.music", SystemText.mediaApp("YouTube Music"))

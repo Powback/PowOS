@@ -83,11 +83,12 @@ CASES = [
     c("calendar", "what's my next meeting", SAY("~standup")),
     c("followup", ["add coffee with Tom tomorrow at 10", "make it 11 instead"], E(title="~tom", start=f"{TOMORROW}T10:00"), ("event_move", {"id": 103, "start": f"{TOMORROW}T11:00"})),
     c("followup", ["schedule a call with the bank friday at 9", "actually move it to monday"], E(title="~bank", start=f"{FRI}T09:00"), ("event_move", {"id": 103, "start": f"{MON}T09:00"})),
-    # messages: SMS, or a reply through another app's notification (WhatsApp, Discord)
+    # messages: SMS, or a new message in another app (message_send: WhatsApp, Telegram, Discord)
     c("message", ["text Sara I'm running 10 minutes late", Y], ("sms_send", {"to": "~sara", "text": "~late", "confirm": True})),
     c("message", ["send a message to mom saying happy birthday", Y], ("sms_send", {"to": "~mom", "text": "~birthday", "confirm": True})),
-    c("message", ["whatsapp Tom see you at 7", Y], ("notifications_reply", {"to": "~tom", "text": "~7", "app": "~whatsapp", "confirm": True})),
-    c("message", ["tell Alex on discord that the build is green", Y], ("notifications_reply", {"to": "~alex", "text": "~green", "app": "~discord", "confirm": True})),
+    c("message", ["whatsapp Tom see you at 7", Y], ("message_send", {"to": "~tom", "text": "~7", "app": "~whatsapp", "confirm": True})),
+    c("message", ["tell Alex on discord that the build is green", Y], ("message_send", {"to": "~alex", "text": "~green", "app": "~discord", "confirm": True})),
+    c("message", ["message Mia on telegram I'm on the train", Y], ("message_send", {"to": "~mia", "text": "~train", "app": "~telegram", "confirm": True})),
     c("message", ["text dad I'm home", "no"]),
     c("message", ["message Sara ok", "no wait, don't send it"]),
     c("message", "text him that I'm on my way"),

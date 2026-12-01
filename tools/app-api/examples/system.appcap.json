@@ -155,7 +155,7 @@
       }
     },
     "notifications_reply": {
-      "summary": "Reply to a message notification through its own reply field (WhatsApp, Discord, SMS...). Asks first.",
+      "summary": "Reply to a message notification through its own reply field (WhatsApp, Discord, SMS...). Only an existing notification; a new message = message_send. Asks first.",
       "safety": "spend",
       "origin": "official",
       "inputs": {
@@ -189,7 +189,7 @@
         "path": "/system/notifications_reply"
       },
       "confirm": true,
-      "confirm_template": "Reply to a message notification through its own reply field (WhatsApp, Discord, SMS...). Asks first. Ask first; the yes is for the resolved args."
+      "confirm_template": "Reply to a message notification through its own reply field (WhatsApp, Discord, SMS...). Only an existing notification; a new message = message_send. Asks first. Ask first; the yes is for the resolved args."
     },
     "contacts_find": {
       "summary": "Find a contact by spoken name (fuzzy): their numbers.",
@@ -272,6 +272,42 @@
       "confirm": true,
       "confirm_template": "Send a text message (SMS) to a contact or number. Asks first. Ask first; the yes is for the resolved args."
     },
+    "message_send": {
+      "summary": "Start a new message to someone in WhatsApp, Telegram, Signal, Discord or SMS (\"message Tom on WhatsApp\"): the app opens with the text in the chat, the user taps send. Asks first.",
+      "safety": "spend",
+      "origin": "official",
+      "inputs": {
+        "type": "object",
+        "properties": {
+          "app": {
+            "type": "string",
+            "description": "WhatsApp, Telegram, Signal, Discord, SMS"
+          },
+          "to": {
+            "type": "string",
+            "description": "contact name or number"
+          },
+          "text": {
+            "type": "string"
+          },
+          "confirm": {
+            "type": "boolean",
+            "description": "true only after the user said yes"
+          }
+        },
+        "required": [
+          "app",
+          "to",
+          "text"
+        ]
+      },
+      "endpoint": {
+        "method": "POST",
+        "path": "/system/message_send"
+      },
+      "confirm": true,
+      "confirm_template": "Start a new message to someone in WhatsApp, Telegram, Signal, Discord or SMS (\"message Tom on WhatsApp\"): the app opens with the text in the chat, the user taps send. Asks first. Ask first; the yes is for the resolved args."
+    },
     "media_now": {
       "summary": "What's playing: title, artist, app, playing or paused.",
       "safety": "read",
@@ -286,7 +322,7 @@
       }
     },
     "media_control": {
-      "summary": "Play, pause, skip to the next or previous track on what's playing (or one app's player).",
+      "summary": "Play (resume), pause, skip to the next or previous track on what's playing (or one app's player).",
       "safety": "reversible-write",
       "origin": "official",
       "inputs": {
@@ -300,7 +336,8 @@
               "toggle",
               "next",
               "previous"
-            ]
+            ],
+            "description": "resume/continue = play, skip = next"
           },
           "app": {
             "type": "string"

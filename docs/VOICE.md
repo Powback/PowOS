@@ -233,7 +233,7 @@ System actions (each with a JSON schema, a spoken confirmation line, and undo wh
 - **Navigation**: directions / ETA / share location (maps intents, FindMy locate).
   Built 12-01 (app side, `system/actions/`): `SystemActions` = the registry ({name, summary, safety, input_schema},
   run -> {ok, say, data, undo} / {confirm, say, args}: a CONFIRM action's yes is for the resolved args it asked about);
-  comms `notifications.read|reply`, `contacts.find`, `phone.call`, `sms.send` (dialer / Messages fallback without
+  comms `notifications.read|reply`, `contacts.find`, `phone.call`, `sms.send`, `message_send` (dialer / Messages fallback without
   CALL_PHONE / SEND_SMS); media `media.now|control|play`; `apps.open`, `phone.search`, `livetext.open`,
   `clipboard.get|set`, `drops.send`; `maps.directions`, `location.share`. Home stays the `hue` App API app.
   Built 12-01 (`systemtools/`): time - `alarm_set|list|change|delete|skip_next` (AlarmClock intents into the clock app;
@@ -246,7 +246,7 @@ System actions (each with a JSON schema, a spoken confirmation line, and undo wh
   `SystemActions` entries too (`systemtools/SystemToolActions.kt`), so voice (PhoneTools) gets them with the rest;
   `SystemTools.run(action, args)` is the page's/automations' call into it (`confirm:true` = the yes; unconfirmed
   destructive -> `needs_confirm` + the question). One schema list: `tools/app-api/examples/system.appcap.json`
-  (49 actions, generated from the Kotlin by `system_spec_sync.py`; test-system-tools.py holds spec = app). Transport:
+  (50 actions, generated from the Kotlin by `system_spec_sync.py`; test-system-tools.py holds spec = app). Transport:
   the page `host.systemTools.tool` (ShellBridge `system.tool`), Automations' App API action with app `system`
   (in-process), voice tool_call; the Linux runtime previews them and refuses to send (they run in the app). Device
   check: `tools/phone/verify/system-tools.sh` (test alarm + 1-min timer, cleaned up). Not yet: the Manager/Claude's
@@ -292,6 +292,20 @@ doc per change.
 | **real tools** (system.appcap.json, 123 cases), prompt v3, no phone state - the new baseline | 100/123 (81.3%) | - | 0 | - | - |
 | real tools + phone state + prompt v4 (pick from "Phone now", new alarm copies nothing) | 101/123 (82.1%) | - | - | 0.38 / 0.64 s | 0.49 / 1.83 s |
 | + days as words (`friday 09:00`, resolved on the phone: `SystemToolCore.dayTime`), a bare time keeps an event's day, tool routing rule | 110/123 (89.4%) | 6 | 1 | 0.35 / 0.54 s | 0.51 / 1.77 s |
+| same, re-run before round 2 (run-to-run spread) | 109/123 (88.6%) | 5 | 1 | 0.35 / 0.53 s | 0.49 / 1.71 s |
+| **round 2** (VoiceAgent 2bbc33c): text-written calls run as calls, `message_send`, prompt v5, spoken clock words, resume = play; 124 cases (+ Telegram) | **122/124 (98.4%)** | 1 | 1 | 0.48 / 0.78 s | 0.78 / 2.73 s |
+
+Round 2 (12-01, /tmp/vb-acc2-before.json -> /tmp/vb-acc2-after3.json): (1) VoiceAgent's tool loop runs a phone tool
+call the model wrote as text (`phone_tools.text_calls`: `{"name", "arguments"}` JSON, `<tool_call>`, `<location_share />`,
+`<sms_send to="Sara" .../>`; client tools only) - bench.py does the same; (2) new CONFIRM action `message_send(app, to,
+text)` (CommsActions): WhatsApp opens the contact's chat by number (api.whatsapp.com/send), Signal / SMS by `smsto:`,
+Telegram / Discord a share into the app (the user picks the chat) - the user's tap sends; (3) prompt v5 (message_send
+routing, no app = SMS, bare number = phone_call, "open my X" = apps_open, a timer's corrected length = timer_add, place
+reminders in `place`, "schedule X at" = event, the first send/call/delete call has no confirm), `SystemToolCore.minutes`
+reads spoken clock words ("quarter to eight", "half past 5 pm", "noon"), media_control's schema says resume = play (the
+phone already mapped it; the bench mock now does too). Left (2): "send a message to mom" -> message_send app SMS
+(opens Messages, not a direct sms_send), "call mom" -> phone_search first then a confirm:true without the question.
+Latency rose (tool call p50 0.35 -> 0.48 s) with the longer prompt and a busier gateway - re-measure before trimming.
 
 Real-tools runs (12-01, `bench.py` results /tmp/voicebench-*.json): the id misses are gone - existing alarms/events
 are picked from the phone state by label/id (dentist moved/cancelled by id 101, "my seven o'clock alarm" = "work").

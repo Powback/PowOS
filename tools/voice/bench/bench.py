@@ -34,12 +34,17 @@ if not os.path.exists(SPEC):
     SPEC = os.path.join(HERE, "..", "..", "app-api", "examples", "system.appcap.json")
 
 
+TEXT_CALLS = None
+
+
 def load_prompt(path):
     """VoiceAgent's phone_tools.prompt as a function of the phone state (an older one without state: state ignored)."""
     spec = importlib.util.spec_from_file_location("phone_tools", path)
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     now = datetime.fromisoformat(NOW)
+    global TEXT_CALLS
+    TEXT_CALLS = getattr(mod, "text_calls", None)  # VoiceAgent's tool loop runs a call written as text (pipeline.py)
     if "state" in inspect.signature(mod.prompt).parameters:
         return lambda state: mod.prompt(now, state)
     return lambda state: mod.prompt(now)
@@ -93,15 +98,49 @@ def day_time(v):
     return f"{date.isoformat()}T{t}" if t else None
 
 
-def clock(v):
-    """'7', '7:30', '07:30', '7pm', '7:30 pm' -> 'HH:MM' (None: not a clock time)."""
-    m = re.fullmatch(r"\s*(\d{1,2})(?::(\d{2}))?\s*([ap]\.?m\.?)?\s*", str(v).lower())
+NUMBER_WORDS = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"]
+
+
+def spoken(d):
+    """SystemToolCore.spoken: "quarter to eight" -> (7, 45), "half past 5", "noon", "eight" (None: not clock words)."""
+    if d in ("noon", "midday"):
+        return 12, 0
+    if d == "midnight":
+        return 0, 0
+    if d in NUMBER_WORDS:
+        return NUMBER_WORDS.index(d), 0
+    m = re.fullmatch(r"(quarter|half|\d{1,2}|[a-z]+)(?: minutes?)? (past|after|to|before) (\w+)", d)
+    word = lambda w: int(w) if w.isdigit() else (NUMBER_WORDS.index(w) if w in NUMBER_WORDS else None)
     if not m:
         return None
-    h, mi = int(m.group(1)), int(m.group(2) or 0)
-    if m.group(3):
-        h = h % 12 + (12 if m.group(3).startswith("p") else 0)
+    n = {"quarter": 15, "half": 30, "twenty": 20}.get(m.group(1), word(m.group(1)))
+    h = 12 if m.group(3) in ("noon", "midday") else 0 if m.group(3) == "midnight" else word(m.group(3))
+    if n is None or h is None:
+        return None
+    total = (h * 60 - n) % 1440 if m.group(2) in ("to", "before") else h * 60 + n
+    return total // 60, total % 60
+
+
+def clock(v):
+    """'7', '7:30', '07:30', '7pm', '7:30 pm', 'quarter to eight', 'noon' -> 'HH:MM' (None: not a clock time)."""
+    t = re.sub(r"\s+", " ", str(v).lower().strip())
+    w = re.fullmatch(r"(.*?)\s*(?:o'?clock)?\s*([ap]\.?m\.?)?", t)
+    sp = spoken(w.group(1).strip()) if w else None
+    if sp:
+        h, mi, ampm = sp[0], sp[1], w.group(2)
+    else:
+        m = re.fullmatch(r"\s*(\d{1,2})(?::(\d{2}))?\s*([ap]\.?m\.?)?\s*", t)
+        if not m:
+            return None
+        h, mi, ampm = int(m.group(1)), int(m.group(2) or 0), m.group(3)
+    if ampm and h <= 12:
+        h = h % 12 + (12 if ampm.startswith("p") else 0)
     return f"{h:02d}:{mi:02d}" if h < 24 and mi < 60 else None
+
+
+MEDIA_COMMANDS = {"play": "play", "resume": "play", "continue": "play", "pause": "pause", "stop": "pause", "toggle": "toggle",
+                  "next": "next", "skip": "next", "next track": "next", "forward": "next", "previous": "previous",
+                  "back": "previous", "previous track": "previous", "rewind": "previous"}
 
 
 class Phone:
@@ -194,6 +233,8 @@ class Phone:
             return f"Should I reply to {a.get('to', '')} on {a.get('app', '')}: \"{a.get('text', '')}\"?"
         if name == "phone_call":
             return f"Call {a.get('to', '')}?"
+        if name == "message_send":
+            return f"Start a {a.get('app', '')} message to {a.get('to', '')}: \"{a.get('text', '')}\"?"
         if name == "alarm_delete":
             al = self._alarm(a.get("label"))
             return f"Should I delete the {al['time']} alarm, {al['label']}?"
@@ -202,6 +243,11 @@ class Phone:
         return "Should I go ahead?"
 
     def _do(self, n, a):
+        if n == "media_control":  # SystemText.mediaCommand: what the phone does with the word
+            cmd = MEDIA_COMMANDS.get(str(a.get("command", "")).strip().lower())
+            if not cmd:
+                return {"ok": False, "error": f"I can't {a.get('command')} music"}
+            a["command"] = cmd
         if n == "alarm_set":
             t = clock(a.get("time", ""))
             if not t:
@@ -373,6 +419,12 @@ def run_case(case, llm, model, system, tools, catalog, with_state=True):
             msgs[0]["content"] = system(phone.state() if with_state else None)
             m = chat(llm, model, msgs, tools)
             calls = m.get("tool_calls") or []
+            if not calls and TEXT_CALLS:  # a call written as text: VoiceAgent's tool loop runs it (pipeline.py)
+                text = re.sub(r"<think>.*?</think>", "", m.get("content") or "", flags=re.S)
+                calls = [{"id": f"text_{k}", "type": "function", "function": {"name": n, "arguments": json.dumps(x)}}
+                         for k, (n, x) in enumerate(TEXT_CALLS(text, {t["function"]["name"] for t in tools}))]
+                if calls:
+                    m = {**m, "content": ""}
             if not calls:
                 text = re.sub(r"<think>.*?</think>", "", m.get("content") or "", flags=re.S).strip()
                 msgs.append({"role": "assistant", "content": text})

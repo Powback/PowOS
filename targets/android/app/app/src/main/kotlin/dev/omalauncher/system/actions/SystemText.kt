@@ -86,6 +86,25 @@ object SystemText {
         return MEDIA_APPS[a] ?: MEDIA_APPS.entries.firstOrNull { score(a, it.key) >= 0.85 }?.value
     }
 
+    /** Messaging apps by spoken name -> (shown name, package); package "" = the default SMS app. */
+    val MESSAGE_APPS =
+        mapOf(
+            "whatsapp" to ("WhatsApp" to "com.whatsapp"),
+            "telegram" to ("Telegram" to "org.telegram.messenger"),
+            "signal" to ("Signal" to "org.thoughtcrime.securesms"),
+            "discord" to ("Discord" to "com.discord"),
+            "sms" to ("Messages" to ""),
+            "text" to ("Messages" to ""),
+            "messages" to ("Messages" to ""),
+        )
+
+    /** [app] spoken ("WhatsApp", "whats app", "SMS") -> (shown name, package); blank = SMS; null: not a messaging app. */
+    fun messageApp(app: String): Pair<String, String>? {
+        val a = norm(app).replace(" ", "")
+        if (a.isEmpty()) return MESSAGE_APPS.getValue("sms")
+        return MESSAGE_APPS[a] ?: MESSAGE_APPS.entries.firstOrNull { score(a, it.key) >= 0.85 }?.value
+    }
+
     /** A YouTube search page for [q] (YouTube takes no play-from-search intent). */
     fun youtubeSearch(q: String) = "https://www.youtube.com/results?search_query=" + URLEncoder.encode(q, "UTF-8")
 
