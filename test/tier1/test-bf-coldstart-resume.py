@@ -18,6 +18,8 @@ class ColdstartResume(unittest.TestCase):
             v = Path(d) / "verify"
             v.mkdir()
             shutil.copy(VERIFY / "bf-coldstart.sh", v)
+            shutil.copy(VERIFY / "bf-coldstart.py", v)
+            shutil.copytree(VERIFY / "lib", v / "lib")
             # adb.sh would reach the phone: a resume-alone run must never get there.
             (Path(d) / "adb.sh").write_text("#!/bin/bash\necho ADB-CALLED \"$@\"\nexit 9\n")
             (v / "bf-return.sh").write_text('#!/bin/bash\necho "bf-return APP=${APP:-} args=$*"\nexit 0\n')
@@ -40,9 +42,9 @@ class ColdstartResume(unittest.TestCase):
         self.assertNotIn("ADB-CALLED", r.stdout)
 
     def test_resume_after_other_variants(self):
-        src = (VERIFY / "bf-coldstart.sh").read_text()
-        tail = src[src.index('grep "^RESULT" "$OUT/run.txt" | tail -1'):]
-        self.assertIn('"$here/bf-return.sh"', tail, "resume with variants runs bf-return after them")
+        src = (VERIFY / "bf-coldstart.py").read_text()
+        tail = src[src.index("kind, line = verdict(lines)"):]
+        self.assertIn('"bf-return.sh"', tail, "resume with variants runs bf-return after them")
 
     def test_resume_goal_is_two_seconds(self):
         src = (VERIFY / "bf-return-phone.sh").read_text()
@@ -57,6 +59,11 @@ class ColdstartResume(unittest.TestCase):
                 if "bf-lib.sh" in m.group(1).split():
                     with self.subTest(check=f.name):
                         self.assertIn("bf-xframes.py", m.group(1).split())
+        # bf-coldstart.py (12-01) lists its pushes in PHONE_FILES.
+        src = (VERIFY / "bf-coldstart.py").read_text()
+        files = re.search(r"PHONE_FILES = \[([^\]]*)\]", src).group(1)
+        self.assertIn('"bf-lib.sh"', files)
+        self.assertIn('"bf-xframes.py"', files)
 
 
 if __name__ == "__main__":

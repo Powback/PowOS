@@ -18,20 +18,17 @@ cat > "$T/lspd/modules_2026-11-10T01:16:03.749514.log" <<'L'
 [ 2026-11-11T21:32:52.000     1000: 30626: 30626 I/VectorLegacyBridge ] PowOS-oplushook: splitDividerMenu: hooks installed
 L
 for c in dumpsys ps logcat; do printf '#!/bin/sh\nexit 0\n' > "$T/bin/$c"; chmod +x "$T/bin/$c"; done
-# The heredoc body as bf-coldstart writes it (unquoted EOF: $since expands, \$ stays), phone paths -> the fakes.
+# The probe as bf-coldstart.py pushes it (bf-boost-probe.sh <since>), phone paths -> the fakes.
 since=$(date -j -f '%F %T' '2026-11-11 21:30:00' +%s 2>/dev/null || date -d '2026-11-11 21:30:00' +%s)
-body=$(awk '/^cat > "\$OUT\/boost-probe.sh" <<EOF$/{f=1;next} f&&/^EOF$/{exit} f' "$V/bf-coldstart.sh")
-ok "probe heredoc found" "$([ -n "$body" ] && echo yes)" yes
-eval "cat > \"\$T/probe.sh\" <<EOF
-$body
-EOF"
-sed -i.bak -e "s#/data/adb/lspd/log#$T/lspd#g" -e "s#/sys/devices/system/cpu/cpufreq#$T/cpufreq#g" \
-  -e "s#/data/powos/state/game-boost#$T/state#g" -e "s#date -d @\([0-9]*\) '+%F %T'#echo '2026-11-11 21:30:00'#" "$T/probe.sh"
-out=$(PATH="$T/bin:$PATH" sh "$T/probe.sh" 2>&1)
+ok "probe script found" "$([ -s "$V/bf-boost-probe.sh" ] && echo yes)" yes
+sed -e "s#/data/adb/lspd/log#$T/lspd#g" -e "s#/sys/devices/system/cpu/cpufreq#$T/cpufreq#g" \
+  -e "s#/data/powos/state/game-boost#$T/state#g" -e "s#date -d @\$since '+%F %T'#echo '2026-11-11 21:30:00'#" \
+  "$V/bf-boost-probe.sh" > "$T/probe.sh"
+out=$(PATH="$T/bin:$PATH" sh "$T/probe.sh" "$since" 2>&1)
 ok "hook lines since the check began" "$(echo "$out" | grep -c '^hooklog .*gameClass')" 2
 ok "an older launch's line left out" "$(echo "$out" | grep -c 'T21:16:53')" 0
 ok "appType 4 answer kept" "$(echo "$out" | grep -c '^hooklog .*appType 4')" 1
 ok "clamp after the run" "$(echo "$out" | grep '^clamp_after')" "clamp_after policy0=2016000/2016000 policy7=1363200/3187200 "
-ok "summary counts the hook's answers" "$(grep -c "grep -c 'appType 4'" "$V/bf-coldstart.sh")" 1
+ok "summary counts the hook's answers" "$(grep -c '"appType 4" in x' "$V/bf-coldstart.py")" 1
 echo "test-bf-boost-probe: $pass passed, $fail failed"
 [ "$fail" -eq 0 ]

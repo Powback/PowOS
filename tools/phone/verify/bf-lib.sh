@@ -198,7 +198,7 @@ open_task() {  # open_task <timeout s> <app id>: the drawer's / widget's launch 
   POWOS_NO_LAUNCH_RECORD=1 setsid -w timeout "$1" powos-open-task --app-id "$2" -- steam steam://rungameid/$APP >"$T/open.out" 2>&1 </dev/null
   # Its status line only (task / desktop / failed: ...): its stderr says "powos-open-task: Steam asks ..." too, and
   # 11-08 02:29 that line was read as the status - a FAIL launch for a game shown as its task.
-  grep -m1 -E '^powos-open-task: (task|desktop|failed)' "$T/open.out" || echo "no status line"; }
+  grep -m1 -E '^powos-open-task: (task|desktop|failed)' "$T/open.out" 2>/dev/null || echo "no status line"; }
 # steam_ask: what Steam holds this launch of APP for, waiting on the user (bf-ask.sh's test: the newest GameAction of
 # APP in console_log is "LaunchApp waiting for user response to <what>", older than 5 s - Steam continues its own steps
 # within the second); status 1 when nothing. The user's question: a check never answers it, it SKIPs.
@@ -233,7 +233,7 @@ handoff_diag() {
 hang_diag() {
   local x=$1 t
   [ -d "/proc/$x" ] || { echo "pid $x gone"; return; }
-  printf 'pid %s %s cpu %ss threads' "$x" "$(tr '\0' ' ' < /proc/$x/cmdline | cut -c1-90)" "$(sed 's/.*) //' /proc/$x/stat | awk '{printf "%.1f", ($12+$13)/100}')"
+  printf 'pid %s %s cpu %ss threads' "$x" "$(tr '\0' ' ' < /proc/$x/cmdline 2>/dev/null | cut -c1-90)" "$(sed 's/.*) //' /proc/$x/stat | awk '{printf "%.1f", ($12+$13)/100}')"
   for t in /proc/$x/task/*; do printf '%s:%s/%s/%s\n' "$(cut -c1-12 $t/comm 2>/dev/null | tr ' ' _)" "$(sed 's/.*) //' $t/stat 2>/dev/null | cut -d' ' -f1)" \
     "$(cut -d' ' -f1 $t/syscall 2>/dev/null)" "$(cat $t/wchan 2>/dev/null)"; done | sort | uniq -c | sort -rn | awk '{printf " %s%s", $2, ($1 > 1 ? "x" $1 : "")}' | cut -c1-700
   printf '; fds:'; ls -l /proc/$x/fd 2>/dev/null | awk '{print $NF}' | sed -E 's/\[[0-9]+\]//' | sort | uniq -c | sort -rn | head -8 | awk '{printf " %s x%s", $2, $1}'
@@ -331,7 +331,7 @@ step_launch() {
   for i in $(seq $((ls_ * 2))); do W=$(gamewin); [ -n "$W" ] && [ "$(mapped "$W")" = IsViewable ] && break
     if [ "$up" = 1 ] && [ "$i" = $((${HANDOFF_S:-20} * 2)) ]; then
       if logged_since "$CL" "$cl0" "steam://rungameid/$APP"; then up=; echo "launch: Steam took the URL"
-      elif logged_since "$CL" "$cl0" "Client version"; then up=; echo "launch: Steam restarted with the URL (/usr/bin/steam's fallback: $(grep '^steam: ' "$T/open.out" | tail -1))"
+      elif logged_since "$CL" "$cl0" "Client version"; then up=; echo "launch: Steam restarted with the URL (/usr/bin/steam's fallback: $(grep '^steam: ' "$T/open.out" 2>/dev/null | tail -1))"
       else fail launch-handoff "the running Steam didn't log the launch's URL in ${HANDOFF_S:-20} s: $(handoff_diag); open-task: $(cat "$T/open.status" 2>/dev/null)"; handoff_detail; return 1; fi
     fi
     # Steam holding this launch for a question (steam_ask) is checked every 20 s, not only after LAUNCH_S: 11-08 03:53
