@@ -84,7 +84,7 @@ emu_lock_acquire() { local label=${1:-emu.sh} holder_name waiting
   die "emulator lock not available after 4 min - giving up" 4
 }
 emu_lock_release() { rm -rf "$lock" 2>/dev/null; }
-running() { a get-state 2>/dev/null | grep -qx device; }
+running() { [ "$(a get-state 2>/dev/null)" = device ]; }
 # booted: sys.boot_completed=1 AND the package service actually answers. boot_completed can flip true before
 # PackageManagerService (and friends) finish registering on a snapshot resume - a pm/am/appops call made right then
 # fails ("Can't find service: package"; appops' "getCurrentUserId() on a null object reference"). `install`'s `adb
@@ -170,7 +170,7 @@ gradle_cause() {
   { echo "$1" | awk '/^\* What went wrong:/{w=1} /^\* Try:/{w=0} w'
     echo "$1" | grep -E -A1 '^e: |error:|CMake Error|^warm-builder: '
   } | grep -Ev "^\s*('|#!|-- |at |See also|C\+\+ build system|from /work|--$|$)" | sed 's/^[[:space:]]*//' | awk '!seen[$0]++' | head -30
-  echo "$1" | grep -q '^\* What went wrong:' || echo "$1" | tail -20
+  grep -q '^\* What went wrong:' <<<"$1" || tail -20 <<<"$1"
 }
 # build REF: the APK of REF from the normal build system, into $STATE/apk/<commit>.apk; prints its path.
 build() {
@@ -221,7 +221,7 @@ priv() {
     echo "$deny" | grep . | sed 's/.*/        <deny-permission name="&"\/>/'
     echo '    </privapp-permissions>'; echo '</permissions>'; } > "$x"
   say "priv-app: allowlisted $(echo "$allow" | grep -c .), denied (asked, not on the reviewed list) $(echo "$deny" | grep -c .)"
-  a remount 2>&1 | grep -qi 'reboot' && { say "first remount: rebooting once"; a reboot; wait_dev; wait_boot 300; root_up; a remount >/dev/null 2>&1; }
+  grep -qi 'reboot' <<<"$(a remount 2>&1)" && { say "first remount: rebooting once"; a reboot; wait_dev; wait_boot 300; root_up; a remount >/dev/null 2>&1; }
   a shell mkdir -p /system/priv-app/PowOS || die "/system isn't writable (remount failed)"
   a push "$apk" /system/priv-app/PowOS/PowOS.apk >/dev/null 2>&1 && a push "$x" /system/etc/permissions/privapp-permissions-com.powos.app.xml >/dev/null 2>&1 || die "push to /system failed"
   a shell 'chmod 644 /system/priv-app/PowOS/PowOS.apk /system/etc/permissions/privapp-permissions-com.powos.app.xml; chcon u:object_r:system_file:s0 /system/priv-app/PowOS /system/priv-app/PowOS/PowOS.apk /system/etc/permissions/privapp-permissions-com.powos.app.xml'
@@ -279,12 +279,14 @@ settings_like_phone() {
 # 4).
 selinux_permissive() { a shell setenforce 0; su_access; }
 # What the phone's user granted PowOS over time: every runtime permission it asks for, drawing over apps (the window
-# frames, edge handles: TYPE_APPLICATION_OVERLAY), all files. And the AVD's own launcher off: no longer the recents
+# frames, edge handles: TYPE_APPLICATION_OVERLAY), all files, notification access (home's notification list, What
+# needs me, snooze) and Do not disturb access (focus modes). And the AVD's own launcher off: no longer the recents
 # app, it crash-loops ("Application Error" over home); Android System Intelligence's language-pack download page came up
 # in front of the checks. Idempotent: at every start (installs keep grants anyway).
 grants_like_phone() {
   a shell 'for p in $(dumpsys package com.powos.app | sed -n "s/^ *\(android\.permission\.[A-Z_]*\): granted=false.*/\1/p" | sort -u); do pm grant com.powos.app $p 2>/dev/null; done
     appops set com.powos.app SYSTEM_ALERT_WINDOW allow; appops set com.powos.app MANAGE_EXTERNAL_STORAGE allow; appops set com.powos.app GET_USAGE_STATS allow
+    cmd notification allow_listener com.powos.app/dev.omalauncher.widgets.runtime.MediaListener; cmd notification allow_dnd com.powos.app
     pm disable-user --user 0 com.google.android.apps.nexuslauncher >/dev/null 2>&1
     pm disable-user --user 0 com.google.android.as >/dev/null 2>&1; true'
   caption_like_phone
@@ -347,7 +349,7 @@ create)
   boot -no-snapshot-load -no-snapshot-save
   root_up
   # The first remount on a fresh AVD turns verity off and needs a reboot.
-  a remount 2>&1 | grep -qi reboot && { say "remount: rebooting once (verity off)"; a reboot; wait_dev; wait_boot 300; root_up; a remount >/dev/null 2>&1; }
+  grep -qi reboot <<<"$(a remount 2>&1)" && { say "remount: rebooting once (verity off)"; a reboot; wait_dev; wait_boot 300; root_up; a remount >/dev/null 2>&1; }
   su_install
   apk=$(build "${2:-}") || exit 1
   priv "$apk"; recents_overlay; settings_like_phone

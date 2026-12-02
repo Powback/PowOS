@@ -40,7 +40,9 @@ trap 'exit 1' TERM INT
 I0=$(irq)
 chk() { [ "$(irq)" = "$I0" ] || { log "STOP: a real touch at $1 - restoring"; exit 3; }; }
 
-sh_ "dumpsys device_state" | awk '/mCommittedState=.*OPENED/{f=1} END{exit !f}' || { log "SKIP folded (needs the inner screen)"; exit 3; }
+# The emulator IS the inner screen (its AVD is the Open's inner panel; e2e-lib.sh's device_state_set 3 is a no-op
+# there): its device_state never commits OPENED, so the fold test is the phone's only (12-02 emu run: "SKIP folded").
+[ "${POWOS_DEVICE:-phone}" = emu ] || sh_ "dumpsys device_state" | awk '/mCommittedState=.*OPENED/{f=1} END{exit !f}' || { log "SKIP folded (needs the inner screen)"; exit 3; }
 sh_ "am start -a android.intent.action.MAIN -c android.intent.category.HOME" >/dev/null
 for i in $(seq 1 10); do
   full=$(hcall webwindows.list "[]" "l=>'ok '+l.filter(w=>w.state==='full').map(w=>w.key).join(' ')")
