@@ -140,7 +140,8 @@ if not t:
     c.fail("the focus tile isn't shown in the control center (off)")
     c.result("")
 tap(t, "off")
-c.check(p.wait(lambda: store("focus.on") is None, 5), "the focus ended", f"the focus didn't end ({store('focus.on')})")
+# focus.ts's storedJson writes the ended focus as JSON null (the string "null"); absent also means none
+c.check(p.wait(lambda: store("focus.on") in (None, "null"), 5), "the focus ended", f"the focus didn't end ({store('focus.on')})")
 c.check(p.wait(lambda: dnd() is False, 3), "Do not disturb is off", "focus off, Do not disturb still on")
 digest = p.wait(lambda: (lambda d: d if "was on" in d else None)(ev(DIGEST)), 4) or ev(DIGEST)
 c.log(f"after: digest={digest!r} focus.digest={store('focus.digest')} listed={p.notif_keys(TAG)}")
