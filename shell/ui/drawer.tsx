@@ -9,7 +9,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { computed, effect, signal } from "@preact/signals";
 import { memo } from "./memo.ts";
-import { alignOf } from "./align.ts";
+import { resultsBottomUp } from "./align.ts";
 import { AppCell, AppIcon, dragHome, usePress } from "./apps.tsx";
 import { ChatView } from "./chat.tsx";
 import { drawerOpen, eventTime, pageDecision, sampleVx } from "./gesture.ts";
@@ -610,9 +610,10 @@ export function Drawer() {
 }
 
 /**
- * The launcher's search results. Bottom-aligned (ui/align.ts, the bar at the foot) they read bottom-up, the best match
- * nearest the bar (the manager, E2E 194): the apps' tiles just over it, the settings and actions cards above them, the
- * best group lowest - and the list opens scrolled to its foot. Top or middle: the apps first, as before.
+ * The launcher's search results. They read bottom-up, the best match nearest the bar (the manager, E2E 194): the apps'
+ * tiles just over it, the settings and actions cards above them, the best group lowest - and the list opens scrolled to
+ * its foot. The same folded and unfolded (align.ts resultsBottomUp); a launcher alignment picked top or middle for that
+ * screen: the apps first, top-down.
  */
 type Shown = typeof searchSections.value & { answer: SearchResult | null; hints: SearchResult[]; placeholders: SearchGroup[]; web: SearchResult | null };
 
@@ -623,7 +624,7 @@ type Shown = typeof searchSections.value & { answer: SearchResult | null; hints:
 function SearchResults({ sections, pending }: { sections: Shown; pending: boolean }) {
   const list = useRef<HTMLDivElement>(null);
   const seen = useRef(new WeakSet<Element>());
-  const bottomUp = alignOf("launcher") === "bottom";
+  const bottomUp = resultsBottomUp();
   useLayoutEffect(() => {
     if (bottomUp && list.current) list.current.scrollTop = list.current.scrollHeight;
   }, [bottomUp, sections]);

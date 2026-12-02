@@ -19,6 +19,7 @@ ui/remote.*             none
 ui/glasses.*            none
 ui/rich.*               none
 dev/join-check.js       ^join-.*$
+dev/drawer-order-check.js  ^drawer-order$
 dev/updates-check.js    ^updates-.*$
 dev/glass-method-check.js  ^glass-method$
 dev/voice-settings-check.js  ^voice-settings$

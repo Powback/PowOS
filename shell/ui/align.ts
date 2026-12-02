@@ -96,6 +96,16 @@ const modeOf = (s: AlignSurface): AlignMode => ((s === "launcher" ? dockMode.val
 /** A check's choice for this page only, never stored (as state.ts dockTry). */
 export const alignTry = signal<Partial<Record<AlignSurface, Align>>>({});
 export const alignOf = (s: AlignSurface) => alignTry.value[s] ?? alignChoice(s, modeOf(s)).value;
+/**
+ * The launcher's search results read bottom-up - the best match nearest the bar - on both screens, unless this mode's
+ * launcher alignment is picked top or middle (the user's stored pick, or a check's alignTry). Not alignOf: its coded
+ * default is top folded, which put the cover screen's results upside down against the inner screen's (board
+ * folded-drawer-same-order-as-unfolded); the bar is at the foot on both screens, so unpicked both read from it.
+ */
+export function resultsBottomUp() {
+  const picked = alignTry.value.launcher ?? own[key("launcher", modeOf("launcher"))].value;
+  return !(ALIGNS as string[]).includes(picked) || picked === "bottom";
+}
 const shown = computed(() => (["launcher", "shade", "control"] as AlignSurface[]).map((s) => [s, alignOf(s)] as const));
 effect(() => {
   for (const [s, a] of shown.value) document.documentElement.dataset[`align${s[0].toUpperCase()}${s.slice(1)}`] = a;

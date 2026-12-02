@@ -1,0 +1,86 @@
+/**
+ * DO1 (board folded-drawer-same-order-as-unfolded): the launcher's apps come in the same order on the cover screen and
+ * the inner one - the same sections, the same apps in each, read the same way (left to right, row by row) - and the
+ * search results top to bottom the same (the cover screen's read top-down while the inner one's read bottom-up: the
+ * launcher's alignment default, top folded, decided it; align.ts resultsBottomUp).
+ *
+ * drawerOrder(): opens the launcher on its sections, on "All", on a letter and searching, and returns, per view, its sections in
+ * order and the apps of each as the eye reads them (by their cells' rows, then across). The gate runs it folded and
+ * unfolded over the same mock and compares the two.
+ */
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/** [box]'s cells as read: row by row (top within half a cell), left to right. */
+function readOrder(box) {
+  const cells = [...box.querySelectorAll(":scope > .app[data-key]")].map((el) => ({ key: el.dataset.key, r: el.getBoundingClientRect() }));
+  const h = Math.max(1, ...cells.map((c) => c.r.height)) / 2;
+  return cells.sort((a, b) => (Math.abs(a.r.top - b.r.top) > h ? a.r.top - b.r.top : a.r.left - b.r.left)).map((c) => c.key);
+}
+
+/** The shown view: each grid's heading (its section or letter) and its apps as read. */
+function snapshot() {
+  const page = document.querySelector(".drawer-page .drawer-list");
+  if (!page) return null;
+  return [...page.querySelectorAll(".grid")].map((g) => {
+    const s = g.closest(".launcher-section");
+    const name = s?.dataset.section ?? s?.dataset.group ?? s?.dataset.letter ?? "grid";
+    return { name, dom: [...g.querySelectorAll(":scope > .app[data-key]")].map((el) => el.dataset.key), read: readOrder(g) };
+  });
+}
+
+/** The search results for [typed], top to bottom on screen (the rows' ids). */
+async function searched(S, typed) {
+  S.query.value = typed;
+  await sleep(1200);
+  const rows = [...document.querySelectorAll(".drawer .drawer-list.results [data-search-result]")];
+  const read = rows.sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top).map((el) => el.dataset.searchResult);
+  S.query.value = "";
+  await sleep(300);
+  return [{ name: `search "${typed}"`, dom: read, read }];
+}
+
+export async function drawerOrder() {
+  const S = await importShim("./state.ts");
+  const D = await importShim("./ui/drawer.tsx");
+  const out = {};
+  for (const [view, letter] of [["sections", null], ["all", "All"], ["letter", "C"]]) {
+    S.closeDrawer(true);
+    await sleep(200);
+    S.drawer.value = 1;
+    await sleep(500);
+    D.launcherLetter.value = letter;
+    await sleep(400);
+    out[view] = snapshot();
+  }
+  D.launcherLetter.value = null;
+  out.search = await searched(S, "s");
+  S.closeDrawer(true);
+  return out;
+}
+
+const names = (x) => x.map((g) => g.name).join(" | ");
+
+/** One grid's differences: its apps folded [f] vs unfolded [u], and each read in its own list's order. */
+function gridFails(view, f, u) {
+  const fails = [];
+  if (f.dom.join() !== u.dom.join()) fails.push(`DO1 ${view}/${f.name}: folded ${f.dom.join(", ")} vs unfolded ${u.dom.join(", ")}`);
+  // A reflow that moved cells out of reading order differs here.
+  for (const [side, x] of [["folded", f], ["unfolded", u]])
+    if (x.read.join() !== x.dom.join()) fails.push(`DO1 ${view}/${f.name}: ${side} reads ${x.read.join(", ")}, its list is ${x.dom.join(", ")}`);
+  return fails;
+}
+
+/** The gate's comparison of [folded] and [unfolded] (drawerOrder's results): every difference, in words. */
+export function compareOrders(folded, unfolded) {
+  const fails = [];
+  for (const view of Object.keys(folded)) {
+    const f = folded[view], u = unfolded[view];
+    if (!f?.length || !u?.length || !f[0].dom.length) {
+      fails.push(`DO1 ${view}: nothing shown (folded ${JSON.stringify(f)}, unfolded ${JSON.stringify(u)})`);
+      continue;
+    }
+    if (names(f) !== names(u)) fails.push(`DO1 ${view}: sections folded ${names(f)} vs unfolded ${names(u)}`);
+    f.forEach((g, i) => u[i] && fails.push(...gridFails(view, g, u[i])));
+  }
+  return fails;
+}

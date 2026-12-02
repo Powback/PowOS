@@ -4733,6 +4733,16 @@ async function aiChatAt(page, size) {
  * a ```present card and the ```choices sent after it in one turn show in that order.
  * Renders: /cache/ai-page-<size>-*.png.
  */
+/** DO1: the launcher's order folded, then the same page unfolded (dev/drawer-order-check.js compares them). */
+async function drawerOrderFoldedUnfolded(page, views) {
+  const order = () => page.evaluate(async () => (await importShim("./dev/drawer-order-check.js")).drawerOrder());
+  const folded = await order();
+  await page.setViewport(views.unfolded);
+  await page.evaluate((w) => window.__gw.until(() => innerWidth === w), views.unfolded.width);
+  const unfolded = await order();
+  return page.evaluate(async (f, u) => (await importShim("./dev/drawer-order-check.js")).compareOrders(f, u), folded, unfolded);
+}
+
 async function aiChatCheck(page) {
   // Folded the page is the status page (aistatus.tsx, ai-status checks it); the chat is the unfolded middle pane's.
   await page.setViewport({ width: 821, height: 883 });
@@ -17564,6 +17574,10 @@ try {
       runs.push(open(browser, `${ORIGIN}/index.html`, `pow-folder-${label}${side ? `-${side}` : ""}`, dockOpensView[label]).then((r) => whenReady(r, () => r.page.evaluate(async (sd) => (await importShim("./dev/pow-folder-check.js")).powFolder(sd), side))));
     runs.push(open(browser, `${ORIGIN}/index.html`, "pow-folder-empty", dockOpensView.folded).then((r) => whenReady(r, () => r.page.evaluate(async () => (await importShim("./dev/pow-folder-check.js")).powEmpty()))));
   }
+  // DO1 (dev/drawer-order-check.js; board folded-drawer-same-order-as-unfolded): the launcher's sections, All and a
+  // letter list the same apps in the same order folded and unfolded - one page, unfolded by its viewport as the phone does.
+  if (process.env.SHELL_PAGES !== "0")
+    runs.push(open(browser, `${ORIGIN}/index.html`, "drawer-order", dockOpensView.folded).then((r) => whenReady(r, () => drawerOrderFoldedUnfolded(r.page, dockOpensView))));
   // IR1 (dev/icon-rim-check.js; the user 12-01 on the S25: "it still has like a border around all icons"): no app icon
   // cell draws a border, outline or frame - a rimmed picture is trimmed by its measure - folded and at the S25's size
   // and density (384 CSS px at 3.75, its 1440 px panel).
