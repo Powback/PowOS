@@ -75,6 +75,16 @@ def main():
     check("numbers quoted, no ask to measure -> no perf section", "## perf" not in pack, err[-300:])
     check("UI words -> their code (control center)", "- shell/ui/control.tsx" in pack and "UI 'control center'" in pack)
     check("UI words -> their code (style glass)", "UI 'style glass'" in pack)
+    check("no check in the brief -> no queue recipe", "## queue a check" not in pack)
+    # 12-02: 'queue help/verify' was 17 pre-edit calls / 20k tok over 10 check-fixing agents - a check brief gets the
+    # recipe (phone lane, --try-emu, --close, the result) and its script's header (the # lanes: line).
+    chk = ("PowOS agent. `tools/agents/worktree.sh new x`.\n\nUSER ASK: window-max.sh calc fails on the emulator; "
+           "fix the check and queue it again.")
+    rc, pack, err = run("--rev", HOP_REV, "--no-cache", "-", inp=chk)
+    rec = pack.split("## queue a check", 1)[-1].split("\n## ", 1)[0] if "## queue a check" in pack else ""
+    check("check brief -> queue recipe", "--try-emu" in rec and "--close" in rec and "queue.sh wait" in rec, err[-300:])
+    check("check brief -> its script's # lanes: header", "window-max.sh header:" in rec and "# lanes:" in rec)
+    check("queue recipe <= 8 lines before the headers", len(rec.split(" header:")[0].strip().split("\n")) <= 9)
 
     cases = json.load(open(os.path.join(FIX, "cases.json")))
     recalls = []

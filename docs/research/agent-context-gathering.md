@@ -231,3 +231,24 @@ phone, not the checks - polling sleeps, and one `node` start (~185 ms) per `cdp.
 | after, Mac, serial in-process | **120 s** (146 s through the runner `--serial`) |
 | after, Mac, runner (parallel files) | 75-86 s (the Mac at load 9-15; process spawn is the floor) |
 | after, `tools/agents/tier1.sh test-powcheck` on .58 | **4.8 s** (16 s job incl. 10 s image build) |
+
+### 12-02: the 'queue a check' recipe in the pack (context-queue-recipe)
+
+Measured 12-02 18:00-21:00 (`context-audit.py --days 0.1`, 10 agents fixing phone checks): `queue.sh` help/usage
+and verify-script reads were **17 pre-edit calls / ~20k tokens**, `tools/phone/verify/queue.sh` read 6 times - every
+agent re-learned how to queue a check. Friction f568: `land.sh --queue --try-emu <task> x.sh` broke (land.sh didn't
+know --try-emu, put the task id in front of it), so agents fell back to calling queue.sh by hand.
+- `tools/agents/context`: a brief that mentions a check / verify / queue / the emulator / a `tools/phone/verify/`
+  script gets a `## queue a check` section: a 7-line recipe (phone lane + `# lanes:` header / `--dev auto`, `--try-emu`,
+  `--close`/`--budget`/`--screen`, `land.sh --queue`, origin's copy runs, `queue.sh wait <job-id>` / `summary`) plus
+  the first comment lines (the `# lanes:` line + usage) of up to 3 verify scripts the brief or pack names. ~350 tok.
+- `land.sh --queue`: `--try-emu` is a flag; queue.sh's flags may also follow the task id (`--queue T --close x.sh`);
+  an unknown `--flag` is refused before anything lands. Tier-1: `test-land.sh` (3 argv cases + the refusal),
+  `test-context.py` (recipe + header in a check brief's pack, none in a non-check brief).
+
+| | queue help/verify pre-edit calls (10 check agents) | tokens |
+|---|---|---|
+| before (12-02 18:00-21:00) | 17 | ~20k |
+| expected after | ~1-3 (only a script the pack didn't name; `queue.sh wait`) | ~2k + 350 in the pack |
+
+Re-measure on the next check-agent batch: `tools/agents/context-audit.py --days 0.2`.

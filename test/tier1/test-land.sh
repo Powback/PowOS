@@ -104,6 +104,17 @@ qcase "a different explicit task than --task is kept" "$(printf 'add\nother-task
   --task t1 --step s --queue other-task tools/phone/verify/fake.sh
 qcase "--title is forwarded (names a task queue.sh creates)" "$(printf 'add\n--title\nWake word\nt1\ntools/phone/verify/fake.sh')" \
   --task t1 --step s --queue --title "Wake word" tools/phone/verify/fake.sh
+# f568 (12-02): --try-emu (and flags written after the task id) reach queue.sh as flags, the task id once.
+qcase "--try-emu before the task" "$(printf 'add\n--try-emu\nt1\ntools/phone/verify/fake.sh')" \
+  --task t1 --step s --queue --try-emu t1 tools/phone/verify/fake.sh
+qcase "--try-emu, task from --task" "$(printf 'add\n--try-emu\nt1\ntools/phone/verify/fake.sh\n--round\n2')" \
+  --task t1 --step s --queue --try-emu tools/phone/verify/fake.sh --round 2
+qcase "flags after the task id (--close --dev phone)" "$(printf 'add\n--close\n--dev\nphone\nt2\ntools/phone/verify/fake.sh')" \
+  --task t1 --step s --queue t2 --close --dev phone tools/phone/verify/fake.sh
+WQX="$TMP/wq_badflag"; new_worktree "$WQX"; echo x > "$WQX/tracked.txt"; QX="$TMP/queue_badflag.sh"; stub "$QX"
+out=$(cd "$WQX" && LAND_QUEUE="$QX" "$LAND" "bad flag" -- tracked.txt --no-ship --task t1 --step s --queue --emu tools/phone/verify/fake.sh 2>&1); rc=$?
+[ $rc -eq 2 ] && [ ! -e "$QX.log" ] && grep -q 'not a queue.sh add option' <<<"$out" \
+  && ok "--queue: an unknown flag is refused before landing" || bad "--queue: an unknown flag is refused before landing" "rc=$rc $out"
 # 12-01: no task named, but the worktree has one (worktree.sh new wrote <git-dir>/powos-task) - that one is used.
 WQT="$TMP/wq_wt"; new_worktree "$WQT"; echo wt > "$WQT/tracked.txt"; QT="$TMP/queue_wt.sh"; stub "$QT"
 echo wt-task > "$(git -C "$WQT" rev-parse --absolute-git-dir)/powos-task"

@@ -524,6 +524,43 @@ def perf_tools(repo, ask):
             '<script>`; the user\'s words decide what to measure):\n' + '\n'.join(rows)) if rows else ''
 
 
+# 12-02 (context-audit, 10 check-fixing agents): 'queue help/verify' was 17 pre-edit calls / 20k tokens and queue.sh
+# was read 6 times - each agent re-learned how to queue a check. A brief about a check gets the recipe instead.
+CHECK_ASK = re.compile(r"\b(verify|queue[ds]?|checks?|emulator|emu|try-emu|on[- ]device|phone test)\b|tools/phone/verify/", re.I)
+QUEUE_RECIPE = """\
+- phone lane: `tools/phone/verify/queue.sh add <task> tools/phone/verify/<x>.sh [args]` (--dev auto = default: the
+  script's `# lanes:` header picks emu or phone; `--dev phone|emu` overrides; hardware checks - games/Steam/fps/fold/kernel - phone only)
+- emulator trial of a phone-only check: `queue.sh add --try-emu <task> <x>.sh` (one run; refused with --close)
+- `--close`: its PASS closes the task (only for the task's last proof); `--budget S` (default 300), `--screen inner|cover`
+- with the land: `tools/agents/land.sh "msg" -- <paths> --queue [--try-emu|--close|--dev D] <x>.sh [args]` (task = --task/worktree's)
+- runs ORIGIN's copy of the script (land a script change first); add prints `queued <job-id>` and returns at once
+- result: `queue.sh wait <job-id> [max_s]` (PASS/FAIL/SKIP lines) or `queue.sh summary --since HH:MM`; never wait on the phone"""
+
+
+def verify_scripts(repo, ask, files):
+    out = []
+    for f in files:
+        if f.startswith('tools/phone/verify/') and f.endswith(('.sh', '.py')) and f not in out:
+            out.append(f)
+    for b in re.findall(r'([\w.-]+\.(?:sh|py))\b', ask):
+        for f in repo.by_base.get(b, []):
+            if f.startswith('tools/phone/verify/') and f not in out and not f.endswith('/queue.sh'):
+                out.append(f)
+    return [f for f in out if not f.endswith(('/queue.sh', '/queue-emu.sh', '/queue-util.py'))]
+
+
+def queue_recipe(repo, ask, files):
+    """The <=8-line 'queue a check' recipe + each named check script's header (its # lanes: line), or ''."""
+    if not CHECK_ASK.search(ask):
+        return ''
+    out = [QUEUE_RECIPE]
+    for f in verify_scripts(repo, ask, files)[:3]:
+        head = [ln for ln in repo.blob(f).split('\n')[1:8] if ln.startswith('#')][:4]
+        if head:
+            out.append(f"{f} header:\n" + '\n'.join('    ' + ln[:200] for ln in head))
+    return '\n'.join(out)
+
+
 def bridge_lines(repo, files):
     names = []
     for f in files:
@@ -806,6 +843,10 @@ def build(repo, brief, task, budget):
     pt = perf_tools(repo, ask)
     if pt:
         sections.append(('perf', pt, 900))
+
+    qr = queue_recipe(repo, ask, files)
+    if qr:
+        sections.append(('queue a check', qr, 900))
 
     tog = cochanged(repo, files, set(files), 16)
     if tog:

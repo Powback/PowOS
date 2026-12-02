@@ -112,12 +112,17 @@ split_words() {   # split_words <string>: shell-style split, one word per NUL (p
 for w in shlex.split(sys.argv[1]): sys.stdout.write(w + "\0")' "$1"
 }
 if [ ${#queue_args[@]} -gt 0 ]; then
-  qflags=() qrest=()
+  qflags=() qrest=() qtask=()
   set -- "${queue_args[@]}"
+  # queue.sh add's own flags, before the board task or (as agents also write it) right after it. f568 (12-02):
+  # --try-emu wasn't known here, so `--queue --try-emu <task> x.sh` became `<task> --try-emu <task> x.sh` and broke.
   while [ $# -gt 0 ]; do case "$1" in
-    --close) qflags+=("$1"); shift ;;
+    --close|--try-emu) qflags+=("$1"); shift ;;
     --name|--title|--screen|--dev|--budget) [ $# -ge 2 ] || { echo "land.sh: --queue $1 needs a value" >&2; exit 2; }; qflags+=("$1" "$2"); shift 2 ;;
-    *) break ;; esac; done
+    --*) echo "land.sh: --queue $1: not a queue.sh add option (--close --try-emu --dev --name --title --screen --budget)" >&2; exit 2 ;;
+    *) if [ ${#qtask[@]} -eq 0 ] && [ $# -ge 2 ] && [[ $2 == --* ]] && is_task_word "$1"; then qtask=("$1"); shift; else break; fi ;;
+    esac; done
+  set -- ${qtask[@]+"${qtask[@]}"} "$@"
   # One remaining word with whitespace, or <task> + one such word: a quoted command line - split it.
   if [ $# -eq 1 ] && [[ $1 == *[[:space:]]* ]]; then
     qs=$1; set --; while IFS= read -r -d '' w; do set -- "$@" "$w"; done < <(split_words "$qs")
