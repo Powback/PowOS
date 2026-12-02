@@ -324,6 +324,29 @@ screen_held() { local w=${screen:-${wscreen:-}} s; [ -n "$w" ] || return 1; [ "$
 # job_wscreen <job> <screen>: remember the screen a check said it needs (screen_wrong) for the windows after.
 job_wscreen() { local tmp; tmp=$(mktemp "$1.XXXX") || return 1
   { grep -v '^wscreen=' "$1"; printf 'wscreen=%s\n' "$2"; } > "$tmp" && mv -f "$tmp" "$1"; }
+# A check whose DEVICE isn't on the Mac's adb (the razr's "isn't on the Mac's adb (adb mdns services: no adb-ZY22MQL54Q)"
+# + rc 3) PARKS: no try counted, no retries; the runner re-arms it only once that device is on adb. 11-27..12-02:
+# screen-record-nonroot.sh was retried every ~30 min (130 tries) with the razr off, and every look in between logged
+# "every queued check is held". The job gets wdev=<adb mdns name> (wdevn=<name from tools/phone/devices.conf>).
+# dev_absent <log>: its rc 3 said its device isn't on adb - prints "<mdns name> <device name>".
+dev_absent() { local l m d
+  l=$(grep -E "isn't on the Mac's adb" "$1" 2>/dev/null | tail -1); [ -n "$l" ] || return 1
+  m=$(sed -nE 's/.*no (adb-[A-Za-z0-9_.-]+).*/\1/p' <<<"$l"); [ -n "$m" ] || return 1
+  d=$(awk -v m="$m" '$2 == m {print $1; exit}' "$phone/devices.conf" 2>/dev/null)
+  echo "$m ${d:-$m}"; }
+# dev_on_adb <mdns name>: that device is on the Mac's adb (`adb devices`, state device). One adb call per
+# QUEUE_ADB_TTL (30) s, cached in $Q/adb.now - cheap enough for every runner loop.
+dev_on_adb() { local t= now; now=$(date +%s)
+  { read -r t < "$Q/adb.now"; } 2>/dev/null
+  if ! { [ -n "$t" ] && [ $((now - t)) -lt "${QUEUE_ADB_TTL:-30}" ]; } 2>/dev/null; then
+    { echo "$now"; perl -e 'alarm shift; exec @ARGV' 10 "${QUEUE_ADB:-$HOME/Library/Android/sdk/platform-tools/adb}" devices 2>/dev/null; } > "$Q/adb.now.$$" \
+      && mv -f "$Q/adb.now.$$" "$Q/adb.now"
+  fi
+  awk -v m="$1" 'NR > 1 && index($1, m) == 1 && $2 == "device" {f=1} END {exit !f}' "$Q/adb.now" 2>/dev/null; }
+# job_wdev <job> <mdns> <name>: park it for that device, any rc 3 backoff dropped (it runs as soon as the device is
+# back); prints 1 when it wasn't parked for that device already (the board's step goes out once).
+job_wdev() { local tmp p=; grep -qx "wdev=$2" "$1" 2>/dev/null || p=1; tmp=$(mktemp "$1.XXXX") || return 1
+  { grep -vE '^(wdevn?|after)=' "$1"; printf 'after=0\nwdev=%s\nwdevn=%s\n' "$2" "$3"; } > "$tmp" && mv -f "$tmp" "$1" && echo "$p"; }
 # alive_runner <pid>: that pid runs a queue runner (not a recycled pid).
 alive_runner() { [ -n "$1" ] && kill -0 "$1" 2>/dev/null && ps -p "$1" -o command= 2>/dev/null | grep -q queue; }
 runner_up() { alive_runner "$(cat "$Q/runner.lock/pid" 2>/dev/null || cat "$Q/runner.pid" 2>/dev/null)"; }
@@ -1036,6 +1059,7 @@ EOS
     if [ -z "$go" ] && [ "${AWAY:-0}" = 1 ] && ( [ "$rel" = 1 ] && cd "$VR/$cwd" 2>/dev/null || cd "$cwd" 2>/dev/null; closes_game "${cmd[@]}" ); then
       echo "$(date +%T) $n: would close the game left running (nobody playing) - skipped, stays queued"; return 0; fi
     screen_held "$n" && return 0
+    if [ "$task" != "$go" ] && [ -n "${wdev:-}" ] && ! dev_on_adb "$wdev"; then echo "$(date +%T) $n: waiting for ${wdevn:-$wdev} on adb - parked, no tries until it shows up"; return 0; fi
     if [ "$task" != "$go" ] && ! shipped "$need" "$qt"; then echo "$(date +%T) $n: waits for its ship (${need:0:9}) - skipped, the jobs behind it run"; return 0; fi
     return 1; }
   # first_waiting <job> <go>: a job sorting before <job>, not in this window's sel, that the next window would run
@@ -1044,7 +1068,7 @@ EOS
     for f in "$Q"/*.job; do
       [ "$f" \< "$j" ] || break
       case " ${sel[*]} " in *" $f "*) continue ;; esac
-      need=; qt=0; task=; after=0; tries=0; cwd=; rel=0; screen=; wscreen=; cmd=(); . "$f"
+      need=; qt=0; task=; after=0; tries=0; cwd=; rel=0; screen=; wscreen=; wdev=; wdevn=; cmd=(); . "$f"
       # A task-specific test request must not yield forever to a job it cannot select next window.
       [ -z "$go" ] || [ "$go" = all ] || [ "$task" = "$go" ] || continue
       job_held "$go" >/dev/null && continue
@@ -1053,7 +1077,7 @@ EOS
   select_jobs() { local go=$1 j; sel=(); held=0
     for j in "$Q"/*.job; do
       [ -f "$j" ] || continue
-      task=; need=; qt=0; cwd=; rel=0; after=0; tries=0; screen=; wscreen=; cmd=(); . "$j"
+      task=; need=; qt=0; cwd=; rel=0; after=0; tries=0; screen=; wscreen=; wdev=; wdevn=; cmd=(); . "$j"
       [ -z "$go" ] || [ "$go" = all ] || [ "$task" = "$go" ] || continue
       job_held "$go" "$(basename "$j" .job)" && { held=$((held + 1)); continue; }
       sel+=("$j")
@@ -1263,7 +1287,8 @@ EOS
           # run = a finger came. Nobody touched it and it burnt the phone's time: precond - at QUEUE_PRECOND_MAX (3)
           # tries a verdict ("FAIL precondition: <why>"), never an endless rc 3 loop while the phone sits idle.
           idl=$("$phone/idle.sh" 2>/dev/null | sed -n 's/.*idle=\([0-9]*\).*/\1/p')
-          kind=$(rc3_kind $((t1 - t0)) "$idl"); ws=$(screen_wrong "$log") && kind=screen; util_rec J "$t0" "$t1" "$kind" "$n"
+          kind=$(rc3_kind $((t1 - t0)) "$idl"); ws=$(screen_wrong "$log") && kind=screen; wd=$(dev_absent "$log") && kind=device
+          util_rec J "$t0" "$t1" "$kind" "$n"
           if [ "$kind" = precond ]; then
             pt=$(rc3_precond "$j")
             if [ "${pt:-0}" -ge "${QUEUE_PRECOND_MAX:-3}" ]; then
@@ -1275,7 +1300,12 @@ EOS
           fi
         fi
         if [ $rc = 3 ]; then
-          if [ "$kind" = screen ]; then   # the wrong screen: a wait, never a try (screen_held holds it from now on)
+          if [ "$kind" = device ]; then   # its device isn't on adb: parked, never a try (job_held re-arms it when it shows up)
+            read -r wdm wdn <<<"$wd"; echo "$(date +%T) $n: $wdn isn't on the Mac's adb - parked, waiting for $wdn on adb (no retries until it shows up)"
+            # The board hears it once per parking (job_wdev prints 1 only when it wasn't parked for that device yet).
+            [ "$(job_wdev "$j" "$wdm" "$wdn")" = 1 ] && user_sh "$(printf 'powos agents task set %q --step %q >/dev/null 2>&1 || true' "$task" \
+              "$QUEUED_STEP: waiting for $wdn on adb")" &
+          elif [ "$kind" = screen ]; then   # the wrong screen: a wait, never a try (screen_held holds it from now on)
             job_wscreen "$j" "$ws"; ph=folded; [ "$ws" = cover ] && ph=unfolded
             echo "$(date +%T) $n: waits for the $ws screen (phone $ph) - stays queued, no try counted"
           else
