@@ -1,5 +1,5 @@
 #!/bin/bash
-# lanes: phone
+# lanes: emu phone
 # find-my.sh (board find-my-devices-ring-and-locate; queue: queue.sh add --close <task> tools/phone/verify/find-my.sh):
 # the phone's own Find my device code (devices/FindMy.kt) answers ring / ring_stop / locate - no touch, and polite:
 #  1. ring at 5% of the player volume (6 s at most), the alarm volume left alone (args volume < 1), answered ringing:true;

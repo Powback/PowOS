@@ -1,5 +1,5 @@
 #!/bin/bash
-# lanes: phone
+# lanes: emu phone
 # needs: ship:apk
 # tools/phone/verify/pow-apps-reachable.sh: the auto .pow apps are never greyed out as offline while the .pow network
 # works (the user 11-27: "Pow apps all greyed out as offline while the network works"; WebApps.kt / WebAppSync.Reach:

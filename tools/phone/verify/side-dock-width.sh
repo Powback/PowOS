@@ -1,5 +1,5 @@
 #!/bin/bash
-# lanes: phone
+# lanes: emu phone
 # The launcher and PowOS AI fill the width with a side dock (board side-dock-on-the-right-launcher-and-ai-chat-aren; the
 # user, 2026-11-23: "A launcher is not full width if the docking is on the right"), folded and unfolded, left and
 # right: the launcher's window keeps clear of the dock only while the dock is shown beside it, otherwise no reserve on

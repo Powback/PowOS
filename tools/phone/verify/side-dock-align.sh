@@ -1,5 +1,5 @@
 #!/bin/bash
-# lanes: phone
+# lanes: emu phone
 # The side dock's alignment (shell/ui/dockalign.ts), folded and unfolded, left and right, top and bottom: bottom keeps
 # every pinned app at the column's foot on screen with the recents above it (they scroll, the pinned don't); top keeps
 # the pinned group at the column's top. Tried with state.ts dockTry/dockAlignTry (this page only, never stored: the
