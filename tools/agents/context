@@ -17,6 +17,8 @@ script, 25 re-read process scripts (worktree.sh, land.sh, handbook), 482 raw gre
 The pack (in priority order, each section capped, total <= --budget):
   rules        the standard rules block (worktree, land.sh, git stash, CI, queue) - what agents re-read land.sh for
   task         the board task (+ step, note, commits one line each, latest check verdicts)
+  ask          the user's own words of every ask linked to the task (verbatim), coordinator-inbox mail naming it, and
+               its phone screenshots pulled read-only to ~/.cache/powos-context/images/<task>/ (Read them: they are the report)
   files        files the brief names + `where` hits, each with line anchor, matching lines, and its outline
   together     files usually changed together with those (git history) - the triplets/tests/docs edits drag in
   checks       tests, gate scenes and verify scripts that cover the files (`where --files`), + how to queue one
@@ -581,7 +583,7 @@ def board_task(task):
     task row and its checks are asked at once, and once per run."""
     if task in _BOARD:
         return _BOARD[task]
-    cf = os.path.join(CACHE_DIR, 'board-' + re.sub(r'[^\w.-]', '_', task) + '.json')
+    cf = os.path.join(CACHE_DIR, 'board2-' + re.sub(r'[^\w.-]', '_', task) + '.json')
     try:  # the board answers in ~10 s: a task read in the last BOARD_TTL s (the coordinator's own call) is reused
         import time
         if time.time() - os.path.getmtime(cf) < BOARD_TTL:
@@ -598,22 +600,124 @@ def board_task(task):
     return _BOARD[task]
 
 
+# The ask behind a task (12-02: the drawer-order agent fixed the wrong thing because its pack carried neither the
+# user's words nor the report's screenshot). Asks live in the board's user_ask table (linked to a task by
+# `task set --ask`), the manager's mail to the coordinator in the inbox file, screenshots on the phone.
+INBOX = os.environ.get('POWOS_CONTEXT_INBOX', os.path.expanduser('~/.cache/powos-coordinator-inbox.jsonl'))
+IMAGE_DIR = os.environ.get('POWOS_CONTEXT_IMAGE_DIR', os.path.expanduser('~/.cache/powos-context/images'))
+IMAGE_RE = re.compile(r'(/[\w.@+-]+(?:/[\w.@+-]+)+\.(?:jpe?g|png|webp))\b', re.I)
+SCREEN_SPLIT = re.compile(r'\n\s*\[What\'s on my screen')
+
+
+def ask_words(text):
+    """The user's own words of an ask: the text before the screen dump the AI overlay appends, and the one line that
+    says what was under the overlay."""
+    words = SCREEN_SPLIT.split(text, 1)[0].strip()
+    under = re.search(r'^\[under the PowOS AI overlay:[^\n]*\]', text, re.M)
+    return words, under.group(0) if under else ''
+
+
+def phone_image(task, path):
+    """Pull one phone image read-only (`su cat` through adb exec-out: nothing is written on the phone) into
+    IMAGE_DIR/<task>/, once per task. Returns the local path, or '' (not an image, phone away)."""
+    if not re.fullmatch(r'/[\w./@+-]+', path) or '..' in path:
+        return ''
+    d = os.path.join(IMAGE_DIR, re.sub(r'[^\w.-]', '_', task))
+    local = os.path.join(d, os.path.basename(path))
+    if os.path.isfile(local) and os.path.getsize(local) > 0:
+        return local
+    # PowOS paths (/run/powos-app/..., /home/...) are inside the Linux root; Android paths are as they are
+    dev = path if re.match(r'/(data|sdcard|storage)/', path) else '/data/powos/root' + path
+    cmd = os.environ.get('POWOS_CONTEXT_IMAGE_CMD')
+    argv = [cmd, dev] if cmd else [os.path.join(HERE, '..', 'phone', 'adb.sh'), 'exec-out', f"su -c 'cat {dev}'"]
+    try:
+        r = subprocess.run(argv, capture_output=True, timeout=30)
+    except Exception:
+        return ''
+    data = r.stdout
+    if r.returncode != 0 or not (data[:3] == b'\xff\xd8\xff' or data[:8] == b'\x89PNG\r\n\x1a\n' or data[8:12] == b'WEBP'):
+        return ''
+    try:
+        os.makedirs(d, exist_ok=True)
+        with open(local + '.part', 'wb') as f:
+            f.write(data)
+        os.replace(local + '.part', local)
+    except OSError:
+        return ''
+    return local
+
+
+def inbox_mail(ids):
+    """Coordinator-inbox messages (the phone manager's mail) naming the task or one of its asks, newest last."""
+    out = []
+    try:
+        with open(INBOX) as f:
+            for ln in f:
+                try:
+                    m = json.loads(ln)
+                except ValueError:
+                    continue
+                body = m.get('body') or ''
+                if isinstance(m, dict) and any(i and i in body for i in ids):
+                    out.append(m)
+    except OSError:
+        pass
+    return out[-3:]
+
+
+def task_ask(task, row, asks):
+    """The ask section: each linked ask's words verbatim, the inbox mail naming it, its images as local paths."""
+    linked = sorted((a for a in asks if isinstance(a, dict) and a.get('task') == task), key=lambda a: int(a.get('at') or 0))
+    out, words_all, imgs = [], [], []
+    def img(p):
+        if p not in imgs:
+            imgs.append(p)
+    try:
+        for p in json.loads(row.get('images') or '[]'):
+            if isinstance(p, str):
+                img(p.split('#')[0].strip())
+    except ValueError:
+        pass
+    for a in linked:
+        words, under = ask_words(a.get('text') or '')
+        words_all.append(words)
+        out.append(f"user ask {a.get('id')} (via {a.get('by') or '?'}), verbatim:")
+        out += ['  > ' + ln for ln in cap(words, 500).split('\n')]
+        if under:
+            out.append('  ' + under)
+        for p in IMAGE_RE.findall(a.get('text') or ''):
+            img(p)
+    for m in inbox_mail([task] + [a.get('id') for a in linked]):
+        out.append(f"mail from {m.get('from', '?')} {m.get('time', '')[:16]}:")
+        out += ['  > ' + ln for ln in cap(m.get('body') or '', 400).split('\n')]
+    if imgs:
+        out.append('images of the report (Read them before deciding what to fix):')
+        for p in imgs[:6]:
+            local = phone_image(task, p) if p.startswith('/') else ''
+            out.append(f"  - {local}  (phone {p})" if local else f"  - {p}  (on the phone, not pulled: tools/phone/pull-root.sh)")
+    if not out:
+        out.append('no user ask is linked to this task (powos agents ask list): the title/note above are all there is')
+    return '\n'.join(out), '\n'.join(words_all)
+
+
 def _board_fetch(task):
     from concurrent.futures import ThreadPoolExecutor
-    powos = os.path.join(HERE, '..', '..', 'bin', 'powos')
+    powos = os.environ.get('POWOS_CONTEXT_POWOS') or os.path.join(HERE, '..', '..', 'bin', 'powos')
     def ask(*args):
         try:
             r = subprocess.run([powos, 'agents', *args], capture_output=True, text=True, timeout=25)
             return json.loads(r.stdout or '[]')
         except Exception:
             return []
-    with ThreadPoolExecutor(2) as ex:
+    with ThreadPoolExecutor(3) as ex:
         f1 = ex.submit(ask, 'task', 'list', '--all', '--json', '--id', task)
         f2 = ex.submit(ask, 'check', 'list', task, '--json')
+        f3 = ex.submit(ask, 'ask', 'list', '--json')
         rows = [t for t in (f1.result() or []) if isinstance(t, dict) and t.get('id') == task]
         checks = f2.result()
+        asks = f3.result()
     if not rows:
-        return ('', '')
+        return ('', '', '')
     t = rows[0]
     out = [f"board task {t['id']}: {t.get('title', '')}  [{t.get('truth') or t.get('status')}; owner {t.get('owner') or '-'}]"]
     for k in ('step', 'note', 'why'):
@@ -626,16 +730,17 @@ def _board_fetch(task):
     for c in (checks if isinstance(checks, list) else [])[-5:]:
         if isinstance(c, dict):
             out.append(f"  check {c.get('job', '')} {c.get('state', '')} {(c.get('line') or c.get('name') or '')[:160]}")
-    return ('\n'.join(out), f"{t.get('title', '')}. {t.get('step', '')}. {t.get('note', '')}")
+    atext, awords = task_ask(task, t, asks if isinstance(asks, list) else [])
+    return ('\n'.join(out), f"{awords}\n{t.get('title', '')}. {t.get('step', '')}. {t.get('note', '')}".strip(), atext)
 
 
 # ---- assemble
 
 def build(repo, brief, task, budget):
     sections = []  # (name, text, token cap)
-    ttext = ''
+    ttext = atext = ''
     if task:
-        ttext, tbrief = board_task(task)
+        ttext, tbrief, atext = board_task(task)
         brief = (brief + '\n' + tbrief) if brief else tbrief
     brief = re.split(r'\n#+ Context pack\b', brief)[0]  # a brief that already carries a pack: not its file list
     ask = ask_text(brief)
@@ -770,6 +875,7 @@ def build(repo, brief, task, budget):
     head = f"# Context pack ({repo.sha[:8]}{', task ' + task if task else ''})\n"
     if ttext:
         sections.insert(0, ('task', ttext, 1200))
+        sections.insert(1, ('ask', atext, 1500))
     out = [head]
     used = toks(head) + toks(RULES)
     for name, text, c in sections:
