@@ -72,8 +72,10 @@ echo "$verdict"
 judge
 case $verdict in
 SKIP*)
-  r=$(tool timer_start "{seconds:60,name:'$TNAME'}"); echo "nothing live: PowOS timer '$TNAME' started: $r"
-  case "$r" in *'"ok":true'*) started=1 ;; *) echo "SKIP nothing live and PowOS's timer didn't start ($r)"; echo "out: $OUT"; exit 5 ;; esac
+  # hcall strips every " from the answer (base.sh), so a JSON match on '"ok":true' never matched (12-01: a timer that
+  # started read as "didn't start", SKIP rc 5 every run): the answer is reduced in the page to ok / ERR <json>.
+  r=$(tool timer_start "{seconds:60,name:'$TNAME'}" 'v=>v&&v.ok?"ok":"ERR "+JSON.stringify(v)'); echo "nothing live: PowOS timer '$TNAME' started: $r"
+  case "$r" in ok) started=1 ;; *) echo "SKIP nothing live and PowOS's timer didn't start ($r)"; echo "out: $OUT"; exit 5 ;; esac
   for _ in 1 2 3 4 5; do sleep 2; judge; case $verdict in OK*) break ;; esac; done
   case $verdict in SKIP*) verdict="FAIL PowOS's own timer runs but nothing is live: the shade has no countdown and the bar no pill" ;; esac
   case $verdict in OK*) case $got in *'"kind":"timer"'*) ;; *) verdict="FAIL with PowOS's timer running the bar's live state has no timer: $got" ;; esac ;; esac

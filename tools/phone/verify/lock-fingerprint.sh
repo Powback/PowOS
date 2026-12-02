@@ -15,14 +15,26 @@ cd "$(dirname "$0")/../../.." || exit 1
 A=tools/phone/adb.sh
 . tools/phone/verify/window-lock.sh
 window_lock lock-fingerprint 60 || exit 3
-focus() { "$A" shell "dumpsys window | grep -m1 mCurrentFocus" </dev/null | tr -d '\r'; }
-locked() { "$A" shell "dumpsys window policy | grep -m1 -E 'isKeyguardShowing|showing='" </dev/null | tr -d '\r'; }
-lockface() { "$A" shell "dumpsys activity activities | grep -c 'PowosLockActivity'" </dev/null | tr -d '\r'; }
+# The resumed activities on every display, not the first mCurrentFocus: with a second display up (the razr's
+# "ConnectedPcPresentation", 12-01) that line named the presentation window and the face, resumed on the phone's
+# screen, was never seen - a SKIP every run. Whole dumps read on the Mac (no grep -m1 closing adb's pipe mid-dump).
+focus() { "$A" shell "dumpsys activity activities" </dev/null 2>/dev/null | tr -d '\r' | grep -E 'ResumedActivity' | sed 's/^ *//' | sort -u | tr '\n' ' '; }
+locked() { "$A" shell "dumpsys window policy" </dev/null 2>/dev/null | tr -d '\r' | grep -m1 -E 'isKeyguardShowing|showing=' ; }
+lockface() { "$A" shell "dumpsys activity activities" </dev/null 2>/dev/null | tr -d '\r' | grep -c 'PowosLockActivity'; }
 
 # 1. Locked, the face up.
-"$A" shell "echo \$(( \$(date +%s) + 8 )) > /data/local/tmp/powos-selfinput; input keyevent KEYCODE_SLEEP; sleep 2; input keyevent KEYCODE_WAKEUP" </dev/null; sleep 2.5
+# Up to 8 s for the face: without root it comes as a full-screen intent a moment after the screen-off start is refused
+# (LockFace.kt FSI_AFTER_MS). The keyguard locked but no face by then is the product's miss: FAIL, not SKIP.
+"$A" shell "echo \$(( \$(date +%s) + 12 )) > /data/local/tmp/powos-selfinput; input keyevent KEYCODE_SLEEP; sleep 2; input keyevent KEYCODE_WAKEUP" </dev/null
+up=""
+for _ in $(seq 1 16); do sleep 0.5; case "$(focus)" in *PowosLock*) up=1; break ;; esac; done
 echo "focus: $(focus) | $(locked)"
-case "$(focus)" in *PowosLock*) ;; *) echo "SKIP: the lock face isn't in front after the screen went off and on ($(focus))"; exit 0 ;; esac
+if [ -z "$up" ]; then
+  case "$(locked)" in
+    *true*) echo "FAIL: the keyguard is locked but the PowOS lock face isn't resumed 8 s after the screen went off and on ($(focus))"; exit 1 ;;
+    *) echo "SKIP: the screen off and on didn't lock the phone (a lock delay / no lock screen) - the face can't come up ($(locked))"; exit 0 ;;
+  esac
+fi
 
 # 2. The sensor as the page has it (informational, but an in-display spot must be drawn).
 sensor=$(tools/phone/cdp.sh eval lock 'new Promise((ok)=>{const H=window.__powosHost;const r=H.resolve;const id=987101;const t=setTimeout(()=>{H.resolve=r;ok("timeout")},5000);H.resolve=(i,v)=>{if(i===id){clearTimeout(t);H.resolve=r;const fp=document.querySelector(".lock-fp")?.getBoundingClientRect();ok(JSON.stringify({sensor:v,drawn:fp?[Math.round(fp.left+fp.width/2),Math.round(fp.top+fp.height/2),Math.round(fp.width/2)]:null,hint:document.querySelector(".lock-hint")?.textContent}))}else r(i,v)};window.PowosHost.postMessage(JSON.stringify([id,"lock.sensor","[]"]))})' 2>&1 | tail -1)
