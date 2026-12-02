@@ -85,12 +85,16 @@ PYO
 }
 wwc_extra() { close_canvas
   for t in $MINE_T; do hcall tasks.remove "[$t]" "()=>'ok'" >/dev/null; done; MINE_T=""; }
-# start <pkg>: its task (started now if it has none: then removed at the end); echoes the id.
-start() { local id; id=$(tid "$1")
+# start <pkg>: its task AFTER the launch - the newest of its tasks (tasks.list is newest first); one the launch made
+# (none of its before) is removed at the end. Echoes the id.
+# 12-01 mig-windows FAIL "Chrome's task 4016 isn't a side ([4066,...])": the id was read BEFORE the launch - the user's
+# older Chrome task (4016, its web window) - while the launch put Chrome in front as task 4066, the one the switcher
+# and Open Canvas offer. The older task was kept as it is; only the task now in front is the check's to drag.
+start() { local id0 id=""; id0=$(tid "$1")
   sh_ "monkey -p $1 -c android.intent.category.LAUNCHER 1" >/dev/null; sleep 2
-  if [ -z "$id" ]; then
-    for _ in 1 2 3 4 5 6; do id=$(tid "$1"); [ -n "$id" ] && break; sleep 0.5; done
-    [ -n "$id" ] && MINE_T="$MINE_T $id"; fi
+  for _ in 1 2 3 4 5 6; do id=$(tid "$1"); [ -n "$id" ] && break; sleep 0.5; done
+  [ -n "$id" ] && [ "$id" != "$id0" ] && MINE_T="$MINE_T $id"
+  [ -n "$id0" ] && [ "$id" != "$id0" ] && echo "start $1: its task was $id0, the launch made $id (the one used)" >&2
   echo "$id"; }
 # The injected drag is the tools' own input (window-lock.sh's powos-selfinput), not the user's touch.
 selfinput() { sh_ "echo \$(( \$(date +%s) + 8 )) > /data/local/tmp/powos-selfinput"; }

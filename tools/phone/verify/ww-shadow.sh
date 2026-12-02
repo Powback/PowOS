@@ -24,12 +24,13 @@ bad() { log "FAIL $*"; fail=1; }
 WW_DEADLINE=250
 export CDP_TIMEOUT_S=${CDP_TIMEOUT_S:-20}
 . "$here/ww-lib.sh"
-MINE="" CALC_MINE=0
+MINE="" CALC_MINE=0 SAVED=0
 restore() {
   [ "${RESTORED:-0}" = 1 ] && return 0; RESTORED=1
   WW_DEADLINE=$((SECONDS + 40))
   CDP_TIMEOUT_S=8 ev "globalThis.__wwShadow?.stop()" >/dev/null 2>&1
   for w in $MINE; do ww_close "$w"; done
+  [ "${SAVED:-0}" = 1 ] && CDP_TIMEOUT_S=8 ev "importShim('./ui/webwindows.tsx').then(m=>{const s=globalThis.__wwShadowSaved;if(!s)return 'none';m.update(s.id,{x:s.x,y:s.y,w:s.w,h:s.h,restore:s.restore});if(s.minimised)m.minimise(s.id);delete globalThis.__wwShadowSaved;return 'ok'})" >/dev/null 2>&1
   [ "$CALC_MINE" = 1 ] && sh_ "am force-stop $CALC"
   true
 }
@@ -56,11 +57,22 @@ r=$(ev "$(cat "$here/ww-shadow.js")")
 key=$(ev "importShim('./state.ts').then(m=>(m.apps.value.find(a=>String(a.key).startsWith('a:$CALC'))||{}).key||'')")
 [ -n "$key" ] || { log "SKIP no drawer key for $CALC"; exit 3; }
 [ -z "$(sh_ "pidof $CALC")" ] && CALC_MINE=1
-before=$(wwids)
+# Its web windows by the host's key (the component it resolved to - 12-02: the drawer's a:...Calculator/.Calculator is
+# the host's a:...Calculator/com.android.calculator2.Calculator), not every window: a window of another app opening
+# meanwhile is not this one.
+before=$(wwids "a:$CALC/")
 r=$(ev "importShim('./state.ts').then(m=>m.launch('$key')).then(()=>'ok',e=>'ERR '+e)"); [ "$r" = ok ] || { bad "launch $key: $r"; exit 1; }
-id=$(wwnew 30 "$before" | tail -1)
-[ -n "$id" ] || { bad "no new web window for $key within 30 s"; exit 1; }
-MINE=$id
+id=$(wwnew "$([ -n "$before" ] && echo 6 || echo 30)" "$before" "a:$CALC/" | tail -1)
+if [ -n "$id" ]; then MINE=$id
+elif [ -n "$before" ]; then
+  # 12-02 check-lanes FAIL "no new web window ... within 30 s": a Calculator window was already open (the user's, or
+  # one an earlier check left minimised) and the launch raised it - an app has one window. That window is used as it
+  # is: its frame and state saved on the page here and put back by restore, never closed.
+  id=$(echo "$before" | head -1)
+  r=$(ev "importShim('./ui/webwindows.tsx').then(m=>{const w=m.webWins.value.find(w=>w.id===${id#w});if(!w)return 'ERR gone';globalThis.__wwShadowSaved={id:w.id,x:w.x,y:w.y,w:w.w,h:w.h,minimised:!!w.minimised,restore:w.restore};return 'ok'},e=>'ERR '+e)")
+  [ "$r" = ok ] || { bad "the open $CALC window $id: $r"; exit 1; }
+  SAVED=1; log "reusing the open $CALC window $id (no new one: the launch raised it); its frame is put back at the end"
+else bad "no new web window for $key within 30 s"; exit 1; fi
 for i in $(seq 1 15); do [ "$(wwel "$id" "e=>e.querySelector('.webwindow-body.live')?'live':'no'")" = live ] && break; sleep 1; done
 # The window at half the work area, its bottom right (ww-resize.sh's wwclear): room to grow up and left, near the dock.
 place() { ev "importShim('./ui/webwindows.tsx').then(m=>{const a=m.workArea(),W=Math.round((a.right-a.left)*0.5),H=Math.round((a.bottom-a.top)*0.5);m.placeWindow(${id#w},{x:a.right-W-56,y:a.bottom-H-64,w:W,h:H});return 'ok'},e=>'ERR '+e)"; }
