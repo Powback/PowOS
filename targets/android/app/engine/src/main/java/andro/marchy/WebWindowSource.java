@@ -432,8 +432,17 @@ public final class WebWindowSource {
         }
         MAIN.post(() -> {
             SystemIME i = ime;
-            android.view.inputmethod.InputConnection ic = i == null ? null
-                : i.getInputView().onCreateInputConnection(new android.view.inputmethod.EditorInfo());
+            if (i == null)
+                return;
+            // The view IMM serves now, as the IME sees it: after a touch on home's page that may be the WebView, whose
+            // connection takes the text away from the window (the bug this judges) - then nothing is committed.
+            android.view.View served = i.servedView();
+            if (served != i.getInputView()) {
+                Log.w(TAG, "keyboard text for a web window: the keyboard serves "
+                    + (served == null ? "no view" : served.getClass().getSimpleName()) + ", not the window's input");
+                return;
+            }
+            android.view.inputmethod.InputConnection ic = served.onCreateInputConnection(new android.view.inputmethod.EditorInfo());
             if (ic == null) {
                 Log.w(TAG, "keyboard text for a web window: no input connection");
                 return;
@@ -658,10 +667,27 @@ public final class WebWindowSource {
         userTouch(handle, masked, e);
     }
 
+    /**
+     * Main thread, after a touch on window [handle] ends: the keyboard typing into it keeps the focus on its hidden input.
+     * The touch reached home's WebView, which takes the view focus on its up - and with it IMM's connection, so the
+     * keyboard stayed up but the next letters went to the page, not the window ([SystemIME.reclaimFocus]).
+     */
+    private static void reclaimFocus(long handle) {
+        boolean bound;
+        synchronized (IME_LOCK) {
+            bound = imeHandle == handle;
+        }
+        SystemIME i = ime;
+        if (bound && i != null && i.reclaimFocus())
+            Log.i(TAG, "keyboard focus back on the web window's input after a touch on it");
+    }
+
     /** The user's touch on window [handle]: what lets KWin's keyboard ask raise the keyboard ([TapKeyboard]). */
     private static void userTouch(long handle, int masked, MotionEvent e) {
         TapKeyboard t = tapsOf(handle);
         long now = e.getEventTime();
+        if (masked == MotionEvent.ACTION_UP || masked == MotionEvent.ACTION_CANCEL)
+            MAIN.post(() -> reclaimFocus(handle));
         if (masked == MotionEvent.ACTION_DOWN) {
             t.down(now, e.getX(), e.getY());
         } else if (masked == MotionEvent.ACTION_UP && t.up(now, e.getX(), e.getY())) {

@@ -7,9 +7,12 @@ WebWindowSource.toggleKeyboard). Its own X11 app (ww-kb-probe.py: a PySide6 line
 windows), never Steam or a game. Steps:
   button  the window's bar has a "Keyboard" button
   up      a tap on it: dumpsys input_method mInputShown=true
-  typed   text committed through the keyboard's own text-input path (webwindows.imeText: InputConnection.commitText ->
-          WINDOW_SINK.text -> nativeSendWindowTextInput, WebWindowSource.java) - never `input text`/keyevent, whose key
-          events skip the InputConnection and so proved nothing of the user's typing
+  touch   a real tap on the window's body (the user's tap on the field): it reaches home's WebView, which takes the
+          view focus - the keyboard stays up and must stay the WINDOW's (12-02: the IME's text went to the page)
+  typed   text committed through the view IMM serves now, as the IME would (webwindows.imeText: the focused view's
+          InputConnection.commitText -> WINDOW_SINK.text -> nativeSendWindowTextInput, WebWindowSource.java; the WebView
+          served = "not the window's input", a FAIL) - never `input text`/keyevent, whose key events skip the
+          InputConnection and so proved nothing of the user's typing
   down    a second tap on the button: the keyboard goes (mInputShown=false), judged with the host's own log around
           that tap ("keyboard button: down for a web window")
   enter   up again, Enter through the same path: the probe writes the field's text (= the typed word) and quits
@@ -66,6 +69,15 @@ def button(w):
     js = ("(()=>{const e=document.querySelector('.webwindow[data-wwid=\"%s\"]');const b=e&&e.querySelector('%s');"
           "if(!b)return '';const r=b.getBoundingClientRect(),d=devicePixelRatio;return r.width<1?'':"
           "Math.round((r.left+r.width/2)*d)+' '+Math.round((r.top+r.height/2)*d)})()") % (w[1:], BTN.replace("'", "\\'"))
+    v = p.eval("home", js)
+    return v if isinstance(v, str) and v else None
+
+
+def body(w):
+    """The window's body centre in screen px (below its bar), or None."""
+    js = ("(()=>{const e=document.querySelector('.webwindow[data-wwid=\"%s\"]');if(!e)return '';"
+          "const r=e.getBoundingClientRect(),d=devicePixelRatio;return r.width<1?'':"
+          "Math.round((r.left+r.width/2)*d)+' '+Math.round((r.top+r.height*0.6)*d)})()") % w[1:]
     v = p.eval("home", js)
     return v if isinstance(v, str) and v else None
 
@@ -131,16 +143,32 @@ if not p.wait(lambda: shown() is True, 4):
     c.result("")
 c.pass_("up: the keyboard shows")
 
-c.step("typed (the keyboard's commitText path)")
+c.step("touch (a real tap on the window's body)")
+at = body(w)
+if not at:
+    c.fail(f"touch: no body rect for {w}")
+    c.result("")
+mark = p.log_mark()
+self_input(f"input tap {at}")
+# past TapKeyboard's 250 ms raise and the reclaim posted after the up (no line when the focus never left)
+p.wait(lambda: "keyboard focus back" in p.logcat_since(mark, TAG), 1.5)
+log = p.logcat_since(mark, TAG)
+open(os.path.join(OUT, "logcat-touch.txt"), "w").write(log)
+c.log(f"after the tap at {at}: {' | '.join(ln.split(': ', 1)[-1] for ln in log.splitlines() if 'keyboard' in ln)[-300:] or 'no keyboard line'}")
+c.check(shown() is True, "touch: the keyboard stayed up through a tap on the window",
+        f"touch: the tap on the window put the keyboard down (mInputShown={shown()})")
+
+c.step("typed (the view the IME serves after the tap)")
 mark = p.log_mark()
 try:
     bound = p.bridge("webwindows.imeText", [WORD, False])
 except BridgeError as e:
     c.env(f"no webwindows.imeText on home ({e}) - an APK before the keyboard's test path")
-log = p.wait(lambda: "chars committed" in p.logcat_since(mark, TAG) and p.logcat_since(mark, TAG), 4) or ""
+log = p.wait(lambda: (lambda l: l if ("chars committed" in l or "not the window's input" in l) else None)(
+    p.logcat_since(mark, TAG)), 4) or ""
 open(os.path.join(OUT, "logcat-typed.txt"), "w").write(log)
-c.check(bound is True and "keyboard text for a web window" in log,
-        f"typed: '{WORD}' committed into {w} through the keyboard's input connection",
+c.check(bound is True and "chars committed" in log,
+        f"typed: '{WORD}' committed into {w} through the input connection the keyboard serves after the tap",
         f"typed: the keyboard types into no web window (imeText={bound}; log: {log.strip()[-200:] or 'nothing'})")
 
 c.step("down (a second tap on the button)")

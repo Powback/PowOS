@@ -483,9 +483,40 @@ public final class SystemIME {
      */
     boolean keyboardIsOurs() {
         if (ownsKeyboard()) return true;
-        if (!hiddenInput.isEnabled()) return false;
         View focused = activity.getCurrentFocus();
-        return focused == null || !focused.onCheckIsTextEditor();
+        return focusLent(hiddenInput.isEnabled(), false, focused != null && focused.onCheckIsTextEditor());
+    }
+
+    /**
+     * The keyboard is this object's but the view focus is lent to a view that is no text editor ([keyboardIsOurs]'s
+     * second case): [enabled] the hidden input is in use, [focusedHere] it has the focus, [otherIsEditor] the focused
+     * view is a text editor (home's own field: then the keyboard is the page's). Pure: TapKeyboardTest.
+     */
+    static boolean focusLent(boolean enabled, boolean focusedHere, boolean otherIsEditor) {
+        return enabled && !focusedHere && !otherIsEditor;
+    }
+
+    /**
+     * The focus back on the hidden input while the keyboard is ours but a touch on home's page lent it to the WebView
+     * ([focusLent]): with the WebView focused, IMM serves the WebView's InputConnection and the IME's commits went to
+     * the page instead of the Linux window (board keyboard-doesn-t-open-for-text-fields-in-wine-li: a code typed into
+     * the EA app's field never arrived). The IME is restarted on the hidden input. True: taken back.
+     */
+    boolean reclaimFocus() {
+        View focused = activity.getCurrentFocus();
+        if (!focusLent(hiddenInput.isEnabled(), hiddenInput.hasFocus(), focused != null && focused.onCheckIsTextEditor()))
+            return false;
+        hiddenInput.requestFocus();
+        if (imm == null) imm = activity.getSystemService(InputMethodManager.class);
+        if (imm != null) imm.restartInput(hiddenInput);
+        return true;
+    }
+
+    /** The view the IME's text goes to now: the window's focused view when IMM serves it, else null. */
+    View servedView() {
+        View focused = activity.getCurrentFocus();
+        if (imm == null) imm = activity.getSystemService(InputMethodManager.class);
+        return focused != null && imm != null && imm.isActive(focused) ? focused : null;
     }
 
     /** The keyboard up for this object's hidden input, whatever else of the window had it (home's own page). */
