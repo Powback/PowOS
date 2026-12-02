@@ -188,6 +188,14 @@ The board shows window checks failing by timeout or waiting days for a free phon
     Gate ww-resize-cost LH1 (lower frames, their shadows' masks, `.page-under`'s mask: at most 4 paints a pass):
     before (HEAD) `.page-under` (mask) 121x, lower frames 180x + their masks 180x, lower shadows' masks 180x -> FAIL;
     after 3x / 6x / 4x / 4x -> PASS. Owed: the phone's timed check (`ww-resize.sh`, kate corner).
+  - 12-02 RS8 (shell): the dragged frame drew its rounded inset edge and the RS7 ring from its own box, so every
+    resize move re-rastered its whole layer. While its shadow is a 9-slice (only during a resize drag), the slice's
+    pieces draw the ring and the edge (shell.css RS8; snapped accent = the shadow's `ww-snapped` class, since a
+    `:has(+ .ww-snapped)` rule repainted `.page-under` and the AI panel at each snap), and the grips and the size label
+    are their own layers. Gate ww-resize-cost over 2x60 moves: frame 120x at 31% -> 2x at 14%; the label 120x at 1%
+    (its text); the pieces 5x a drag at 10% (snap toggles). New gate check RS8 (control on the old CSS: FAIL 120x).
+    Still left: the bar repaints once a move (110x at 4%) - its rounded glass is drawn from its width; a 3-slice of
+    the bar's background would stop it.
 - [x] 0.6 Each failing check on the board gets one line: real bug, check bug, or environment.
   Done 11-10: seven board tasks got a "0.6" step line; the table is in `docs/research/window-bench.md` "11-10
   baseline". None of the failures was a judged real bug: they were check bugs or the environment, most of them home's

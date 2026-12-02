@@ -9252,7 +9252,11 @@ function rs6Fails(by, vw, passes) {
   const bad = [...by].filter(([k, v]) => !v.mask && v.n > 2 * passes && (RS6_FULL.test(k) || v.max > vw / 2));
   const say = (l) => l.map(([k, v]) => `${k} ${v.n}x (max ${pct(v.max)}% of the page)`).join(", ");
   const hole = [...by].filter(([k, v]) => !bad.some(([b]) => b === k) && LH1_HOLE(k) && v.n > LH1_EDGE * passes);
+  // RS8 (12-02: 120x at 31% of the page before): the dragged frame (the top one, `.focused`) draws no ring or edge of
+  // its own while its shadow is a 9-slice (shell.css RS8): its content layer paints at the drag's edges only.
+  const frame = [...by].filter(([k, v]) => !v.mask && /^div\.webwindow\b.*\.focused\b/.test(k) && v.n > LH1_EDGE * passes);
   return [
+    ...(frame.length ? [`RS8: the dragged frame repainted on resize moves: ${say(frame)} - its ring and edge belong to its shadow's 9-slice pieces (shell.css RS8), its grips and label to their own layers`] : []),
     ...(bad.length ? [`RS6: a resize move repainted page-wide content: ${say(bad)} - a move may repaint only the window's own layers and masks`] : []),
     ...(hole.length ? [`LH1: a resize move repainted page layers for the dragged window's hole: ${say(hole)} - lifted over home for the drag, its hole leaves the masks once (webwindows.tsx liftStart) and nothing under it repaints per move`] : []),
   ];

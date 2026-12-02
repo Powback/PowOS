@@ -4087,6 +4087,9 @@ function WindowShadow({ win, z, focused }: { win: WebWin; z: number; focused: bo
   // write dropped "sliced": the whole shadow showed at the render's box beside the pieces).
   const s = sliced.get(win.id);
   const b = s ?? shadowBox(win);
+  // RS8: a sliced shadow's pieces draw the resize ring (shell.css), the accent on a snapped tile size.
+  const v = resizeView.value;
+  const snapped = !!s && v?.id === win.id && !!v.snapped;
   const style = {
     left: `${b.x}px`,
     top: `${b.y}px`,
@@ -4096,7 +4099,7 @@ function WindowShadow({ win, z, focused }: { win: WebWin; z: number; focused: bo
     // Its mask (the windows above it): WebWindowsOn's cutAll, after the render.
   };
   return (
-    <div class={`ww-shadow ${focused ? "focused" : ""} ${reflowing.value === win.page ? "ww-reflow" : ""} ${s ? "sliced" : ""}`} data-wwid={win.id} style={style}>
+    <div class={`ww-shadow ${focused ? "focused" : ""} ${reflowing.value === win.page ? "ww-reflow" : ""} ${s ? "sliced" : ""} ${snapped ? "ww-snapped" : ""}`} data-wwid={win.id} style={style}>
       <div style={{ inset: `${SHADOW_PAD}px` }} />
     </div>
   );

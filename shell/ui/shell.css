@@ -4255,6 +4255,22 @@ html[data-sideways] .home.dock-right:not(.wide) > .bar { margin-right: var(--sid
 .ww-s9-in { position: absolute; border-radius: var(--radius); box-shadow: var(--lift-window); }
 .ww-shadow.focused .ww-s9-in { box-shadow: var(--lift-window-focused); }
 .page-windows:has(.webwindow.ww-resizing) :is(.webwindow, .ww-shadow, .ww-shadow > div:first-child, .webwindow > .webwindow-title) { will-change: transform; }
+/* RS8 (gate ww-resize-cost 12-02: the dragged frame repainted its whole layer, 120x at 31% of the page over 120 moves -
+   its rounded inset edge and the RS7 ring are drawn from its box, so each size change re-rastered all of it): while its
+   shadow is a 9-slice the frame draws neither - the slice's pieces carry the ring and the edge (stretched along their
+   length only: exact), and what moves inside the frame (the grips, the size label) is its own layer, so a move repaints
+   nothing of the frame. A shadow is sliced only through a resize drag; it is the frame's previous sibling
+   (webwindows.tsx Frame). Not sliced (masked, too small): the frame draws its own, as before. */
+.ww-shadow.sliced + .webwindow.ww-resizing:not(.maximised) { box-shadow: none; outline: none; }
+.ww-shadow.sliced .ww-s9-in {
+  box-shadow: var(--lift-edge), var(--lift-window);
+  outline: var(--frame) solid color-mix(in srgb, var(--color-foreground) 60%, transparent); outline-offset: var(--frame);
+}
+.ww-shadow.sliced.focused .ww-s9-in { box-shadow: var(--lift-edge), var(--lift-window-focused); }
+/* The snapped tile size's accent: the shadow's own class (WindowShadow), not a :has() on the frame - toggling that
+   repainted `.page-under` and the AI panel at each snap (gate RS6 FAIL, 5x a drag). */
+.ww-shadow.sliced.ww-snapped .ww-s9-in { outline-color: var(--color-accent); }
+.webwindow.ww-resizing :is(.ww-grip, .ww-outline-size) { will-change: transform; }
 .ww-tile-menu {
   position: absolute; top: 40px; right: 8px; z-index: 2; display: flex; flex-direction: column; min-width: 160px;
   padding: 6px; border-radius: var(--radius); box-shadow: var(--lift);
