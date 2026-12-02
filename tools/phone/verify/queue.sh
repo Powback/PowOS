@@ -336,7 +336,7 @@ dev_absent() { local l m d
   echo "$m ${d:-$m}"; }
 # dev_on_adb <mdns name>: that device is on the Mac's adb (`adb devices`, state device). One adb call per
 # QUEUE_ADB_TTL (30) s, cached in $Q/adb.now - cheap enough for every runner loop.
-dev_on_adb() { local t= now; now=$(date +%s)
+dev_on_adb() { local t='' now; now=$(date +%s)
   { read -r t < "$Q/adb.now"; } 2>/dev/null
   if ! { [ -n "$t" ] && [ $((now - t)) -lt "${QUEUE_ADB_TTL:-30}" ]; } 2>/dev/null; then
     { echo "$now"; perl -e 'alarm shift; exec @ARGV' 10 "${QUEUE_ADB:-$HOME/Library/Android/sdk/platform-tools/adb}" devices 2>/dev/null; } > "$Q/adb.now.$$" \
@@ -345,7 +345,7 @@ dev_on_adb() { local t= now; now=$(date +%s)
   awk -v m="$1" 'NR > 1 && index($1, m) == 1 && $2 == "device" {f=1} END {exit !f}' "$Q/adb.now" 2>/dev/null; }
 # job_wdev <job> <mdns> <name>: park it for that device, any rc 3 backoff dropped (it runs as soon as the device is
 # back); prints 1 when it wasn't parked for that device already (the board's step goes out once).
-job_wdev() { local tmp p=; grep -qx "wdev=$2" "$1" 2>/dev/null || p=1; tmp=$(mktemp "$1.XXXX") || return 1
+job_wdev() { local tmp p=''; grep -qx "wdev=$2" "$1" 2>/dev/null || p=1; tmp=$(mktemp "$1.XXXX") || return 1
   { grep -vE '^(wdevn?|after)=' "$1"; printf 'after=0\nwdev=%s\nwdevn=%s\n' "$2" "$3"; } > "$tmp" && mv -f "$tmp" "$1" && echo "$p"; }
 # alive_runner <pid>: that pid runs a queue runner (not a recycled pid).
 alive_runner() { [ -n "$1" ] && kill -0 "$1" 2>/dev/null && ps -p "$1" -o command= 2>/dev/null | grep -q queue; }
