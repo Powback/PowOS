@@ -4055,7 +4055,13 @@ const Handles = memo(function Handles({ id, zones }: { id: number; zones: string
   );
 });
 
-/** RZ4: the live size outline round a frame being resized, its size (screen px) in it; brighter on a snapped tile size. */
+/**
+ * RZ4: the live size outline round a frame being resized, its size (screen px) in it; brighter on a snapped tile size.
+ * RS7 (ww-resize 12-01, kate edge 87 missed vsyncs; gate ww-resize-cost: `.ww-outline` repainted 182x at 32% of the
+ * page over 180 moves, beside the frame's own 180x at 31%): its ring is the FRAME's CSS outline now (shell.css RS7,
+ * `.ww-resizing` / `.ww-snapped`), painted with the frame repaint each move already costs; this element only holds the
+ * label, so its own layer paints nothing as the frame grows.
+ */
 function ResizeOutline({ win, leaving }: { win: WebWin; leaving: boolean }) {
   const k = win.scale ?? 1;
   const v = resizeView.value;
@@ -4305,7 +4311,7 @@ function previewOf(id: number) {
  */
 function frameClass(win: WebWin, focused: boolean, sizing: boolean, auto: boolean): string {
   const shown = auto && barReveal.value === win.id;
-  const on: [boolean, string][] = [[!!win.restore, "maximised"], [!!win.live, "live"], [focused, "focused"], [sizing, "ww-resizing"], [gripsOn.value === win.id, "ww-grips"], [reflowing.value === win.page, "ww-reflow"], [zoomPreview.value?.id === win.id, "ww-zooming"], [auto, "ww-bar-auto"], [shown, "ww-bar-shown"]];
+  const on: [boolean, string][] = [[!!win.restore, "maximised"], [!!win.live, "live"], [focused, "focused"], [sizing, "ww-resizing"], [sizing && !!resizeView.value?.snapped, "ww-snapped"], [gripsOn.value === win.id, "ww-grips"], [reflowing.value === win.page, "ww-reflow"], [zoomPreview.value?.id === win.id, "ww-zooming"], [auto, "ww-bar-auto"], [shown, "ww-bar-shown"]];
   return ["webwindow", ...on.filter(([b]) => b).map(([, c]) => c)].join(" ");
 }
 

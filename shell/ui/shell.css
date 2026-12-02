@@ -4197,13 +4197,17 @@ html[data-sideways] .home.dock-right:not(.wide) > .bar { margin-right: var(--sid
 .webwindow.ww-grips .ww-swap { transition-duration: var(--spring-fast-ms); opacity: 0.9; pointer-events: auto; }
 /* RZ4: the live size outline while a window is resized: a ring in the theme's foreground, the accent on a tile size. */
 .ww-outline {
-  position: absolute; inset: calc(-1 * var(--frame)); border-radius: var(--radius); pointer-events: none; display: grid; place-items: center;
-  box-shadow: 0 0 0 var(--frame) var(--color-foreground); opacity: 0.6;
+  position: absolute; inset: calc(-1 * var(--frame)); pointer-events: none; display: grid; place-items: center;
   animation: ww-drop-in var(--spring-fast-ms) var(--spring-fast);
-  transition: box-shadow var(--spring-fast-ms) var(--spring-fast), opacity var(--spring-fast-ms) var(--spring-fast);
+  transition: opacity var(--spring-fast-ms) var(--spring-fast);
 }
-.ww-outline.snapped { box-shadow: 0 0 0 var(--frame) var(--color-accent); opacity: 1; }
 .ww-outline.leaving { opacity: 0; }
+/* RS7 (webwindows.tsx ResizeOutline): the ring is the frame's own outline, painted with the frame's repaint each move
+   already costs; a second frame-sized layer (the old box-shadow ring on .ww-outline) re-rastered ~32% of the page a move. */
+.webwindow.ww-resizing:not(.maximised) {
+  outline: var(--frame) solid color-mix(in srgb, var(--color-foreground) 60%, transparent); outline-offset: var(--frame);
+}
+.webwindow.ww-resizing.ww-snapped:not(.maximised) { outline-color: var(--color-accent); }
 .ww-outline-size { padding: 6px 12px; border-radius: 999px; font: var(--text-small) var(--font-body); color: var(--color-foreground); }
 /* LH1 (webwindows.tsx liftStart): while a resize drag lifts the app's layer over home's surface, nothing of the page shows
    over its body and no hole is under its bar. The bar is drawn solid in the theme's surface (no wallpaper or widget
