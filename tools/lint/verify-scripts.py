@@ -59,7 +59,8 @@ def check_sh(path, text):
             continue
         err = py_ok("\n".join(body), f"{path}:{i + 2}")
         if err:
-            out.append(f"{path}:{i + 1}: the python heredoc doesn't compile: {err}")
+            # the range lets tools/lint/delta-filter.py block only when the push touched this heredoc
+            out.append(f"{path}:{i + 1}: the python heredoc doesn't compile (lines {i + 1}-{i + 2 + len(body)}): {err}")
     return out
 
 

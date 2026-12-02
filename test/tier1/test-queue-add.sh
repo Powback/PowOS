@@ -222,6 +222,19 @@ rm -rf "$VQ"/*.job "$VQ"/emu
 out=$(rq add t2 inner-check.sh); out2=$(rq add t3 dummy.sh)
 { [ "$(ls "$VQ"/*.job 2>/dev/null | wc -l)" -eq 2 ] && ! ls "$VQ"/emu/*.job >/dev/null 2>&1; } && ok "default lane: phone-only and unmarked checks stay on the phone" || bad "default lane: phone/unmarked stay on the phone" "$out $out2"
 rm -rf "$VQ"/*.job "$VQ"/emu
+# 12-02 --try-emu: one emulator trial of a phone-only check without editing its header; the `bash x.sh` bypass (the
+# marker was read from "bash") is refused now; hardware names and --close stay refused.
+out=$(rq add --dev emu t2 bash inner-check.sh); rc=$?
+{ [ $rc = 2 ] && grep -q "says phone only" <<<"$out" && grep -q -- "--try-emu" <<<"$out" && ! ls "$VQ"/emu/*.job >/dev/null 2>&1; } && ok "12-02: --dev emu ... bash <phone-only>.sh is refused (names --try-emu)" || bad "12-02: bash bypass refused" "rc=$rc $out"
+out=$(rq add --try-emu t2 inner-check.sh); rc=$?; j=$(ls "$VQ"/emu/*.job 2>/dev/null | head -1)
+{ [ $rc = 0 ] && [ -n "$j" ] && grep -q "emulator TRIAL" <<<"$out" && grep -q "try-emu" "$j" && ! ls "$VQ"/*.job >/dev/null 2>&1 && grep -q '^# lanes: phone$' "$VA/inner-check.sh"; } && ok "12-02: --try-emu queues one emulator run, header untouched" || bad "12-02: --try-emu queues" "rc=$rc $out"
+rm -rf "$VQ"/*.job "$VQ"/emu
+out=$(rq add --try-emu --close t2 inner-check.sh); rc=$?
+{ [ $rc = 2 ] && grep -q "not the task's proof" <<<"$out"; } && ok "12-02: --try-emu --close refused" || bad "12-02: --try-emu --close" "rc=$rc $out"
+printf '#!/bin/bash\n# lanes: phone\necho hi\n' > "$VA/steam-x.sh"; chmod +x "$VA/steam-x.sh"
+out=$(rq add --try-emu t2 steam-x.sh); rc=$?
+{ [ $rc = 2 ] && grep -q "phone-hardware" <<<"$out"; } && ok "12-02: --try-emu still refuses hardware checks" || bad "12-02: --try-emu hardware" "rc=$rc $out"
+rm -rf "$VQ"/*.job "$VQ"/emu "$VA/steam-x.sh"
 # 12-01 check-quality class 1 (15 rc 127 in 35 days): a script of this worktree that isn't on origin is refused - the
 # runner runs origin's copy and would die rc 127 there.
 rm -f "$VQ"/*.job

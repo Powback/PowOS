@@ -12,6 +12,7 @@ while read -r _lref lsha _rref rsha; do
   [ "$lsha" = "$zero" ] && continue
   base=$rsha
   [ "$rsha" = "$zero" ] && base=$(git merge-base "$lsha" origin/main 2>/dev/null || echo "$lsha")
+  export LINT_BASE=$base   # changed-lints.sh: line lints block only on what this range adds or changes
   while IFS= read -r f; do changed+=("$f"); done < <(git diff --name-only --diff-filter=AM "$base" "$lsha" 2>/dev/null)
 done
 # The lints themselves (complexity: shell TS + apps UIs + Kotlin; tsc; the shellcheck ratchet; the hack registry) live in
