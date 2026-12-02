@@ -8,8 +8,8 @@ FakePhone(tmp) writes into tmp:
              logcat, wm - all reading/writing state.json, with the phone's real rules where checks tripped on them:
              `cmd dreams start-dreaming` is root-only and the verb is start-dreaming; a notification posted as root is
              listed under no package; Somnambulator does nothing unless state["somnambulator"] is true.
-  cdp.sh     `cdp.sh eval <page> <js>`: the js run in node with a fake page (window.__powosHost / PowosHost bridge,
-             localStorage, document) and printed as cdp.ts prints (JSON.stringify(v, null, 1)). The bridge's methods
+  cdp.sh     `cdp.sh eval <page> <js>`: the js run with a fake page (window.__powosHost / PowosHost bridge, localStorage,
+             document) in cdp-page.js - one node per FakePhone, reached over tmp/cdp.sock, close() stops it - and printed as cdp.ts prints (JSON.stringify(v, null, 1)). The bridge's methods
              answer from state.json; args that aren't a JSON array are refused as the host refuses them
              ("cannot be converted to JSONArray"). state["cdp_fail"] = N: the next N calls are transport misses.
   on         state["on"] = [{"when": "<command prefix>", "set": {...}}]: the phone's reaction to a check's own
@@ -23,8 +23,32 @@ import json
 import os
 import stat
 import subprocess
+import sys
+import time
+import weakref
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+class Clock:
+    """Real epoch plus skipped polling delays; subprocess I/O keeps its real timeout.
+
+    Inject into powcheck only, never the global time module: node/adb and signal's
+    watchdog still run normally. Each fake phone starts with a fresh offset.
+    """
+    def __init__(self):
+        self.elapsed = 0.0
+
+    def time(self):
+        return time.time() + self.elapsed
+
+    def sleep(self, seconds):
+        if seconds < 0:
+            raise ValueError("sleep length must be non-negative")
+        self.elapsed += seconds
+
+    def __getattr__(self, name):
+        return getattr(time, name)
 
 STATE0 = {
     "settings": {"secure": {}, "system": {}},
@@ -140,14 +164,28 @@ for i, r in enumerate(st.get("on", [])):
 if out: print("\n".join(out))
 '''
 
-CDP = r'''#!/usr/bin/env node
-const fs = require("fs"), vm = require("vm"), path = require("path");
-const S = process.env.FAKE_STATE, st = JSON.parse(fs.readFileSync(S, "utf8"));
-const save = () => fs.writeFileSync(S, JSON.stringify(st));
-fs.appendFileSync(path.join(path.dirname(S), "cdp.log"), process.argv.slice(2).join(" ").slice(0, 2000) + "\n");
-const [cmd, page, js] = process.argv.slice(2);
-if (st.cdp_fail > 0) { st.cdp_fail--; save(); console.log("cdp: adb: phone offline"); process.exit(2); }
-if (cmd !== "eval") process.exit(2);
+CDP = r'''// The fake page as one long-lived node per fake phone (a node start per call was ~185 ms of the suite's time, 56 calls
+// in one focus-modes run): cdp.sh sends its argv over tmp/cdp.sock, gets {out, rc}. One request at a time, each with
+// state.json read fresh as the per-call process read it; once answered (or its caller gone) a request saves nothing.
+const fs = require("fs"), vm = require("vm"), path = require("path"), net = require("net");
+const S = process.argv[2];
+let busy = Promise.resolve();
+net.createServer({ allowHalfOpen: true }, c => {  // cdp.sh half-closes after its argv; the answer still goes back
+  let b = "", gone = false;
+  c.on("error", () => gone = true);
+  c.on("data", d => b += d);
+  c.on("close", () => gone = true);
+  c.on("end", () => { busy = busy.then(() => new Promise(r => handle(JSON.parse(b), (out, rc) => { if (!gone) c.end(JSON.stringify({ out, rc })); r(); }, () => gone))); });
+}).listen(path.join(path.dirname(S), "cdp.sock"), () => console.log("ready"));
+function handle(argv, reply, isGone) {
+let done = false;
+const end = (out, rc) => { if (!done) { done = true; reply(out, rc); } };
+const st = JSON.parse(fs.readFileSync(S, "utf8"));
+const save = () => { if (!done && !isGone()) fs.writeFileSync(S, JSON.stringify(st)); };
+fs.appendFileSync(path.join(path.dirname(S), "cdp.log"), argv.join(" ").slice(0, 2000) + "\n");
+const [cmd, page, js] = argv;
+if (st.cdp_fail > 0) { st.cdp_fail--; save(); return end("cdp: adb: phone offline\n", 2); }
+if (cmd !== "eval") return end("", 2);
 const methods = {
   "notifications.list": () => ({ items: st.notifs.map(n => ({ key: n.key, pkg: n.pkg, title: n.title, text: n.text, time: 1, clearable: true })), snooze: st.snooze !== false }),
   "notifications.dismiss": ([k]) => { st.notifs = st.notifs.filter(n => n.key !== k); return true; },
@@ -211,6 +249,7 @@ const window = {
     try { args = JSON.parse(aj); } catch { args = null; }
     if (st.no_answer > 0) { st.no_answer--; save(); return; }  // the bridge's own 8 s timeout says "no answer"
     setTimeout(() => {
+      if (done) return;  // answered already: a per-call process had exited by now
       if (!Array.isArray(args)) return host.reject(id, "Value " + aj + " cannot be converted to JSONArray");
       if (!methods[m]) return host.reject(id, "unknown method " + m);
       try { const v = methods[m](args); save(); host.resolve(id, v); } catch (e) { host.reject(id, String(e)); }
@@ -230,9 +269,23 @@ Object.assign(window, ctx);
 (async () => {
   let v;
   try { v = await vm.runInNewContext(js, ctx); } catch (e) { v = String(e && e.stack || e); }
-  console.log(JSON.stringify(v, null, 1));
-  process.exit(0);
+  end(String(JSON.stringify(v, null, 1)) + "\n", 0);
 })();
+}
+'''
+
+CDP_CLIENT = r'''
+import json, os, socket, sys
+s = socket.socket(socket.AF_UNIX)
+s.connect(os.path.join(os.path.dirname(os.path.abspath(__file__)), "cdp.sock"))
+s.sendall(json.dumps(sys.argv[1:]).encode())
+s.shutdown(socket.SHUT_WR)
+b = b""
+while d := s.recv(65536):
+    b += d
+r = json.loads(b)
+sys.stdout.write(r["out"])
+sys.exit(r["rc"])
 '''
 
 ADB = r'''#!/bin/sh
@@ -254,11 +307,22 @@ class FakePhone:
         for name in ("su", "cmd", "dumpsys", "settings", "input", "am", "logcat", "wm", "pm", "content"):
             self._w(os.path.join("bin", name), BIN)
         self._w("adb.sh", ADB)
-        self._w("cdp.sh", CDP)
+        self._w("cdp-page.js", CDP)
+        self._w("cdp.sh", f"#!{sys.executable} -IS" + CDP_CLIENT)  # one shebang word: Linux passes "-I -S" as one argument
+        self.page = subprocess.Popen(["node", self.p("cdp-page.js"), self.state_path], stdout=subprocess.PIPE, text=True)
+        self._stop = weakref.finalize(self, self.page.kill)
+        if self.page.stdout.readline().strip() != "ready":
+            raise RuntimeError("fake page (node) did not start")
         self._w("idle.sh", '#!/usr/bin/env python3\nimport json,os\ns=json.load(open(os.path.join(os.path.dirname(__file__),"state.json")))\nprint(f"idle={s[\'idle\']} screen={s[\'screen\']}")\n')
         self._w("shot.sh", '#!/usr/bin/env python3\nimport json,os,shutil,sys\ns=json.load(open(os.path.join(os.path.dirname(__file__),"state.json")))\nshutil.copy(s["shot_png"],sys.argv[1]) if s.get("shot_png") else sys.exit(3)\nprint("saved",sys.argv[1])\n')
         self.env = {"A": self.p("adb.sh"), "POWCHECK_CDP": self.p("cdp.sh"), "POWCHECK_IDLE": self.p("idle.sh"),
                     "POWCHECK_SHOT": self.p("shot.sh"), "FAKE_STATE": self.state_path, "POWCHECK_RETRY_S": "0", "POWCHECK_PROBE_MS": "200"}
+
+    def close(self):
+        """Stop the fake page's node (also done when the FakePhone is collected)."""
+        self._stop()
+        self.page.wait()
+        self.page.stdout.close()
 
     def p(self, name):
         return os.path.join(self.d, name)
@@ -285,4 +349,17 @@ class FakePhone:
             return []
 
     def run(self, argv, env=None, **kw):
+        # Explicit test runner, not a production environment switch or sitecustomize.
+        if argv[0] == sys.executable:
+            argv = [argv[0], os.path.abspath(__file__), *argv[1:]]
         return subprocess.run(argv, text=True, capture_output=True, env=env or {**os.environ, **self.env}, timeout=60, **kw)
+
+
+if __name__ == "__main__":
+    import runpy
+    from pathlib import Path
+    sys.path.insert(0, str(Path(HERE).parents[2] / "tools/phone/verify/lib"))
+    import powcheck
+    powcheck.time = Clock()
+    sys.argv = sys.argv[1:]
+    runpy.run_path(sys.argv[0], run_name="__main__")

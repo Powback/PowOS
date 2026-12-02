@@ -1,0 +1,70 @@
+#!/usr/bin/env python3
+"""ww-resize.py's decisions.
+Run all of them through test/tier1/test-powcheck.py (the one runner); this file alone: python3 test/tier1/powcheck/test_ww_resize.py"""
+import os  # noqa: F401
+import sys  # noqa: F401
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from common import load_check  # noqa: E402,F401
+
+
+class WwResizeDecisions(unittest.TestCase):
+    """ww-resize.py (12-01: 18 check FAILs in 35 days were its own INCONCLUSIVE/budget lines): what is a FAIL, what is
+    not judged, and the frame/KWin/load arithmetic carried over from the shell version unchanged."""
+
+    def setUp(self):
+        self.m = load_check("ww-resize")
+
+    def test_frames_missed_late_held(self):
+        p = 8333333
+        # presented at 0 (dropped), 1p, 3p (1 missed: its buffer GPU-done late -> late), 6p (2 missed, done early -> held), +200 ms idle.
+        rows = [(0, 0, 0), (0, p, p), (0, 3 * p, 3 * p - 1), (0, 6 * p, p), (0, 6 * p + 200_000_000, 0)]
+        lat = f"{p}\n" + "\n".join(" ".join(map(str, r)) for r in rows)
+        n, miss, mx, late, held = self.m.frames(lat)
+        self.assertEqual((n, miss, late, held), (4, 3, 1, 2))  # presented 0 = not shown, dropped
+        self.assertEqual(mx, round(3 * p / 1e6, 1))  # the 200 ms idle gap is not a hitch
+        self.assertEqual(self.m.frames(""), (0, 0, 0, 0, 0))
+        self.assertEqual(self.m.frames(f"{p}\n0 9223372036854775807 0\n"), (0, 0, 0, 0, 0))  # pending rows dropped
+
+    def test_kwin(self):
+        kl = ("x window task 3 frames: last 5 s 40 commits, 40 drawn\nx window task 3 resized: 16 commits\n"
+              "x window task 3 frames: last 5 s 30 commits, 27 drawn")
+        self.assertEqual(self.m.kwin_frames(kl), (70, 67))
+        self.assertFalse(self.m.kwin_lost(70, 67))  # 3 <= 70//20+1
+        self.assertTrue(self.m.kwin_lost(70, 60))
+        self.assertFalse(self.m.kwin_lost(0, 0))
+
+    def test_resized_follows_half_the_finger(self):
+        self.assertTrue(self.m.resized([0, 0, 1000, 800], [0, 0, 850, 800], -300, 0))
+        self.assertFalse(self.m.resized([0, 0, 1000, 800], [0, 0, 900, 800], -300, 0))
+        self.assertFalse(self.m.resized([0, 0, 1000, 800], [0, 0, 700, 750], -300, -200))
+        self.assertFalse(self.m.resized(None, [0, 0, 1, 1], -300, 0))
+
+    def test_cpu_load_names_only_others(self):
+        s = ("kate edge in trace: CPU over the drag (1000 ms): com.powos.app 1400, kate 900, Broforce 800, "
+             "/system/bin/surfaceflinger 900\nkate corner in trace: CPU over the drag (1000 ms): steam 700")
+        self.assertEqual(self.m.cpu_load(s, "kate", "kate edge"), "Broforce 800 ms of 1000 ms")
+
+    def test_diagnostic_product_vs_capture(self):
+        self.assertEqual(self.m.diag_class("VALID diagnostic only: window=4", 0), "valid")
+        self.assertEqual(self.m.diag_class("INCONCLUSIVE diagnostic: window container lost its corner radius during the drag", 1), "fail")
+        self.assertEqual(self.m.diag_class("INCONCLUSIVE diagnostic: blur remains while pause requested", 1), "fail")
+        # 11-10 22:43-23:15's check FAILs: the capture's own misses are not judged.
+        for why in ("invalid capture delimiters or order", "device watcher observed no confirmed resize; inspect diagnostic.stderr",
+                    "capture not bracketed by page state", "missing exact window container"):
+            self.assertEqual(self.m.diag_class(f"INCONCLUSIVE diagnostic: {why}", 1), "inconclusive", why)
+
+    def test_blank_and_verdict(self):
+        self.assertEqual(self.m.blank_frames("189 frames, 0 blank, 0 changed >25%, worst diff 8%"), 0)
+        self.assertEqual(self.m.blank_frames("120 frames, 3 blank, 9 changed >25%, worst diff 80%"), 3)
+        self.assertIsNone(self.m.blank_frames("no frames: crop 8x8+0+0 of 1080: ffmpeg gave no output"))
+        content = bytes((x * 37) % 256 for x in range(64))
+        self.assertEqual(self.m.blank_count([content, content, bytes(64), bytes([128]) * 64], 64)[0], 2)
+        self.assertEqual(self.m.end_kind(1, ["budget"]), "fail")  # a measured miss stands
+        self.assertEqual(self.m.end_kind(0, ["no safe resize zone"]), "notnow")  # was "FAIL budget/INCONCLUSIVE"
+        self.assertEqual(self.m.end_kind(0, []), "pass")
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=1)

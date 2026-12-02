@@ -209,3 +209,25 @@ prints how many scenes it will render up front, and stops at once when SHOTS_ONL
 
 Next biggest after this: land.sh on a Kotlin push (266 s, not broken down: land.sh prints no step times - next lever
 is per-step timings in its output) and `queue.sh add` at ~40 s.
+
+### 12-02: powcheck-speed (the check agents' biggest shared-tool cost)
+
+`test/tier1/test-powcheck.py` (95 tests) ran 5-6 min on the Mac - over run-all.sh's 300 s per-file timeout. Profiled
+unchanged (per class: Migrated 146 s, MigratedMisc 111 s, Bridge 54 s, the rest < 10 s each): the time was the fake
+phone, not the checks - polling sleeps, and one `node` start (~185 ms) per `cdp.sh` call (56 in one focus-modes run).
+- **Injected clock** (`fakephone.Clock`): powcheck's `time` in the tests and in every check the fake phone runs; a
+  sleep advances virtual time, so waits and budgets keep their meaning (a timeout is still a timeout - test_wait), no
+  real device deadline or assertion changed. 351 -> 272 s.
+- **One node per fake phone** (`cdp-page.js` over `tmp/cdp.sock`, a 45 ms Python client as `cdp.sh`): same answers,
+  state.json read fresh per call; a request saves nothing once answered or abandoned. 272 -> 120 s.
+- **Split per check** (`test/tier1/powcheck/test_*.py` + `common.py`; the rebase hot spot for parallel migration
+  agents); `test-powcheck.py` stays the one runner (files in parallel, `--serial`, name filter). 95 tests, same
+  method bodies (AST-compared).
+
+| run (identical 95 tests) | wall |
+|---|---|
+| before, Mac, serial in-process | 351 s (315 s in a quieter run) |
+| clock only, Mac, serial | 272 s |
+| after, Mac, serial in-process | **120 s** (146 s through the runner `--serial`) |
+| after, Mac, runner (parallel files) | 75-86 s (the Mac at load 9-15; process spawn is the floor) |
+| after, `tools/agents/tier1.sh test-powcheck` on .58 | **4.8 s** (16 s job incl. 10 s image build) |
