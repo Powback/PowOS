@@ -2,7 +2,9 @@
  * DO1 (board folded-drawer-same-order-as-unfolded): the launcher's apps come in the same order on the cover screen and
  * the inner one - the same sections, the same apps in each, read the same way (left to right, row by row) - and the
  * search results top to bottom the same (the cover screen's read top-down while the inner one's read bottom-up: the
- * launcher's alignment default, top folded, decided it; align.ts resultsBottomUp).
+ * launcher's alignment default, top folded, decided it; align.ts resultsBottomUp) - and placed the same: the sections
+ * stacked from the bar up on both screens (the user, 12-01, on the cover screen's launcher: "should be sorted like in
+ * unfolded" - folded they hung from the top, unfolded they sat over the bar; align.ts DEFAULT_OF launcher).
  *
  * drawerOrder(): opens the launcher on its sections, on "All", on a letter and searching, and returns, per view, its sections in
  * order and the apps of each as the eye reads them (by their cells' rows, then across). The gate runs it folded and
@@ -28,6 +30,19 @@ function snapshot() {
   });
 }
 
+/**
+ * Where the shown view sits in the list: "bottom" (stacked over the bar, the room above), "top" (the room below) or
+ * "fills" (no room to speak of: a list that scrolls).
+ */
+function placement() {
+  const list = document.querySelector(".drawer-page .drawer-list");
+  const kids = list ? [...list.children].map((k) => k.getBoundingClientRect()).filter((r) => r.height > 0) : [];
+  if (!kids.length) return "none";
+  const l = list.getBoundingClientRect();
+  const above = Math.min(...kids.map((r) => r.top)) - l.top, below = l.bottom - Math.max(...kids.map((r) => r.bottom));
+  return above > below + 24 ? "bottom" : below > above + 24 ? "top" : "fills";
+}
+
 /** The search results for [typed], top to bottom on screen (the rows' ids). */
 async function searched(S, typed) {
   S.query.value = typed;
@@ -43,6 +58,7 @@ export async function drawerOrder() {
   const S = await importShim("./state.ts");
   const D = await importShim("./ui/drawer.tsx");
   const out = {};
+  const place = {};
   for (const [view, letter] of [["sections", null], ["all", "All"], ["letter", "C"]]) {
     S.closeDrawer(true);
     await sleep(200);
@@ -51,11 +67,12 @@ export async function drawerOrder() {
     D.launcherLetter.value = letter;
     await sleep(400);
     out[view] = snapshot();
+    place[view] = placement();
   }
   D.launcherLetter.value = null;
   out.search = await searched(S, "s");
   S.closeDrawer(true);
-  return out;
+  return { ...out, place };
 }
 
 const names = (x) => x.map((g) => g.name).join(" | ");
@@ -70,10 +87,14 @@ function gridFails(view, f, u) {
   return fails;
 }
 
+/** Each view placed differently folded ([f]) and unfolded ([u]): drawerOrder's place. */
+const placeFails = (f = {}, u = {}) =>
+  Object.keys(f).filter((v) => f[v] !== u[v]).map((v) => `DO1 ${v}: placed ${f[v]} folded vs ${u[v]} unfolded`);
+
 /** The gate's comparison of [folded] and [unfolded] (drawerOrder's results): every difference, in words. */
 export function compareOrders(folded, unfolded) {
-  const fails = [];
-  for (const view of Object.keys(folded)) {
+  const fails = placeFails(folded.place, unfolded.place);
+  for (const view of Object.keys(folded).filter((v) => v !== "place")) {
     const f = folded[view], u = unfolded[view];
     if (!f?.length || !u?.length || !f[0].dom.length) {
       fails.push(`DO1 ${view}: nothing shown (folded ${JSON.stringify(f)}, unfolded ${JSON.stringify(u)})`);

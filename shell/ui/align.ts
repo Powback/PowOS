@@ -10,7 +10,7 @@
  *   search bar, the newest notification nearest the thumb, the control center's tiles low - and scrolls up for more.
  * Unset, unfolded is bottom and folded top (a coded default: stored() never writes it, so a later default can change) -
  * except the notifications: top folded and unfolded, the newest at the top (the user, 11-01 16:47: "Let's move the
- * notifications to the top"; DEFAULT_OF). Their stored pick moved to top once (shadeMoved), bottom still a choice.
+ * notifications to the top"; DEFAULT_OF), and the launcher: bottom on both (12-01, DEFAULT_OF). Their stored pick moved to top once (shadeMoved), bottom still a choice.
  * Shown as html[data-align-<surface>] - CSS only (shell.css "Alignment"), applied live; the other pages (the shade, the
  * launcher over an app) follow a pick on home through the storage event, no reload.
  */
@@ -31,7 +31,11 @@ addEventListener("resize", () => (wideShade.value = innerWidth >= 700));
 
 const DEFAULT: Record<AlignMode, Align> = { folded: "top", unfolded: "bottom" };
 /** The notification list's default: top, both modes (the user, 11-01 16:47: "Let's move the notifications to the top"). */
-const DEFAULT_OF: Partial<Record<AlignSurface, Record<AlignMode, Align>>> = { shade: { folded: "top", unfolded: "top" } };
+/**
+ * The launcher's: bottom, both modes (the user, 12-01, on the cover screen's launcher: "should be sorted like in
+ * unfolded" - folded its sections hung from the top, unfolded they sat over the bar, the search results read from it).
+ */
+const DEFAULT_OF: Partial<Record<AlignSurface, Record<AlignMode, Align>>> = { shade: { folded: "top", unfolded: "top" }, launcher: { folded: "bottom", unfolded: "bottom" } };
 const key = (s: AlignSurface, m: AlignMode) => `align.${s}.${m}`;
 const own = Object.fromEntries(
   (["launcher", "shade", "control"] as AlignSurface[]).flatMap((s) => (["folded", "unfolded"] as AlignMode[]).map((m) => [key(s, m), stored(key(s, m), "")])),
@@ -97,15 +101,10 @@ const modeOf = (s: AlignSurface): AlignMode => ((s === "launcher" ? dockMode.val
 export const alignTry = signal<Partial<Record<AlignSurface, Align>>>({});
 export const alignOf = (s: AlignSurface) => alignTry.value[s] ?? alignChoice(s, modeOf(s)).value;
 /**
- * The launcher's search results read bottom-up - the best match nearest the bar - on both screens, unless this mode's
- * launcher alignment is picked top or middle (the user's stored pick, or a check's alignTry). Not alignOf: its coded
- * default is top folded, which put the cover screen's results upside down against the inner screen's (board
- * folded-drawer-same-order-as-unfolded); the bar is at the foot on both screens, so unpicked both read from it.
+ * The launcher's search results read bottom-up - the best match nearest the bar - wherever the launcher is aligned
+ * bottom (the default on both screens, DEFAULT_OF), top-down when top or middle is picked (or a check's alignTry).
  */
-export function resultsBottomUp() {
-  const picked = alignTry.value.launcher ?? own[key("launcher", modeOf("launcher"))].value;
-  return !(ALIGNS as string[]).includes(picked) || picked === "bottom";
-}
+export const resultsBottomUp = () => alignOf("launcher") === "bottom";
 const shown = computed(() => (["launcher", "shade", "control"] as AlignSurface[]).map((s) => [s, alignOf(s)] as const));
 effect(() => {
   for (const [s, a] of shown.value) document.documentElement.dataset[`align${s[0].toUpperCase()}${s.slice(1)}`] = a;

@@ -3,7 +3,7 @@
  * AL1: unfolded, each surface - the launcher (over home in place, and the overlay over an app), the notifications, the
  * control center - in each mode puts its content where it says: bottom, the content's foot within 24 px of the
  * surface's (its inset: padding, the header row); middle, centred within 24 px; top, from the surface's top as before.
- * AL2: unset, unfolded is bottom and folded top (the notifications top both modes, 11-01). AL3: a pick in the settings applies on the page at once, no reload.
+ * AL2: unset, unfolded is bottom and folded top (the notifications top both modes, 11-01; the launcher bottom both, 12-01). AL3: a pick in the settings applies on the page at once, no reload.
  * AL4: the launcher reopened starts at its list's start in every mode, folded and unfolded (alignOpensAtStart).
  */
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -116,8 +116,10 @@ export async function alignDefaults(mode) {
   const A = await importShim("./ui/align.ts");
   A.alignTry.value = {};
   const fails = [];
-  // The notifications: top both modes (the user, 11-01 16:47: "Let's move the notifications to the top").
-  for (const s of ["launcher", "shade", "control"]) fails.push(...(await defaultsOf(A, s, mode, mode === "unfolded" && s !== "shade" ? "bottom" : "top")));
+  // The notifications: top both modes (the user, 11-01 16:47: "Let's move the notifications to the top"); the launcher
+  // bottom both (12-01: "should be sorted like in unfolded").
+  const want = (s) => (s === "launcher" ? "bottom" : mode === "unfolded" && s !== "shade" ? "bottom" : "top");
+  for (const s of ["launcher", "shade", "control"]) fails.push(...(await defaultsOf(A, s, mode, want(s))));
   return fails;
 }
 
