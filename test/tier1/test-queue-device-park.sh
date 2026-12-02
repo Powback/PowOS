@@ -6,6 +6,7 @@
 # job_wdev / job_held / select_jobs against a fake adb (QUEUE_ADB) whose `adb devices` lists the razr or not.
 # Before/after: tries per hour for a device-absent job, simulated over 6 h of runner loops (one every 10 min).
 set -uo pipefail
+# shellcheck disable=SC1090,SC2034  # jobs are sourced by path; their vars are read by the eval'd queue.sh functions
 src=$(cd "$(dirname "$0")/../.." && pwd)/tools/phone/verify/queue.sh
 fns=$(sed -n '/^rc3_requeue() {/,/echo "\$after"; }$/p; /^rc3_waits() {/p; /^dev_absent() {/,/echo "\$m \${d:-\$m}"; }$/p; /^dev_on_adb() {/,/2>\/dev\/null; }$/p; /^job_wdev() {/,/echo "\$p"; }$/p' "$src")
 sel=$(sed -n '/^  job_held() {/,/^    return 1; }$/p; /^  select_jobs() {/,/^    done; }$/p' "$src")
@@ -53,7 +54,7 @@ loop() { local j n log rc wd wdm wdn
     else mv "$j" "$Q/done/$n.job"; fi
   done; }
 mkjob() { printf 'task=screen-record-works-on-galaxy-and-razr\ntries=%s\nafter=%s\ncwd=.\nrel=0\nneed=\nqt=0\ncmd=(%q)\n' "$1" "$2" "$T/check.sh" > "$Q/$3.job"; }
-sim() { local i; runs=0; for i in $(seq 36); do loop; now=$((now + 600)); CLK=$now; done; }
+sim() { local _; runs=0; for _ in $(seq 36); do loop; now=$((now + 600)); CLK=$now; done; }
 
 # Before: the old rc 3 path (rc3_requeue backoff) for a job already past its 40th try, razr away 6 h.
 rm -f "$T/razr-on"; mkjob 130 0 20261127-180811-33996-old
