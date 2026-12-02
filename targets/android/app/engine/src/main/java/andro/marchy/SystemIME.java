@@ -473,6 +473,21 @@ public final class SystemIME {
         return hiddenInput.isEnabled() && hiddenInput.hasFocus();
     }
 
+    /**
+     * True while the keyboard is still this object's to put down: [ownsKeyboard], or the view focus left the hidden
+     * input for a view that is no text editor. A touch on home's page (a web window's title-bar keyboard button, its
+     * close button) moves the focus to the WebView without any field of the page taking the keyboard, so [ownsKeyboard]
+     * went false while the keyboard stayed up for the Linux window: the button's second tap read as "up" and the
+     * keyboard outlived its closed window (ww-kb-button 12-01). Home's own field focused (the launcher's search) makes
+     * the WebView a text editor: then the keyboard is the page's and stays.
+     */
+    boolean keyboardIsOurs() {
+        if (ownsKeyboard()) return true;
+        if (!hiddenInput.isEnabled()) return false;
+        View focused = activity.getCurrentFocus();
+        return focused == null || !focused.onCheckIsTextEditor();
+    }
+
     /** The keyboard up for this object's hidden input, whatever else of the window had it (home's own page). */
     void showKeyboard() {
         if (imm == null) imm = activity.getSystemService(InputMethodManager.class);

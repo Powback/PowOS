@@ -298,7 +298,7 @@ public final class WebWindowSource {
         if (bound || host != null)
             onUi(() -> {
                 SystemIME i = ime;
-                if (bound && i != null && i.ownsKeyboard())
+                if (bound && i != null && i.keyboardIsOurs())
                     i.hideKeyboard();
                 // The task's own input goes with its consumer (a later show makes it again): no stale activity kept.
                 if (host != null && imeActivity == host)
@@ -500,7 +500,7 @@ public final class WebWindowSource {
         synchronized (IME_LOCK) {
             bound = imeHandle == handle;
         }
-        if (bound && up != null && up.ownsKeyboard() && up.isImeVisible()) {
+        if (bound && up != null && up.keyboardIsOurs() && up.isImeVisible()) {
             Log.i(TAG, "keyboard button: down for a web window");
             lower(handle);
             return false;
@@ -547,7 +547,7 @@ public final class WebWindowSource {
         }
         SystemIME i = ime;
         // Only ours: home's own page may have the keyboard now (the user tapped the launcher's search).
-        if (bound && i != null && i.ownsKeyboard()) {
+        if (bound && i != null && i.keyboardIsOurs()) {
             Log.i(TAG, "keyboard down for a web window");
             i.hideKeyboard();
         }
