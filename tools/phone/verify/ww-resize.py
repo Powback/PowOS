@@ -477,6 +477,14 @@ def main():
             c.fail(f"{tag} {line}")
         return k
 
+    def restore(wid, zone, dx, dy):
+        """The diagnostic's swipe goes in only: drag the zone back out, so the next gesture starts from this one's size
+        (12-01: the edge's left Kate 300 px narrower, the corner's x then stopped at MIN_W -> "didn't resize" FAIL)."""
+        q = zpt(wid, zone)
+        if q:
+            p.root(f"input swipe {q[0]} {q[1]} {q[0] - dx} {q[1] - dy} 700")
+            still(wid, 3)
+
     sw = p.size()[0]
     diagnostics = 0
     for app in apps:
@@ -546,6 +554,7 @@ def main():
                 diagnostics += k != "inconclusive"
                 if k == "inconclusive":
                     unjudged.append(f"{app} {g}: diagnostic inconclusive")
+                restore(wid, zone, dx, dy)
                 continue
             b0 = still(wid, 3) or body(wid)
             k0, g0 = klines(), time.time()
@@ -630,6 +639,7 @@ def main():
             if k == "inconclusive":
                 unjudged.append(f"{app} {g}: diagnostic inconclusive")
             chk(f"{app} {g} diagnostic")
+            restore(wid, zone, dx, dy)
             c.log(f"time: {app} {g} ways {int(gend - g0)} s, gesture {int(time.time() - g0)} s")
 
     c.step("closed windows leave no layer behind")
