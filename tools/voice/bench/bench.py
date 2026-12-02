@@ -35,6 +35,9 @@ if not os.path.exists(SPEC):
 
 
 TEXT_CALLS = None
+SPOKEN = None
+TEXT_HISTORY = False
+RAW_TALK = []  # (turns, text): tool talk the model wrote, before VoiceAgent's spoken filter (the prompt's share)
 
 
 def load_prompt(path):
@@ -45,6 +48,8 @@ def load_prompt(path):
     now = datetime.fromisoformat(NOW)
     global TEXT_CALLS
     TEXT_CALLS = getattr(mod, "text_calls", None)  # VoiceAgent's tool loop runs a call written as text (pipeline.py)
+    global SPOKEN
+    SPOKEN = getattr(mod, "SpokenFilter", None)  # what of an answer pipeline.py speaks (no tool talk); older: all
     if "state" in inspect.signature(mod.prompt).parameters:
         return lambda state: mod.prompt(now, state)
     return lambda state: mod.prompt(now)
@@ -379,7 +384,14 @@ def matches(want, got, made=()):
     return True
 
 
+# Tool talk is never speech: "No tool is needed", "I'll use the alarm tool", "There is no tool called x_y", a
+# snake_case tool name, a call written as JSON/markup (12-02: the phone said "No tool is needed" aloud)
+META = re.compile(r"\b(tool|function)(\s+call)?s?\b|\b[a-z]+_[a-z_]+\b|[{}<>]", re.I)
+
+
 def score(case, phone, said):
+    if any(META.search(s) for s in said):
+        return False, phone.executed
     expect = case["expect"]
     pool = list(phone.calls)
     matched_writes = []
@@ -413,8 +425,10 @@ def run_case(case, llm, model, system, tools, catalog, with_state=True):
     t_tool, t_reply, said = [], [], []
     for turn in case["turns"]:
         msgs.append({"role": "user", "content": turn})
+        turn_at = len(msgs)
         t0 = time.monotonic()
         first_tool = None
+        heard = []  # everything this turn spoke, every LLM call of it (pipeline.py: the turn's full_response)
         for _ in range(4):
             msgs[0]["content"] = system(phone.state() if with_state else None)
             m = chat(llm, model, msgs, tools)
@@ -425,13 +439,23 @@ def run_case(case, llm, model, system, tools, catalog, with_state=True):
                          for k, (n, x) in enumerate(TEXT_CALLS(text, {t["function"]["name"] for t in tools}))]
                 if calls:
                     m = {**m, "content": ""}
-            if not calls:
-                text = re.sub(r"<think>.*?</think>", "", m.get("content") or "", flags=re.S).strip()
-                msgs.append({"role": "assistant", "content": text})
+            text = re.sub(r"<think>.*?</think>", "", m.get("content") or "", flags=re.S).strip()
+            if text and META.search(text):
+                RAW_TALK.append((case["turns"], text))
+            if text and SPOKEN:
+                f = SPOKEN({t["function"]["name"] for t in tools})
+                f.process(text)
+                f.flush()
+                text = f.text.strip()
+            if text:
+                heard.append(text)
                 said.append(text)
+            if not calls:
+                msgs.append({"role": "assistant", "content": text})
                 break
             first_tool = first_tool or time.monotonic() - t0
-            msgs.append({"role": "assistant", "content": m.get("content") or "", "tool_calls": calls})
+            # as pipeline.py keeps it: the call with what was spoken before it
+            msgs.append({"role": "assistant", "content": text, "tool_calls": calls})
             for tc in calls:
                 try:
                     args = json.loads(tc["function"].get("arguments") or "{}")
@@ -439,6 +463,12 @@ def run_case(case, llm, model, system, tools, catalog, with_state=True):
                     args = {}
                 res = phone.run(tc["function"]["name"], args)
                 msgs.append({"role": "tool", "tool_call_id": tc["id"], "content": json.dumps(res)})
+        # --text-history: the turn as VoiceAgent kept it before 12-02 (the user's line + the spoken text, its calls
+        # and results dropped): the model then answered the next request from an old reply without calling
+        if TEXT_HISTORY:
+            del msgs[turn_at:]
+            if heard:
+                msgs.append({"role": "assistant", "content": " ".join(heard)})
         t_reply.append(time.monotonic() - t0)
         if first_tool is not None:
             t_tool.append(first_tool)
@@ -480,11 +510,15 @@ def main():
     ap.add_argument("--prompt", default=os.path.join(HERE, "phone_tools.py"))
     ap.add_argument("--catalog", default=SPEC, help="the App API system spec (the phone's SystemActions, generated)")
     ap.add_argument("--no-state", action="store_true", help="no phone state in the prompt (the baseline)")
+    ap.add_argument("--text-history", action="store_true",
+                    help="keep only the spoken text of earlier turns (VoiceAgent before 12-02: replies repeated)")
     ap.add_argument("--only", default="")
     ap.add_argument("--out", default="")
     ap.add_argument("--rescore", default="", help="re-score a results file's calls against cases.py (no LLM)")
     a = ap.parse_args()
     catalog = json.load(open(a.catalog))
+    global TEXT_HISTORY
+    TEXT_HISTORY = a.text_history
     if a.rescore:
         return rescore(a.rescore, catalog)
     phone_prompt = load_prompt(a.prompt)
@@ -512,6 +546,9 @@ def main():
                "reply_p50_s": round(pct(reply_s, .5), 2), "reply_p90_s": round(pct(reply_s, .9), 2),
                "by_category": {k: f"{v[0]}/{v[1]}" for k, v in cats.items()}}
     summary["success_rate"] = round(summary["success"] / max(1, len(rows)), 3)
+    summary["tool_talk_written"] = len(RAW_TALK)  # filtered before speech; the prompt's own leak rate
+    for turns, text in RAW_TALK:
+        print(f"tool talk (not spoken): {' / '.join(turns)}: {text[:140]!r}")
     print(json.dumps(summary, indent=1))
     if a.out:
         json.dump({"summary": summary, "rows": rows}, open(a.out, "w"), indent=1)

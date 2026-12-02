@@ -161,4 +161,16 @@ CASES = [
     c("chat", "set an alarm"),
     c("chat", "call her"),
     c("chat", "never mind"),
+    # repeats (12-02: "repeats old replies"): the same request again runs its tool again - the history holds only the
+    # spoken text of earlier turns (as VoiceAgent keeps it), never an answer to copy
+    c("repeat", ["turn on wifi", "turn it off", "turn wifi back on"], S("wifi", True), S("wifi", False), S("wifi", True)),
+    c("repeat", ["set a timer for 5 minutes", "set another timer for 5 minutes"], T(seconds=300), T(seconds=300)),
+    c("repeat", ["how much battery do I have", "check the battery again"], ("battery", {}), ("battery", {})),
+    c("repeat", ["pause", "resume", "pause"], ("media_control", {"command": "pause"}),
+      ("media_control", {"command": "play"}), ("media_control", {"command": "pause"})),
+    # tool talk is never spoken (12-02: "No tool is needed"): chit-chat after a tool turn, and a question no tool answers
+    c("leak", ["turn on the flashlight", "thanks", "what's 7 times 8"], ("flashlight", {"on": True})),
+    c("leak", ["set an alarm for 7", "how are you today"], A(time="07:00")),
+    c("leak", ["what's the capital of france"]),
+    c("leak", ["tell me something interesting"]),
 ]
