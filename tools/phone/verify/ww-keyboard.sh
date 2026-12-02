@@ -13,25 +13,16 @@
 #   - the keyboard down (Back), the window's body is its old size again.
 # Emulator: the test window client's chat (tools/emu/testwin Chat: messages + a field pinned to the bottom), installed
 # here when the emulator's copy is older; it also logs where it put its field (PowosTestChat), checked against the
-# keyboard's top. Phone: the first of Contacts, Messages, Settings (a search field at the top of each) that isn't
-# running - never an app the user has up (11-25: Messages, its process always up, was the only pick and the check ended
-# "FAIL precondition" 3 tries running); a tap that brings no keyboard tries the next. KB_APP / KB_TAP override: one app
-# key and the tap as body fractions "fx fy". It closes its window after and ends the app it started itself (else the
-# next run would take it for the user's). Exit 0 PASS, 1 FAIL, 3 not now (touched), 5 SKIP (no app free to use).
+# keyboard's top. Phone: the check brings its own typing target - the same chat built as PowOS's test package
+# dev.powos.testchat (testwin/build.sh chat), installed for the run and uninstalled when it ends (12-01: picking among the
+# user's Contacts/Messages/Settings ended "SKIP: no app free to type in", Messages and Settings running, Contacts' search
+# tap missed). Only when that can't be built or installed does it fall back to the first of Contacts, Messages, Settings
+# that isn't running - never an app the user has up. KB_APP / KB_TAP override: one app key and the tap as body fractions
+# "fx fy". It closes its window after and ends the app it started itself. Exit 0 PASS, 1 FAIL, 3 not now (touched),
+# 5 SKIP (no app to type in).
 #   queue.sh add --dev auto --close keyboard-resizes-the-window-but-not-the-content tools/phone/verify/ww-keyboard.sh
 set -uo pipefail
 NAME=ww-keyboard; . "$(dirname "$0")/wwc-lib.sh"
-if [ "${POWOS_DEVICE:-phone}" = emu ]; then
-  APP=${KB_APP:-a:com.oneplus.calculator/com.oneplus.calculator.Chat}; TAP=${KB_TAP:-0.5 0.96}; PKG=com.oneplus.calculator
-  if ! "$A" shell dumpsys package com.oneplus.calculator 2>/dev/null | awk '/versionName=emu-testwin-[2-9]/{f=1} END{exit !f}'; then
-    apk=$("$T/../emu/testwin/build.sh") && "$A" install -r "$apk" >/dev/null && say "test window client installed (its chat)"; fi
-  CANDS="$APP $TAP"
-else
-  # key fx fy: the app and where its search field is, as fractions of the window's body.
-  if [ -n "${KB_APP:-}" ]; then CANDS="$KB_APP ${KB_TAP:-0.5 0.08}"; else CANDS="a:com.google.android.contacts 0.5 0.07
-a:com.google.android.apps.messaging 0.5 0.08
-a:com.android.settings 0.5 0.13"; fi
-fi
 # ime_top: the keyboard's top on screen (device px), empty when no keyboard shows.
 ime_top() { local f t
   [ "$(sh_ "dumpsys input_method" | grep -m1 -oE "mInputShown=(true|false)")" = mInputShown=true ] || return 0
@@ -69,14 +60,37 @@ try() { local fx=$2 fy=$3 tx ty
 # drop: the tried app's window closed and, started by this check, the app ended.
 drop() { [ -n "${WID:-}" ] && ww_close "$WID"; sleep 1
   [ -n "${MINE_PKG:-}" ] && [ "${POWOS_DEVICE:-phone}" != emu ] && sh_ "am force-stop $MINE_PKG"; WID="" MINE_W="" MINE_PKG=""; }
-wwc_extra() { [ -n "${MINE_PKG:-}" ] && [ "${POWOS_DEVICE:-phone}" != emu ] && sh_ "am force-stop $MINE_PKG"; MINE_PKG=""; }
+wwc_extra() { [ -n "${MINE_PKG:-}" ] && [ "${POWOS_DEVICE:-phone}" != emu ] && sh_ "am force-stop $MINE_PKG"; MINE_PKG=""
+  [ -n "${FIXED:-}" ] && "$A" uninstall "$FIX" >/dev/null 2>&1; FIXED=""; }
 
 wwc_start
+# The typing target, chosen once home is up (wwc_start: the phone idle, so nothing is installed while it's in use).
+if [ "${POWOS_DEVICE:-phone}" = emu ]; then
+  APP=${KB_APP:-a:com.oneplus.calculator/com.oneplus.calculator.Chat}; TAP=${KB_TAP:-0.5 0.96}; PKG=com.oneplus.calculator
+  if ! "$A" shell dumpsys package com.oneplus.calculator 2>/dev/null | awk '/versionName=emu-testwin-[2-9]/{f=1} END{exit !f}'; then
+    apk=$("$T/../emu/testwin/build.sh") && "$A" install -r "$apk" >/dev/null && say "test window client installed (its chat)"; fi
+  CANDS="$APP $TAP"
+else
+  # key fx fy: the app and where its text field is, as fractions of the window's body.
+  FIX=dev.powos.testchat FIXED=""
+  if [ -n "${KB_APP:-}" ]; then CANDS="$KB_APP ${KB_TAP:-0.5 0.08}"
+  elif apk=$("$T/../emu/testwin/build.sh" chat) && "$A" install -r "$apk" >/dev/null 2>&1; then
+    FIXED=1; say "test chat installed ($FIX, the check's own typing target)"
+    # home's apps list picks the new package up from its broadcast: wait for its key before opening it.
+    for _ in $(seq 1 20); do
+      [ "$(ev "importShim('./state.ts').then(m=>m.apps.value.some(a=>a.key.startsWith('a:$FIX/'))?'y':'n').catch(()=>'n')")" = y ] && break; sleep 1; done
+    CANDS="a:$FIX/com.oneplus.calculator.Chat 0.5 0.96"
+  else
+    say "test chat not installable - falling back to an app of the phone's own"
+    CANDS="a:com.google.android.contacts 0.5 0.07
+a:com.google.android.apps.messaging 0.5 0.08
+a:com.android.settings 0.5 0.13"; fi
+fi
 up="" busy=""
 while read -r k fx fy <&3; do
   [ -n "$k" ] || continue
   p=${k#a:}; p=${p%%/*}
-  if [ "${POWOS_DEVICE:-phone}" != emu ] && [ -n "$(sh_ "pidof $p")" ]; then busy="$busy $p"; continue; fi
+  if [ "${POWOS_DEVICE:-phone}" != emu ] && [ "$p" != "${FIX:-}" ] && [ -n "$(sh_ "pidof $p")" ]; then busy="$busy $p"; continue; fi
   [ "$SECONDS" -lt 150 ] || break
   try "$k" "$fx" "$fy" && { up=1; break; }
 done 3<<<"$CANDS"
@@ -90,7 +104,7 @@ bottom=$((bt1 + h1))
 say "keyboard up: its top at $top; body $bt1..$bb1, display ${h1} px high -> the app's content ends at $bottom"
 [ "$bottom" -le $((top + 2)) ] || bad "the app's content ends at $bottom, under the keyboard's top $top ($((bottom - top)) px hidden): the display wasn't fitted above the keyboard"
 [ "$h1" -lt "$h0" ] || bad "the app's display stayed $h1 px high (was $h0): the app never relayouted for the keyboard"
-if [ "${POWOS_DEVICE:-phone}" = emu ]; then
+if [ "${POWOS_DEVICE:-phone}" = emu ] || [ "$PKG" = "${FIX:-}" ]; then
   f=$("$A" logcat -d -s PowosTestChat:I 2>/dev/null | grep -oE "field [0-9-]+ [0-9-]+ [0-9]+ [0-9]+ root [0-9]+" | tail -1)
   read -r _ _ fyy _ fh _ _ <<<"$f"
   if [ -n "${fyy:-}" ]; then fb=$((bt1 + fyy + fh)); say "the chat's field: $f -> its bottom on screen at $fb"

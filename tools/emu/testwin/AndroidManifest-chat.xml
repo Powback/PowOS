@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- tools/emu/testwin, the chat alone under PowOS's own test package (build.sh chat -> testchat.apk): the typing target
+     ww-keyboard.sh brings to the PHONE, so the keyboard check never depends on which of the user's apps happen to be
+     running (12-01: "SKIP: no app free to type in"). Same Chat class as the emulator's client (its Java package stays
+     com.oneplus.calculator; the activity is named in full). Installed by the check, uninstalled again when it ends. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.powos.testchat"
+    android:versionCode="1" android:versionName="testchat-1">
+    <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="36" />
+    <application android:label="PowOS test chat" android:theme="@android:style/Theme.DeviceDefault.Light.NoActionBar">
+        <activity android:name="com.oneplus.calculator.Chat" android:exported="true" android:resizeableActivity="true"
+            android:label="PowOS test chat" android:windowSoftInputMode="adjustResize"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>
