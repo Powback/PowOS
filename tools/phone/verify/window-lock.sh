@@ -217,3 +217,14 @@ release_pkgs() {
     done
   done
 }
+# resumed_activities: the resumed activities on every display, on one line - not the first mCurrentFocus: with a second
+#   display up (the razr's "ConnectedPcPresentation", 12-01) that line names the presentation window and the lock face,
+#   resumed on the phone's screen, is never seen. The whole dump is read on the Mac (no grep -m1 closing adb's pipe).
+# wait_lockface [s=8]: up to s seconds for PowosLockActivity among them (without root the face comes as a full-screen
+#   intent a moment after the screen-off start is refused, LockFace.kt FSI_AFTER_MS); rc 1 when it never came.
+resumed_activities() { "${A:-tools/phone/adb.sh}" shell "dumpsys activity activities" </dev/null 2>/dev/null | tr -d '\r' | grep -E 'ResumedActivity' | sed 's/^ *//' | sort -u | tr '\n' ' '; }
+wait_lockface() {
+  local i
+  for i in $(seq 1 $(( ${1:-8} * 2 ))); do sleep 0.5; case "$(resumed_activities)" in *PowosLock*) return 0 ;; esac; done
+  return 1
+}

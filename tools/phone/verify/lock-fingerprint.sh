@@ -15,10 +15,9 @@ cd "$(dirname "$0")/../../.." || exit 1
 A=tools/phone/adb.sh
 . tools/phone/verify/window-lock.sh
 window_lock lock-fingerprint 60 || exit 3
-# The resumed activities on every display, not the first mCurrentFocus: with a second display up (the razr's
-# "ConnectedPcPresentation", 12-01) that line named the presentation window and the face, resumed on the phone's
-# screen, was never seen - a SKIP every run. Whole dumps read on the Mac (no grep -m1 closing adb's pipe mid-dump).
-focus() { "$A" shell "dumpsys activity activities" </dev/null 2>/dev/null | tr -d '\r' | grep -E 'ResumedActivity' | sed 's/^ *//' | sort -u | tr '\n' ' '; }
+# focus: the resumed activities on every display (window-lock.sh resumed_activities; mCurrentFocus named a second
+# display's ConnectedPcPresentation 12-01 - a SKIP every run).
+focus() { resumed_activities; }
 locked() { "$A" shell "dumpsys window policy" </dev/null 2>/dev/null | tr -d '\r' | grep -m1 -E 'isKeyguardShowing|showing=' ; }
 lockface() { "$A" shell "dumpsys activity activities" </dev/null 2>/dev/null | tr -d '\r' | grep -c 'PowosLockActivity'; }
 
@@ -27,7 +26,7 @@ lockface() { "$A" shell "dumpsys activity activities" </dev/null 2>/dev/null | t
 # (LockFace.kt FSI_AFTER_MS). The keyguard locked but no face by then is the product's miss: FAIL, not SKIP.
 "$A" shell "echo \$(( \$(date +%s) + 12 )) > /data/local/tmp/powos-selfinput; input keyevent KEYCODE_SLEEP; sleep 2; input keyevent KEYCODE_WAKEUP" </dev/null
 up=""
-for _ in $(seq 1 16); do sleep 0.5; case "$(focus)" in *PowosLock*) up=1; break ;; esac; done
+wait_lockface 8 && up=1
 echo "focus: $(focus) | $(locked)"
 if [ -z "$up" ]; then
   case "$(locked)" in

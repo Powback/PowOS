@@ -38,8 +38,10 @@ for line in sys.stdin:
 '
 }
 state_of() { sessions | awk -v p="$1" '$1 == p { print $2; exit }'; }
-focus() { "$A" shell "dumpsys window | grep -m1 mCurrentFocus" </dev/null | tr -d '\r'; }
-locked() { "$A" shell "dumpsys window policy | grep -m1 -E 'isKeyguardShowing|showing='" </dev/null | tr -d '\r'; }
+# focus: the resumed activities on every display (window-lock.sh resumed_activities): the first mCurrentFocus named a
+# second display's window (ConnectedPcPresentation, 12-01) while the face was up on the phone's screen.
+focus() { resumed_activities; }
+locked() { "$A" shell "dumpsys window policy" </dev/null 2>/dev/null | tr -d '\r' | grep -m1 -E 'isKeyguardShowing|showing='; }
 # The lock page's state (read-only CDP): the card, its play button's centre and the corners', in device px.
 face() {
   tools/phone/cdp.sh eval lock 'JSON.stringify((()=>{const d=devicePixelRatio,c=(e)=>{if(!e)return null;const b=e.getBoundingClientRect();return [Math.round((b.left+b.width/2)*d),Math.round((b.top+b.height/2)*d)]};const card=document.querySelector(".lock-media-slide .cc-media");return {card:!!card,title:card?.querySelector(".cc-label")?.textContent??null,play:card?.querySelector(".cc-play")?.getAttribute("aria-label")??null,playAt:c(card?.querySelector(".cc-play")),torchAt:c(document.querySelector(".lock-shortcut[data-shortcut=torch]")),torchOn:document.querySelector(".lock-shortcut[data-shortcut=torch]")?.classList.contains("on")??null,cameraAt:c(document.querySelector(".lock-shortcut[data-shortcut=camera]"))}})())' 2>/dev/null | tail -1 |
@@ -83,9 +85,16 @@ if [ -z "$player" ]; then echo "SKIP: no player played the tone (no default audi
 echo "player: $player (PLAYING)"
 
 # 3. Locked: the face with the card.
-"$A" shell "echo \$(( \$(date +%s) + 8 )) > /data/local/tmp/powos-selfinput; input keyevent KEYCODE_SLEEP; sleep 2; input keyevent KEYCODE_WAKEUP" </dev/null; sleep 2.5
+# Up to 8 s for the face (without root it comes as a full-screen intent a moment later, LockFace.kt FSI_AFTER_MS).
+"$A" shell "echo \$(( \$(date +%s) + 12 )) > /data/local/tmp/powos-selfinput; input keyevent KEYCODE_SLEEP; sleep 2; input keyevent KEYCODE_WAKEUP" </dev/null
+up=""; wait_lockface 8 && up=1
 echo "focus: $(focus) | $(locked)"
-case "$(focus)" in *PowosLock*) ;; *) echo "FAIL: the lock face isn't in front after the screen went off and on"; exit 1 ;; esac
+if [ -z "$up" ]; then
+  case "$(locked)" in
+    *true*) echo "FAIL: the keyguard is locked but the PowOS lock face isn't resumed 8 s after the screen went off and on ($(focus))"; exit 1 ;;
+    *) echo "SKIP: the screen off and on didn't lock the phone (a lock delay / no lock screen) - the face can't come up ($(locked))"; exit 0 ;;
+  esac
+fi
 f=$(face); echo "face: $f"
 shot face-playing
 [ "$(field "$f" card)" = True ] || fails+=("no media card on the lock face while $player plays")
