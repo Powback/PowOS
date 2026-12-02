@@ -119,7 +119,14 @@ new)
   { [ -e "$d" ] || [ -e "$WT/$n" ]; } && { echo "exists: $(find_wt "$n")" >&2; exit 1; }
   mkdir -p "$WTR"
   git -C "$REPO" fetch -q origin "$BASE"
-  git -C "$REPO" worktree add -q --track -b "agent/$n" "$d" "origin/$BASE"
+  # --no-track: --track writes branch.<n>.* into the shared .git/config, and parallel agents' `new` raced on its
+  # lock ("unable to write upstream branch configuration", branch made, no worktree - 12-02 kb-wine). Pushes set
+  # the upstream (`git push -u origin HEAD`). A branch left by such a failure is reused, not refused.
+  if git -C "$REPO" show-ref -q --verify "refs/heads/agent/$n" && [ -z "$(git -C "$REPO" worktree list --porcelain | grep -Fx "branch refs/heads/agent/$n")" ]; then
+    git -C "$REPO" worktree add -q "$d" "agent/$n"
+  else
+    git -C "$REPO" worktree add -q --no-track -b "agent/$n" "$d" "origin/$BASE"
+  fi
   date +%s > "$(git -C "$d" rev-parse --absolute-git-dir)/powos-created"   # gc's age floor (f407)
   # Absolute symlink target: $d is no longer a fixed two-levels-deep sibling of powos-multiplatform (it can be
   # anywhere under $WTR), so the old relative "../../powos-multiplatform/..." target would resolve wrong.
