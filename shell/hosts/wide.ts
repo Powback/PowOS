@@ -134,7 +134,14 @@ function logDecision(now: boolean, m: { w: number; h: number }, why: string, cha
   console.info(`layout wide=${now} w=${m.w} h=${m.h} why=${why}${changed ? " (changed)" : ""} inner=${innerWidth}x${innerHeight} screen=${scr} vv=${vv ? `${Math.round(vv.width)}x${Math.round(vv.height)}@${vv.scale.toFixed(2)}` : "-"} dpr=${devicePixelRatio.toFixed(2)}${h ? ` hint=${h.widthDp}x${h.heightDp}dp display=${h.displayId} rot=${h.rotation} folded=${h.folded}` : ""}`);
 }
 
+/**
+ * The host's own bridge under this wrapper (folded cells, no reflow): what a saved layout is restored through
+ * (hosts/layoutsave.ts) - put back exactly as it was, not laid out again from the screen on now.
+ */
+export let hostBridge: Bridge | null = null;
+
 export function wide(n: Bridge): Bridge {
+  hostBridge = n;
   const listeners = new Map<string, Set<(d: any) => void>>();
   const emit = (event: string, data: unknown) => listeners.get(event)?.forEach((h) => h(data));
   /** Wide page (1-based) -> the host's pages it covers; the host's columns; each item's host page. */

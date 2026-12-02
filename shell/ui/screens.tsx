@@ -59,6 +59,8 @@ import { PetToggle } from "./pet.tsx";
 import { VoiceScreen, voiceLine } from "./voicesettings.tsx";
 import { Action, Frame, Option, Section, Segmented } from "./scrkit.tsx";
 import { pickSearchSpot } from "./searchwidget.tsx";
+import { PREVIOUS, isSaved, restore as restoreLayout, type SavedLayout } from "../hosts/layoutsave.ts";
+import { hostBridge } from "../hosts/wide.ts";
 
 /** An icon alone, with its word for screen readers and a long press's tooltip. */
 function IconButton({ icon, label, onClick, tone }: { icon: IconName; label: string; onClick: () => void; tone?: "danger" | "muted" }) {
@@ -375,6 +377,33 @@ function useAiTile(): [IconName, string, string, () => void] {
   return ["accountCircleOutline", "AI", auth === "endpoint" ? "this device's Claude endpoint" : "PowOS AI's Claude account", () => (closeScreens(), openPanel("ai"))];
 }
 
+/**
+ * Settings > style > home: the layout home had before it was rearranged as a whole (hosts/layoutsave.ts) - one tap
+ * (then a second to confirm) puts it back; the one it replaces is kept the same way. Absent when none is saved, or
+ * off the phone's home (no host bridge under the wide wrapper: the desktop).
+ */
+function PreviousLayout() {
+  const [saved, setSaved] = useState<SavedLayout | null>(null);
+  const [state, setState] = useState<"" | "confirm" | "working" | "failed">("");
+  useEffect(() => {
+    powos.store.get(PREVIOUS).then((v) => setSaved(isSaved(v) ? v : null), () => setSaved(null));
+  }, []);
+  const n = hostBridge;
+  if (!saved || !n) return null;
+  const when = new Date(saved.at).toLocaleString(undefined, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" });
+  const go = () => {
+    if (state !== "confirm") return setState("confirm");
+    setState("working");
+    restoreLayout(n, saved).then(() => location.reload(), () => setState("failed"));
+  };
+  const label = state === "confirm" ? "tap again to restore" : state === "working" ? "restoring…" : state === "failed" ? "didn't restore · retry" : "restore";
+  return (
+    <Option label={`previous layout (before "${saved.why}", ${when})`}>
+      <Action icon="refresh" label={label} disabled={state === "working"} onClick={go} />
+    </Option>
+  );
+}
+
 function SettingsScreen() {
   const s = useScreen<SettingsState>("settings");
   const ai = useAiTile();
@@ -587,6 +616,7 @@ function StyleScreen() {
         <Option label="control center">
           <Segmented options={["simple", "classic"]} picked={ccV3.value === "v3" ? 0 : 1} onPick={(i) => (ccV3.value = i === 0 ? "v3" : "classic")} />
         </Option>
+        <PreviousLayout />
         {/* The pet (ui/pet.tsx; also `powos pet on|off`): off by default - off, it shows and runs nothing. */}
         <PetToggle
           render={(on, set) => (
