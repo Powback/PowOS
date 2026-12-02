@@ -67,8 +67,21 @@ def first_prompt(path):
                 continue
             if e.get('type') == 'user':
                 c = (e.get('message') or {}).get('content')
-                return c if isinstance(c, str) else retro.text_of(c)
+                return with_brief_file(c if isinstance(c, str) else retro.text_of(c))
     return ''
+
+
+def with_brief_file(prompt):
+    """The coordinator's short prompt 'Your full brief is in <path>.prompt - Read it first' (12-02): the brief itself
+    is that file, so append it - without it is_powos() saw no PowOS brief and every such agent was skipped."""
+    m = re.search(r'brief is in (\S+\.prompt)\b', prompt[:500])
+    if m:
+        try:
+            with open(os.path.expanduser(m.group(1)), errors='replace') as f:
+                return prompt + '\n\n' + f.read()
+        except OSError:
+            pass
+    return prompt
 
 
 def bash_kind(cmd):
