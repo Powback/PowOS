@@ -1,4 +1,5 @@
 #!/bin/bash
+# shellcheck disable=SC1090,SC2034  # jobs are sourced by path; their vars are read by the eval'd queue.sh functions
 # test-queue-device-park.sh: a check whose DEVICE isn't on the Mac's adb (screen-record-nonroot.sh: "the razr isn't on
 # the Mac's adb (adb mdns services: no adb-ZY22MQL54Q) - stays queued" + rc 3) parks: no try counted, no retries while
 # the device is away (11-27..12-02: 130 tries, ~2 an hour at the 30-min backoff cap), the board step goes out once, and
@@ -6,7 +7,6 @@
 # job_wdev / job_held / select_jobs against a fake adb (QUEUE_ADB) whose `adb devices` lists the razr or not.
 # Before/after: tries per hour for a device-absent job, simulated over 6 h of runner loops (one every 10 min).
 set -uo pipefail
-# shellcheck disable=SC1090,SC2034  # jobs are sourced by path; their vars are read by the eval'd queue.sh functions
 src=$(cd "$(dirname "$0")/../.." && pwd)/tools/phone/verify/queue.sh
 fns=$(sed -n '/^rc3_requeue() {/,/echo "\$after"; }$/p; /^rc3_waits() {/p; /^dev_absent() {/,/echo "\$m \${d:-\$m}"; }$/p; /^dev_on_adb() {/,/2>\/dev\/null; }$/p; /^job_wdev() {/,/echo "\$p"; }$/p' "$src")
 sel=$(sed -n '/^  job_held() {/,/^    return 1; }$/p; /^  select_jobs() {/,/^    done; }$/p' "$src")
