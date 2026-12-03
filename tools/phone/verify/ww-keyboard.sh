@@ -5,7 +5,8 @@
 # ww-keyboard.sh: typing in a web window, the app's content ends above the keyboard (board task
 # keyboard-resizes-the-window-but-not-the-content, the user 11-23: "it doesn't resize the content so I don't see where
 # I'm typing"; KB1, shell/ui/kbfit.ts). On the unfolded home a chat-shaped app is opened through home's launch path,
-# pinned to the right half (webwindows tile "right"), and a REAL tap on its text field brings the keyboard up. Then:
+# pinned to the right half (webwindows tile "right", confirmed from the body rect read back), and a REAL tap on its text
+# field (aimed at where the chat logged it, else body fractions; one retap) brings the keyboard up. Then:
 #   - the app's content bottom - the body's top on screen + its display's height (what the app lays out in: an Android
 #     app on its virtual display gets no IME insets, so the display itself must end at the keyboard) - is at or above
 #     the keyboard's top (the IME window's frame, dumpsys window; home's keyboard inset if that has none);
@@ -46,19 +47,41 @@ try() { local fx=$2 fy=$3 tx ty
   MINE_W="$WID"; MINE_PKG=$PKG
   say "opened $APP as $WID"
   r=$(ev "importShim('./ui/webwindows.tsx').then(m=>(m.tile(${WID#w},'right'),'ok')).catch(e=>'ERR '+e)"); say "pinned to the right half: $r"
-  sleep 2
   disp=$(hcall webwindows.list "[]" "l=>String(l.find(w=>w.id===${WID#w})?.display??'')")
-  read -r bl bt br bb <<<"$(body_of)"
+  # The pin confirmed from the body actually read, not assumed: its left edge in the screen's right half and its size
+  # steady over two reads (up to 8 s) - the tap is computed from this rect, so a body still moving would aim off.
+  sw=$(ev "String(Math.round(innerWidth*devicePixelRatio))"); prev="" bl=""
+  for _ in $(seq 1 16); do sleep 0.5; read -r bl bt br bb <<<"$(body_of)"
+    [ -n "${bl:-}" ] && [ "$bl" -ge $(( ${sw:-0} / 2 - 40 )) ] && [ "$bl $bt $br $bb" = "$prev" ] && break; prev="$bl $bt $br $bb"; done
   h0=$(vd_h "$disp")
-  say "before: body $bl $bt $br $bb, display $disp ${h0:-?} px high"
+  say "before: body $bl $bt $br $bb (screen ${sw:-?} px wide), display $disp ${h0:-?} px high"
   [ -n "${bt:-}" ] && [ -n "${h0:-}" ] || { bad "no body rect or display size ($disp)"; wwc_end; }
-  tx=$(awk -v l="$bl" -v r="$br" -v f="$fx" 'BEGIN{printf "%d", l+(r-l)*f}'); ty=$(awk -v t="$bt" -v b="$bb" -v f="$fy" 'BEGIN{printf "%d", t+(b-t)*f}')
+  [ "$bl" -ge $(( ${sw:-0} / 2 - 40 )) ] || say "the pin didn't land on the right half (body left $bl of ${sw:-?}) - tapping the body where it actually is"
+  # Aim: the chat's own field (PowosTestChat "field x y w h root H", window px on its display, scaled to the body) when it
+  # logged one, else the given fractions of the body read above.
+  tx="" ty=""
+  if [ "$PKG" = "${FIX:-}" ]; then
+    f=$("$A" logcat -d -s PowosTestChat:I 2>/dev/null | grep -oE "field [0-9-]+ [0-9-]+ [0-9]+ [0-9]+ root [0-9]+" | tail -1)
+    read -r _ ffx ffy ffw ffh _ _ <<<"$f"
+    if [ -n "${ffh:-}" ] && [ "${ffw:-0}" -gt 0 ]; then
+      tx=$(awk -v l="$bl" -v r="$br" -v x="$ffx" -v w="$ffw" -v t="$bt" -v b="$bb" -v H="$h0" 'BEGIN{s=(b-t)/H; printf "%d", l+(x+w/2)*s}')
+      ty=$(awk -v t="$bt" -v b="$bb" -v y="$ffy" -v h="$ffh" -v H="$h0" 'BEGIN{s=(b-t)/H; printf "%d", t+(y+h/2)*s}')
+      say "the chat's field as it logged it: $f -> its middle on screen at $tx,$ty"; fi
+  fi
+  [ -n "$tx" ] || { tx=$(awk -v l="$bl" -v r="$br" -v f="$fx" 'BEGIN{printf "%d", l+(r-l)*f}'); ty=$(awk -v t="$bt" -v b="$bb" -v f="$fy" 'BEGIN{printf "%d", t+(b-t)*f}'); }
   "$A" logcat -c 2>/dev/null
-  sh_ "echo \$(( \$(date +%s) + 6 )) > /data/local/tmp/powos-selfinput; input tap $tx $ty"
-  say "tapped the field at $tx,$ty"
-  # up to 12 s: the keyboard took 6 s to show for a window's app on the emulator (12-03 logcat SHOW_SOFT_INPUT -> shown)
-  top=""; for _ in $(seq 1 24); do sleep 0.5; top=$(ime_top); [ -n "$top" ] && return 0; done
-  touched && wwc_end
+  # Two taps at most: a first tap that only focuses the window's display (or whose down and up reach the app seconds apart,
+  # a long press - emulator 12-03 04:44: down 04:44:08.078, up 04:44:10.901, focus but no SHOW_SOFT_INPUT) gets one more,
+  # as a user would tap again; the field is already focused then and a click shows the keyboard.
+  local n
+  for n in 1 2; do
+    sh_ "echo \$(( \$(date +%s) + 6 )) > /data/local/tmp/powos-selfinput; input tap $tx $ty"
+    say "tapped the field at $tx,$ty (tap $n)"
+    # up to 12 s: the keyboard took 6 s to show for a window's app on the emulator (12-03 logcat SHOW_SOFT_INPUT -> shown)
+    top=""; for _ in $(seq 1 24); do sleep 0.5; top=$(ime_top); [ -n "$top" ] && return 0; done
+    touched && wwc_end
+    "$A" logcat -d -s PowosTestChat:I 2>/dev/null | grep -E "touch ACTION_(DOWN|UP)|focus " | tail -3 | sed 's/^/  tap '"$n"': /'
+  done
   say "no keyboard came up for the tap in $APP (the field wasn't hit?) - not judged, next"
   why_no_keyboard "$tx" "$ty"
   drop; return 1; }
