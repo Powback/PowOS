@@ -136,7 +136,7 @@ while ls "$E"/*.job >/dev/null 2>&1; do
     # A check that needs a task-free device (`# needs: clean-recents` in its first 20 lines, e.g. switcher-empty.sh):
     # the emulator's leftover tasks from earlier jobs removed first (clean-recents.sh refuses anything not an emulator).
     for a in "${cmd[@]}"; do f=$a; [ "${f#/}" = "$f" ] && f=$cwd/$a; [ -f "$f" ] || continue
-      sed -n '1,20s/^# needs:[[:space:]]*//p' "$f" | grep -qw clean-recents && { emu clean-recents || echo "$(date +%T) $(basename "$j" .job): clean-recents failed"; }
+      LC_ALL=C sed -n '1,20s/^# needs:[[:space:]]*//p' "$f" 2>/dev/null | grep -qw clean-recents && { emu clean-recents || echo "$(date +%T) $(basename "$j" .job): clean-recents failed"; }
       break; done
     # The ship wait: a job from a commit the emulator's build lacks (pushed after it) gets origin's newer tip first - as a
     # shell layer on the APK it has when no APK input changed (apk-inputs.sh, the ship runner's predicate), else a build.
