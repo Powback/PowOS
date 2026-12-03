@@ -261,6 +261,7 @@ Re-measure on the next check-agent batch: `tools/agents/context-audit.py --days 
 | 12-02 21:00-23:00 | 5 | 14.1 | 30.9 | 14 | - | - | queue-robust 31 min: land 10.5 min (shellcheck in the loaded Colima VM, 75 s/push) -> 70350d46 runs it on .58 (75 -> 13 s) |
 | 12-03 01:47-04:47 | 6 | 22.7 | 27.9 | 16 | 120 | - | emulator-lane checks: 165-515 s verify-queue wait each, the lane rebuilt the APK 59x (any newer commit) -> emu-rebuild-speed agent |
 | 12-03 04:47-06:47 | 5 | 18.7 | 20.6 | 14 | 178 | - | emu rebuilds now only on APK changes (d5ce605b; all 4 builds this window were Kotlin commits); constant 181-182 s verify wait per check agent -> queue-wait-182s agent; land.sh --task no longer needs --step |
+| 12-03 06:47-08:47 | 1 | 6.3 | 6.3 | - | - | - | emu lane warm (139c6a5c/b02a0427): tiny job pick->script 92 s -> 2 s, add->start 8 s; runner idles 20 min with the emulator up |
 
 Correction (12-03 0c7c26a6): the constant 181-182 s "queue wait" in the rows above was a measurement cap - Claude Code backgrounds a foreground command after 180 s and efficiency.py stopped counting there. Real waits were longer (one agent: 439 s). From 0c7c26a6 on, waits count to the task-notification. Emu lane fixed cost after d5ce605b: ~100 s per tiny job, 92 s of it `emu start` (next sink).
 
