@@ -73,6 +73,11 @@ wwc_extra() { [ -n "${MINE_PKG:-}" ] && [ "${POWOS_DEVICE:-phone}" != emu ] && s
   [ -n "${FIXED:-}" ] && "$A" uninstall "$FIX" >/dev/null 2>&1; FIXED=""; }
 
 wwc_start
+# A page screen (settings' sheets, the first-run "join" step) is over the whole page: a tap on the window's body hit the
+# sheet, not the window (emulator 12-03 04:22: elementFromPoint at the field = div.scr-body < div.scr.tile.sheet, no
+# "input: window" from home, no touch in the chat). Shut, as Back would, before the window opens.
+SHUT_JS="importShim('./screens.ts').then(m=>{const s=m.screens.value.join(',');m.closeScreens();return s||'none'}).catch(e=>'ERR '+e)"
+shut=$(ev "$SHUT_JS"); say "page screens open before the run: $shut"
 # The typing target, chosen once home is up (wwc_start: the phone idle, so nothing is installed while it's in use).
 {
   # key fx fy: the app and where its text field is, as fractions of the window's body.
