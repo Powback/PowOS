@@ -16,6 +16,9 @@
 #                          which PowApps serves to the phone) from a clean checkout of it (.claude/worktrees/emu-build)
 #                          and `adb install -r` it over the system copy, as the phone's installs go; its commit goes to
 #                          /data/local/tmp on the emulator
+#   emu.sh update [REF]    REF (default origin's tip) on the running emulator the cheap way (up_to_date): no build when
+#                          no APK input changed since the APK it has (or one built before / PowApps serves) - REF's
+#                          shell goes on as a layer, as a shell ship on the phone
 #   emu.sh remove          stop, then delete the AVD, its snapshot and the build checkout (the system image stays)
 #   emu.sh clean-recents   every recent task but PowOS's own removed (clean-recents.sh: emulator serial + qemu property
 #                          or it refuses) - queue-emu.sh runs it before a check whose header says
@@ -50,7 +53,10 @@ SNAP=powos-ready
 # DNS: Pi-hole on PowStation, so the LAN's names (android.pow: the APK, base image, packs and [powos] repo) resolve
 # in the emulator as on the phone - the emulator's default (the Mac's resolver via slirp) didn't give them.
 EMU_DNS=${EMU_DNS:-192.168.50.100}
-COMMIT_FILE=/data/local/tmp/powos-emu-commit
+COMMIT_FILE=/data/local/tmp/powos-emu-commit   # the commit the emulator runs (APK + shell layer)
+APK_FILE=/data/local/tmp/powos-emu-apk-commit  # the commit its APK was built from (shell_layer brings the rest)
+# shellcheck source=tools/phone/apk-inputs.sh
+. "$ROOT/tools/phone/apk-inputs.sh"   # apk_inputs / apk_base / delta: the ship runner's APK-inputs predicate
 mkdir -p "$STATE"
 a() { "$ADB" -s "$SERIAL" "$@"; }
 say() { echo "emu: $*"; }
@@ -326,7 +332,7 @@ install() {
   local apk c; apk=$(build "${1:-}") || exit 1; c=$(basename "$apk" .apk)
   a install -r -d "$apk" >/dev/null 2>"$STATE/install.err" || die "adb install failed: $(cat "$STATE/install.err")"
   # powos-units: ~/.android/avd/powos-open.avd/*
-  a shell "echo $c > $COMMIT_FILE"
+  a shell "echo $c > $COMMIT_FILE; echo $c > $APK_FILE"
   a shell 'pm enable com.powos.app/andro.marchy.HomeShell >/dev/null 2>&1; cmd package set-home-activity --user 0 com.powos.app/andro.marchy.HomeShell >/dev/null 2>&1; am start -W -a android.intent.action.MAIN -c android.intent.category.HOME >/dev/null'
   say "PowOS from $(git -C "$REPO" rev-parse --short "$c") installed ($(a shell dumpsys package com.powos.app | tr -d '\r' | grep -m1 -o 'versionCode=[0-9]*'))"
 }
@@ -350,8 +356,52 @@ home_ready() { local i bar1 bar2
     fi
     sleep 2; done
   say "home's page didn't answer within 120 s"; return 1; }
-# up_to_date: the APK of origin's tip (or EMU_COMMIT) on the emulator.
-up_to_date() { local want=${EMU_COMMIT:-$(tip)}; [ "$(emu_commit)" = "$want" ] || install "$want"; }
+# shell_layer BASE WANT: WANT's shell on an APK built from BASE, the way the phone gets a shell ship (shell/push.sh):
+# the shell payload BASE..WANT (apk-inputs.sh delta) as overrides in the app's files/shell, between .pushing written
+# and removed (HotReload reloads once), and files/shell-layer.txt "<commit time> <commit>" of WANT (ShellHost.kt
+# ShellSource serves the layer only while it is at least as new as the APK's own shell). Old overrides go first: a
+# snapshot load already dropped them, an `update` on a running emulator must not keep a previous layer's files.
+shell_layer() { local base=$1 want=$2 add=() f uid t=$STATE/shell-layer.tar
+  while read -r f; do [ "${f:0:1}" = + ] && add+=("shell/${f:1}"); done < <(cd "$REPO" && delta "$base" "$want")
+  uid=$(a shell stat -c %u /data/data/com.powos.app | tr -d '\r'); [[ "$uid" =~ ^[0-9]+$ ]] || die "no PowOS data dir on the emulator"
+  a shell "cd /data/data/com.powos.app/files && mkdir -p shell && echo > shell/.pushing && find shell -mindepth 1 -maxdepth 1 ! -name .pushing -exec rm -rf {} + ; rm -rf shell-push.json shell-prev shell-commits.txt shell-layer.txt shell-staging" || die "can't clear the emulator's shell overrides"
+  if [ ${#add[@]} -gt 0 ]; then
+    # powos-units: ~/.cache/powos-emu/shell-layer.tar
+    git -C "$REPO" archive --format=tar -o "$t" "$want" -- "${add[@]}" || die "git archive of ${want:0:9}'s shell failed"
+    a push -q "$t" /data/local/tmp/powos-shell-layer.tar >/dev/null || die "can't push the shell layer"
+    a shell "cd /data/data/com.powos.app/files && mkdir shell-staging && tar -xf /data/local/tmp/powos-shell-layer.tar -C shell-staging && cp -R shell-staging/shell/. shell/ && rm -rf shell-staging /data/local/tmp/powos-shell-layer.tar" || die "can't unpack the shell layer"
+    rm -f "$t"
+  fi
+  a shell "cd /data/data/com.powos.app/files && echo '$(git -C "$REPO" log -1 --format='%ct %H' "$want")' > shell-layer.txt && chown -R $uid:$uid shell shell-layer.txt && rm -f shell/.pushing" || die "can't stamp the shell layer"
+  say "shell of $(git -C "$REPO" rev-parse --short "$want") on the APK of $(git -C "$REPO" rev-parse --short "$base") (${#add[@]} file(s), no APK input changed)"
+}
+# apk_commit: the commit the emulator's installed APK was built from (APK_FILE; an emulator from before 12-03 only has
+# COMMIT_FILE, which then was the APK's).
+apk_commit() { local c; c=$(a shell cat "$APK_FILE" 2>/dev/null | tr -d '\r'); [ -n "$c" ] && echo "$c" || emu_commit; }
+# powapps_commit: the commit of the APK the ship runner last published (PowApps, android-app-dev/output/powos.apk:
+# its assets/shell/shell-build.txt "<commit time> <commit>") - an APK built already, reused instead of built again.
+POWAPPS_APK=${EMU_POWAPPS_APK:-$HOME/Projects/android-app-dev/output/powos.apk}
+powapps_commit() { [ -f "$POWAPPS_APK" ] && unzip -p "$POWAPPS_APK" assets/shell/shell-build.txt 2>/dev/null | awk 'NF == 2 {print $2}'; }
+# up_to_date: origin's tip (or EMU_COMMIT) on the emulator - as cheaply as it can be: nothing when it's there; else an
+# APK whose commit has the same APK inputs (apk-inputs.sh apk_base: the one installed, the last one emu.sh built, the
+# one PowApps serves - in that order) plus the tip's shell as a layer (shell_layer); a build only when the APK inputs
+# changed. A check-script or docs commit costs seconds, not a ~6 min warm-builder build.
+up_to_date() { local want=${EMU_COMMIT:-$(tip)} cur base cand=() f
+  want=$(git -C "$REPO" rev-parse "$want^{commit}" 2>/dev/null) || die "no commit ${EMU_COMMIT:-for the origin tip}"
+  cur=$(emu_commit); [ "$cur" = "$want" ] && return 0
+  cand=("$(apk_commit)"); for f in "$STATE"/apk/*.apk; do [ -f "$f" ] && cand+=("$(basename "$f" .apk)"); done; cand+=("$(powapps_commit)")
+  if base=$(cd "$REPO" && apk_base "$want" "${cand[@]}"); then
+    if [ "$base" != "$(apk_commit)" ]; then
+      if [ -f "$STATE/apk/$base.apk" ]; then f=$STATE/apk/$base.apk; else f=$POWAPPS_APK; fi
+      a install -r -d "$f" >/dev/null 2>"$STATE/install.err" || { say "reusing the APK of ${base:0:9} failed ($(head -c 200 "$STATE/install.err")) - building"; install "$want"; return; }
+      a shell "echo $base > $APK_FILE"
+    fi
+    shell_layer "$base" "$want"
+    a shell "echo $want > $COMMIT_FILE"
+    return 0
+  fi
+  install "$want"
+}
 
 case "${1:-}" in
 create)
@@ -369,7 +419,7 @@ create)
   priv "$apk"; recents_overlay; settings_like_phone
   say "rebooting with PowOS as a system app"; a reboot; wait_dev; wait_boot 300; root_up
   # powos-units: ~/.android/avd/powos-open.avd/*
-  a shell "echo $(basename "$apk" .apk) > $COMMIT_FILE"
+  a shell "echo $(basename "$apk" .apk) > $COMMIT_FILE; echo $(basename "$apk" .apk) > $APK_FILE"
   selinux_permissive; grants_like_phone; testwin
   a shell 'pm enable com.powos.app/andro.marchy.HomeShell >/dev/null 2>&1; cmd package set-home-activity --user 0 com.powos.app/andro.marchy.HomeShell >/dev/null 2>&1; am start -W -a android.intent.action.MAIN -c android.intent.category.HOME >/dev/null'
   sleep 20   # home's first boot (shell unpacked, pages up) into the snapshot
@@ -409,6 +459,10 @@ install)
   emu_lock_acquire "install"
   trap 'emu_lock_release' EXIT
   running || die "not running: emu.sh start" 2; root_up; install "${2:-}"; grants_like_phone; stay_awake; home_ready ;;
+update)
+  emu_lock_acquire "update"
+  trap 'emu_lock_release' EXIT
+  running || die "not running: emu.sh start" 2; root_up; [ -n "${2:-}" ] && EMU_COMMIT=$2; up_to_date; grants_like_phone; stay_awake; home_ready ;;
 wake) running || die "not running: emu.sh start" 2; stay_awake ;;
 clean-recents) running || die "not running: emu.sh start" 2; ADB=$ADB SERIAL=$SERIAL "$here/clean-recents.sh" ;;
 remove)

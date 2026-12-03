@@ -101,7 +101,7 @@ awk '/^  window_gate\(\) \{/,/^  \}/' "$src/tools/phone/ship.sh" | grep -A4 'if 
   echo changed > shell/ui/home.tsx; git add .; git commit -qm C; C=$(git rev-parse HEAD)
   Q="$T/reap"; mkdir -p "$Q/apk" "$Q/done"
   # Source only production function definitions (not the runner's dispatch).
-  eval "$(sed -n '/^  shell_diff() {/,/^  apk_inputs() /p' "$src/tools/phone/ship.sh")"
+  . "$src/tools/phone/apk-inputs.sh"
   eval "$(sed -n '/^  shell_check() {/,/^  own_apk() /p' "$src/tools/phone/ship.sh")"
   eval "$(sed -n '/^  reap_apk_installed() {/,/^  }/p' "$src/tools/phone/ship.sh")"
   eval "$(sed -n '/^  done_req() {/,/^  owed_window() {/p' "$src/tools/phone/ship.sh" | sed '$d')"
@@ -158,7 +158,7 @@ awk '/^  window_gate\(\) \{/,/^  \}/' "$src/tools/phone/ship.sh" | grep -A4 'if 
   echo b > targets/android/app/WebWindows.kt; echo b > shell/ui/home.tsx; git add .; git commit -qm A; A=$(git rev-parse HEAD)
   echo "$A0" > "$HOME/.cache/powos-ship-snapshot/commit"
   Q="$T/reap2"; mkdir -p "$Q/apk" "$Q/done"
-  eval "$(sed -n '/^  shell_diff() {/,/^  apk_inputs() /p' "$src/tools/phone/ship.sh")"
+  . "$src/tools/phone/apk-inputs.sh"
   eval "$(sed -n '/^  shell_check() {/,/^  own_apk() /p' "$src/tools/phone/ship.sh")"
   eval "$(sed -n '/^  reap_apk_installed() {/,/^  }/p' "$src/tools/phone/ship.sh")"
   eval "$(sed -n '/^  done_req() {/,/^  owed_window() {/p' "$src/tools/phone/ship.sh" | sed '$d')"

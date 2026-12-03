@@ -52,7 +52,7 @@ git clone -q "$T/origin.git" "$T/seed" 2>/dev/null
 (
   cd "$T/seed" && git checkout -q -b main
   mkdir -p tools/phone shell/dev targets/android/app targets/android/rooted targets/android/tools targets/android/pkgs/kwin/test
-  cp "$src/tools/phone/ship.sh" tools/phone/ship.sh
+  cp "$src/tools/phone/ship.sh" "$src/tools/phone/apk-inputs.sh" tools/phone/
   cp "$src/targets/android/tools/newest-pkgs.sh" targets/android/tools/newest-pkgs.sh
   printf 'pkgname=kwin\npkgrel=3.74\n' > targets/android/pkgs/kwin/PKGBUILD
   echo t > targets/android/pkgs/kwin/test/t.sh

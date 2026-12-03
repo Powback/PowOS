@@ -29,7 +29,7 @@ git init -q --bare "$T/origin.git"
 git clone -q "$T/origin.git" "$SA" 2>/dev/null
 (cd "$SA" && git checkout -q -b main
   mkdir -p tools/phone
-  cp "$src/tools/phone/ship.sh" tools/phone/ship.sh
+  cp "$src/tools/phone/ship.sh" "$src/tools/phone/apk-inputs.sh" tools/phone/
   echo seed > seed.txt
   git add -A && git commit -qm seed && git push -q origin main 2>/dev/null)
 

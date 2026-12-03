@@ -30,6 +30,8 @@ set -euo pipefail
 # Any set -e exit names its line and command in the log (11-26: rc 1 with an empty log, nothing said where).
 trap 'echo "ship-apk: FAILED rc $? at line $LINENO: $BASH_COMMAND" >&2' ERR
 cd "$(git rev-parse --show-toplevel)"
+# shellcheck source=tools/phone/apk-inputs.sh
+. tools/phone/apk-inputs.sh   # apk_inputs: the shared APK-inputs predicate
 BASE=${POWOS_BASE:-main}   # the one branch (main since 11-13)
 # Always the shared, current rules: each worktree has its own copy of this script, and an old copy skipped the
 # "only the origin tip" check (an unmerged e89fb58 got installed). Re-run as origin's version unless it's this one.
@@ -222,7 +224,7 @@ if [ -z "$now" ]; then
     # A newer APK is wanted: this pending one is replaced (the runner builds origin's tip), never installed stale.
     git fetch -q origin "$BASE" 2>/dev/null || true
     wtip=$(git rev-parse origin/$BASE 2>/dev/null || true)
-    if [ -n "$wtip" ] && [ "$wtip" != "$(git rev-parse HEAD)" ] && [ -n "$(git diff --name-only HEAD "$wtip" -- targets/android/app targets/android/build-app.sh 2>/dev/null | grep -v 'app/version.properties$')" ]; then
+    if [ -n "$wtip" ] && [ "$wtip" != "$(git rev-parse HEAD)" ] && [ -n "$(apk_inputs HEAD "$wtip")" ]; then
       echo "ship-apk: superseded - origin's tip $(git rev-parse --short "$wtip") has newer APK inputs; this pending APK is dropped for that build"; exit 8
     fi
     if [ ! -e "$sq/apk/waiting" ] && [ -d "$sq/apk" ]; then

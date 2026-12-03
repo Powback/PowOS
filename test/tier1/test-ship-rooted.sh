@@ -44,7 +44,7 @@ git clone -q "$T/origin.git" "$T/seed" 2>/dev/null
 (
   cd "$T/seed" && git checkout -q -b main
   mkdir -p tools/phone shell/dev targets/android/app targets/android/rooted
-  cp "$src/tools/phone/ship.sh" tools/phone/ship.sh
+  cp "$src/tools/phone/ship.sh" "$src/tools/phone/apk-inputs.sh" tools/phone/
   printf '#!/bin/bash\necho "ok all pages"\n' > shell/dev/gate.sh
   printf '#!/bin/bash\nexit 0\n' > tools/phone/bindings-check.sh
   printf '#!/bin/bash\necho "MAIL $(cat "$1")" >> "$LOG"\n' > tools/phone/user.sh

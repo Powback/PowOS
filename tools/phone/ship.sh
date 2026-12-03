@@ -230,15 +230,9 @@ run)
       p=$(sed -n 's/.* pid \([0-9]*\) .*/\1/p' "$SL/who" 2>/dev/null)
       [ -n "$p" ] && ! kill -0 "$p" 2>/dev/null && rm -rf "$SL" && mkdir "$SL" 2>/dev/null; } || return 1
     echo "$(git rev-parse --short HEAD) ship-runner pid $$ $(date +%H:%M:%S)" > "$SL/who"; }
-  # delta A B: shell files changed between A and B (no dev/test), relative to shell/; "+f" exists at B, "-f" deleted.
-  # Same payload exclusions as ship-apk's apk_delta; shell-build.txt is generated, not content.
-  shell_diff() { git diff "$@" -- shell/ ':!shell/dev' ':!shell/test' ':!shell/node_modules' \
-    ':!shell/DESIGN.md' ':!shell/push.sh' ':!shell/package.json' ':!shell/package-lock.json' \
-    ':!shell/tsconfig.json' ':!shell/.gitignore' ':!shell/shell-build.txt'; }
-  shell_contains() { git merge-base --is-ancestor "$1" "$2" 2>/dev/null || shell_diff --quiet "$1" "$2" 2>/dev/null; }
-  delta() { shell_diff --name-only "$1" "$2" 2>/dev/null |
-    while read -r f; do git cat-file -e "$2:$f" 2>/dev/null && echo "+${f#shell/}" || echo "-${f#shell/}"; done; }
-  apk_inputs() { git diff --name-only "$1" "$2" -- targets/android/app targets/android/build-app.sh 2>/dev/null | grep -v 'app/version.properties$'; }
+  # shell_diff / shell_contains / delta / apk_inputs: the shared APK-inputs predicate (the emulator lane uses it too).
+  # shellcheck source=tools/phone/apk-inputs.sh
+  . "$here/apk-inputs.sh"
   # apps_changed A B: apps/<app>/ dirs (ones with a powos-app.json - never apps/build.sh, apps/registry etc.) that
   # differ between A and B.
   apps_changed() { git diff --name-only "$1" "$2" -- apps 2>/dev/null | sed -n 's#^apps/\([^/]*\)/.*#\1#p' | sort -u |

@@ -61,7 +61,7 @@ chmod +x "$T/bin/"*; export PATH="$T/bin:$PATH"
 git init -q --bare "$T/origin.git"
 git clone -q "$T/origin.git" "$T/seed" 2>/dev/null; cd "$T/seed"; git checkout -q -b main
 mkdir -p tools/phone tools/lib shell/dev shell/ui targets/android/app; cp "$src/tools/lib/need-docker.sh" tools/lib/
-cp "$src/tools/phone/ship.sh" "$src/tools/phone/ship-apk.sh" tools/phone/; cp "$src/shell/push.sh" shell/
+cp "$src/tools/phone/ship.sh" "$src/tools/phone/ship-apk.sh" "$src/tools/phone/apk-inputs.sh" tools/phone/; cp "$src/shell/push.sh" shell/
 mv tools/phone/ship-apk.sh tools/phone/ship-apk.real.sh
 # The APK ship: records itself (tree, flags, service mark) and the installed commit, as the real one does.
 # It holds the ship lock, as the real one does, and waits while $HOME/hold-apk exists (a build / an idle wait).

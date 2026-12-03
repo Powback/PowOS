@@ -28,7 +28,7 @@ seed_repo() {   # a bare origin with one base commit on main, and a clone at $T/
   (
     cd "$T/seed" && git checkout -q -b main
     mkdir -p tools/phone tools/lib shell/dev targets/android
-    cp "$src/tools/phone/ship-apk.sh" tools/phone/ship-apk.sh
+    cp "$src/tools/phone/ship-apk.sh" "$src/tools/phone/apk-inputs.sh" tools/phone/
     cp "$src/tools/lib/need-docker.sh" tools/lib/need-docker.sh   # ship-apk sources it (f34/f35)
     printf '#!/bin/bash\necho "ok all pages"\n' > shell/dev/gate.sh
     printf '#!/bin/bash\necho "BUILD ATTEMPTED" >&2\nexit 5\n' > targets/android/build-app.sh

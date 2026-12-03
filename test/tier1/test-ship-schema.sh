@@ -31,7 +31,7 @@ chmod +x "$T/gen" "$T/bcheck"
 git init -q --bare "$T/origin.git"
 git clone -q "$T/origin.git" "$T/seed" 2>/dev/null; cd "$T/seed"; git checkout -q -b main
 mkdir -p tools/phone apps/agents/module/src apps/plain/module shell/vendor
-cp "$src/tools/phone/ship.sh" tools/phone/; cp "$src/apps/vendor.sh" "$src/apps/install.sh" apps/
+cp "$src/tools/phone/ship.sh" "$src/tools/phone/apk-inputs.sh" tools/phone/; cp "$src/apps/vendor.sh" "$src/apps/install.sh" apps/
 echo 'powos-agents.js   generated              apps/agents: `apps/vendor.sh agents`' > shell/vendor/VERSIONS
 echo '{"id": "dev.powos.agents", "name": "Agents"}' > apps/agents/powos-app.json
 echo '[package]' > apps/agents/module/Cargo.toml; echo 'table work { id, title }' > apps/agents/module/src/lib.rs

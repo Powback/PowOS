@@ -108,9 +108,10 @@ while ls "$E"/*.job >/dev/null 2>&1; do
     for a in "${cmd[@]}"; do f=$a; [ "${f#/}" = "$f" ] && f=$cwd/$a; [ -f "$f" ] || continue
       sed -n '1,20s/^# needs:[[:space:]]*//p' "$f" | grep -qw clean-recents && { emu clean-recents || echo "$(date +%T) $(basename "$j" .job): clean-recents failed"; }
       break; done
-    # The ship wait: a job from a commit the emulator's build lacks (pushed after it) gets origin's newer tip first.
+    # The ship wait: a job from a commit the emulator's build lacks (pushed after it) gets origin's newer tip first - as a
+    # shell layer on the APK it has when no APK input changed (apk-inputs.sh, the ship runner's predicate), else a build.
     if [ -n "$need" ] && git -C "$ER" cat-file -e "$need^{commit}" 2>/dev/null && ! git -C "$ER" merge-base --is-ancestor "$need" "$ec" 2>/dev/null; then
-      verify_tree "$ET" >/dev/null 2>&1 || true; echo "$(date +%T) $n: needs ${need:0:9} - building origin's tip for the emulator"; emu install; ec=$(emu_commit)
+      verify_tree "$ET" >/dev/null 2>&1 || true; echo "$(date +%T) $n: needs ${need:0:9} - origin's tip onto the emulator (emu.sh update: a build only if APK inputs changed)"; emu update; ec=$(emu_commit)
     fi
     sh=1; [ -n "$need" ] && git -C "$ER" cat-file -e "$need^{commit}" 2>/dev/null && ! git -C "$ER" merge-base --is-ancestor "$need" "$ec" 2>/dev/null && sh=0
     echo "$(date +%T) run $n on the emulator: ${cmd[*]}"

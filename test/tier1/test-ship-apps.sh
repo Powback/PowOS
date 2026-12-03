@@ -20,7 +20,7 @@ git config --global user.email t@t; git config --global user.name t; git config 
 git init -q --bare "$T/origin.git"
 git clone -q "$T/origin.git" "$T/seed" 2>/dev/null; cd "$T/seed"; git checkout -q -b main
 mkdir -p tools/phone apps/app-api
-cp "$src/tools/phone/ship.sh" tools/phone/
+cp "$src/tools/phone/ship.sh" "$src/tools/phone/apk-inputs.sh" tools/phone/
 cat > apps/app-api/powos-app.json <<'EOF'
 {"id": "app-api"}
 EOF
