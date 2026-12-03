@@ -45,8 +45,8 @@ src=$ROOT/tools/emu/emu.sh
 for f in up_to_date apk_commit powapps_commit; do
   body=$(fn_of "$src" "$f"); [ -n "$body" ] || body=$(grep "^$f() " "$src")
   [ -n "$body" ] || { no "emu.sh: no $f"; continue; }; eval "$body"; done
-# shellcheck disable=SC2034  # read by the eval'd up_to_date / apk_commit / powapps_commit
-STATE=$T/state; mkdir -p "$STATE/apk"; POWAPPS_APK=$T/none.apk; COMMIT_FILE=cf; APK_FILE=af
+# Globals the eval'd up_to_date / apk_commit / powapps_commit read (exported: shellcheck can't see eval's readers).
+export STATE=$T/state POWAPPS_APK=$T/none.apk COMMIT_FILE=cf APK_FILE=af; mkdir -p "$STATE/apk"
 declare -A dev
 a() { case "$*" in "shell cat cf") echo "${dev[cf]:-}";; "shell cat af") echo "${dev[af]:-}";;
   "shell echo "*" > cf") v=${2#echo }; dev[cf]=${v% > cf};; "shell echo "*" > af") v=${2#echo }; dev[af]=${v% > af};;
