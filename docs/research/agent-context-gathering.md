@@ -259,6 +259,7 @@ Re-measure on the next check-agent batch: `tools/agents/context-audit.py --days 
 |---|---|---|---|---|---|---|---|
 | 12-02 18:00-21:00 | 8 | 6.4 | 10.9 | 10 | 141 | 58k of 84k | first audit after 76b-style pointer briefs (`brief is in <path>.prompt`) - the audit skipped them until context-audit.py learned to follow the pointer |
 | 12-02 21:00-23:00 | 5 | 14.1 | 30.9 | 14 | - | - | queue-robust 31 min: land 10.5 min (shellcheck in the loaded Colima VM, 75 s/push) -> 70350d46 runs it on .58 (75 -> 13 s) |
+| 12-03 01:47-04:47 | 6 | 22.7 | 27.9 | 16 | 120 | - | emulator-lane checks: 165-515 s verify-queue wait each, the lane rebuilt the APK 59x (any newer commit) -> emu-rebuild-speed agent |
 
 Two silent misses found this round:
 - **Stale coordinator checkout.** `~/Projects/PowOS` was 17 commits behind origin/main, so every brief built there missed
