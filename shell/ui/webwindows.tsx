@@ -378,8 +378,14 @@ function toPageOf(id: number, page: number) {
  */
 const opening = new Map<string, Promise<number | null>>();
 
-/** How long an Android window may stand with no task bound (never "live") before it goes: never left empty. */
-export const BOUND = { ms: 3000 };
+/**
+ * How long an Android window may stand with no task bound (never "live") before it goes: never left empty. [ms] counts
+ * from the host's launch of its app ("webwindows.launched": its display made and mirrored, the activity started), not
+ * from the open - the emulator, 12-03 03:06/03:14: the first show came 4571 / 3751 ms after the open, so a clock from
+ * the open removed the window before its task could exist and the launch gave no window at all. [openMs]: the open's
+ * own budget until that launch (a host that never launches - or predates the event - still loses the empty frame).
+ */
+export const BOUND = { ms: 3000, openMs: 15_000 };
 
 export async function openWindow(key: string, label: string, page: number): Promise<number | null> {
   const inFlight = opening.get(key);
@@ -519,15 +525,38 @@ function QuickEl({ win, z }: { win: WebWin; z: number }) {
   );
 }
 
-/** Window [id] with no task bound (never live) [BOUND] after its launch: removed, logged - never an empty frame. */
-function watchBound(id: number, key: string) {
-  setTimeout(() => {
-    const w = webWins.value.find((v) => v.id === id);
-    if (!w || w.live || w.task != null || w.full) return;
-    console.warn(`webwindows: window ${id} (${key}) has no task ${BOUND.ms} ms after its launch: removed, not left empty`);
-    close(id);
-  }, BOUND.ms);
+/** Each unbound window's pending removal ([watchBound]), by id: restarted by the host's launch. */
+const boundTimers = new Map<number, ReturnType<typeof setTimeout>>();
+
+/**
+ * Window [id] with no task bound (never live) [BOUND.ms] after the host launched its app ("webwindows.launched"), or
+ * [BOUND.openMs] after the open when no launch comes: removed, logged - never an empty frame.
+ */
+function watchBound(id: number, key: string, launched = launchedEarly.delete(id)) {
+  clearTimeout(boundTimers.get(id));
+  const ms = launched ? BOUND.ms : BOUND.openMs;
+  boundTimers.set(
+    id,
+    setTimeout(() => {
+      boundTimers.delete(id);
+      const w = webWins.value.find((v) => v.id === id);
+      if (!w || w.live || w.task != null || w.full) return;
+      console.warn(`webwindows: window ${id} (${key}) has no task ${ms} ms after its ${launched ? "app's launch" : "open (no launch)"}: removed, not left empty`);
+      close(id);
+    }, ms),
+  );
 }
+
+/** Launches the host reported before the page had the window's entry (its open's answer still on the way). */
+const launchedEarly = new Set<number>();
+
+/** The host started window [id]'s app (WebWindows.attach): the [BOUND] clock starts now, not at the open. */
+powos.on("webwindows.launched", (id: number) => {
+  const w = webWins.value.find((v) => v.id === id);
+  if (w) {
+    if (boundTimers.has(id)) watchBound(id, w.key, true);
+  } else if (launchedEarly.add(id).size > 32) launchedEarly.delete(launchedEarly.values().next().value!);
+});
 
 /** Where an adopted window goes: its [body] (viewport CSS px) plus its [bar], else a default size centred in the work
  * area; clamped into the work area (viewport px). */

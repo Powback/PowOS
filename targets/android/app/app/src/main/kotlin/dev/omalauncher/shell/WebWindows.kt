@@ -1712,6 +1712,9 @@ class WebWindows(
         }
         t.apply()
         imePolicy(win.displayId)
+        // The page's no-task clock (ui/webwindows.tsx BOUND) starts here, not at the open: display + mirror can take
+        // seconds (emulator 12-03: 3.7-4.6 s), and a clock from the open removed the window before its task existed.
+        emit("webwindows.launched", win.id)
         if (win.adopt >= 0) io.post { adoptNow(win) } else launch(win)
         io.post { liveWhenDrawn(win) }
     }

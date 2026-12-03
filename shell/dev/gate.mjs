@@ -12225,14 +12225,17 @@ function ONE_HELPERS() {
     if (ic !== ia || calls.length !== 1 || count() !== 1) fails.push(`OI1: an open with its window live gave ${ic} (had ${ia}), ${calls.length} calls, ${count()} .webwindow (want the same, 1, 1)`);
   }
 
-  /** OI1: a window never bound (no task, never live) is gone [BOUND] after its launch. */
+  /** OI1: a window never bound (no task, never live) is gone [BOUND] after its launch ("webwindows.launched"), not before. */
   async function oneInstanceUnbound({ W, p }, fails) {
     W.webWins.value = [];
     W.BOUND.ms = 150;
     const id = await W.openWindow("a:gate.neverbound/.Main", "Never", p);
+    if (id == null) return void fails.push("OI1: the never-bound app opened no window at all");
+    await new Promise((ok) => setTimeout(ok, 300));
+    if (!W.webWins.value.some((w) => w.id === id)) fails.push(`OI1: window ${id} removed before its app's launch (want kept until the launch + ${W.BOUND.ms} ms)`);
+    window.__mockEvents.emit("webwindows.launched", id);
     await new Promise((ok) => setTimeout(ok, 400));
     await window.__gw.settled();
-    if (id == null) return void fails.push("OI1: the never-bound app opened no window at all");
     if (W.webWins.value.some((w) => w.id === id) || document.querySelector(`.webwindow[data-wwid="${id}"]`)) fails.push(`OI1: window ${id} with no task ${W.BOUND.ms} ms after its launch is still there (want removed)`);
   }
   window.__oneg = { oneInstanceHost, oneInstanceTwice, oneInstanceUnbound };
@@ -12398,6 +12401,44 @@ async function webWindowOneInstance() {
     await oneInstanceTwice(h, fails);
     await oneInstanceUnbound(h, fails);
   } finally {
+    h.restore();
+  }
+  return fails;
+}
+
+/**
+ * BD1 (emulator 12-03 03:06/03:14: the first show came 4571 / 3751 ms after the open, the window was removed before its
+ * task existed - the app launch gave no window): at the real BOUND clock, a window whose app the host launches 3.3 s
+ * after the open (> BOUND.ms) stays, and its task binds it; one never launched goes BOUND.openMs after its open.
+ */
+async function webWindowBoundLate() {
+  const h = await window.__oneg.oneInstanceHost();
+  const { W, p } = h;
+  const fails = [];
+  const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));
+  const there = (id) => W.webWins.value.some((w) => w.id === id) || !!document.querySelector(`.webwindow[data-wwid="${id}"]`);
+  const openMs = W.BOUND.openMs;
+  try {
+    W.BOUND.ms = 3000;
+    W.BOUND.openMs = 15_000;
+    const late = await W.openWindow("a:gate.latelaunch/.Main", "Late", p);
+    if (late == null) return ["BD1: the late-launch app opened no window at all"];
+    await wait(3300);
+    if (!there(late)) fails.push(`BD1: window ${late} removed 3300 ms after its open, its app not launched yet (want kept until ${W.BOUND.ms} ms after the launch)`);
+    window.__mockEvents.emit("webwindows.launched", late);
+    await wait(200);
+    W.update(late, { task: 4242 });
+    await wait(300);
+    await window.__gw.settled();
+    if (!there(late)) fails.push(`BD1: window ${late}, launched 3.3 s after its open and bound 200 ms later, is gone (want kept)`);
+    W.webWins.value = [];
+    W.BOUND.openMs = 150;
+    const none = await W.openWindow("a:gate.neverlaunched/.Main", "None", p);
+    await wait(400);
+    await window.__gw.settled();
+    if (none != null && there(none)) fails.push(`BD1: window ${none}, never launched, is still there ${W.BOUND.openMs} ms after its open (want removed)`);
+  } finally {
+    W.BOUND.openMs = openMs;
     h.restore();
   }
   return fails;
@@ -16863,7 +16904,7 @@ try {
             await r.page.reload().catch(() => {});
             await r.page.waitForFunction(() => window.__powosAlive === true, { timeout: READY_MS, polling: 50 }).catch(() => {});
           }
-          for (const step of [desktopReleaseCheck, desktopsCheck, desktopsEdge, dockTapCheck, appMenuCheck, webAppGrantsCheck, windowTouchCheck, webWindowCheck, PINCH_HELPERS, webWindowPinchCheck, TILE_HELPERS, webWindowTileInputCheck, webWindowTileLayoutCheck, DOCK_HELPERS, webWindowTileDockCheck, webWindowParkCheck, webWindowSnapGhostCheck, TAB_HELPERS, TAB_JUDGES, webWindowTabsCheck, webWindowResizeCheck, webWindowZoneKeepsHome, webWindowRegionsTiled, webWindowRegionsResized, webWindowClearAll, webWindowReloadCheck, webWindowStallCheck, webWindowGhostCheck, SY_HELPERS, SY_STEPS, webWindowSnapshotSync, GRAB_HELPERS, webWindowGrabCheck, dtHelpers, webDockToggleOne, webDockToggleHost, webDockTogglePage, webDockToggleMany, webDockToggleCell, webDockLaunchFull, webDrawerTapFull, ONE_HELPERS, webWindowOneInstance, webWindowOneLauncher, SF_HELPERS, webWindowSnapFill, webWindowRelaunch, webDockGroupCheck, WW_HELPERS, webWindowMaskCheck, GLUE_HELPERS, webWindowGlueCheck, webWindowGlueAiCheck, webWindowAheadCheck]) {
+          for (const step of [desktopReleaseCheck, desktopsCheck, desktopsEdge, dockTapCheck, appMenuCheck, webAppGrantsCheck, windowTouchCheck, webWindowCheck, PINCH_HELPERS, webWindowPinchCheck, TILE_HELPERS, webWindowTileInputCheck, webWindowTileLayoutCheck, DOCK_HELPERS, webWindowTileDockCheck, webWindowParkCheck, webWindowSnapGhostCheck, TAB_HELPERS, TAB_JUDGES, webWindowTabsCheck, webWindowResizeCheck, webWindowZoneKeepsHome, webWindowRegionsTiled, webWindowRegionsResized, webWindowClearAll, webWindowReloadCheck, webWindowStallCheck, webWindowGhostCheck, SY_HELPERS, SY_STEPS, webWindowSnapshotSync, GRAB_HELPERS, webWindowGrabCheck, dtHelpers, webDockToggleOne, webDockToggleHost, webDockTogglePage, webDockToggleMany, webDockToggleCell, webDockLaunchFull, webDrawerTapFull, ONE_HELPERS, webWindowOneInstance, webWindowBoundLate, webWindowOneLauncher, SF_HELPERS, webWindowSnapFill, webWindowRelaunch, webDockGroupCheck, WW_HELPERS, webWindowMaskCheck, GLUE_HELPERS, webWindowGlueCheck, webWindowGlueAiCheck, webWindowAheadCheck]) {
             const problems = await r.page.evaluate(step).catch((e) => { throw new Error(`${step.name}: ${e.message}`); });
             if (problems.length) return problems;
           }
