@@ -5,8 +5,10 @@ import android.graphics.Color;
 import android.os.Bundle;
 import android.util.Log;
 import android.view.Gravity;
+import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowInsets;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -35,6 +37,26 @@ public class Chat extends Activity {
         field.setBackgroundColor(Color.WHITE);
         field.setPadding(32, 32, 32, 32);
         root.addView(field, new LinearLayout.LayoutParams(-1, -2));
+        // ww-keyboard's "no keyboard came up": did the tap reach the field, did it get the focus, did it ask for the IME.
+        // "PowosTestChat touch <action> <x> <y> display <id> focused <bool> windowFocus <bool>", "focus <bool> ...".
+        field.setOnTouchListener(new View.OnTouchListener() {
+            @Override
+            public boolean onTouch(View v, MotionEvent e) {
+                int a = e.getActionMasked();
+                if (a != MotionEvent.ACTION_MOVE)
+                    Log.i("PowosTestChat", "touch " + MotionEvent.actionToString(a) + " " + (int) e.getX() + " " + (int) e.getY()
+                            + " display " + (v.getDisplay() == null ? -1 : v.getDisplay().getDisplayId()) + " focused " + v.isFocused() + " windowFocus " + v.hasWindowFocus());
+                return false;
+            }
+        });
+        field.setOnFocusChangeListener(new View.OnFocusChangeListener() {
+            @Override
+            public void onFocusChange(View v, boolean has) {
+                InputMethodManager imm = getSystemService(InputMethodManager.class);
+                Log.i("PowosTestChat", "focus " + has + " windowFocus " + v.hasWindowFocus() + " imeActive "
+                        + (imm != null && imm.isActive(v)));
+            }
+        });
         root.addOnLayoutChangeListener(new View.OnLayoutChangeListener() {
             @Override
             public void onLayoutChange(View v, int l, int t, int r, int bt, int ol, int ot, int or, int ob) {
@@ -48,5 +70,11 @@ public class Chat extends Activity {
             }
         });
         setContentView(root);
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean has) {
+        super.onWindowFocusChanged(has);
+        Log.i("PowosTestChat", "windowFocus " + has);
     }
 }
