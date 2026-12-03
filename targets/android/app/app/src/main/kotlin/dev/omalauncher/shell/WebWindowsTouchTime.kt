@@ -50,3 +50,51 @@ internal object TouchTime {
         return Parsed(a[1].toInt(), a[2].toInt(), a[3].toLong(), at?.drop(1)?.toLongOrNull() ?: now, fingers)
     }
 }
+
+/**
+ * FF1: a tap on an Android window's body moves the phone's top focus to its display BEFORE its DOWN is injected (12-03
+ * emulator, after TT1: the test chat's first tap logged "touch ACTION_DOWN ... windowFocus false", then "focus true
+ * windowFocus false imeActive false" - the injected DOWN itself moved focus, asynchronously, so the field the tap focused
+ * asked for the keyboard while its window had no window focus and the request was dropped: no keyboard on the first
+ * tap). The host sends [line] ahead of the DOWN on the same input thread; the helper moves the window's task to the
+ * front (setFocusedRootTask) when its display isn't the focused one and [await]s the move, bounded by [BOUND_MS], so
+ * the app has window focus when its DOWN and UP arrive. Only the helper's thread waits, never the page.
+ */
+internal object FocusFirst {
+    /** The most a DOWN waits for its display's focus: a tap is never held longer (then it goes as before). */
+    const val BOUND_MS = 150L
+
+    /** After the focused display moved: InputDispatcher hears the new focused window with SurfaceFlinger's next input
+     *  windows update (~a frame or two), so the app's focus event is queued ahead of the DOWN. */
+    const val SETTLE_MS = 34L
+
+    /** Polling step while the move is pending. */
+    const val STEP_MS = 4L
+
+    /** The helper's line: "focus <displayId> <taskId>" (taskId -1: the display's top task). */
+    fun line(
+        displayId: Int,
+        taskId: Int,
+    ) = "focus $displayId $taskId"
+
+    /**
+     * Waits until [focused], then [SETTLE_MS] more, all within [bound] ms of the start. The ms waited, or -1 when the
+     * focus didn't move within [bound] (the DOWN goes anyway).
+     */
+    fun await(
+        focused: () -> Boolean,
+        now: () -> Long,
+        sleep: (Long) -> Unit,
+        bound: Long = BOUND_MS,
+        settle: Long = SETTLE_MS,
+    ): Long {
+        val t0 = now()
+        while (!focused()) {
+            if (now() - t0 >= bound) return -1
+            sleep(STEP_MS)
+        }
+        val left = bound - (now() - t0)
+        if (left > 0) sleep(minOf(settle, left))
+        return now() - t0
+    }
+}

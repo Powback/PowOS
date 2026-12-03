@@ -65,7 +65,7 @@ class WebWindowsTouchTimeTest {
         val k = "src/main/kotlin/dev/omalauncher/shell/"
         val host = File(k + "WebWindowsHost.kt").readText()
         assertTrue(host.contains("downTime, t.eventTime, action"))
-        assertTrue(host.contains("if (a[0] == \"touch\" || a[0] == \"key\") guarded(a)"))
+        assertTrue(host.contains("if (a[0] == \"touch\" || a[0] == \"key\" || a[0] == \"focus\") guarded(a)"))
         val ww = File(k + "WebWindows.kt").readText()
         assertTrue(ww.contains("TouchTime.line(TouchTime.Parsed(w.displayId, action, w.downAt, eventAt, TouchTime.fingers(pointers)))"))
         assertTrue(ww.contains("w.downAt = w.touchAt"))

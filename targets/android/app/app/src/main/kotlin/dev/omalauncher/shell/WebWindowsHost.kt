@@ -25,6 +25,8 @@ import android.os.Looper
  *   release <displayId>
  *   touch <displayId> <action> <downTime> <id>,<x>,<y> ...   -> an injected touch on that display, every finger down
  *                                                            now ("log touch ..." for downs/ups); also <x> <y> (one)
+ *   focus <displayId> <taskId>            -> FF1: the top focus moved to that display (its task to the front) before a
+ *                                            body tap's DOWN, waited for (bounded); "log focus ..." when it moved
  *   key <displayId> <keycode>             -> that key pressed (down, up) on that display ("log key ...": a quick page's
  *                                            Back, QuickPageRoute.backLine)
  *   (stdin closed: the app is gone - every display released, then exit)
@@ -125,7 +127,7 @@ object WebWindowsHost {
         val input = System.`in`.bufferedReader()
         while (true) {
             val a = (runCatching { input.readLine() }.getOrNull() ?: break).trim().split(' ')
-            if (a[0] == "touch" || a[0] == "key") guarded(a) { host.command(it) } else commands.put(a)
+            if (a[0] == "touch" || a[0] == "key" || a[0] == "focus") guarded(a) { host.command(it) } else commands.put(a)
         }
         commands.put(emptyList())
     }
@@ -192,6 +194,7 @@ object WebWindowsHost {
                 "settle" -> settle(a[1].toInt(), a.drop(2).joinToString(" "))
                 "touch" -> Inject.touch(a)
                 "key" -> Inject.key(a[1].toInt(), a[2].toInt())
+                "focus" -> Focus.first(a[1].toInt(), a[2].toInt())
             }
         }
 
@@ -458,6 +461,46 @@ object WebWindowsHost {
      * DOWN and its UP raced as separate processes, and taps on window bodies did nothing (the user, 10-31 01:11:
      * "I can't interact with Android windows").
      */
+    /**
+     * FF1 ([FocusFirst]): a body tap's display gets the phone's top focus before its DOWN is injected, so the app has
+     * window focus when the tap focuses its field and the keyboard request stands. On the stdin thread, ahead of the
+     * DOWN's own line: only this helper waits (<= [FocusFirst.BOUND_MS]), never the page.
+     */
+    private object Focus {
+        private val atm by lazy {
+            val b = Class.forName("android.os.ServiceManager").getMethod("getService", String::class.java).invoke(null, "activity_task") as android.os.IBinder
+            Class.forName("android.app.IActivityTaskManager\$Stub").getMethod("asInterface", android.os.IBinder::class.java).invoke(null, b)!!
+        }
+        private val focusedInfo by lazy { atm.javaClass.getMethod("getFocusedRootTaskInfo") }
+        private val setFocused by lazy { atm.javaClass.getMethod("setFocusedRootTask", Int::class.javaPrimitiveType) }
+        private val onDisplay by lazy { atm.javaClass.getMethod("getAllRootTaskInfosOnDisplay", Int::class.javaPrimitiveType) }
+
+        private fun intField(
+            o: Any?,
+            name: String,
+        ): Int = o?.let { runCatching { it.javaClass.getField(name).getInt(it) }.getOrNull() } ?: -1
+
+        /** The display of the focused root task (WM's top focused display), -1 unknown. */
+        private fun focusedDisplay(): Int = intField(runCatching { focusedInfo.invoke(atm) }.getOrNull(), "displayId")
+
+        fun first(
+            displayId: Int,
+            taskId: Int,
+        ) {
+            if (focusedDisplay() == displayId) return
+            val t0 = android.os.SystemClock.uptimeMillis()
+            try {
+                val task = if (taskId >= 0) taskId else intField((onDisplay.invoke(atm, displayId) as? List<*>)?.firstOrNull(), "taskId")
+                if (task < 0) return say("log focus display $displayId: no task to focus")
+                setFocused.invoke(atm, task)
+                val waited = FocusFirst.await({ focusedDisplay() == displayId }, { android.os.SystemClock.uptimeMillis() }, { Thread.sleep(it) })
+                say("log focus display $displayId task $task: ${if (waited < 0) "NOT moved in ${FocusFirst.BOUND_MS} ms" else "moved, down after $waited ms"} (call ${android.os.SystemClock.uptimeMillis() - t0} ms)")
+            } catch (e: Exception) {
+                say("log focus display $displayId task $taskId: FAILED ${(e.cause ?: e).toString().replace('\n', ' ')}")
+            }
+        }
+    }
+
     private object Inject {
         private val im by lazy {
             val b = Class.forName("android.os.ServiceManager").getMethod("getService", String::class.java).invoke(null, "input") as android.os.IBinder
