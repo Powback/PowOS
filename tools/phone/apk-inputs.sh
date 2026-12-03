@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # tools/phone/apk-inputs.sh (sourced): the ONE answer to "does going from commit A to commit B need a new APK?", for
 # the ship runner (tools/phone/ship.sh, ship-apk.sh) and the emulator lane (tools/emu/emu.sh). git runs in the
 # current directory's checkout (the caller cd's into its repo). Before 12-03 the emulator rebuilt the APK for every
