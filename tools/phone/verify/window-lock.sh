@@ -55,7 +55,7 @@ wl_hold() {
 # not, WL_WHY says why. WL_IDLE / WL_BATT: the readings (empty when unread). Read-only: wakes nothing.
 wl_may_wake() {
   local st=${3:-} bat pw
-  WL_WHY= WL_IDLE= WL_BATT=
+  WL_WHY='' WL_IDLE='' WL_BATT=''
   [ -n "$st" ] || st=$("$1/idle.sh" 2>/dev/null)
   WL_IDLE=$(sed -n 's/.*idle=\([0-9]*\).*/\1/p' <<<"$st")
   case "$st" in *screen=Awake*) WL_WHY="the screen is on"; return 1 ;; esac
