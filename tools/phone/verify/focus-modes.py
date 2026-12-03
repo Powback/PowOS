@@ -107,8 +107,17 @@ p.shell("cmd statusbar collapse")
 p.shell(["input", "swipe", W * 800 // 1000, 8, W * 800 // 1000, H * 600 // 1000, 350])
 c.stop_if_touched("open")
 p.wait(lambda: p.page_visible("shade"), 4)
-p.shell(["input", "swipe", W // 2, H * 450 // 1000, W // 2, H * 750 // 1000, 300])
-c.stop_if_touched("pull")
+# The focus tile is in the whole view only (shell.css: folded, a .cc3-list shows its first 6 cells). The inner screen
+# opens whole already (ccexpand.ts expandedByDefault) and a further drag there can fold it (dragging the notifications
+# folds it back) - the 12-02/12-03 emulator runs passed, then found no tile, by where that unconditional pull landed.
+# So: pulled further only while folded, and the whole view confirmed before the tile is looked for.
+WHOLE = '!!document.querySelector(".cc3-list.whole")'
+for _ in range(2):
+    if p.wait(lambda: ev(WHOLE) or None, 1.5):
+        break
+    p.shell(["input", "swipe", W // 2, H * 450 // 1000, W // 2, H * 750 // 1000, 300])
+    c.stop_if_touched("pull")
+c.log(f"the whole view: {bool(ev(WHOLE))}")
 
 c.step("the focus tile on")
 t = settled(TILE)
