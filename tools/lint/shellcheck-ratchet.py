@@ -13,7 +13,8 @@ The old debt is frozen per file and per code in tools/lint/shellcheck-baseline.t
 
 The shellcheck is pinned (SC_VERSION): CI and the tier-1 image (Ubuntu 24.04) ship it, the Mac has none, so the
 koalaman/shellcheck-alpine image of that version runs it there through docker with the repo mounted at its own path. Another
-version reports different findings, so it is never used silently. $SHELLCHECK overrides the command.
+version reports different findings, so it is never used silently. $SHELLCHECK overrides the command. The docker path runs
+on .58 first (SHELLCHECK_CONTEXT, default pow58; "hub" = the local engine), the local engine when .58 can't.
 
   tools/lint/shellcheck-ratchet.py [--root DIR] [--check] [FILE...]   # default: every shell file
   tools/lint/shellcheck-ratchet.py --prune     # lower entries to the current counts (never raises one)
@@ -79,6 +80,40 @@ def shellcheck_cmd(root):
     return None, False
 
 
+# 12-02 lint-speed: the Mac's Colima VM runs at load 20-40, where shellcheck took 10-40 s on tools/phone/verify/queue.sh
+# alone (9-11 s of CPU) and land.sh waited on it; .58 (job.sh's pow58 context, the same pinned image) takes 1.6 s. So the
+# docker path ships the files to SHELLCHECK_CONTEXT (default pow58; "hub" or "" = the local engine) as ONE tar on stdin
+# and runs the same per-file shellcheck there, in parallel, in ONE container. The paths stay repo-relative, so the
+# findings are byte-identical; anything short of the closing sentinel (unreachable, timeout, pull failure) falls back
+# to the local engine.
+REMOTE_DONE = "@@shellcheck-remote-done@@"
+REMOTE_SH = ('mkdir -p /w /o && cd /w && tar xf - && '
+             'printf "%s\\0" "$@" | xargs -0 -P 16 -n 1 sh -c \'shellcheck -S warning -f gcc "$1" > "/o/$(echo "$1" | '
+             'md5sum | cut -c1-32)"; true\' sh && cat /o/* 2>/dev/null; echo ' + REMOTE_DONE)
+
+
+def run_remote(root, files):
+    """(found lines) from the remote engine, or None when it could not run them all."""
+    ctx = os.environ.get("SHELLCHECK_CONTEXT", "pow58")
+    docker = shutil.which("docker")
+    if not ctx or ctx == "hub" or not docker or not files:
+        return None
+    tar = subprocess.run(["tar", "cf", "-", "--", *files], cwd=root, capture_output=True,
+                         env={**os.environ, "COPYFILE_DISABLE": "1"})
+    if tar.returncode != 0:
+        return None
+    try:
+        r = subprocess.run([docker, "--context", ctx, "run", "-i", "--rm",
+                            f"docker.io/koalaman/shellcheck-alpine:v{SC_VERSION}", "sh", "-c", REMOTE_SH, "sh", *files],
+                           input=tar.stdout, capture_output=True, timeout=float(os.environ.get("SHELLCHECK_REMOTE_S", 90)))
+    except (subprocess.TimeoutExpired, OSError):
+        return None
+    out = r.stdout.decode(errors="replace").splitlines()
+    if not out or out[-1] != REMOTE_DONE:
+        return None
+    return out[:-1]
+
+
 def run_shellcheck(root, cmd, batched, files):
     """All (file, code) findings at warning level.
 
@@ -98,8 +133,10 @@ def run_shellcheck(root, cmd, batched, files):
 
     found = Counter()
     lines = {}
+    remote = run_remote(root, files) if batched else None
+    results = [[m.groups() for m in map(FINDING.match, remote) if m]] if remote is not None else None
     with ThreadPoolExecutor(max_workers=4 if batched else (os.cpu_count() or 4)) as ex:
-        for res in ex.map(one, batches):
+        for res in results if results is not None else ex.map(one, batches):
             for f, ln, _col, sev, msg, code in res:
                 found[(f, code)] += 1
                 lines.setdefault((f, code), []).append(f"{f}:{ln}: {sev}: {msg} [{code}]")

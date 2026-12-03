@@ -72,7 +72,7 @@ if [ -n "$kt" ]; then
   [ $k = 1 ] && s=1
 fi
 # The shellcheck ratchet (tools/lint/shellcheck-ratchet.py; CI runs it over every script): no new finding, no file worse
-# than tools/lint/shellcheck-baseline.txt, no stale or raised entry. Pinned shellcheck 0.9.0 (on the Mac through docker).
+# than tools/lint/shellcheck-baseline.txt, no stale or raised entry. Pinned shellcheck 0.9.0 (on the Mac through docker, on .58's engine first: 1.6 s vs 10-40 s for queue.sh, 12-02).
 if [ ${#sh[@]} -gt 0 ] && [ "${GATE_LINT:-1}" != 0 ]; then
   . "$root/tools/lib/need-docker.sh"; need_docker 2>/dev/null || true   # a native shellcheck 0.9.0 needs no docker
   c=0; out=$(cd "$root" && python3 tools/lint/shellcheck-ratchet.py --check "${sh[@]}" 2>&1) || c=$?

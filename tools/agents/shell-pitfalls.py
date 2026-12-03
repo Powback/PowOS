@@ -601,8 +601,9 @@ def su_q_wrappers(text):
 
 def check_quote_idiom(text, lines):
     hits = []
+    wrappers = su_q_wrappers(text)   # once per file: per line it was 11 of 12 s on a 1385-line script (12-02)
     for ln, s in logical_lines(lines):
-        for name in su_q_wrappers(text):
+        for name in wrappers:
             for m in re.finditer(r"(?:^|[\s;&|(`$])" + re.escape(name) + r"\s+(?=\")", s):
                 content, _ = dq_string_at(s, m.end())
                 if "'\\''" in content:
