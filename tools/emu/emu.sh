@@ -10,6 +10,8 @@
 #                          emulator runs another commit (install). Nothing saved on stop: every start is the same.
 #   emu.sh stop            the emulator off (the snapshot stays)
 #   emu.sh status          running / booted, the commit its APK is from, the disk it uses
+#   emu.sh warm            read-only: the commit a running, booted, answering emulator runs (exit 1, nothing printed,
+#                          otherwise) - queue-emu.sh skips `start` when every waiting job's commit is in it
 #   emu.sh reset           back to the "powos-ready" snapshot now (a running emulator), APK again if needed
 #   emu.sh install [REF]   build REF (default origin's tip) with the normal build system (targets/android/prep-app.sh,
 #                          then targets/android/tools/warm-builder.sh, PUBLISH=0: never into android-app-dev/output,
@@ -448,6 +450,9 @@ status)
   if running; then echo "running on $SERIAL, booted=$(booted && echo yes || echo no), PowOS from $(emu_commit | cut -c1-9)"; else echo "not running"; fi
   echo "disk: AVD $(du -sh "$AVD_HOME/$AVD.avd" 2>/dev/null | cut -f1), image $(du -sh "$SDK/$IMG_DIR" 2>/dev/null | cut -f1), Mac free $(free_gb) GB"
   ;;
+warm)
+  running && booted && a shell cmd package path com.powos.app >/dev/null 2>&1 || exit 1
+  c=$(emu_commit); [ -n "$c" ] || exit 1; echo "$c" ;;
 reset)
   emu_lock_acquire "reset"
   trap 'emu_lock_release' EXIT
@@ -473,5 +478,5 @@ remove)
   [ -e "$BUILD_TREE/.git" ] && git -C "$REPO" worktree remove --force "$BUILD_TREE"
   say "removed the AVD, its snapshot, $STATE and the build checkout (system image kept: $SDK/$IMG_DIR)"
   ;;
-*) sed -n 2,25p "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+*) sed -n 2,27p "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac

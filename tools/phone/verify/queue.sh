@@ -49,7 +49,7 @@
 #        dropped (cancelled/).
 #   queue.sh resume
 #   queue.sh run                                the runner: launchd's agent com.powos.verify-runner (runner-deploy.sh)
-#   queue.sh run-emu                            the emulator lane's runner (add --dev emu starts it; ends when nothing waits)
+#   queue.sh run-emu                            the emulator lane's runner (add --dev emu starts it; ends EMU_IDLE_GRACE_S, default 1200, after nothing waits)
 #        starts it when add kicks it (launchctl kickstart) and again if it dies; without the agent, add starts one. Stays while anything is queued.
 # The runner waits for ONE free window (window-lock.sh: screen on, no touch for 120 s, then the verify lock), runs every
 # queued check in it with LOCK_HELD=1, then releases the lock. "Test now" on the AI page (VerifyRun.kt) writes the phone's
@@ -502,7 +502,9 @@ LINUX_ONLY='^(kate|dolphin|gwenview|ffplay|steam|kwin)$'
 # lanes_marker <script>: its "# lanes:" header line (first 6 lines), "" if it has none. "emu" = runs on the
 # emulator as invoked, no further condition; "emu?" = only for an Android-only invocation (android_only_request);
 # plain "phone" = never (handbook "The emulator lane" has the table and why, per check).
-lanes_marker() { [ -f "$1" ] && awk 'NR<=6 && /^# lanes:/{sub(/^# lanes: */,""); print; exit}' "$1"; }
+# Text files only: a binary command (/bin/echo) made awk die "towc: multibyte conversion failure" (12-03).
+lanes_marker() { [ -f "$1" ] && LC_ALL=C grep -qI '' "$1" 2>/dev/null || return 0
+  LC_ALL=C awk 'NR<=6 && /^# lanes:/{sub(/^# lanes: */,""); print; exit}' "$1" 2>/dev/null || true; }
 # screen_marker <args...>: the first .sh among them with a "# screen: inner|cover" header line (first 6 lines) prints
 # that screen. A check that can only pass on one screen says so itself, so a plain `add` waits for that screen instead
 # of failing on the other (11-11 22:04: ww-close-min ran folded - web windows are unfolded-only - and FAILed "no live

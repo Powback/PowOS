@@ -64,7 +64,7 @@ nohup() { echo fallback; }
             (lock / 'pid').write_text(str(os.getpid()) + '\n')
             (lock / 'label').write_text('foreign-owner\n')
             env = dict(os.environ, HOME=temp, XDG_CACHE_HOME=str(t / '.cache'),
-                       QUEUE_DIR=str(q), QUEUE_NO_TREE='1')
+                       QUEUE_DIR=str(q), QUEUE_NO_TREE='1', EMU_IDLE_GRACE_S='0')
             script = '''
 REPO=$1; here=$2; E=$QUEUE_DIR/emu; Q=$QUEUE_DIR; phone=$3
 QUEUE_COPY=$(mktemp -d "$HOME/copy.XXXXXX")
@@ -127,7 +127,7 @@ cmd=(bash -c 'test "$(cat "$HOME/.cache/powos-emu.lock/pid")" = "$PPID" && echo 
                                      str(fake), str(fake.parent)], env=env,
                                     capture_output=True, text=True, timeout=30)
             self.assertEqual(result.returncode, 0, result.stderr + result.stdout)
-            self.assertEqual((t / 'emu-calls').read_text().splitlines(), ['start', 'wake'])
+            self.assertEqual((t / 'emu-calls').read_text().splitlines(), ['warm', 'start', 'wake'])
             self.assertFalse(job.exists())
             self.assertTrue((q / 'done/old.job').exists())
             self.assertIn('PASS: PASS', (q / 'done/old.log').read_text())
@@ -140,7 +140,7 @@ cmd=(bash -c 'test "$(cat "$HOME/.cache/powos-emu.lock/pid")" = "$PPID" && echo 
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertFalse((e / 'runner.lock').exists())
             self.assertFalse(lock.exists())
-            self.assertEqual((t / 'emu-calls').read_text().splitlines(), ['start', 'wake'])
+            self.assertEqual((t / 'emu-calls').read_text().splitlines(), ['warm', 'start', 'wake'])
 
 
 if __name__ == '__main__':

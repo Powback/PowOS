@@ -7,6 +7,8 @@
 # ($Q/done/<job>.log) as the phone's runner; each result goes onto the board task (the board lives on the phone: when it
 # can't be reached, the result waits in $Q/emu/pending/ and is sent with the next one). One runner (its lock
 # $Q/emu/runner.lock), in its own checkout ($POWOS_RUN_ROOT/emu-runner, at origin's tip), from a private copy.
+# Warm lane (12-03): an emulator already running with every waiting job's commit isn't started again (warm_skip), and
+# the runner stays EMU_IDLE_GRACE_S (default 20 min) after the queue drains, so back-to-back checks pay ~0 s setup.
 [ -n "$REPO" ] || { echo "queue.sh run-emu: not in a PowOS checkout"; exit 2; }
 mkdir -p "$E/pending" "$Q/done"
 ls "$E"/*.job >/dev/null 2>&1 || exit 0
@@ -61,6 +63,29 @@ emu_lock_release() {
   [ "$(cat "$lock/pid" 2>/dev/null)" != "$$" ] || rm -rf "$lock" 2>/dev/null
 }
 export LOCK_HELD=1  # signal to emu.sh and job checks that we hold the lock
+# warm_skip <ec> <need...>: 0 when the running emulator (its commit <ec>, from `emu.sh warm`) already has every waiting
+# job's commit - then `emu start` is skipped: on a running emulator it still cost ~92 s (root, SELinux, the tip as a
+# shell layer, grants, home's page) for a /bin/echo job (12-03 06:53, job 20261203-065307-84422). A need this checkout
+# doesn't know (an unpushed commit) counts as had, as in the ship wait below; an unknown <ec> never skips.
+warm_skip() { local ec=$1 n; shift
+  if [ -z "$ec" ] || ! git -C "$ER" cat-file -e "$ec^{commit}" 2>/dev/null; then return 1; fi
+  for n in "$@"; do
+    if [ -z "$n" ] || ! git -C "$ER" cat-file -e "$n^{commit}" 2>/dev/null; then continue; fi
+    git -C "$ER" merge-base --is-ancestor "$n" "$ec" 2>/dev/null || return 1
+  done
+}
+# job_needs: every waiting job's need= (one per line).
+job_needs() { local j
+  for j in "$E"/*.job; do [ -f "$j" ] || continue; sed -n 's/^need=//p' "$j" | head -1; done
+}
+# idle_wait: after the queue drains the runner stays for EMU_IDLE_GRACE_S (default 1200 = 20 min) with the emulator up,
+# polling for a new job every 2 s, so back-to-back agent checks skip the runner's setup and the emulator's start. The
+# emulator lock is released meanwhile (emu.sh reset/install/update by hand aren't blocked). 0 = a job came, 1 = idle.
+idle_wait() { local t0; t0=$(date +%s)
+  while [ $(( $(date +%s) - t0 )) -lt "${EMU_IDLE_GRACE_S:-1200}" ]; do
+    ls "$E"/*.job >/dev/null 2>&1 && return 0; sleep 2; done
+  ls "$E"/*.job >/dev/null 2>&1
+}
 # flush: the results the board hasn't taken yet, oldest first (the phone may be off the VPN).
 flush() { local f
   for f in "$E"/pending/*.sh; do [ -f "$f" ] || continue
@@ -82,10 +107,15 @@ if ! emu_lock_acquire "queue-emu.sh"; then
   echo "$(date +%T) could not acquire emulator lock - aborting"; exit 1
 fi
 # Keep the combined EXIT cleanup above: both locks and the private copy belong to this runner.
+while :; do
 while ls "$E"/*.job >/dev/null 2>&1; do
   verify_tree "$ET" >/dev/null 2>&1 || true
-  echo "$(date +%T) emulator up (origin's tip)"
-  if ! emu start; then
+  # Warm: running, booted, Android answering, and every waiting job's commit in its build - no start at all.
+  wc_=$("$ER/tools/emu/emu.sh" warm 2>>"$E/runner.log")
+  # shellcheck disable=SC2046  # job_needs: one commit hash per line
+  if warm_skip "$wc_" $(job_needs); then echo "$(date +%T) emulator warm at ${wc_:0:9} - no start"; up=0
+  else echo "$(date +%T) emulator up (origin's tip)"; up=1; fi
+  if [ $up = 1 ] && ! emu start; then
     echo "$(date +%T) the emulator didn't come up - every job INVALID ($E/runner.log)"
     for j in "$E"/*.job; do [ -f "$j" ] || continue
       task=; close=0; name=; need=; cmd=(); . "$j"; n=$(basename "$j" .job)
@@ -131,4 +161,15 @@ while ls "$E"/*.job >/dev/null 2>&1; do
     result "$j" "$n" "$r" "$line" "$sh"; flush
     echo "$(date +%T) $n: $r"
   done
+done
+  emu_lock_release
+  idle_wait || { echo "$(date +%T) idle ${EMU_IDLE_GRACE_S:-1200} s - runner exits (the emulator stays up)"; break; }
+  # A new job: when origin's runner changed meanwhile, the newer runner takes over (a long-lived runner never runs
+  # stale code); else the lock again and on.
+  if [ -z "${QUEUE_NO_TREE:-}" ] && verify_tree "$ET" >/dev/null 2>&1 \
+     && ! { cmp -s "$ET/tools/phone/verify/queue.sh" "$QUEUE_COPY/queue.sh" && cmp -s "$ET/tools/phone/verify/queue-emu.sh" "$QUEUE_COPY/queue-emu.sh"; }; then
+    echo "$(date +%T) the runner changed on origin - the new one takes over"
+    trap - EXIT; rm -rf "$QUEUE_COPY" "$L"; unset QUEUE_COPY QUEUE_HERE; exec bash "$ET/tools/phone/verify/queue.sh" run-emu
+  fi
+  emu_lock_acquire "queue-emu.sh" || { echo "$(date +%T) could not acquire emulator lock - aborting"; exit 1; }
 done
