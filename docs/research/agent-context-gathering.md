@@ -252,3 +252,16 @@ know --try-emu, put the task id in front of it), so agents fell back to calling 
 | expected after | ~1-3 (only a script the pack didn't name; `queue.sh wait`) | ~2k + 350 in the pack |
 
 Re-measure on the next check-agent batch: `tools/agents/context-audit.py --days 0.2`.
+
+## 12-02/03 trend (coordinator rounds)
+
+| window | agents | median min | p max min | pre-edit calls (median) | pre-edit s (median) | wasted pre-edit read tokens | notes |
+|---|---|---|---|---|---|---|---|
+| 12-02 18:00-21:00 | 8 | 6.4 | 10.9 | 10 | 141 | 58k of 84k | first audit after 76b-style pointer briefs (`brief is in <path>.prompt`) - the audit skipped them until context-audit.py learned to follow the pointer |
+| 12-02 21:00-23:00 | 5 | 14.1 | 30.9 | 14 | - | - | queue-robust 31 min: land 10.5 min (shellcheck in the loaded Colima VM, 75 s/push) -> 70350d46 runs it on .58 (75 -> 13 s) |
+
+Two silent misses found this round:
+- **Stale coordinator checkout.** `~/Projects/PowOS` was 17 commits behind origin/main, so every brief built there missed
+  2b08afb7's queue-a-check recipe (the "after" row above is not measured yet). 5d8199c8: `context` fast-forwards a
+  clean main checkout first and re-runs itself.
+- **Pointer briefs hid agents from the audit** (fixed in context-audit.py: it appends the `.prompt` file's text).
