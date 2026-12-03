@@ -47,9 +47,35 @@ wl_hold() {
   "$1/adb.sh" shell "settings put system screen_off_timeout 1800000" >/dev/null 2>&1; }
 # WL_WHY (set by every call): why the phone isn't free / wasn't woken, in words stable across looks (no running
 # seconds), so window_lock logs it once per change (wl_say) - empty when GO_ONLY (the caller says why itself).
+# wl_may_wake <phone dir> <need_s> [idle.sh line] [game]: the queue's one "may the tools wake this phone" test - wl_wake's
+# and window-render.sh --hidden's (the ship's window check, 12-02: it kept its own 600 s rule and every APK ship with the
+# phone dozing waited 68-78 min, then shipped unchecked). rc 0: the screen is off (Asleep/Dozing), nobody touched it for
+# need_s (idle.sh's touch idle), and the battery isn't under WAKE_MIN_BATT (20) % unless charging; with "game" also no
+# Steam game running (`reaper SteamLaunch`: a game left with the screen off may still be the user's session). rc 1:
+# not, WL_WHY says why. WL_IDLE / WL_BATT: the readings (empty when unread). Read-only: wakes nothing.
+wl_may_wake() {
+  local st=${3:-} bat pw
+  WL_WHY= WL_IDLE= WL_BATT=
+  [ -n "$st" ] || st=$("$1/idle.sh" 2>/dev/null)
+  WL_IDLE=$(sed -n 's/.*idle=\([0-9]*\).*/\1/p' <<<"$st")
+  case "$st" in *screen=Awake*) WL_WHY="the screen is on"; return 1 ;; esac
+  [ -n "$WL_IDLE" ] || { WL_WHY="the phone doesn't answer (idle.sh: ${st:-no answer})"; return 1; }
+  if [ "$WL_IDLE" -lt "$2" ]; then
+    if [ "$2" -lt "${WAKE_IDLE_S:-600}" ]; then WL_WHY="the screen is off and the phone was touched in the last $2 s (since the queue's last window, or the check's idle time) - not woken"
+    else WL_WHY="the screen is off and the phone was touched in the last ${WAKE_IDLE_S:-600} s - not woken until it's untouched that long"; fi
+    return 1; fi
+  bat=$("$1/adb.sh" shell 'dumpsys battery' 2>/dev/null | tr -d '\r')
+  WL_BATT=$(sed -n 's/^ *level: *\([0-9]*\).*/\1/p' <<<"$bat" | head -1)
+  pw=0; grep -qE '^ *(AC|USB|Wireless|Dock) powered: true' <<<"$bat" && pw=1
+  if [ "$pw" = 0 ] && [ -n "$WL_BATT" ] && [ "$WL_BATT" -lt "${WAKE_MIN_BATT:-20}" ]; then
+    WL_WHY="the screen is off and the battery is at ${WL_BATT}% and not charging - not woken under ${WAKE_MIN_BATT:-20}% (plug the phone in)"; return 1; fi
+  if [ "${4:-}" = game ] && [ -n "$("$1/adb.sh" shell "pgrep -f '[r]eaper SteamLaunch'" 2>/dev/null | tr -d '\r')" ]; then
+    WL_WHY="the screen is off but a game is running - not woken"; return 1; fi
+  return 0
+}
 wl_wake() {
   WL_WHY=; [ -z "${GO_ONLY:-}" ] || return 0
-  local st i bat lvl pw
+  local st i lvl
   st=$("$1/idle.sh" 2>/dev/null); i=$(sed -n 's/.*idle=\([0-9]*\).*/\1/p' <<<"$st")
   case "$st" in *screen=Awake*) WL_WHY="the screen is on - waiting until nobody has touched it for the window's idle time"; return 0 ;; esac
   [ -n "$i" ] || { WL_WHY="the phone doesn't answer (idle.sh: ${st:-no answer})"; return 0; }
@@ -60,16 +86,8 @@ wl_wake() {
   lw=$(cat "${WL_LASTWIN:-$HOME/.cache/powos-verify-lastwin}" 2>/dev/null); case $lw in ''|*[!0-9]*) lw=0 ;; esac
   since=$(( $(date +%s) - lw ))
   [ "$lw" -gt 0 ] && [ $since -ge 0 ] && [ $since -lt "$need" ] && need=$(( since > ${QUEUE_IDLE_S:-120} ? since : ${QUEUE_IDLE_S:-120} ))
-  if [ "$i" -lt "$need" ]; then
-    if [ "$need" -lt "${WAKE_IDLE_S:-600}" ]; then WL_WHY="the screen is off and the phone was touched since the queue's last window - not woken"
-    else WL_WHY="the screen is off and the phone was touched in the last ${WAKE_IDLE_S:-600} s - not woken until it's untouched that long"; fi
-    return 0; fi
-  bat=$("$1/adb.sh" shell 'dumpsys battery' 2>/dev/null | tr -d '\r')
-  lvl=$(sed -n 's/^ *level: *\([0-9]*\).*/\1/p' <<<"$bat" | head -1)
-  pw=0; grep -qE '^ *(AC|USB|Wireless|Dock) powered: true' <<<"$bat" && pw=1
-  if [ "$pw" = 0 ] && [ -n "$lvl" ] && [ "$lvl" -lt "${WAKE_MIN_BATT:-20}" ]; then
-    WL_WHY="the screen is off and the battery is at ${lvl}% and not charging - not woken under ${WAKE_MIN_BATT:-20}% (plug the phone in)"
-    echo "not waking the phone: battery ${lvl}% and not charging"; return 0; fi
+  wl_may_wake "$1" "$need" "$st" || { case $WL_WHY in *battery*) echo "not waking the phone: battery ${WL_BATT}% and not charging" ;; esac; return 0; }
+  lvl=$WL_BATT
   wl_save "$1" || { WL_WHY="the screen is off and its brightness/timeout can't be read to restore later - not woken"
     echo "not waking the phone: can't read its brightness/timeout to restore later"; return 0; }
   # powos-queuewake: this wake is the queue's (idle.sh counts its Awake streak as served - no 120 s wait for a screen

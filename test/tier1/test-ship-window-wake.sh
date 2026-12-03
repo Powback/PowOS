@@ -1,7 +1,8 @@
 #!/bin/bash
 # test-ship-window-wake.sh: the ship's device window check (tools/phone/verify/window-render.sh --hidden) on a dozing
-# phone (11-02: the ship service waited all night for an awake phone). The user idle >= WR_WAKE_IDLE_S (600) s ->
-# the check wakes the screen (as ship-guard.sh's boot check does), JUDGES, and puts it back to sleep; the user
+# phone (11-02: the ship service waited all night for an awake phone). Inside the verify queue's idle window
+# (window-lock.sh wl_may_wake: the user idle >= QUEUE_IDLE_S (120) s, no game; 12-02: a 600 s rule of its own held
+# APK ships 68-78 min) -> the check wakes the screen (as ship-guard.sh's boot check does), JUDGES, and puts it back to sleep; the user
 # active (idle 60 s) -> never woken, NOT JUDGED (exit 2). A fake adb.sh/idle.sh (WR_TOOLS) stands in for the phone. The
 # user opening/closing a window during the check: NOT JUDGED too (11-03).
 set -u
@@ -23,6 +24,7 @@ case "\$*" in
   *KEYCODE_WAKEUP*) echo Awake > "$T/wake" ;;
   *KEYCODE_SLEEP*) echo Dozing > "$T/wake" ;;
   *mWakefulness=*) echo "mWakefulness=\$(cat "$T/wake")" ;;
+  *SteamLaunch*) [ -e "$T/game" ] && echo 4711 ;;
   *isKeyguardShowing*) [ "\$(cat "$T/wake")" = Awake ] && echo isKeyguardShowing=false || echo isKeyguardShowing=true ;;
   */proc/interrupts*) echo 4242 ;;
 esac
@@ -37,7 +39,10 @@ chmod +x "$T/tools/"*.sh
 
 run() {   # run IDLE_S: a dozing phone, the user idle IDLE_S s -> rc in $rc, the check's output in $out
   echo Dozing > "$T/wake"; echo "$1" > "$T/idle"; : > "$T/adb.log"
-  out=$(WR_TOOLS=$T/tools WR_OUT=$T/out WR_TIMEOUT_S=30 bash "$src/tools/phone/verify/window-render.sh" --hidden 2>&1); rc=$?
+  # To a file, not $(...): the check's watchdog sleeps (WR_TIMEOUT_S, WR_CLEAN_S 90 s) outlive it holding a $(...) pipe
+  # open - each run took ~90 s and four of them hit run-all's 300 s limit.
+  WR_TOOLS=$T/tools WR_OUT=$T/out WR_TIMEOUT_S=30 bash "$src/tools/phone/verify/window-render.sh" --hidden > "$T/run.out" 2>&1; rc=$?
+  out=$(cat "$T/run.out")
 }
 
 run 900
@@ -47,6 +52,17 @@ else bad "dozing + user idle 900 s: woken and judged" "rc=$rc"$'\n'"$out"; fi
 grep -q KEYCODE_WAKEUP "$T/adb.log" && grep -q KEYCODE_SLEEP "$T/adb.log" && [ "$(cat "$T/wake")" = Dozing ] \
   && ok "the screen it woke goes back to sleep" || bad "the screen it woke goes back to sleep" "$(cat "$T/adb.log")"
 grep -qiE 'settings put|svc power|stayon' "$T/adb.log" && bad "no setting changed" "$(cat "$T/adb.log")" || ok "no setting changed"
+
+# 12-02: the user idle 150 s (the queue's QUEUE_IDLE_S window, under the old 600 s rule): judged at once, not held.
+run 150
+if [ $rc = 1 ] && grep -q 'woke the Dozing screen' <<<"$out" && grep -q "PowOS isn't installed" <<<"$out"; then
+  ok "dozing + user idle 150 s (queue idle window): woken and judged at once"
+else bad "dozing + user idle 150 s: woken and judged at once" "rc=$rc"$'\n'"$out"; fi
+# A game running (screen off): the queue's predicate says not free - never woken, NOT JUDGED (ship.sh waits as before).
+touch "$T/game"; run 900; rm -f "$T/game"
+if [ $rc = 2 ] && grep -q 'a game is running' <<<"$out" && ! grep -q KEYCODE_WAKEUP "$T/adb.log"; then
+  ok "dozing + a game running: not woken, NOT JUDGED (waits)"
+else bad "dozing + a game running: not woken, NOT JUDGED" "rc=$rc"$'\n'"$out"; fi
 
 run 60
 if [ $rc = 2 ] && grep -q 'NOT JUDGED (the phone is Dozing)' <<<"$out" && ! grep -q KEYCODE_WAKEUP "$T/adb.log"; then

@@ -507,7 +507,7 @@ run)
   # DEVICE once it's live, synchronously: verify/window-render.sh --hidden starts the APK's own window host
   # (WebWindowsHost) on a display nobody sees, launches its own app there (WindowCheckActivity, never a user app), screencaps THAT display (app content, not a
   # flat fill) and taps it with `input -d` (its counter goes 0 -> 1) - nothing on the user's screen, so it never waits for an
-  # idle phone and has no skip: exit 0 PASS, 2 NOT JUDGED (phone asleep and the user active in the last 10 min - the check wakes an idle phone itself: requests kept, retried ~60 s, window_wait), no phone (adb unreachable) is NOT JUDGED too; anything else (FAIL, timeout) is a FAIL. Why (2026-10-31): web
+  # idle phone and has no skip: exit 0 PASS, 2 NOT JUDGED (phone asleep and the user active in the last QUEUE_IDLE_S (120) s or a game running - else the check wakes the phone itself, by the verify queue's own rule window-lock.sh wl_may_wake: requests kept, retried ~60 s, window_wait), no phone (adb unreachable) is NOT JUDGED too; anything else (FAIL, timeout) is a FAIL. Why (2026-10-31): web
   # windows shipped as empty frames twice in one night with every headless gate green, and the old idle-waiting check
   # never ran once (the user is always active; manager rule G-1). Returns 1 on a FAIL: WINDOWS BROKEN ($Q/window-failed,
   # status, shipped.log, a mail) and the caller keeps the ship's requests and marks it failed, so nothing later ships as
@@ -535,7 +535,7 @@ run)
     echo "$(date '+%F %T') ${t:0:9} $what: window files changed ($f) - device window check (--hidden)" > "$wl"
     # A copy to run: this checkout is reset under a running script (bash reads it as it goes).
     wb=$Q/window-render/bin; mkdir -p "$wb"
-    if [ -x "$here/verify/window-render.sh" ] && cp "$here/verify/window-render.sh" "$here/verify/window-render.py" "$wb/"; then
+    if [ -x "$here/verify/window-render.sh" ] && cp "$here/verify/window-render.sh" "$here/verify/window-render.py" "$here/verify/window-lock.sh" "$wb/"; then
       echo "$(date +%T) ${t:0:9}: window files changed ($f) - device window check running ($wl)"
       WR_TOOLS=$here WR_OUT=$Q/window-render bash "$wb/window-render.sh" --hidden --hold "${RENDER_WATCH_S:-20}" >> "$wl" 2>&1 & gp=$!
       echo "$gp" > "$Q/window-gate.pid"

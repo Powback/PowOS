@@ -17,8 +17,9 @@
 #                                                  and when the user's page's window list changed during the check (the
 #                                                  user opened/closed a window, 11-03).
 #                                                  Exception (11-02, the ship service deadlocked all night on a dozing
-#                                                  phone): when the USER hasn't touched it for WR_WAKE_IDLE_S (600) s
-#                                                  (idle.sh's touch IRQ idle, not the screen state) the check wakes the
+#                                                  phone): inside the verify queue's idle window (window-lock.sh
+#                                                  wl_may_wake: no touch for WR_WAKE_IDLE_S = QUEUE_IDLE_S (120) s by
+#                                                  idle.sh's touch IRQ idle, no game running) the check wakes the
 #                                                  screen as ship-guard.sh's boot check does (KEYCODE_WAKEUP + dismiss
 #                                                  the swipe lock), keeps it on with a wake key before each judged step,
 #                                                  and puts it back to sleep at the end - unless a real touch came in
@@ -75,6 +76,9 @@ fifo_put_cmd() { echo "p=\$(cat $1/helper 2>/dev/null); if [ -p $1/in ] && [ -n 
 # su_q: a ' inside the command is safe. ship.sh runs a copy (no su-quote.sh beside it, WR_TOOLS=the real tools); tests
 # run the real file with a fake WR_TOOLS.
 if [ -f "$here/../su-quote.sh" ]; then . "$here/../su-quote.sh"; else . "$T/su-quote.sh"; fi
+# window-lock.sh: the verify queue's wake predicate (wl_may_wake), the same rule for the ship's hidden check. ship.sh's
+# copy has it beside it; else the real tools'.
+if [ -f "$here/window-lock.sh" ]; then . "$here/window-lock.sh"; else . "$T/verify/window-lock.sh"; fi
 sh_() { mt "${SH_T:-60}" "$A" shell "$(su_q "$*")" </dev/null 2>/dev/null | tr -d '\r'; }
 # asleep: true when the phone's power state isn't Awake (Dozing/Asleep/Dreaming); WAKE is that state. Read-only
 # (dumpsys power) - it never wakes the screen. Unreadable (no answer) counts as awake: the step is judged as before.
@@ -165,11 +169,14 @@ hidden() {
   t0=$(date +%s)
   # hnj STEP: the phone isn't Awake - nothing on the hidden display can be judged (exit 2, cleaned up as a FAIL is).
   hnj() { log "$1: the phone is $WAKE - not judged"; hclean; log "window-render: NOT JUDGED (the phone is $WAKE) - $OUT"; exit 2; }
-  # wake_if_idle: the phone asleep and the user idle >= WR_WAKE_IDLE_S (600) s -> wake it (WOKE=1, WI0 = the touch IRQ
-  # count then). A user touch < WR_WAKE_IDLE_S s ago, or no idle reading: never woken (the check stays NOT JUDGED).
+  # wake_if_idle: the phone asleep inside the verify queue's idle window (window-lock.sh wl_may_wake: no touch for
+  # WR_WAKE_IDLE_S = QUEUE_IDLE_S (120) s, no game running, battery ok) -> wake it (WOKE=1, WI0 = the touch IRQ count
+  # then). Else (the user active, a game, no idle reading): never woken, the check stays NOT JUDGED and ship.sh waits as
+  # before (WINDOW_WAIT_MAX_S). 12-02: its own 600 s rule held every APK ship 68-78 min push->installed while the
+  # phone dozed between the user's touches, then shipped it unchecked; the queue wakes the same phone after 120 s.
   WOKE= WI0=
   wake_if_idle() {
-    local need=${WR_WAKE_IDLE_S:-600} i
+    local need=${WR_WAKE_IDLE_S:-${QUEUE_IDLE_S:-120}} i
     [ "$need" -gt 0 ] 2>/dev/null || return 0
     if ! asleep; then
       # Awake but nobody on it for >= need s (an earlier attempt's wake, or a screen left on): this check keeps it awake
@@ -179,8 +186,8 @@ hidden() {
       [ -n "$i" ] && [ "$i" -ge "$need" ] && { WOKE=1; WI0=$(irq); log "start: awake and idle $i s - kept awake through the check"; }
       return 0
     fi
-    i=$("$T/idle.sh" 2>/dev/null | sed -n 's/^idle=\([0-9]*\) .*/\1/p')
-    if [ -z "$i" ] || [ "$i" -lt "$need" ]; then log "start: the phone is $WAKE, the user touched it ${i:-?} s ago (< $need s) - not woken"; return 0; fi
+    if ! wl_may_wake "$T" "$need" "" game; then log "start: the phone is $WAKE, idle ${WL_IDLE:-?} s - not woken: $WL_WHY"; return 0; fi
+    i=$WL_IDLE
     # The wake's own panel resume moves the touch IRQs (no finger): the baseline is read once it has settled, and the
     # wake is marked as the tools' own for idle.sh's watcher (powos-selfinput) - else the wake read as the user (11-07).
     "$A" shell 'echo $(( $(date +%s) + 8 )) > /data/local/tmp/powos-selfinput; input keyevent KEYCODE_WAKEUP; sleep 1; wm dismiss-keyguard' </dev/null >/dev/null 2>&1
