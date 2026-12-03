@@ -11,10 +11,11 @@
 #     the keyboard's top (the IME window's frame, dumpsys window; home's keyboard inset if that has none);
 #   - the app relayouted: its display is shorter than before the keyboard;
 #   - the keyboard down (Back), the window's body is its old size again.
-# Emulator: the test window client's chat (tools/emu/testwin Chat: messages + a field pinned to the bottom), installed
-# here when the emulator's copy is older; it also logs where it put its field (PowosTestChat), checked against the
-# keyboard's top. Phone: the check brings its own typing target - the same chat built as PowOS's test package
-# dev.powos.testchat (testwin/build.sh chat), installed for the run and uninstalled when it ends (12-01: picking among the
+# Emulator and phone alike, the check brings its own typing target: the test window client's chat (tools/emu/testwin
+# Chat: messages + a field pinned to the bottom; it logs where it put its field, PowosTestChat, checked against the
+# keyboard's top) built as PowOS's test package dev.powos.testchat (testwin/build.sh chat), installed for the run and
+# uninstalled when it ends (12-03: the AVD's com.oneplus.calculator said emu-testwin-2 but had no Chat activity - an
+# older build under the same versionName - so the emulator SKIPped "no app free to type in" every run; 12-01: picking among the
 # user's Contacts/Messages/Settings ended "SKIP: no app free to type in", Messages and Settings running, Contacts' search
 # tap missed). Only when that can't be built or installed does it fall back to the first of Contacts, Messages, Settings
 # that isn't running - never an app the user has up. KB_APP / KB_TAP override: one app key and the tap as body fractions
@@ -65,12 +66,7 @@ wwc_extra() { [ -n "${MINE_PKG:-}" ] && [ "${POWOS_DEVICE:-phone}" != emu ] && s
 
 wwc_start
 # The typing target, chosen once home is up (wwc_start: the phone idle, so nothing is installed while it's in use).
-if [ "${POWOS_DEVICE:-phone}" = emu ]; then
-  APP=${KB_APP:-a:com.oneplus.calculator/com.oneplus.calculator.Chat}; TAP=${KB_TAP:-0.5 0.96}; PKG=com.oneplus.calculator
-  if ! "$A" shell dumpsys package com.oneplus.calculator 2>/dev/null | awk '/versionName=emu-testwin-[2-9]/{f=1} END{exit !f}'; then
-    apk=$("$T/../emu/testwin/build.sh") && "$A" install -r "$apk" >/dev/null && say "test window client installed (its chat)"; fi
-  CANDS="$APP $TAP"
-else
+{
   # key fx fy: the app and where its text field is, as fractions of the window's body.
   FIX=dev.powos.testchat FIXED=""
   if [ -n "${KB_APP:-}" ]; then CANDS="$KB_APP ${KB_TAP:-0.5 0.08}"
@@ -85,7 +81,7 @@ else
     CANDS="a:com.google.android.contacts 0.5 0.07
 a:com.google.android.apps.messaging 0.5 0.08
 a:com.android.settings 0.5 0.13"; fi
-fi
+}
 up="" busy=""
 while read -r k fx fy <&3; do
   [ -n "$k" ] || continue
@@ -104,7 +100,7 @@ bottom=$((bt1 + h1))
 say "keyboard up: its top at $top; body $bt1..$bb1, display ${h1} px high -> the app's content ends at $bottom"
 [ "$bottom" -le $((top + 2)) ] || bad "the app's content ends at $bottom, under the keyboard's top $top ($((bottom - top)) px hidden): the display wasn't fitted above the keyboard"
 [ "$h1" -lt "$h0" ] || bad "the app's display stayed $h1 px high (was $h0): the app never relayouted for the keyboard"
-if [ "${POWOS_DEVICE:-phone}" = emu ] || [ "$PKG" = "${FIX:-}" ]; then
+if [ "$PKG" = "${FIX:-}" ]; then
   f=$("$A" logcat -d -s PowosTestChat:I 2>/dev/null | grep -oE "field [0-9-]+ [0-9-]+ [0-9]+ [0-9]+ root [0-9]+" | tail -1)
   read -r _ _ fyy _ fh _ _ <<<"$f"
   if [ -n "${fyy:-}" ]; then fb=$((bt1 + fyy + fh)); say "the chat's field: $f -> its bottom on screen at $fb"
