@@ -1610,7 +1610,7 @@ export interface Bridge {
      * A touch on its body at [at] (CSS px from the body's top-left); [at].finger: which finger (PZ1: every finger of a
      * gesture that started on the body, one multi-touch gesture for the app; omitted: 0).
      */
-    input(id: number, action: "down" | "move" | "up" | "cancel", at: { x: number; y: number; finger?: number }): Promise<boolean>;
+    input(id: number, action: "down" | "move" | "up" | "cancel", at: { x: number; y: number; finger?: number; t?: number }): Promise<boolean>;
     close(id: number): Promise<boolean>;
     /** Host-optional: its app as a real full-screen app (moved to the main display; again: to the front). */
     fullScreen?(id: number): Promise<boolean>;

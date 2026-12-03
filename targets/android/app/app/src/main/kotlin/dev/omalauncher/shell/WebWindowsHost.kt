@@ -104,17 +104,39 @@ object WebWindowsHost {
         val dm = DisplayManager::class.java.getDeclaredConstructor(Context::class.java).apply { isAccessible = true }.newInstance(ctx)
         val host = Host(dm, Handler(frames.looper))
         say("hello")
-        val input = System.`in`.bufferedReader()
+        // TT1: stdin is read on its own thread; touches and keys are injected right there, never behind a slow command
+        // (a create waits up to 1.5 s for its touch device, a rebind sleeps): the rest run here, in order, as before.
+        val commands = java.util.concurrent.LinkedBlockingQueue<List<String>>()
+        Thread({ readStdin(host, commands) }, "ww-stdin").apply { isDaemon = true }.start()
         while (true) {
-            val line = input.readLine() ?: break
-            try {
-                host.command(line.trim().split(' '))
-            } catch (e: RuntimeException) {
-                say("log $line: $e")
-            }
+            val a = commands.take()
+            if (a.isEmpty()) break
+            guarded(a) { host.command(it) }
         }
         host.releaseAll()
         System.exit(0)
+    }
+
+    /** TT1: stdin's lines - touch/key injected here at once, the rest to [commands] (an empty list: stdin closed). */
+    private fun readStdin(
+        host: Host,
+        commands: java.util.concurrent.BlockingQueue<List<String>>,
+    ) {
+        val input = System.`in`.bufferedReader()
+        while (true) {
+            val a = (runCatching { input.readLine() }.getOrNull() ?: break).trim().split(' ')
+            if (a[0] == "touch" || a[0] == "key") guarded(a) { host.command(it) } else commands.put(a)
+        }
+        commands.put(emptyList())
+    }
+
+    private fun guarded(
+        a: List<String>,
+        command: (List<String>) -> Unit,
+    ) = try {
+        command(a)
+    } catch (e: RuntimeException) {
+        say("log ${a.joinToString(" ")}: $e")
     }
 
     private fun say(line: String) =
@@ -444,15 +466,17 @@ object WebWindowsHost {
         private val inject by lazy { im.javaClass.getMethod("injectInputEvent", android.view.InputEvent::class.java, Int::class.javaPrimitiveType) }
         private val setDisplayId by lazy { android.view.MotionEvent::class.java.getMethod("setDisplayId", Int::class.javaPrimitiveType) }
         /**
-         * "touch <displayId> <action> <downTime> <id>,<x>,<y> ..." (device px on that display): PZ1, every finger on the
+         * "touch <displayId> <action> <downTime> [@<eventTime>] <id>,<x>,<y> ..." (device px on that display): PZ1, every finger on the
          * body (by id; [action] carries the pointer index of a POINTER_DOWN/UP), so a pinch is one multi-touch gesture.
          * The older "... <x> <y>" is finger 0 alone.
          */
         fun touch(a: List<String>) {
-            val displayId = a[1].toInt()
-            val action = a[2].toInt()
-            val downTime = a[3].toLong()
-            val fingers = if (a.size == 6 && ',' !in a[4]) listOf("0,${a[4]},${a[5]}") else a.drop(4)
+            // TT1: the touch's own eventTime from the line (the page's event time), not when the line was read.
+            val t = TouchTime.parse(a, android.os.SystemClock.uptimeMillis())
+            val displayId = t.displayId
+            val action = t.action
+            val downTime = t.downTime
+            val fingers = t.fingers
             val props = Array(fingers.size) { android.view.MotionEvent.PointerProperties() }
             val coords = Array(fingers.size) { android.view.MotionEvent.PointerCoords() }
             fingers.forEachIndexed { i, f ->
@@ -465,10 +489,9 @@ object WebWindowsHost {
                 coords[i].size = 1f
             }
             val (x, y) = coords[0].x to coords[0].y
-            val now = android.os.SystemClock.uptimeMillis()
             val ev =
                 android.view.MotionEvent.obtain(
-                    downTime, now, action, fingers.size, props, coords, 0, 0, 1f, 1f, VIRTUAL_DEVICE, 0, android.view.InputDevice.SOURCE_TOUCHSCREEN, 0,
+                    downTime, t.eventTime, action, fingers.size, props, coords, 0, 0, 1f, 1f, VIRTUAL_DEVICE, 0, android.view.InputDevice.SOURCE_TOUCHSCREEN, 0,
                 )
             val result =
                 try {

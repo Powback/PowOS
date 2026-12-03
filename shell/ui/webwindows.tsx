@@ -4158,7 +4158,9 @@ function Body({ win, body }: { win: WebWin; body: { current: HTMLDivElement | nu
     // The body's on-screen scale as measured (its own scale times every ancestor's: the page's zoom, a swipe), the same
     // as entry()'s: dividing by win.scale alone put presses in the wrong place at a page zoom (x0.53).
     const s = el && el.offsetWidth ? r!.width / el.offsetWidth : (win.scale ?? 1);
-    if (r && win.id >= 0) void powos.webwindows?.input(win.id, action, { x: (e.clientX - r.left) / s, y: (e.clientY - r.top) / s, finger });
+    // TT1: the touch's own time (epoch ms) - the host injects it with that eventTime, so a quick tap stays a tap.
+    const t = performance.timeOrigin + e.timeStamp;
+    if (r && win.id >= 0) void powos.webwindows?.input(win.id, action, { x: (e.clientX - r.left) / s, y: (e.clientY - r.top) / s, finger, t });
   };
   const down = (e: PointerEvent) => {
     const p = pressed.current;
@@ -4166,14 +4168,17 @@ function Body({ win, body }: { win: WebWin; body: { current: HTMLDivElement | nu
     if (barAutoHidden(win) && body.current) edgeDown(win.id, e, body.current.getBoundingClientRect().top, rootTokens().inset);
     // A new touch: fingers whose up this body never saw end first (the app's gesture never keeps a stale finger).
     if (e.isPrimary && p.size) (p.clear(), toApp(e, "cancel"));
-    if (!p.size) (raise(win.id), blurHomeField());
+    const first = !p.size;
     try {
       body.current?.setPointerCapture(e.pointerId);
     } catch {}
     let n = 0;
     while ([...p.values()].includes(n)) n++;
     p.set(e.pointerId, n);
+    // TT1: the DOWN goes to the app first; the raise and home's field blur (focus moves, slow host work) after it, so
+    // the tap's DOWN never queues behind them on the host (12-03: a tap's DOWN and UP 2.8 s apart = a long press).
     toApp(e, "down", n);
+    if (first) (raise(win.id), blurHomeField());
     if (n === 0)
       oneFinger.set(win.id, () => {
         if (!p.size) return;

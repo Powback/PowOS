@@ -728,6 +728,10 @@ class WebWindows(
         var geo: Geo? = null
         var downAt = 0L
 
+        /** TT1: the current body touch's own time (uptime ms, from the page's event time) and the gesture's last sent. */
+        var touchAt = 0L
+        var lastTouchAt = 0L
+
         /** PZ1: the fingers on its body now (pointer id -> device px x, y; the pointer index is its place by id), on the bridge thread. */
         val fingers = java.util.TreeMap<Int, FloatArray>()
 
@@ -3263,7 +3267,7 @@ class WebWindows(
     }
 
     /** A body touch's place (CSS px from the body's top-left, unscaled) and finger (PZ1: 0, 1, ... of one gesture). */
-    data class BodyTouch(val x: Double, val y: Double, val finger: Int = 0)
+    data class BodyTouch(val x: Double, val y: Double, val finger: Int = 0, val t: Double = 0.0)
 
     /**
      * A body touch to [w]'s app: Linux - a DOWN claims the native gesture for KWin ([linuxClaim]; its moves and UP
@@ -3282,19 +3286,33 @@ class WebWindows(
         if (w.displayId < 0) return false
         val px = (at.x * density()).toFloat()
         val py = (at.y * density()).toFloat()
+        // TT1: the touch's own time (the page's event time), not when this call got here: a DOWN and UP that waited in
+        // a queue still reach the app as the tap they were.
+        w.touchAt = TouchTime.uptimeOf(at.t, SystemClock.uptimeMillis(), System.currentTimeMillis())
         val act = fingerAction(w, action, at.finger, px to py) ?: return true
+        val eventAt = eventTime(w, act)
         val pts = fingersSent(w, act, at.finger)
         // The injector: the shell-uid helper (holds INJECT_EVENTS), one line per event over its stdin - no process per
         // touch. The fallbacks below only when it can't be reached.
-        if (helper.touch(w, act, pts)) {
+        if (helper.touch(w, act, pts, eventAt)) {
             if (act != MotionEvent.ACTION_MOVE) WindowLog.i(TAG, "input: window ${w.id} $action finger ${at.finger} of ${pts.size} at ${px.toInt()},${py.toInt()} -> display ${w.displayId} (helper)")
             return true
         }
         WindowLog.w(TAG, "input: window ${w.id} $action -> display ${w.displayId}: helper unreachable, falling back")
         val props = Array(pts.size) { i -> MotionEvent.PointerProperties().apply { id = pts[i].first; toolType = MotionEvent.TOOL_TYPE_FINGER } }
         val coords = Array(pts.size) { i -> MotionEvent.PointerCoords().apply { x = pts[i].second; y = pts[i].third; pressure = 1f; size = 1f } }
-        injectFallback(w, MotionEvent.obtain(w.downAt, SystemClock.uptimeMillis(), act, pts.size, props, coords, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0))
+        injectFallback(w, MotionEvent.obtain(w.downAt, eventAt, act, pts.size, props, coords, 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0))
         return true
+    }
+
+    /** TT1: [act]'s eventTime - its own time, never before the gesture's down or its previous event. */
+    private fun eventTime(
+        w: Win,
+        act: Int,
+    ): Long {
+        val t = TouchTime.ordered(w.touchAt, w.downAt, if (act == MotionEvent.ACTION_DOWN) 0L else w.lastTouchAt)
+        w.lastTouchAt = t
+        return t
     }
 
     /** PZ1: every finger [act] carries (id, x, y), then the lifted ones dropped from [Win.fingers]. */
@@ -3344,7 +3362,7 @@ class WebWindows(
     ): Int? {
         val first = w.fingers.isEmpty()
         if (first) {
-            w.downAt = SystemClock.uptimeMillis()
+            w.downAt = w.touchAt
             androidGesture = true
             main.post { homeIme(false) }
         }
@@ -4721,9 +4739,10 @@ class WebWindows(
             w: Win,
             action: Int,
             pointers: List<Triple<Int, Float, Float>>,
+            eventAt: Long,
         ): Boolean {
             if (process?.isAlive != true) return false
-            val line = "touch ${w.displayId} $action ${w.downAt} " + pointers.joinToString(" ") { (id, x, y) -> "$id,$x,$y" }
+            val line = TouchTime.line(TouchTime.Parsed(w.displayId, action, w.downAt, eventAt, TouchTime.fingers(pointers)))
             val queued = SystemClock.uptimeMillis()
             input.post {
                 val late = SystemClock.uptimeMillis() - queued

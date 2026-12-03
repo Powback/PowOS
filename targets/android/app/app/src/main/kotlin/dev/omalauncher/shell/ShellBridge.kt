@@ -477,19 +477,29 @@ class ShellBridge(
         if (method == "ai.verdict") return callVerdict(id, args)
         if (method in OFF_MAIN) return callOffMain(id, method, args)
         offMainPool(method)?.let { return callOffMain(id, method, args, it) }
-        main.post {
-            MainStallWatch.call = method
-            try {
-                val a = if (args.isBlank()) JSONArray() else JSONArray(args)
-                respond(id, dispatch(method, a))
-            } catch (e: Exception) {
-                Log.w(TAG, "$method failed", e)
-                js(reply("reject($id, ${JSONObject.quote(e.message ?: e.toString())})"))
-            } finally {
-                MainStallWatch.call = null
-                MainStallWatch.lastCall = method
-                MainStallWatch.lastCallEnd = android.os.SystemClock.uptimeMillis()
-            }
+        // TT1: a web window's body touch at once - the page's messages already arrive on the main thread; re-posting
+        // queued a tap's DOWN/UP behind every other call (focus moves, emits), and the app saw a long press.
+        if (method == "webwindows.input" && android.os.Looper.myLooper() == android.os.Looper.getMainLooper()) return callNow(id, method, args)
+        main.post { callNow(id, method, args) }
+    }
+
+    /** [call] on the main thread now. */
+    private fun callNow(
+        id: Int,
+        method: String,
+        args: String,
+    ) {
+        MainStallWatch.call = method
+        try {
+            val a = if (args.isBlank()) JSONArray() else JSONArray(args)
+            respond(id, dispatch(method, a))
+        } catch (e: Exception) {
+            Log.w(TAG, "$method failed", e)
+            js(reply("reject($id, ${JSONObject.quote(e.message ?: e.toString())})"))
+        } finally {
+            MainStallWatch.call = null
+            MainStallWatch.lastCall = method
+            MainStallWatch.lastCallEnd = android.os.SystemClock.uptimeMillis()
         }
     }
 
@@ -561,7 +571,7 @@ class ShellBridge(
                     runtime.usage.record(a.getString(0))
                     webWindows.also { webWindowsMade = true }.open(app.component, a.getJSONObject(1), a.optInt(2, -1), a.optBoolean(4, false))
                 } ?: -1
-            "webwindows.input" -> webWindowsMade && webWindows.input(a.getInt(0), a.getString(1), WebWindows.BodyTouch(a.getDouble(2), a.getDouble(3), a.optInt(4, 0)))
+            "webwindows.input" -> webWindowsMade && webWindows.input(a.getInt(0), a.getString(1), WebWindows.BodyTouch(a.getDouble(2), a.getDouble(3), a.optInt(4, 0), a.optDouble(5, 0.0)))
             // RL1: a (re)loaded page's window list rebuilt from the host's live windows. [0] true: the whole host
             // snapshot (docs/WEB_WINDOWS.md "The host snapshot": generation, windows, pendingLinux); else the bare
             // windows array the page reads until it moves to the snapshot (WINDOWS_FIX_PLAN 2.4).
