@@ -127,7 +127,11 @@ object WebWindowsHost {
         val input = System.`in`.bufferedReader()
         while (true) {
             val a = (runCatching { input.readLine() }.getOrNull() ?: break).trim().split(' ')
-            if (a[0] == "touch" || a[0] == "key" || a[0] == "focus") guarded(a) { host.command(it) } else commands.put(a)
+            when (a[0]) {
+                "touch", "key" -> guarded(a) { host.command(it) }
+                "focus" -> guarded(a) { Focus.first(it[1].toInt(), it[2].toInt()) }
+                else -> commands.put(a)
+            }
         }
         commands.put(emptyList())
     }
@@ -194,7 +198,6 @@ object WebWindowsHost {
                 "settle" -> settle(a[1].toInt(), a.drop(2).joinToString(" "))
                 "touch" -> Inject.touch(a)
                 "key" -> Inject.key(a[1].toInt(), a[2].toInt())
-                "focus" -> Focus.first(a[1].toInt(), a[2].toInt())
             }
         }
 

@@ -86,7 +86,6 @@ internal object FocusFirst {
         now: () -> Long,
         sleep: (Long) -> Unit,
         bound: Long = BOUND_MS,
-        settle: Long = SETTLE_MS,
     ): Long {
         val t0 = now()
         while (!focused()) {
@@ -94,7 +93,7 @@ internal object FocusFirst {
             sleep(STEP_MS)
         }
         val left = bound - (now() - t0)
-        if (left > 0) sleep(minOf(settle, left))
+        if (left > 0) sleep(minOf(SETTLE_MS, left))
         return now() - t0
     }
 }

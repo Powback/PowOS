@@ -48,12 +48,11 @@ class WebWindowsFocusFirstTest {
     fun focusLineGoesAheadOfTheDown() {
         val k = "src/main/kotlin/dev/omalauncher/shell/"
         val ww = File(k + "WebWindows.kt").readText()
-        val focus = ww.indexOf("if (act == MotionEvent.ACTION_DOWN) helper.focusFirst(w)")
-        val touch = ww.indexOf("if (helper.touch(w, act, pts, eventAt))")
+        val focus = ww.indexOf("if (action == MotionEvent.ACTION_DOWN) focusFirst(w)")
+        val touch = ww.indexOf("val line = TouchTime.line(TouchTime.Parsed(w.displayId, action")
         assertTrue(focus in 0 until touch)
         assertTrue(ww.contains("input.post { if (!send(line)) WindowLog.w(TAG, \"input: '\$line' not sent\") }"))
         val host = File(k + "WebWindowsHost.kt").readText()
-        assertTrue(host.contains("if (a[0] == \"touch\" || a[0] == \"key\" || a[0] == \"focus\") guarded(a)"))
-        assertTrue(host.contains("\"focus\" -> Focus.first(a[1].toInt(), a[2].toInt())"))
+        assertTrue(host.contains("\"focus\" -> guarded(a) { Focus.first(it[1].toInt(), it[2].toInt()) }"))
     }
 }

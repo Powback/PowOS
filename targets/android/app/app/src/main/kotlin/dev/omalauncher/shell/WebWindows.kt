@@ -3292,9 +3292,6 @@ class WebWindows(
         val act = fingerAction(w, action, at.finger, px to py) ?: return true
         val eventAt = eventTime(w, act)
         val pts = fingersSent(w, act, at.finger)
-        // FF1: the gesture's DOWN goes after its display took the top focus (the helper waits for it, bounded), so the
-        // app has window focus when the tap focuses its field and its keyboard request isn't dropped.
-        if (act == MotionEvent.ACTION_DOWN) helper.focusFirst(w)
         // The injector: the shell-uid helper (holds INJECT_EVENTS), one line per event over its stdin - no process per
         // touch. The fallbacks below only when it can't be reached.
         if (helper.touch(w, act, pts, eventAt)) {
@@ -4745,6 +4742,9 @@ class WebWindows(
             eventAt: Long,
         ): Boolean {
             if (process?.isAlive != true) return false
+            // FF1: the gesture's DOWN goes after its display took the top focus (the helper waits for it, bounded), so
+            // the app has window focus when the tap focuses its field and its keyboard request isn't dropped.
+            if (action == MotionEvent.ACTION_DOWN) focusFirst(w)
             val line = TouchTime.line(TouchTime.Parsed(w.displayId, action, w.downAt, eventAt, TouchTime.fingers(pointers)))
             val queued = SystemClock.uptimeMillis()
             input.post {
