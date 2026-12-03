@@ -21,6 +21,15 @@
 # Exit 0 PASS, 1 FAIL, 3 not now / touched.
 set -uo pipefail
 NAME=switcher-canvas-dock; . "$(dirname "$0")/wwc-lib.sh"
+# Every shell and page call over ONE adb shell and ONE cdp.ts serve (ww-lib.sh sess_start, as e2e-lib.sh does), not a
+# docker exec + adb connection + bun start per call: the 12-02 20:48 run (a loaded Mac) spent 3-15 s on each of ~40
+# calls - 175 s to reach the picker, then its post-pick tasks.canvasState answered "ERR deadline" (WW_DEADLINE 230 s
+# passed, not a hang) and the 300 s budget killed it with no verdict while the pick itself had worked. A call the
+# session can't carry falls back to the per-call path (sess_sh rc 75).
+sh_() { sess_sh "$*" && return 0; [ $? = 75 ] || return 0; "$A" shell "$(su_q "$*")" </dev/null 2>/dev/null | tr -d '\r'; }
+# big_ <cmd>: a whole dump (dumpsys window/input, logcat) on its own adb call - the session reads its answer line by line
+# in bash, slow for megabytes. The session's calls grep on the phone instead (canvas_tasks, locked).
+big_() { "$A" shell "$(su_q "$*")" </dev/null 2>/dev/null | tr -d '\r'; }
 C=com.android.chrome K=com.oneplus.calculator S=com.android.settings
 MINE_T=""
 # tasks.list's id of [pkg]'s task (the newest), or "". "None" answers "-": hcall takes an empty answer for a failed
@@ -30,9 +39,9 @@ tid() { local v; v=$(hcall tasks.list "[]" "l=>(l.find(t=>(t.key||'').includes('
   case $v in [0-9]*) echo "$v" ;; -) ;; *) echo "tid $1: $v" >&2 ;; esac; }
 # The VISIBLE Open Canvas container's task id. Not any pscanvas task: the 11-26 run's "a canvas opened before the
 # pick" was a container left over from an earlier dock (#3510, visible=false, sz=1, older than both apps' tasks).
-canvas_task() { sh_ "dumpsys activity activities" | grep -E "^ *\* Task\{.*com\.oplus\.pscanvas.* visible=true" | sed -nE 's/.*Task\{[0-9a-f]+ #([0-9]+).*/\1/p' | sed -n 1p; }
+canvas_task() { sh_ "dumpsys activity activities | grep 'Task{.*com.oplus.pscanvas'" | grep -E "^ *\* Task\{.*com\.oplus\.pscanvas.* visible=true" | sed -nE 's/.*Task\{[0-9a-f]+ #([0-9]+).*/\1/p' | sed -n 1p; }
 # Every pscanvas container, visible or not (closed before the run: a stale one is where OxygenOS may put the next dock).
-canvas_tasks() { sh_ "dumpsys activity activities" | grep -E "^ *\* Task\{.*com\.oplus\.pscanvas" | sed -nE 's/.*Task\{[0-9a-f]+ #([0-9]+).*/\1/p' | sort -u; }
+canvas_tasks() { sh_ "dumpsys activity activities | grep 'Task{.*com.oplus.pscanvas'" | grep -E "^ *\* Task\{.*com\.oplus\.pscanvas" | sed -nE 's/.*Task\{[0-9a-f]+ #([0-9]+).*/\1/p' | sort -u; }
 # The page's dock calls as its own log lines (canvaspick.tsx: "[canvas] dock task <id> <side>, beside <other> (picked,
 # press -> call N ms)"), from logcat - not a wrapper on the page's bridge (the 11-26 18:52 run's wrapper read "none"
 # while the call had happened). Echoes the lines, or nothing.
@@ -58,7 +67,7 @@ PYL
 }
 # The keyguard is up (the 11-26 run: the lock screen came up right at the pick - adopt gate keyguard=true - and the
 # tap never reached the picker). Not the check's to judge: "not now".
-locked() { sh_ "dumpsys window" | awk '/mDreamingLockscreen=true|isKeyguardShowing=true|mShowingLockscreen=true/{f=1} END{exit !f}'; }
+locked() { sh_ "dumpsys window | grep -E 'mDreamingLockscreen=true|isKeyguardShowing=true|mShowingLockscreen=true'" | awk '/mDreamingLockscreen=true|isKeyguardShowing=true|mShowingLockscreen=true/{f=1} END{exit !f}'; }
 # The canvas containers THIS run opened (the pair it made): the only ones close_canvas dissolves. Never a user's pair.
 OURS_C=""
 # Ends the pairs this run made: home, then each of its containers removed (home's bridge, then cmd as a fallback).
@@ -84,15 +93,17 @@ sys.exit(0 if set((d.get("before") or {}).keys()) == {sys.argv[2], sys.argv[3]} 
 PYO
 }
 wwc_extra() { close_canvas
-  for t in $MINE_T; do hcall tasks.remove "[$t]" "()=>'ok'" >/dev/null; done; MINE_T=""; }
+  for t in $MINE_T; do hcall tasks.remove "[$t]" "()=>'ok'" >/dev/null; done; MINE_T=""; sess_stop; }
 # start <pkg>: its task AFTER the launch - the newest of its tasks (tasks.list is newest first); one the launch made
 # (none of its before) is removed at the end. Echoes the id.
 # 12-01 mig-windows FAIL "Chrome's task 4016 isn't a side ([4066,...])": the id was read BEFORE the launch - the user's
 # older Chrome task (4016, its web window) - while the launch put Chrome in front as task 4066, the one the switcher
 # and Open Canvas offer. The older task was kept as it is; only the task now in front is the check's to drag.
+# Waited on what the next step reads - the app the top resumed activity, then its task listed - not a fixed 2 s.
 start() { local id0 id=""; id0=$(tid "$1")
-  sh_ "monkey -p $1 -c android.intent.category.LAUNCHER 1" >/dev/null; sleep 2
-  for _ in 1 2 3 4 5 6; do id=$(tid "$1"); [ -n "$id" ] && break; sleep 0.5; done
+  sh_ "monkey -p $1 -c android.intent.category.LAUNCHER 1" >/dev/null
+  for _ in $(seq 16); do case $(sh_ "dumpsys activity activities | grep -m1 topResumedActivity") in *" $1/"*) break ;; esac; sleep 0.25; done
+  for _ in $(seq 12); do id=$(tid "$1"); [ -n "$id" ] && break; sleep 0.25; done
   [ -n "$id" ] && [ "$id" != "$id0" ] && MINE_T="$MINE_T $id"
   [ -n "$id0" ] && [ "$id" != "$id0" ] && echo "start $1: its task was $id0, the launch made $id (the one used)" >&2
   echo "$id"; }
@@ -101,9 +112,11 @@ selfinput() { sh_ "echo \$(( \$(date +%s) + 8 )) > /data/local/tmp/powos-selfinp
 # drag_card <task id>: the switcher opened over the front app, that task's card lifted (up 60 CSS px first: a card push,
 # not the row's scroll) and carried to the screen edge away from its centre (6 px in: ui/carddock.ts dockSide's edge
 # band), then let go. Echoes "left|right x0 y0 x1 y1" (device px), or "none <why>".
-drag_card() { local g side x0 y0 x1 y1 ux uy i
-  selfinput; sh_ "input keyevent KEYCODE_APP_SWITCH" >/dev/null; sleep 1.5
-  g=$(ev "(()=>{const c=document.querySelector('.recents.open .task[data-task=\"$1\"]');if(!c)return 'none no card for task $1 ('+[...document.querySelectorAll('.recents .task')].map(e=>e.dataset.task).join(',')+')';const r=c.getBoundingClientRect(),d=devicePixelRatio,W=innerWidth,x=r.left+r.width/2,y=r.top+r.height/2,left=x>=W/2,tx=left?6:W-6;return [left?'left':'right',x*d,y*d,tx*d,(y-60)*d].map(v=>typeof v==='number'?Math.round(v):v).join(' ')})()" | tr -d '"')
+# The card's place polled until two reads agree (the switcher's open animation done), not a fixed 1.5 s.
+drag_card() { local g p="" side x0 y0 x1 y1 ux uy i
+  selfinput; sh_ "input keyevent KEYCODE_APP_SWITCH" >/dev/null
+  for i in $(seq 20); do g=$(ev "(()=>{const c=document.querySelector('.recents.open .task[data-task=\"$1\"]');if(!c)return 'none no card for task $1 ('+[...document.querySelectorAll('.recents .task')].map(e=>e.dataset.task).join(',')+')';const r=c.getBoundingClientRect(),d=devicePixelRatio,W=innerWidth,x=r.left+r.width/2,y=r.top+r.height/2,left=x>=W/2,tx=left?6:W-6;return [left?'left':'right',x*d,y*d,tx*d,(y-60)*d].map(v=>typeof v==='number'?Math.round(v):v).join(' ')})()" | tr -d '"')
+    case $g in left*|right*) [ "$g" = "$p" ] && break; p=$g ;; esac; sleep 0.2; done
   case $g in left*|right*) ;; *) echo "${g:-none no answer}"; return ;; esac
   read -r side x0 y0 x1 y1 <<<"$g"
   selfinput
@@ -123,7 +136,7 @@ pick_app() { local g
   echo "$g"; }
 # The dock's lines (host, page, OxygenOS, the switcher), saved whole to dock-log.txt; [n] of them echoed. Not
 # AndroidRuntime: the check's own `content`/`input` calls flooded it and pushed every dock line out (11-26 run).
-pagelog() { sh_ "logcat -d" | grep -E "PowosCanvasDock|\[canvas\]|PowosSwitcher|OplusSplitScreenManagerService.*(PocketStudio|PairTask|shortcut|unSupports)|FlexibleWindowManagerService.*(PocketStudio|hortcut)|FATAL EXCEPTION|ANR in" | grep -v "getPocketStudioTaskRegion" > "$OUT/dock-log.txt"
+pagelog() { big_ "logcat -d" | grep -E "PowosCanvasDock|\[canvas\]|PowosSwitcher|OplusSplitScreenManagerService.*(PocketStudio|PairTask|shortcut|unSupports)|FlexibleWindowManagerService.*(PocketStudio|hortcut)|FATAL EXCEPTION|ANR in" | grep -v "getPocketStudioTaskRegion" > "$OUT/dock-log.txt"
   tail -"${1:-10}" "$OUT/dock-log.txt" | cut -c1-230; }
 
 # The inner screen first, confirmed (lib/powcheck.py be_on): wwc_start only unfolds when home shows no web windows, so
@@ -134,6 +147,7 @@ w=$(python3 "$(dirname "$0")/lib/powcheck.py" be-on screen=inner timeout=15) || 
 [ "$s0" = inner ] || UNFOLDED=1   # wwc_clean resets the fold at the end
 say "on the inner screen (was ${s0:-unknown})"
 wwc_start
+sess_start; say "sessions: shell ${SH_PID:+on}${SH_PID:-off}, page ${CDP_PID:+on}${CDP_PID:-off}"
 # 1. Open Canvas available (unfolded: be-on inner above).
 c=$(hcall tasks.canvas "[]" "v=>String(v)")
 case $c in true) say "canvas: available (unfolded)" ;; *"no such call"*|*"unknown"*) wwc_skip "this APK has no tasks.canvas yet ($c)" ;;
@@ -161,10 +175,9 @@ g=$(drag_card "$CID"); say "drag: chrome's card $g"
 case $g in none*no\ card*) [ -n "$(canvas_tasks)" ] && wwc_skip "Chrome has no card - it's in an Open Canvas pair that isn't this check's own (left untouched): $g" ;; esac
 case $g in none*) bad "drag: $g"; wwc_end "-" ;; esac
 SIDE=${g%% *}
-sleep 1
-ps=$(picker_side); say "picker: docked ${ps:-none}"
+for _ in $(seq 16); do ps=$(picker_side); [ -n "$ps" ] && break; sleep 0.25; done; say "picker: docked ${ps:-none}"
 [ "$ps" = "$SIDE" ] || bad "picker: let go at the $SIDE edge, the picker says '${ps:-no picker}'"
-"$T/shot.sh" "$OUT/picker.png" >/dev/null 2>&1
+"$T/shot.sh" "$OUT/picker.png" >/dev/null 2>&1 &   # alongside the next reads (its own adb), not before them
 calls=$(dock_lines); say "picker: dock calls before the pick: ${calls:-none}"
 [ -n "$calls" ] && bad "picker: the drop alone started a pair, before any pick: $calls"
 [ -n "$(canvas_task)" ] && bad "picker: a visible canvas opened before the pick (an auto-picked partner)"
@@ -179,17 +192,19 @@ else say "pick: tasks.canvasDock($wid, $wside, $wother); latency press -> call $
 locked && say "pick: the lock screen is up after the tap (see dock-log.txt)"
 for _ in 1 2 3 4 5 6 7 8 9 10; do sleep 0.5; [ -n "$(canvas_task)" ] && break; done
 c=$(canvas_task); [ -n "$c" ] && OURS_C="$c"
-sleep 3   # CanvasDock.measure reads back at 2.5 s
-"$T/shot.sh" "$OUT/canvas.png" >/dev/null 2>&1
-cs=$(hcall tasks.canvasState "[]" "v=>JSON.stringify(v)")
+"$T/shot.sh" "$OUT/canvas.png" >/dev/null 2>&1 &
+# CanvasDock.measure reads back at 2.5 s: its verdict polled for (up to 5 s), not a fixed 3 s.
+for _ in $(seq 20); do cs=$(hcall tasks.canvasState "[]" "v=>JSON.stringify(v)"); case $cs in *'"verdict"'*|ERR*) break ;; esac; sleep 0.25; done
 say "state: $cs"
 # The regions come from the shell's dumps, not tasks.canvasState: FlexibleWindowManager.getPocketStudioTaskRegion
 # needs com.oplus.permission.safe.WINDOW (OplusActivityTaskManagerServiceEnhance), so the app's read always throws
 # (11-24 log: InvocationTargetException) and its "regions" is {} even with a canvas up. Dumps kept for the next round.
-sh_ "dumpsys activity activities" > "$OUT/activities.txt" 2>/dev/null
-sh_ "dumpsys window windows" > "$OUT/windows.txt" 2>/dev/null
-sh_ "dumpsys activity containers" > "$OUT/containers.txt" 2>/dev/null
-sh_ "dumpsys input" > "$OUT/input.txt" 2>/dev/null
+# The four at once, each its own adb call (big_).
+big_ "dumpsys activity activities" > "$OUT/activities.txt" 2>/dev/null & d1=$!
+big_ "dumpsys window windows" > "$OUT/windows.txt" 2>/dev/null & d2=$!
+big_ "dumpsys activity containers" > "$OUT/containers.txt" 2>/dev/null & d3=$!
+big_ "dumpsys input" > "$OUT/input.txt" 2>/dev/null & d4=$!
+wait $d1 $d2 $d3 $d4
 # Each app's frame ON THE SCREEN: input's window list (InputDispatcher's frames are display space, from SurfaceFlinger).
 # Not dumpsys window: Open Canvas places its sides by their surfaces, so WM's frames and task bounds are each side's
 # own size at 0,0 (11-25 run: Calculator and Chrome both [0,0][1123,2440] while the shot showed Calculator left,
@@ -216,20 +231,22 @@ PY2
 )
 fsrc=${frames##* } frames=${frames% *}
 say "frames: ${frames:-none read} (from $fsrc: input = on screen, window = WM's own, unplaced)"
-say "top: $(sh_ "dumpsys activity activities" | grep -m1 topResumedActivity | cut -c1-160)"
+say "top: $(grep -m1 topResumedActivity "$OUT/activities.txt" | cut -c1-160)"
 while IFS= read -r l; do say "log: $l"; done < <(pagelog 12)
 # 11-23 "it's like hiding the app": PowOS's window adopt took Open Canvas's container into a web window (off the screen).
 adopted=$(sh_ "tail -n 60 /data/data/com.powos.app/files/window-log.txt" | grep -E "com\.oplus\.pscanvas\) was full screen" | tail -1)
 [ -n "$adopted" ] && bad "adopt: PowOS took Open Canvas into a window: $adopted"
 v=$(python3 - "$cs" "$CID" "$SIDE" "$frames" "$(canvas_task)" <<'PY'
 import json, sys
-try: s = json.loads(sys.argv[1])
-except Exception: print("FAIL canvasState unreadable"); sys.exit()
+# The verdict is what the user sees: both apps on screen side by side (input's frames), Chrome on the dragged-to side,
+# in a visible Open Canvas container. tasks.canvasState (isInPocketStudio, the measure) only backs it up: unreadable
+# is "not read", and isInPocketStudio false with both sides read side by side is measured, not a FAIL.
+try: s = json.loads(sys.argv[1]) or {}
+except Exception: print(f"UNREAD tasks.canvasState: {sys.argv[1][:80]}"); s = {}
 cid, side, frames, container = sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5]
 reg = s.get("regions") or {}
-out = []
-if not s.get("inCanvas"): out.append("FAIL isInPocketStudio(0) is false after the drag")
-if not container: out.append("FAIL no com.oplus.pscanvas container task after the drag")
+out, sides_ok = [], False
+if not container: out.append("FAIL no visible com.oplus.pscanvas container task after the pick")
 ld = s.get("lastDock") or {}
 print("MEASURE " + str(ld.get("verdict", "no measurement")))
 fr = dict((k, [int(x) for x in v.split(",")]) for k, v in (p.split("=") for p in frames.split(";") if "=" in p))
@@ -241,9 +258,12 @@ if c and k:
 if c and k:
     ok = c[0] < k[0] if side == "left" else c[0] > k[0]
     if c[2] - c[0] >= 1.5 * (k[2] - k[0]) or k[2] - k[0] >= 1.5 * (c[2] - c[0]): print(f"MEASURE uneven sides: Chrome {c}, Calculator {k}")
-    if ok: print(f"OK Chrome is on the {side} (frame {c}), Calculator beside it ({k})")
+    if ok: print(f"OK Chrome is on the {side} (frame {c}), Calculator beside it ({k})"); sides_ok = True
     else: out.append(f"FAIL Chrome (frame {c}) isn't on the {side} of Calculator ({k})")
 elif s.get("inCanvas"): print(f"UNREAD canvas up but not both apps' frames read (not a FAIL, see canvas.png): {fr}")
+if not s.get("inCanvas"):
+    if sides_ok: print(f"MEASURE isInPocketStudio(0) {s.get('inCanvas', 'unread')} while both sides are on screen")
+    else: out.append(f"FAIL neither both sides on screen nor isInPocketStudio(0) (state {str(s.get('inCanvas', 'unread'))}, frames {fr})")
 if len(reg) == 2:
     want = (min if side == "left" else max)(reg, key=lambda k: reg[k][0])
     after = (ld.get("after") or {}).get("com.android.chrome")
@@ -267,12 +287,12 @@ if [ -n "$SID" ]; then
   # The switcher's list can lag a fresh launch by a beat (11-26: Settings 3531 not yet a card): once more.
   case $g in none*) sh_ "input keyevent KEYCODE_BACK" >/dev/null; sleep 2; g=$(drag_card "$SID") ;; esac
   say "drag: settings' card $g"
-  sleep 3
-  n=$(ev "(()=>{const n=(globalThis.__dockNotes||[]).join(' | ');globalThis.__dockNoteObs?.disconnect();return n})()" | tr -d '"')
-  "$T/shot.sh" "$OUT/settings-note.png" >/dev/null 2>&1
+  for _ in $(seq 16); do n=$(ev "(globalThis.__dockNotes||[]).join(' | ')" | tr -d '"'); [ -n "$n" ] && break; sleep 0.25; done
+  "$T/shot.sh" "$OUT/settings-note.png" >/dev/null 2>&1 &
+  ev "globalThis.__dockNoteObs?.disconnect(),'ok'" >/dev/null
   say "note: $n"
   case $n in *"can't be used in split view"*) ;; *) bad "settings: no \"can't be used in split view\" note after the drag (note: '$n')" ;; esac
-  sleep 2; [ -n "$(canvas_task)" ] && bad "settings: a canvas opened for Settings"
+  sleep 1; [ -n "$(canvas_task)" ] && bad "settings: a canvas opened for Settings"
   while IFS= read -r l; do say "log: $l"; done < <(pagelog 4)
   sh_ "input keyevent KEYCODE_HOME" >/dev/null
 fi
