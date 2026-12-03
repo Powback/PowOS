@@ -57,12 +57,14 @@ try() { local fx=$2 fy=$3 tx ty
   top=""; for _ in 1 2 3 4 5 6 7 8; do sleep 0.5; top=$(ime_top); [ -n "$top" ] && return 0; done
   touched && wwc_end
   say "no keyboard came up for the tap in $APP (the field wasn't hit?) - not judged, next"
-  why_no_keyboard
+  why_no_keyboard "$tx" "$ty"
   drop; return 1; }
 # why_no_keyboard: the tap's path in logcat - the app's own touch/focus lines (PowosTestChat), home's forward to the
 # window's display and its keyboard flag (PowosWebWindows), home's view focus (PowosFocus), and the IME's show/hide asks.
-why_no_keyboard() {
-  "$A" logcat -d 2>/dev/null | grep -E "PowosTestChat|PowosWebWindows.*(input: window|keyboard)|PowosFocus|SHOW_SOFT_INPUT|HIDE_|showSoftInput|hideSoftInput|ImeTracker|InputDispatcher.*[Ff]ocus" \
+HIT_JS='(()=>{let e=document.elementFromPoint(TX/devicePixelRatio,TY/devicePixelRatio),o=[];for(;e&&o.length<6;e=e.parentElement)o.push(e.tagName.toLowerCase()+(typeof e.className==="string"&&e.className?"."+e.className.trim().split(/ +/).join("."):""));return o.join(" < ")})()'
+why_no_keyboard() { local js=${HIT_JS/TX/$1}; js=${js/TY/$2}
+  say "  why: the page's element at $1,$2: $(ev "$js")"
+  "$A" logcat -d 2>/dev/null | grep -E "PowosTestChat|PowosShade|PowosWebWindows.*(input: window|keyboard)|PowosFocus|SHOW_SOFT_INPUT|HIDE_|showSoftInput|hideSoftInput|ImeTracker|InputDispatcher.*[Ff]ocus" \
     | grep -v "field [0-9]" | tail -40 | sed 's/^/  why: /'; }
 # drop: the tried app's window closed and, started by this check, the app ended.
 drop() { [ -n "${WID:-}" ] && ww_close "$WID"; sleep 1
