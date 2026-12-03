@@ -89,9 +89,10 @@ if [ $committed = 1 ]; then
 else
   [ ${#paths[@]} -gt 0 ] || { echo "land.sh: no paths given after --" >&2; exit 2; }
 fi
-if { [ -n "$task_id" ] && [ -z "$step_text" ]; } || { [ -z "$task_id" ] && [ -n "$step_text" ]; }; then
-  echo "land.sh: --task and --step go together" >&2; exit 2
-fi
+# --task alone: the step defaults to "landed <subject>" (12-03: five agents in one night were refused for --task without
+# --step and spent a land round on it). --step alone still needs the task it describes.
+[ -n "$step_text" ] && [ -z "$task_id" ] && { echo "land.sh: --step needs --task <id>" >&2; exit 2; }
+[ -n "$task_id" ] && [ -z "$step_text" ] && step_text="landed: $(printf %s "${msg:-$(git log -1 --format=%s 2>/dev/null)}" | head -1 | cut -c1-80)"
 
 # --queue args -> queue.sh add's own order: [flags] <board-task> <cmd> [args...]. Checked HERE, before anything
 # lands, so a bad spec never leaves a landed commit with no check behind it (11-24: two agents got queue.sh's usage
