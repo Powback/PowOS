@@ -26,7 +26,9 @@ set -uo pipefail
 NAME=ww-keyboard; . "$(dirname "$0")/wwc-lib.sh"
 # ime_top: the keyboard's top on screen (device px), empty when no keyboard shows.
 ime_top() { local f t
-  [ "$(sh_ "dumpsys input_method" | grep -m1 -oE "mInputShown=(true|false)")" = mInputShown=true ] || return 0
+  # Any display's IME state, not the first block's: an app window's keyboard shows for its own display (12-03 emulator:
+  # the first mInputShown was display 0's false while the window's keyboard was up).
+  local im; im=$(sh_ "dumpsys input_method"); [[ $im == *mInputShown=true* ]] || return 0
   f=$(sh_ "dumpsys window InputMethod" | grep -m1 -oE "mFrame=\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]")
   t=$(sed -E 's/mFrame=\[[0-9]+,([0-9]+)\].*/\1/' <<<"$f")
   if [ -z "$t" ] || [ "$t" = 0 ]; then
@@ -54,7 +56,8 @@ try() { local fx=$2 fy=$3 tx ty
   "$A" logcat -c 2>/dev/null
   sh_ "echo \$(( \$(date +%s) + 6 )) > /data/local/tmp/powos-selfinput; input tap $tx $ty"
   say "tapped the field at $tx,$ty"
-  top=""; for _ in 1 2 3 4 5 6 7 8; do sleep 0.5; top=$(ime_top); [ -n "$top" ] && return 0; done
+  # up to 12 s: the keyboard took 6 s to show for a window's app on the emulator (12-03 logcat SHOW_SOFT_INPUT -> shown)
+  top=""; for _ in $(seq 1 24); do sleep 0.5; top=$(ime_top); [ -n "$top" ] && return 0; done
   touched && wwc_end
   say "no keyboard came up for the tap in $APP (the field wasn't hit?) - not judged, next"
   why_no_keyboard "$tx" "$ty"
