@@ -252,6 +252,16 @@ su_install() {
   a push "$d/su" /system/xbin/su >/dev/null 2>&1 || die "can't push su"
   a shell 'chmod o+x /system/xbin; chown root:shell /system/xbin/su; chmod 6755 /system/xbin/su; chcon u:object_r:su_exec:s0 /system/xbin/su'
 }
+# su_up (every start, via grants_like_phone): the AVD's su is su.c's current build, and its root daemon runs - the app's
+# su is a client of it (app seccomp forbids a setuid su: SIGSYS, exit 159; su.c's header). A snapshot or AVD made
+# before 12-03 gets the new su here (remount: verity is off after the first start).
+su_up() {
+  local d=$STATE/su
+  if [ ! -f "$d/su" ] || [ "$here/su.c" -nt "$d/su" ] || [ "$(a shell sha256sum /system/xbin/su 2>/dev/null | cut -d' ' -f1)" != "$(shasum -a 256 "$d/su" | cut -d' ' -f1)" ]; then
+    a remount >/dev/null 2>&1; su_install
+  fi
+  a shell '/system/xbin/su --daemon' >/dev/null 2>&1 || die "the emulator's su daemon didn't start"
+}
 # Older snapshots have xbin at 0750: adb is root, but the app cannot even reach su.
 # Repair only that directory's traversal bit; su.c still checks its caller's uid.
 su_access() {
@@ -284,6 +294,7 @@ selinux_permissive() { a shell setenforce 0; su_access; }
 # app, it crash-loops ("Application Error" over home); Android System Intelligence's language-pack download page came up
 # in front of the checks. Idempotent: at every start (installs keep grants anyway).
 grants_like_phone() {
+  su_up
   a shell 'for p in $(dumpsys package com.powos.app | sed -n "s/^ *\(android\.permission\.[A-Z_]*\): granted=false.*/\1/p" | sort -u); do pm grant com.powos.app $p 2>/dev/null; done
     appops set com.powos.app SYSTEM_ALERT_WINDOW allow; appops set com.powos.app MANAGE_EXTERNAL_STORAGE allow; appops set com.powos.app GET_USAGE_STATS allow
     cmd notification allow_listener com.powos.app/dev.omalauncher.widgets.runtime.MediaListener; cmd notification allow_dnd com.powos.app
