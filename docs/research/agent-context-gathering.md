@@ -262,6 +262,9 @@ Re-measure on the next check-agent batch: `tools/agents/context-audit.py --days 
 | 12-03 01:47-04:47 | 6 | 22.7 | 27.9 | 16 | 120 | - | emulator-lane checks: 165-515 s verify-queue wait each, the lane rebuilt the APK 59x (any newer commit) -> emu-rebuild-speed agent |
 | 12-03 04:47-06:47 | 5 | 18.7 | 20.6 | 14 | 178 | - | emu rebuilds now only on APK changes (d5ce605b; all 4 builds this window were Kotlin commits); constant 181-182 s verify wait per check agent -> queue-wait-182s agent; land.sh --task no longer needs --step |
 
+Correction (12-03 0c7c26a6): the constant 181-182 s "queue wait" in the rows above was a measurement cap - Claude Code backgrounds a foreground command after 180 s and efficiency.py stopped counting there. Real waits were longer (one agent: 439 s). From 0c7c26a6 on, waits count to the task-notification. Emu lane fixed cost after d5ce605b: ~100 s per tiny job, 92 s of it `emu start` (next sink).
+
+
 Two silent misses found this round:
 - **Stale coordinator checkout.** `~/Projects/PowOS` was 17 commits behind origin/main, so every brief built there missed
   2b08afb7's queue-a-check recipe (the "after" row above is not measured yet). 5d8199c8: `context` fast-forwards a
