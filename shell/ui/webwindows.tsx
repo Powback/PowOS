@@ -384,8 +384,14 @@ const opening = new Map<string, Promise<number | null>>();
  * from the open - the emulator, 12-03 03:06/03:14: the first show came 4571 / 3751 ms after the open, so a clock from
  * the open removed the window before its task could exist and the launch gave no window at all. [openMs]: the open's
  * own budget until that launch (a host that never launches - or predates the event - still loses the empty frame).
+ * [ms] is only the page's safety net BEHIND the host's own bound: the host goes "live" once a task lands on the
+ * window's display, and at the latest ESCAPE_CHECK_MS (3 s) + LIVE_AFTER_MS after the launch even with none
+ * (WebWindows.liveWhenDrawn) - so a page clock of the same 3 s raced it and lost whenever the host was a little slow.
+ * The emulator, 12-03 03:55 (ww-keyboard, a just-installed app's cold start, system_server's task lock contended):
+ * launched 45.6, task on the display 46.06, "live" 51.0 - the page removed the window at 49.9 and the launch gave no
+ * window at all. 10 s: well past the host's bound on a loaded device, still short of an empty frame left standing.
  */
-export const BOUND = { ms: 3000, openMs: 15_000 };
+export const BOUND = { ms: 10_000, openMs: 15_000 };
 
 export async function openWindow(key: string, label: string, page: number): Promise<number | null> {
   const inFlight = opening.get(key);
