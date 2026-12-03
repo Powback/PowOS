@@ -292,14 +292,17 @@ selinux_permissive() { a shell setenforce 0; su_access; }
 # frames, edge handles: TYPE_APPLICATION_OVERLAY), all files, notification access (home's notification list, What
 # needs me, snooze) and Do not disturb access (focus modes). And the AVD's own launcher off: no longer the recents
 # app, it crash-loops ("Application Error" over home); Android System Intelligence's language-pack download page came up
-# in front of the checks. Idempotent: at every start (installs keep grants anyway).
+# in front of the checks. show_ime_with_hard_keyboard 1: the AVD has a hardware keyboard (hw.keyboard=yes, an
+# alphabetic one) and with it Android brings no soft keyboard for a tapped field (12-03 ww-keyboard: "no keyboard came
+# up for the tap"); the phone has none, so its keyboard always shows. Idempotent: at every start (installs keep grants).
 grants_like_phone() {
   su_up
   a shell 'for p in $(dumpsys package com.powos.app | sed -n "s/^ *\(android\.permission\.[A-Z_]*\): granted=false.*/\1/p" | sort -u); do pm grant com.powos.app $p 2>/dev/null; done
     appops set com.powos.app SYSTEM_ALERT_WINDOW allow; appops set com.powos.app MANAGE_EXTERNAL_STORAGE allow; appops set com.powos.app GET_USAGE_STATS allow
     cmd notification allow_listener com.powos.app/dev.omalauncher.widgets.runtime.MediaListener; cmd notification allow_dnd com.powos.app
     pm disable-user --user 0 com.google.android.apps.nexuslauncher >/dev/null 2>&1
-    pm disable-user --user 0 com.google.android.as >/dev/null 2>&1; true'
+    pm disable-user --user 0 com.google.android.as >/dev/null 2>&1
+    settings put secure show_ime_with_hard_keyboard 1; true'
   caption_like_phone
 }
 # The AVD has adb root, not Magisk: a successful run-as su does not prove the app's

@@ -249,7 +249,13 @@ class Phone:
 
     # --- notifications (the SHELL user's: as root `cmd notification post` lists under no package, 2f7e6f20) ----------
     def notif_post(self, tag, title, text):
-        return self.shell(["cmd", "notification", "post", "-t", title, tag, text])
+        """Posts as the shell user (com.android.shell), as the phone's adb shell does. The emulator's adb shell is root
+        (emu.sh root_up), and a root post is refused ("Cannot fix notification ... NameNotFoundException: root"), so
+        nothing is listed (12-03 focus-modes on the AVD) - there it goes through su as uid 2000."""
+        cmd = shlex.join(["cmd", "notification", "post", "-t", title, tag, text])
+        if self.shell("id -u").out.strip() == "0":
+            return self.shell(["su", "2000", "-c", cmd])
+        return self.shell(cmd)
 
     def notif_keys(self, tag, page="shade"):
         items = self.bridge("notifications.list", [], page=page) or {}
