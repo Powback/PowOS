@@ -876,7 +876,7 @@ wait)  # queue.sh wait <job-id|prefix> [max_s=1500]: block until that job has a 
     # each lane alone: one unmatched glob made ls fail and wait said "no job" for every phone job
     [ $queued = 1 ] || [ -n "$lg" ] || { echo "queue.sh wait: no queued or finished job '$id' (see queue.sh list)"; exit 2; }
     [ "$SECONDS" -lt "$end" ] || { echo "queue.sh wait: $id still queued/running after ${max}s - hand back with the job id"; exit 3; }
-    sleep 5
+    sleep "${WAIT_POLL_S:-1}"   # two ls calls a look: 1 s, not 5 s, between the job's end and wait's return
   done ;;
 run)
   [ -n "$REPO" ] || { echo "queue.sh run: not in a PowOS checkout"; exit 2; }

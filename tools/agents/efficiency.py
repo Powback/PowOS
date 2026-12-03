@@ -153,19 +153,29 @@ GATE_WAIT_RE = re.compile(r'(?:(?<!gradle-pool: )slot wait|gate: got a slot afte
 BUILD_WAIT_RE = re.compile(r'build-slot: got the \S+ slot after (\d+) ?s|warm-builder: got the build lock after (\d+) s|'
                            r'gradle-pool: slot wait (\d+) s')
 VERIFY_WAIT_RE = re.compile(r'verify/queue(?:-emu)?\.sh wait\b')
+# Claude Code moves a foreground command to the background after 180 s ("Command was moved to the background (ID: x)
+# after running for 180s"), and run_in_background returns at once: that tool_result is NOT the wait's end - every
+# long verify wait read as a constant 181-182 s (12-03). Its end is the <task-notification> naming the tool_use id.
+BG_RESULT_RE = re.compile(r'moved to the background \(ID: \w+\)|running in background with ID: \w+')
+TASK_DONE_RE = re.compile(r'<task-notification>.*?<tool-use-id>(\S+?)</tool-use-id>.*?<status>(?:completed|failed|killed)', re.S)
 
 
 def queue_wait(path, since=''):
     """One transcript -> {'gate_s', 'build_s', 'verify_s', 'total_s'}: seconds this agent's tools waited in a queue
     (see the *_RE above). A result's gate wait counts once (its largest number: the summary repeats it)."""
-    issued, cmds = {}, {}
+    issued, cmds, bg = {}, {}, {}
     w = {'gate_s': 0, 'build_s': 0, 'verify_s': 0}
     for e in transcripts.events(path, since):
         raw = e.get('timestamp') or ''
         if since and raw < since:
             continue
         ts, m = parse_ts(raw), e.get('message') or {}
-        if e.get('type') == 'assistant':
+        if e.get('type') == 'attachment':
+            for tid in TASK_DONE_RE.findall(str((e.get('attachment') or {}).get('prompt') or '')):
+                t0, t1 = issued.get(tid), bg.pop(tid, None)
+                if t1 is not None and t0 is not None and ts is not None:   # the backgrounded wait's real end
+                    w['verify_s'] += max(0, round((ts - t0).total_seconds())) - t1
+        elif e.get('type') == 'assistant':
             for x in m.get('content') or []:
                 if isinstance(x, dict) and x.get('type') == 'tool_use':
                     issued[x.get('id')] = ts
@@ -180,7 +190,10 @@ def queue_wait(path, since=''):
                 w['build_s'] += sum(int(next(n for n in t if n)) for t in BUILD_WAIT_RE.findall(txt))
                 t0 = issued.get(x.get('tool_use_id'))
                 if VERIFY_WAIT_RE.search(cmds.get(x.get('tool_use_id'), '')) and t0 is not None and ts is not None:
-                    w['verify_s'] += max(0, round((ts - t0).total_seconds()))
+                    n = max(0, round((ts - t0).total_seconds()))
+                    w['verify_s'] += n   # a lower bound until its notification (no notification in the window: stays)
+                    if BG_RESULT_RE.search(txt):
+                        bg[x.get('tool_use_id')] = n
     w['total_s'] = w['gate_s'] + w['build_s'] + w['verify_s']
     return w
 
