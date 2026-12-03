@@ -65,7 +65,10 @@ HIT_JS='(()=>{let e=document.elementFromPoint(TX/devicePixelRatio,TY/devicePixel
 why_no_keyboard() { local js=${HIT_JS/TX/$1}; js=${js/TY/$2}
   say "  why: the page's element at $1,$2: $(ev "$js")"
   "$A" logcat -d 2>/dev/null | grep -E "PowosTestChat|PowosShade|PowosWebWindows.*(input: window|keyboard)|PowosFocus|SHOW_SOFT_INPUT|HIDE_|showSoftInput|hideSoftInput|ImeTracker|InputDispatcher.*[Ff]ocus" \
-    | grep -v "field [0-9]" | tail -40 | sed 's/^/  why: /'; }
+    | grep -v "field [0-9]" | tail -40 | sed 's/^/  why: /'
+  # What ime_top reads: the IME service's shown state and the IME window's.
+  sh_ "dumpsys input_method" | grep -E "InputShown|InputViewShown|mCurFocusedWindow=|ImeVisibility|mShowRequested" | head -12 | sed 's/^/  why imm: /'
+  sh_ "dumpsys window InputMethod" | grep -E "Window #|mFrame=|isOnScreen|isVisible|mHasSurface|mViewVisibility|mDisplayId" | head -12 | sed 's/^/  why imewin: /'; }
 # drop: the tried app's window closed and, started by this check, the app ended.
 drop() { [ -n "${WID:-}" ] && ww_close "$WID"; sleep 1
   [ -n "${MINE_PKG:-}" ] && [ "${POWOS_DEVICE:-phone}" != emu ] && sh_ "am force-stop $MINE_PKG"; WID="" MINE_W="" MINE_PKG=""; }
