@@ -98,7 +98,7 @@ sed -n 's/^V=//p' "$src/tools/phone/idle.sh" | head -1 > "$T/dlt/powos-touchmon.
 [ ! -s "$T/restart.log" ] && ok "current-version watcher: left running" || bad "current watcher restarted" "$(cat "$T/restart.log")"
 
 # 7. Every wake/sleep key the tools send carries the mark.
-miss=$(grep -nE "keyevent (KEYCODE_(WAKEUP|SLEEP)|22[34])" "$src/tools/phone/verify/window-lock.sh" "$src/tools/phone/ship-guard.sh" "$src/tools/phone/verify/window-render.sh" | grep -v -e 'SELF_INPUT' -e 'powos-selfinput')
+miss=$(grep -nE "keyevent (KEYCODE_(WAKEUP|SLEEP)|22[34])" "$src/tools/phone/verify/window-lock.sh" "$src/tools/phone/ship-guard.sh" "$src/tools/phone/verify/window-render.sh" | grep -v -e 'SELF_INPUT' -e 'self_input_for' -e 'powos-selfinput')
 [ -z "$miss" ] && ok "every wake/sleep key in window-lock/ship-guard/window-render is marked as the tools' own" || bad "unmarked wake/sleep keys" "$miss"
 
 [ $fails = 0 ] && echo "all passed" || echo "$fails failed"

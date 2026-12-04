@@ -19,13 +19,17 @@ mkdir -p "$T/tools"
 cat > "$T/tools/adb.sh" <<EOF2
 #!/bin/bash
 echo "\$*" >> "$T/adb.log"
+# \$T/locked: the keyguard (+ PowOS's lock face) up even once Awake - only the unlock WAIT (window-lock.sh WL_UNLOCK_SH:
+# dismiss + isKeyguardShowing polled) clears it; a lone dismiss right after the wake key doesn't (12-04 19:07-19:22).
+case "\$*" in *dismiss-keyguard*isKeyguardShowing*|*isKeyguardShowing*dismiss-keyguard*)
+  case "\$*" in *KEYCODE_WAKEUP*) echo Awake > "$T/wake" ;; esac; rm -f "$T/locked"; echo unlocked; exit 0 ;; esac
 case "\$*" in
   get-state*) echo device ;;
   *KEYCODE_WAKEUP*) echo Awake > "$T/wake" ;;
   *KEYCODE_SLEEP*) echo Dozing > "$T/wake" ;;
   *mWakefulness=*) echo "mWakefulness=\$(cat "$T/wake")" ;;
   *SteamLaunch*) [ -e "$T/game" ] && echo 4711 ;;
-  *isKeyguardShowing*) [ "\$(cat "$T/wake")" = Awake ] && echo isKeyguardShowing=false || echo isKeyguardShowing=true ;;
+  *isKeyguardShowing*) [ "\$(cat "$T/wake")" = Awake ] && [ ! -e "$T/locked" ] && echo isKeyguardShowing=false || echo isKeyguardShowing=true ;;
   */proc/interrupts*) echo 4242 ;;
 esac
 exit 0
@@ -38,10 +42,10 @@ printf '#!/bin/bash\necho null\n' > "$T/tools/cdp.sh"
 chmod +x "$T/tools/"*.sh
 
 run() {   # run IDLE_S: a dozing phone, the user idle IDLE_S s -> rc in $rc, the check's output in $out
-  echo Dozing > "$T/wake"; echo "$1" > "$T/idle"; : > "$T/adb.log"
+  echo "${2:-Dozing}" > "$T/wake"; echo "$1" > "$T/idle"; : > "$T/adb.log"
   # To a file, not $(...): the check's watchdog sleeps (WR_TIMEOUT_S, WR_CLEAN_S 90 s) outlive it holding a $(...) pipe
   # open - each run took ~90 s and four of them hit run-all's 300 s limit.
-  WR_TOOLS=$T/tools WR_OUT=$T/out WR_TIMEOUT_S=30 bash "$src/tools/phone/verify/window-render.sh" --hidden > "$T/run.out" 2>&1; rc=$?
+  WL_WOKE=$T/queue-woke WR_TOOLS=$T/tools WR_OUT=$T/out WR_TIMEOUT_S=30 bash "$src/tools/phone/verify/window-render.sh" --hidden > "$T/run.out" 2>&1; rc=$?
   out=$(cat "$T/run.out")
 }
 
@@ -52,6 +56,28 @@ else bad "dozing + user idle 900 s: woken and judged" "rc=$rc"$'\n'"$out"; fi
 grep -q KEYCODE_WAKEUP "$T/adb.log" && grep -q KEYCODE_SLEEP "$T/adb.log" && [ "$(cat "$T/wake")" = Dozing ] \
   && ok "the screen it woke goes back to sleep" || bad "the screen it woke goes back to sleep" "$(cat "$T/adb.log")"
 grep -qiE 'settings put|svc power|stayon' "$T/adb.log" && bad "no setting changed" "$(cat "$T/adb.log")" || ok "no setting changed"
+
+# 12-04 19:07-19:22 (APK 0e95c8c1): the keyguard + lock face still up right after the wake key - the check waits for
+# the unlock (one adb call: wake, then dismiss until isKeyguardShowing=false) and is judged on its first try.
+touch "$T/locked"; run 900
+if [ $rc = 1 ] && grep -q 'woke the Dozing screen.*: unlocked' <<<"$out" && grep -q "PowOS isn't installed" <<<"$out"; then
+  ok "dozing + keyguard lingering after the wake: unlocked by the wait, judged first try"
+else bad "dozing + keyguard lingering after the wake: judged first try" "rc=$rc"$'\n'"$out"$'\n'"$(cat "$T/adb.log")"; fi
+# Awake on its swipe lock (the queue's woken window), the user idle: unlocked, judged - not "not woken: the screen is on".
+touch "$T/locked"; run 900 Awake
+if [ $rc = 1 ] && grep -q 'locked, the user idle 900 s - unlocking it for the check: unlocked' <<<"$out" && grep -q "PowOS isn't installed" <<<"$out"; then
+  ok "awake + locked + user idle 900 s: unlocked and judged"
+else bad "awake + locked + idle: unlocked and judged" "rc=$rc"$'\n'"$out"; fi
+# The same, the user touched it 30 s ago: their phone - left locked, NOT JUDGED.
+touch "$T/locked"; run 30 Awake; rm -f "$T/locked"
+if [ $rc = 2 ] && grep -q 'not unlocked' <<<"$out" && ! grep -q dismiss-keyguard "$T/adb.log"; then
+  ok "awake + locked + user idle 30 s: not unlocked, NOT JUDGED"
+else bad "awake + locked + idle 30 s: not unlocked" "rc=$rc"$'\n'"$out"; fi
+# The verify queue's window holds the phone awake (its save file): the check doesn't put it back to sleep.
+echo b=1 > "$T/queue-woke"; run 900; rm -f "$T/queue-woke"
+if [ $rc = 1 ] && ! grep -q KEYCODE_SLEEP "$T/adb.log" && grep -q "verify queue's window holds it" <<<"$out"; then
+  ok "the queue's woken window: the check leaves the screen on"
+else bad "the queue's woken window: screen left on" "rc=$rc"$'\n'"$out"; fi
 
 # 12-02: the user idle 150 s (the queue's QUEUE_IDLE_S window, under the old 600 s rule): judged at once, not held.
 run 150

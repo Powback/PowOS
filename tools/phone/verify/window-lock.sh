@@ -26,6 +26,13 @@ WL_WOKE=${WL_WOKE:-$HOME/.cache/powos-verify-woke}
 # pad presses of pad-lib.sh: powos-padd's controller is an input device idle.sh counts as a person's; bf-play).
 self_input_for() { printf 'echo $(( $(date +%%s) + %d )) > /data/local/tmp/powos-selfinput; ' "${1:-8}"; }
 SELF_INPUT=$(self_input_for 8)
+# WL_UNLOCK_SH: phone-side sh that brings a woken phone to unlocked (its swipe lock; a PIN/pattern stays up, never
+# entered) and prints "unlocked" or "still locked": waits for mWakefulness=Awake (<= 3 s), then up to ~6 s for
+# isKeyguardShowing=false, `wm dismiss-keyguard` again every 1.5 s. 12-04 19:07-19:22 (APK 0e95c8c1): one dismiss 1 s
+# after KEYCODE_WAKEUP, the state read at once - 10 window checks in a row read "locked" (or still "Dozing"): the
+# screen's resume and PowOS's lock face (LockFace.kt, launched on SCREEN_ON over the keyguard) were still in flight, the
+# dismiss was lost or not yet applied; by hand a minute later the same dismiss worked. Waited on state, never slept.
+WL_UNLOCK_SH='n=0; while [ $n -lt 30 ]; do dumpsys power | grep -q mWakefulness=Awake && break; sleep 0.1; n=$((n+1)); done; n=0; r="still locked"; while [ $n -lt 12 ]; do dumpsys window | grep -q isKeyguardShowing=true || { r=unlocked; break; }; [ $((n % 3)) = 0 ] && wm dismiss-keyguard; sleep 0.5; n=$((n+1)); done; echo "$r"'
 # wl_save <phone dir>: the user's brightness, its mode and the screen-off timeout saved to $WL_WOKE (once: a second
 # call keeps the first save) with at=<now>; rc 1 when they can't be read. HELD=1 marks a hold (wl_hold), not a wake.
 wl_save() { [ -s "$WL_WOKE" ] && return 0
@@ -91,8 +98,8 @@ wl_wake() {
   wl_save "$1" || { WL_WHY="the screen is off and its brightness/timeout can't be read to restore later - not woken"
     echo "not waking the phone: can't read its brightness/timeout to restore later"; return 0; }
   # powos-queuewake: this wake is the queue's (idle.sh counts its Awake streak as served - no 120 s wait for a screen
-  # the queue itself turned on). Polled, not slept: wm dismiss-keyguard as soon as the screen reports Awake.
-  "$1/adb.sh" shell "settings put system screen_brightness_mode 0; settings put system screen_brightness ${WAKE_BRIGHTNESS:-1}; settings put system screen_off_timeout 1800000; date +%s > /data/local/tmp/powos-queuewake; ${SELF_INPUT}input keyevent KEYCODE_WAKEUP; for i in 1 2 3 4 5 6 7 8 9 10; do dumpsys power | grep -q mWakefulness=Awake && break; sleep 0.1; done; wm dismiss-keyguard" >/dev/null 2>&1
+  # the queue itself turned on). Polled, not slept: WL_UNLOCK_SH (its self-input mark 12 s: the unlock wait is up to ~9 s).
+  "$1/adb.sh" shell "settings put system screen_brightness_mode 0; settings put system screen_brightness ${WAKE_BRIGHTNESS:-1}; settings put system screen_off_timeout 1800000; date +%s > /data/local/tmp/powos-queuewake; $(self_input_for 12)input keyevent KEYCODE_WAKEUP; $WL_UNLOCK_SH" >/dev/null 2>&1
   WL_DID=1   # this window woke it (queue.sh's wl_done logs it even after a touch restored the settings early)
   WL_WHY="woke the phone at minimum brightness for the checks (battery ${lvl:-?}%) - waiting for it to report free"
   echo "woke the phone at minimum brightness for the checks (idle ${i}s${lvl:+, battery ${lvl}%})"

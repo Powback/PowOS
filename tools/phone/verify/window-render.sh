@@ -178,6 +178,15 @@ hidden() {
   wake_if_idle() {
     local need=${WR_WAKE_IDLE_S:-${QUEUE_IDLE_S:-120}} i
     [ "$need" -gt 0 ] 2>/dev/null || return 0
+    if asleep && [ "$WAKE" = locked ]; then
+      # Awake on its swipe lock (the verify queue's woken window, an earlier attempt's wake): nobody on it for need s and
+      # no game -> unlocked here (12-04 19:13: "locked, idle 973 s - not woken: the screen is on" -> NOT JUDGED).
+      i=$("$T/idle.sh" 2>/dev/null | sed -n 's/^idle=\([0-9]*\) .*/\1/p')
+      if [ -z "$i" ] || [ "$i" -lt "$need" ]; then log "start: the phone is locked, idle ${i:-?} s - not unlocked (touched in the last $need s)"; return 0; fi
+      if [ -n "$("$A" shell "pgrep -f '[r]eaper SteamLaunch'" </dev/null 2>/dev/null | tr -d '\r')" ]; then log "start: the phone is locked and a game is running - not unlocked"; return 0; fi
+      log "start: the screen is on, locked, the user idle $i s - unlocking it for the check: $(unlock)"
+      WOKE=1; WI0=$(irq); return 0
+    fi
     if ! asleep; then
       # Awake but nobody on it for >= need s (an earlier attempt's wake, or a screen left on): this check keeps it awake
       # like one it woke - else the 30 s screen timeout locks it mid-hold (11-11 22:04, f743cdcb: content + tap PASS,
@@ -190,10 +199,15 @@ hidden() {
     i=$WL_IDLE
     # The wake's own panel resume moves the touch IRQs (no finger): the baseline is read once it has settled, and the
     # wake is marked as the tools' own for idle.sh's watcher (powos-selfinput) - else the wake read as the user (11-07).
-    "$A" shell 'echo $(( $(date +%s) + 8 )) > /data/local/tmp/powos-selfinput; input keyevent KEYCODE_WAKEUP; sleep 1; wm dismiss-keyguard' </dev/null >/dev/null 2>&1
-    WOKE=1; sleep 1; WI0=$(irq)
-    log "start: woke the $WAKE screen for the check (the user idle $i s); it sleeps again after"
+    # One adb call: the wake key, then WL_UNLOCK_SH waits for Awake and for the keyguard (and PowOS's lock face over it)
+    # to go - never a fixed sleep + one dismiss (12-04: 10 checks in a row woke the phone and read it still locked).
+    local u; u=$(mt 20 "$A" shell "$(self_input_for 12)input keyevent KEYCODE_WAKEUP; $WL_UNLOCK_SH" </dev/null 2>/dev/null | tr -d '\r' | tail -1)
+    WOKE=1; WI0=$(irq)
+    log "start: woke the $WAKE screen for the check (the user idle $i s): ${u:-no answer}; it sleeps again after"
   }
+  # unlock: the phone awake on its swipe lock -> WL_UNLOCK_SH (a dismiss until the keyguard is gone, <= ~6 s); prints
+  # its "unlocked" / "still locked".
+  unlock() { mt 20 "$A" shell "$(self_input_for 12)$WL_UNLOCK_SH" </dev/null 2>/dev/null | tr -d '\r' | tail -1; }
   # keep_awake: the screen this check woke stays on (a wake key resets the screen timeout); a real touch since -> it's
   # the user's phone again: no more keys, and it isn't put to sleep at the end.
   keep_awake() {
@@ -201,7 +215,10 @@ hidden() {
     [ "$(irq)" = "$WI0" ] || { WOKE=; log "the user touched the phone - it stays on, no more wake keys"; return 0; }
     "$A" shell 'echo $(( $(date +%s) + 8 )) > /data/local/tmp/powos-selfinput; input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard' </dev/null >/dev/null 2>&1
   }
-  awake_or_nj() { keep_awake; asleep && hnj "$1"; return 0; }
+  # A phone this check woke that reads locked gets one more unlock wait before NOT JUDGED (the keyguard came back, or
+  # the first dismiss was still being applied).
+  awake_or_nj() { keep_awake; if asleep && [ -n "$WOKE" ] && [ "$WAKE" = locked ]; then log "$1: locked - unlocking again: $(unlock)"; fi
+    asleep && hnj "$1"; return 0; }
   # A failed step on a phone that fell asleep is not a window fault (10-31 a4dcb83b: the tap "changed nothing", Dozing).
   # A phone that left adb (VPN dropped, out of range) is not a window verdict (11-11 17:25: 93d0ab881 mailed WINDOWS
   # BROKEN for "no phone (adb get-state)"): NOT JUDGED, ship.sh keeps the request and retries.
@@ -233,7 +250,10 @@ hidden() {
       for _ in 1 2 3 4; do left=$(tasks_on "$D"); [ -z "$left" ] && break; sleep 1; done
       if [ -z "$left" ]; then log "display $D released, no task left on it"; else log "WARNING: tasks still on display $D: $left"; fi
     fi
-    if [ -n "$WOKE" ] && [ "$(irq)" = "$WI0" ]; then
+    # Not while the verify queue holds the phone awake for its own window (its save file, window-lock.sh WL_WOKE): the
+    # ship check put the screen the queue had woken back to sleep (12-04 19:15-19:21: the two runners fought over it).
+    if [ -n "$WOKE" ] && [ -s "$WL_WOKE" ]; then log "the screen stays on: the verify queue's window holds it ($WL_WOKE)"
+    elif [ -n "$WOKE" ] && [ "$(irq)" = "$WI0" ]; then
       mt 15 "$A" shell 'echo $(( $(date +%s) + 8 )) > /data/local/tmp/powos-selfinput; input keyevent KEYCODE_SLEEP' </dev/null >/dev/null 2>&1; log "the screen this check woke: back to sleep"
     fi; WOKE=
     kill "$cwd" 2>/dev/null
