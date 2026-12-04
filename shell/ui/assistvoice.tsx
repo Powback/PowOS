@@ -29,6 +29,23 @@ let said = "";
 /** The reply was stopped (a tap, or talked over): its late tokens don't refill the bubble until the next turn's words. */
 let barged = false;
 
+/**
+ * Sessions this page started whose "voice.end" hasn't come yet. Each ends once, the older first (a start ends the one
+ * before it), so an end while a newer one is open is the older's - it must not end the talk under way (a summoning's
+ * stop + start used to get the stopped session's late end and go "off" over the new one).
+ */
+let open = 0;
+
+/**
+ * Stopped while its reply was under way (a dictation took the mic, typing, the panel went away): the host plays the
+ * reply out and answers its phone tool before closing (VoiceSession.stop) - closing at once lost both (12-04). The
+ * bubble stays meanwhile; the turn lands when it ends.
+ */
+let winding = false;
+
+/** Summoned while winding down: a new talk starts once that reply has played. */
+let talkAfter = false;
+
 const set = (next: Partial<typeof talk.value>) => (talk.value = { ...talk.value, ...next });
 
 /** The turn ended (its reply spoken, interrupted, or the session over): into the PowOS AI conversation, once. */
@@ -53,26 +70,64 @@ async function settings(): Promise<VoiceSettings> {
 
 /** Starts talking. False: no voice server here (the caller dictates instead). */
 export async function startTalk(): Promise<boolean> {
+  // A reply still playing out after a stop: its turn lands now (the new session replaces it).
+  if (winding) record();
+  winding = talkAfter = false;
   said = "";
   barged = false;
   set({ phase: "listening", heard: "", reply: "" });
+  open++;
   const r = await powos.voice.start("converse", await settings()).catch(() => "unavailable" as const);
   if (r === "started") return true;
+  open--;
   set({ phase: "off" });
   return false;
 }
 
-/** Stops talking (typing took over, the panel went away): the turn so far still lands in the conversation. */
-export function stopTalk() {
-  if (talk.value.phase === "off") return;
+/** The reply under way (thinking or speaking) and not stopped: a summoning lets it go on. */
+export const replying = () => !winding && (talk.value.phase === "processing" || talk.value.phase === "speaking");
+
+/**
+ * Summoned again while talking: a reply under way goes on (then it listens, the same conversation); one winding down
+ * after a stop gets a new talk once it has played. False: nothing under way - the caller starts afresh.
+ */
+export function summonTalk(): boolean {
+  if (replying()) return (console.info("talk: summoned mid-reply, the conversation goes on"), true);
+  if (!winding) return false;
+  console.info("talk: summoned while a stopped reply plays out, a new talk after it");
+  talkAfter = true;
+  return true;
+}
+
+/**
+ * Stops talking ([why]: logged by the host, logcat "voice"): the turn so far lands in the conversation. Mid-reply the
+ * reply still plays and its tools are answered first (the bubble stays until it has); otherwise it ends now.
+ */
+export function stopTalk(why: string) {
+  if (talk.value.phase === "off" || winding) return;
+  void powos.voice.stop(why).catch(() => {});
+  if (talk.value.phase === "processing" || talk.value.phase === "speaking") {
+    console.info(`talk: stopped mid-reply (${why}), the reply plays out`);
+    winding = true;
+    return;
+  }
   record();
   set({ phase: "off", heard: "", reply: "" });
-  void powos.voice.stop().catch(() => {});
+}
+
+/** The talk is over (its session ended, or a stopped reply has played): the turn lands; a summoning meanwhile talks again. */
+function over() {
+  const again = talkAfter;
+  winding = talkAfter = false;
+  record();
+  set({ phase: "off" });
+  if (again) void startTalk();
 }
 
 /** A tap on the reply: it stops at once (barge_in silences it on the phone too), and it listens again. */
 export function bargeIn() {
   if (talk.value.phase !== "speaking" && talk.value.phase !== "processing") return;
+  if (winding) return void powos.voice.send({ type: "barge_in" }).catch(() => {});
   record();
   barged = true;
   set({ phase: "listening", reply: "" });
@@ -93,8 +148,11 @@ powos.on("voice.token", (t: { token: string }) => {
 powos.on("voice.state", (s: { phase: string; mode: string }) => {
   if (s.mode !== "converse" || talk.value.phase === "off") return;
   const phase = s.phase === "idle" ? "listening" : (s.phase as TalkPhase);
-  // Back to listening after a reply: that turn is done.
-  if (phase === "listening" && talk.value.phase !== "listening") record();
+  // Back to listening after a reply: that turn is done - and a stopped talk with it (the host closes it now).
+  if (phase === "listening" && talk.value.phase !== "listening") {
+    if (winding) return over();
+    record();
+  }
   set({ phase });
 });
 powos.on("voice.interrupt", () => {
@@ -104,13 +162,15 @@ powos.on("voice.interrupt", () => {
   set({ phase: "listening", reply: "" });
 });
 powos.on("voice.end", () => {
-  if (talk.value.phase === "off") return;
-  record();
-  set({ phase: "off" });
+  open = Math.max(0, open - 1);
+  // An older session's end (stopped, then replaced): the talk under way goes on.
+  if (open > 0 || talk.value.phase === "off") return;
+  over();
 });
 
-// The mic has one user: a dictation starting (the mic tapped or held) ends the talking, its turn so far kept.
-effect(() => void (speech.value.listening && talk.peek().phase !== "off" && stopTalk()));
+// The mic has one user: a dictation starting (the mic tapped or held) stops the talking - a reply under way still
+// plays out and its phone tool is answered (12-04: this closed the conversation mid-reply, the tool result lost).
+effect(() => void (speech.value.listening && talk.peek().phase !== "off" && stopTalk("a dictation started")));
 
 const PILL: Record<TalkPhase, string> = { off: "", listening: "listening", processing: "thinking", speaking: "speaking" };
 

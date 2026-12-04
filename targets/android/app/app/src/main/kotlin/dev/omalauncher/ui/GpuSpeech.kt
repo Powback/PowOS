@@ -1019,7 +1019,7 @@ internal class StreamSession(
     /** The mic off, the server's stop, the socket closed (the session's own "voice.end" comes after [ended]: ignored). */
     private fun close() {
         main.removeCallbacks(watch)
-        voice.stop()
+        voice.stop("gpu stream session #$id over")
     }
 
     private fun end(why: String?) {

@@ -151,6 +151,15 @@ internal object VoiceProtocol {
         s.wakeWord?.let { j.put("wake_word", it) }
     }
 
+    /**
+     * A conversation's reply still under way: the server thinking or speaking (it listens again only after the client's
+     * playback_complete, docs/PROTOCOL.md), or a phone tool's tool_call not answered yet. A stop then lets it finish.
+     */
+    fun replyUnderway(
+        phase: String,
+        toolsPending: Int,
+    ) = toolsPending > 0 || phase == "processing" || phase == "speaking"
+
     const val STOP = """{"type":"stop"}"""
     const val BARGE_IN = """{"type":"barge_in"}"""
     const val PLAYBACK_COMPLETE = """{"type":"playback_complete"}"""
@@ -300,6 +309,8 @@ internal object VoiceProtocol {
 internal class VoicePlayer(
     private val onFirstAudio: () -> Unit,
     private val micSession: () -> Int = { 0 },
+    /** The loudest it plays (a check's silent reply: 0). */
+    private val maxVolume: Float = 1f,
     private val onDrained: () -> Unit,
 ) {
     private val queue = LinkedBlockingQueue<ByteArray>()
@@ -310,7 +321,7 @@ internal class VoicePlayer(
 
     @Volatile private var running = true
 
-    @Volatile private var volume = 1f
+    @Volatile private var volume = maxVolume
 
     /** Voice communication: it follows the communication device (headset or loudspeaker, HeadsetRouter) and the AEC hears it. */
     private val usage = VoiceAudio.plan(converse = true).replyUsage
@@ -338,7 +349,7 @@ internal class VoicePlayer(
     }
 
     fun duck(v: Float) {
-        volume = v.coerceIn(0f, 1f)
+        volume = v.coerceIn(0f, maxVolume)
         track?.setVolume(volume)
     }
 
@@ -384,7 +395,9 @@ internal class VoicePlayer(
 
     private fun streamTrack(r: Int): AudioTrack? {
         val s = micSession()
-        if (track != null && rate == r && trackSession == s) return track
+        // The mic closed mid-reply (a stop lets the reply play out, VoiceSession.stop): the track it plays on stays -
+        // a new one would drop what the old still has buffered.
+        if (track != null && rate == r && (trackSession == s || s == 0)) return track
         track?.release()
         rate = r
         trackSession = s
@@ -451,6 +464,35 @@ internal class VoicePlayer(
  * is measured per turn ("voice.latency"). GPU dictation ([StreamSession]) runs on a DICTATE session: its events, its
  * mic through [source], [flush] at its stop.
  */
+/**
+ * The voice sessions' lifecycle lines (start, a stop asked and why, a reply let finish, the end), at I on tag "voice"
+ * and also in the app's files/voice-sessions.log (~the last 64 KB): logcat's main buffer covers ~15 s on this phone,
+ * so "what closed the conversation mid-reply?" (12-04, 19:46) had no answer from the phone an hour later.
+ */
+internal object VoiceLog {
+    private const val MAX_BYTES = 64 * 1024
+    private val io = Executors.newSingleThreadExecutor { Thread(it, "voice-log").apply { isDaemon = true } }
+
+    fun i(
+        c: Context,
+        line: String,
+    ) {
+        Log.i("voice", line)
+        val at = System.currentTimeMillis()
+        val dir = c.applicationContext.filesDir
+        runCatching {
+            io.execute {
+                runCatching {
+                    val f = java.io.File(dir, "voice-sessions.log")
+                    val stamp = java.text.SimpleDateFormat("MM-dd HH:mm:ss.SSS", java.util.Locale.US).format(java.util.Date(at))
+                    f.appendText("$stamp $line\n")
+                    if (f.length() > MAX_BYTES) f.writeText(f.readText().takeLast(MAX_BYTES / 2).substringAfter('\n'))
+                }
+            }
+        }
+    }
+}
+
 /** Audio a wake-word hit hands to the conversation it opens: taken once, by the next converse start within [TTL_MS]. */
 internal object Preroll {
     private const val TTL_MS = 8000L
@@ -471,13 +513,27 @@ internal class VoiceSession(
     private val settings: VoiceSettings,
     private val onEvent: (String, JSONObject) -> Unit,
     private val source: PcmSource = VoiceAudio.plan(mode == VoiceProtocol.Mode.CONVERSE).let { MicSource(it.source, it.effects) },
+    /** The reply's loudest (VoiceWindTest: 0, the check plays it silently). */
+    replyVolume: Float = 1f,
 ) {
     companion object {
         private const val TAG = "voice"
 
         /** The owner config's POWOS_VOICE_URL, or "" (not configured: this device isn't one of the owner's). */
         fun url(c: Context): String = VoiceProtocol.url.ifEmpty { OwnerConfig.read(c)["POWOS_VOICE_URL"].orEmpty() }
+
+        /**
+         * A stop that came while the reply was under way waits this long at most for it to play out (a phone tool
+         * plus a long spoken answer); then the session ends anyway.
+         */
+        const val WIND_MAX_MS = 120_000L
+
+        private var ids = 0
     }
+
+    /** "session #n": this session in the log (tag "voice", [VoiceLog]). */
+    val id = synchronized(VoiceSession) { ++ids }
+    private val name = "session #$id (${mode.name.lowercase()})"
 
     private val audio = VoiceAudio.plan(mode == VoiceProtocol.Mode.CONVERSE)
     private val main = Handler(Looper.getMainLooper())
@@ -487,13 +543,20 @@ internal class VoiceSession(
     private var ended = false
     private var endOfSpeechAt = 0L
     private var phase = ""
+
+    /** Phone tools called and not answered yet (main thread). */
+    private var toolsPending = 0
+
+    /** A stop came mid-reply: the mic is off, the socket stays until the reply has played and its tools are answered. */
+    private var winding = false
+    private val windCap = Runnable { end("the reply didn't finish within ${WIND_MAX_MS / 1000} s of the stop") }
     private val ws =
         VoiceSocket(url(context), { t -> main.post { message(t) } }, { why -> main.post { end("voice: ${why ?: "connection closed"}") } }) { b ->
             player?.play(b)
         }
     private val player: VoicePlayer? =
         if (mode == VoiceProtocol.Mode.CONVERSE) {
-            VoicePlayer({ main.post { firstAudio() } }, { source.session }) { send { ws.sendText(VoiceProtocol.PLAYBACK_COMPLETE) } }
+            VoicePlayer({ main.post { firstAudio() } }, { source.session }, replyVolume) { send { ws.sendText(VoiceProtocol.PLAYBACK_COMPLETE) } }
         } else {
             null
         }
@@ -514,7 +577,7 @@ internal class VoiceSession(
 
     fun begin() {
         val u = url(context)
-        Log.i(TAG, "session (${mode.name.lowercase()}): start, $settings")
+        VoiceLog.i(context, "$name: start, $settings")
         if (u.isEmpty()) return end("voice: no voice server configured")
         // Before the mic opens, so its first frame already comes from the headset.
         router?.start()
@@ -585,7 +648,7 @@ internal class VoiceSession(
             // (subtitle credits, "Thank you.") are dropped, see WhisperJunk.
             is VoiceProtocol.Msg.Transcript -> {
                 val t = WhisperJunk.clean(m.text)
-                if (t != m.text) Log.i(TAG, "session (${mode.name.lowercase()}): dropped Whisper junk \"${m.text}\"")
+                if (t != m.text) Log.i(TAG, "$name: dropped Whisper junk \"${m.text}\"")
                 onEvent("voice.transcript", JSONObject().put("text", t).put("final", m.final))
             }
             is VoiceProtocol.Msg.Token -> onEvent("voice.token", JSONObject().put("token", m.token))
@@ -610,7 +673,7 @@ internal class VoiceSession(
             is VoiceProtocol.Msg.ToolCall -> toolCall(m)
             is VoiceProtocol.Msg.Dock -> player?.duck(m.volume)
             is VoiceProtocol.Msg.Settings -> {
-                Log.i(TAG, "session (${mode.name.lowercase()}): server runs with ${m.json}")
+                Log.i(TAG, "$name: server runs with ${m.json}")
                 onEvent("voice.settings", m.json)
             }
             is VoiceProtocol.Msg.Error -> {
@@ -624,6 +687,8 @@ internal class VoiceSession(
     /** A phone tool: run off the main thread (intents, App API), the answer back as tool_result, the page told. */
     private fun toolCall(m: VoiceProtocol.Msg.ToolCall) {
         onEvent("voice.tool", JSONObject().put("tool", m.name).put("event", "started").put("args", m.args))
+        toolsPending++
+        VoiceLog.i(context, "$name: tool_call ${m.name} (${m.id})${if (winding) ", answered though the session was stopped" else ""}")
         toolRunner.execute {
             val r = tools.run(m.name, m.args)
             Log.i(TAG, "tool ${m.name} ${m.args} -> $r")
@@ -632,8 +697,13 @@ internal class VoiceSession(
             send {
                 st?.let { ws.sendText(VoiceProtocol.phoneState(it)) }
                 ws.sendText(VoiceProtocol.toolResult(m.id, r))
+                VoiceLog.i(context, "$name: tool_result ${m.name} (${m.id}) sent")
             }
-            main.post { onEvent("voice.tool", JSONObject().put("tool", m.name).put("event", "completed").put("result", r)) }
+            main.post {
+                toolsPending--
+                if (!ended) onEvent("voice.tool", JSONObject().put("tool", m.name).put("event", "completed").put("result", r))
+                windDone()
+            }
         }
     }
 
@@ -655,6 +725,12 @@ internal class VoiceSession(
         }
         phase = p
         onEvent("voice.state", JSONObject().put("phase", p).put("mode", mode.name.lowercase()))
+        windDone()
+    }
+
+    /** Stopped mid-reply: the reply has played (the server listens again) and every tool is answered - it ends now. */
+    private fun windDone() {
+        if (winding && !ended && !VoiceProtocol.replyUnderway(phase, toolsPending)) end("stopped; the reply finished first ($phase)")
     }
 
     private fun firstAudio() {
@@ -665,11 +741,35 @@ internal class VoiceSession(
         onEvent("voice.latency", JSONObject().put("ms", ms))
     }
 
-    fun stop() = end(null)
+    /**
+     * The session is over for its caller ([why]: who asked, logged). Dictation, or a conversation between turns: it ends
+     * now. A conversation mid-reply (thinking, speaking, or a phone tool not answered): the mic goes off at once (a
+     * dictation can have it) and the socket stays until the reply has played and its tools are answered (at most
+     * [WIND_MAX_MS]) - closing it there lost the reply and the tool's result (12-04: every converse socket closed
+     * 0.5-5 s in, mid-reply, when a dictation started). Its events go on to the page meanwhile; "voice.end" comes last.
+     */
+    fun stop(why: String? = null) {
+        if (ended) return
+        val under = mode == VoiceProtocol.Mode.CONVERSE && VoiceProtocol.replyUnderway(phase, toolsPending)
+        VoiceLog.i(context, "$name: stop asked (${why ?: "no reason given"}), phase ${phase.ifEmpty { "-" }}, $toolsPending tool(s) pending${if (under) ": the mic off, the reply plays out" else ""}")
+        if (!under) return end(null)
+        if (winding) return
+        winding = true
+        source.stop()
+        main.postDelayed(windCap, WIND_MAX_MS)
+    }
+
+    /** Ends now, whatever is under way ([why] logged): a new session replaces it, the page went away. */
+    fun cancel(why: String) {
+        if (ended) return
+        VoiceLog.i(context, "$name: cancelled ($why), phase ${phase.ifEmpty { "-" }}, $toolsPending tool(s) pending")
+        end(null)
+    }
 
     private fun end(why: String?) {
         if (ended) return
         ended = true
+        main.removeCallbacks(windCap)
         source.stop()
         player?.release()
         router?.release()
@@ -677,7 +777,7 @@ internal class VoiceSession(
         runCatching { io.execute { ws.close() } }
         io.shutdown()
         toolRunner.shutdown()
-        Log.i(TAG, "session (${mode.name.lowercase()}): end${if (why != null) ", $why" else ""}")
-        onEvent("voice.end", JSONObject().put("error", why ?: JSONObject.NULL))
+        VoiceLog.i(context, "$name: end${if (why != null) ", $why" else ""}")
+        onEvent("voice.end", JSONObject().put("error", why?.takeUnless { winding } ?: JSONObject.NULL))
     }
 }

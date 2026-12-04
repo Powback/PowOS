@@ -202,7 +202,7 @@ class ShellBridge(
     fun pageStarted() {
         if (speech.listening) Log.i("speech", "${pageName()}: page reloaded mid-dictation, its dictation cancelled")
         speech.cancel()
-        voice?.stop()
+        voice?.cancel("${pageName()}: page reloaded")
         voice = null
         // RL1: the old page's web windows wait for the new page to claim them (hidden if it doesn't).
         if (webWindowsMade) webWindows.pageStarted()
@@ -903,7 +903,8 @@ class ShellBridge(
             "speech.start" -> listen(a.optBoolean(0))
             // The one voice client (ui/VoiceSession.kt, docs/VOICE.md): VoiceAgent's /ws, dictate or converse.
             "voice.start" -> voiceStart(a.optString(0, "dictate"), a.optJSONObject(1))
-            "voice.stop" -> voice?.stop()
+            // A conversation mid-reply plays it out first (VoiceSession.stop); [0] = why the page stops it, logged.
+            "voice.stop" -> voice?.stop("${pageName()}: ${a.optString(0).ifEmpty { "the page" }}")
             "voice.send" -> voice?.sendJson(a.getString(0))
             // Settings > voice's choices and a voice's sample (ui/VoiceCatalog.kt): network, so off main ([offMainPool]).
             "voice.catalog" -> dev.omalauncher.ui.VoiceCatalog.catalog(context)
@@ -917,6 +918,8 @@ class ShellBridge(
             "speech.test" -> dev.omalauncher.ui.SpeechEngines.test(context, a.getString(0), a.optString(1, "gpu"))
             // A conversation hearing its own reply? (tools/phone/verify/voice-echo.sh): a recorded question, the real mic.
             "voice.echoTest" -> dev.omalauncher.ui.VoiceEchoTest.run(context, a.getString(0), voiceSettings("converse", null))
+            // A conversation stopped mid-reply plays the reply out and answers its tool (tools/phone/verify/voice-wind.sh).
+            "voice.windTest" -> dev.omalauncher.ui.VoiceWindTest.run(context, a.getString(0), voiceSettings("converse", null))
             // A gesture past its commit threshold (the page's ui/haptics.ts): the system's touch feedback, on this page's view.
             "haptics.tick" -> dev.omalauncher.ui.Haptics.tick(web)
             "haptics.confirm" -> dev.omalauncher.ui.Haptics.confirm(web)
@@ -1779,7 +1782,7 @@ class ShellBridge(
             return "asked"
         }
         if (dev.omalauncher.ui.VoiceSession.url(context).isEmpty()) return "unconfigured"
-        voice?.stop()
+        voice?.cancel("${pageName()}: a new $mode session replaces it")
         val s =
             dev.omalauncher.ui.VoiceSession(context, dev.omalauncher.ui.VoiceProtocol.Mode.of(mode), voiceSettings(mode, settings), onEvent = { name, data ->
                 emit(name, data)
@@ -2353,7 +2356,7 @@ class ShellBridge(
         quick.close()
         media.close()
         speech.cancel()
-        voice?.stop()
+        voice?.cancel("${pageName()}: window closed")
         applyObserver.dispose()
         termViews.removeAll()
         runCatching { clipboard().removePrimaryClipChangedListener(clipChanged) }

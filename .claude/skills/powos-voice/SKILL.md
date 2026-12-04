@@ -96,6 +96,12 @@ gives `language`, `prompt`, `language`). `GET /health` returns `{"status":"ok",.
   owner decision, not a dictation change.
 
 ## Logs and checks
+- Conversations (VoiceSession converse, assist talk): a stop mid-reply (thinking/speaking, or a phone tool unanswered)
+  turns the mic off at once and keeps the socket until the server listens again and every tool_result is sent (cap
+  120 s); `cancel(why)` is the hard end (a replacing start, page reload, window close). Closing at once lost replies and
+  tool results (12-04). Lifecycle lines (`session #n (converse): start|stop asked (why)|tool_call|tool_result|end`) are
+  also in the app's `files/voice-sessions.log` (root; logcat's main buffer covers ~15 s). Check:
+  `queue.sh add <task> tools/phone/verify/voice-wind.sh` (no mic, silent reply).
 - `tools/phone/adb.sh shell 'logcat -d -v time | grep -E "/speech|capacity is full|RecognitionClient"'`. Grep soon:
   the main buffer rolls over in minutes. Lines: `session #n: start|listen, attempt k (KIND)|error c|stop|cancel|end`,
   `session #n (gpu): ...`, `falling back to on-device (why), replaying N ms`, `recognizer: created|destroyed KIND

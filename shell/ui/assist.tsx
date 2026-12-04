@@ -31,7 +31,7 @@ import { listeningFor, makeHold, release } from "./dictation.ts";
 import { askQueued, setAskContext } from "./assistant.ts";
 import { PageChat } from "./powai.tsx";
 import { Icon } from "./icons.tsx";
-import { TalkTurn, startTalk, stopTalk, talk, talked, talkMode } from "./assistvoice.tsx";
+import { TalkTurn, startTalk, stopTalk, summonTalk, talk, talked, talkMode } from "./assistvoice.tsx";
 
 /** The side button is held to talk (assist.held): its release sends at once. */
 let pushToTalk = false;
@@ -85,11 +85,14 @@ powos.on("assist.reset", () => {
   region.value = null;
   stroke.value = [];
   circledFor.clear();
-  stopTalk();
+  // Summoned again mid-reply: the conversation goes on (its reply plays, its phone tool is answered, then it listens);
+  // closing it there lost the reply (12-04). Between turns it starts afresh as before.
+  if (talkMode.value !== "off" && summonTalk()) return void holdBack();
+  stopTalk("summoned again");
   talked.value = false;
   summoned();
 });
-powos.on("assist.hidden", () => takeOver());
+powos.on("assist.hidden", () => takeOver("the panel went away"));
 // The side button let go (when Android passes it on, PowosAssistSession.onKeyUp): the dictation ends, and so sends.
 // Hold to talk: the side button still down - the dictation lasts until it's let go (assist.keyup: PowerKey reads the
 // release as root), then ends, and so sends. Already up: it ends after QUICK_SILENCE_MS of nothing heard.
@@ -324,9 +327,9 @@ function dictateSummoned() {
 }
 
 /** The user took over the field: no sending by itself, what's heard stays there to edit. */
-function takeOver() {
+function takeOver(why = "the field taken over") {
   holdBack();
-  stopTalk();
+  stopTalk(why);
   interrupt(mic);
 }
 

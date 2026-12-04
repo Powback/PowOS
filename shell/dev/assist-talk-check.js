@@ -7,6 +7,9 @@
  * - the finished turn lands in the PowOS AI conversation (ai.record) and the chat shows it;
  * - barge-in: a tap on the bubble while it speaks sends barge_in and it listens at once; the user talking over it
  *   (the server's interrupt) does the same;
+ * - a dictation starting mid-reply (the mic has one user) doesn't cut the reply: the session stays open, the reply
+ *   plays out and lands in the conversation, then the session closes (12-04: the socket closed mid-reply, the reply and
+ *   its phone tool's result lost); a summoning mid-reply keeps the same conversation;
  * - typing takes over: the session stops, the field works as before.
  */
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -51,6 +54,28 @@ async function bargeIn(mock, stop, name, fails) {
   if (pill() !== "listening") fails.push(`${name}: the pill says "${pill()}" right after, not listening`);
 }
 
+/** A dictation starts while the reply is under way: the reply still plays out and lands, then the session closes. */
+async function dictationMidReply(mock, S, fails) {
+  const D = await importShim("./ui/dictation.ts");
+  window.__mockEvents.emit("assist.reset");
+  if (!(await until("mid-reply: thinking", () => pill() === "thinking" || pill() === "speaking", fails))) return;
+  const starts = mock.starts;
+  // Summoned again mid-reply: the same conversation goes on.
+  window.__mockEvents.emit("assist.reset");
+  await sleep(30);
+  if (mock.starts !== starts || !mock.open) fails.push(`mid-reply: a summoning started a new session (starts ${starts} -> ${mock.starts}, open ${mock.open})`);
+  const was = D.speech.value;
+  D.speech.value = { ...was, listening: true };
+  await sleep(30);
+  if (mock.stops.at(-1) !== "a dictation started") fails.push(`mid-reply: stopped for ${JSON.stringify(mock.stops.at(-1))}, not the dictation`);
+  if (!mock.open) fails.push("mid-reply: the dictation closed the session before the reply played");
+  if (!(await until("mid-reply: the reply still playing", () => pill() === "speaking", fails))) return void (D.speech.value = was);
+  await until("mid-reply: the session closed once the reply played", () => !mock.open && !q(".assist-talk"), fails, 4000);
+  D.speech.value = was;
+  const a = S.chat.value.items.findLast((i) => i.kind === "assistant");
+  if (a?.text !== "Sunny, around eighteen degrees.") fails.push(`mid-reply: the reply that landed: ${JSON.stringify(a)}`);
+}
+
 export async function assistTalk() {
   const fails = [];
   const S = await importShim("./state.ts");
@@ -72,5 +97,6 @@ export async function assistTalk() {
   f.value = "and the day after?";
   f.dispatchEvent(new Event("input", { bubbles: true }));
   if (f.value !== "and the day after?") fails.push("typing: the field didn't take the text");
+  await dictationMidReply(mock, S, fails);
   return fails;
 }

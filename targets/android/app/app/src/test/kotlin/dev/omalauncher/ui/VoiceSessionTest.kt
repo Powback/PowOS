@@ -23,6 +23,32 @@ class VoiceSessionTest {
         return b.array()
     }
 
+    @Test fun aStopWaitsForTheReplyAndItsToolsOnly() {
+        // Thinking or speaking, or a phone tool unanswered: the reply is under way and a stop lets it finish.
+        assertTrue(VoiceProtocol.replyUnderway("processing", 0))
+        assertTrue(VoiceProtocol.replyUnderway("speaking", 0))
+        assertTrue(VoiceProtocol.replyUnderway("listening", 1))
+        // Listening again (after playback_complete), idle, asleep or not started: nothing to wait for.
+        for (p in listOf("listening", "idle", "sleeping", "")) assertFalse(p, VoiceProtocol.replyUnderway(p, 0))
+    }
+
+        @Test fun windTestPassesOnlyWhenTheReplyAndItsToolsOutlivedTheStop() {
+        val w = WindSeen()
+        assertTrue(w.verdict(null).startsWith("NO TURN"))
+        assertFalse(w.state("listening"))
+        assertTrue(w.state("processing")) // the stop
+        assertFalse(w.state("processing"))
+        w.tool("started")
+        assertTrue(w.verdict(null).startsWith("FAIL")) // the tool unanswered
+        w.tool("completed")
+        assertTrue(w.verdict(null).startsWith("FAIL")) // nothing spoken
+        w.state("speaking")
+        assertTrue(w.verdict(null).startsWith("FAIL")) // ended before listening again
+        w.state("listening")
+        assertTrue(w.verdict(null).startsWith("PASS"))
+        assertTrue(w.verdict("voice: connection closed").startsWith("FAIL"))
+    }
+
     @Test fun dictationStartsBareAsTheKeyboardDoes() {
         val dictate = JSONObject(VoiceProtocol.start(VoiceProtocol.Mode.DICTATE, VoiceSettings(endOfSpeech = "short", speed = 1.5f)))
         assertEquals(setOf("type", "mode"), dictate.keys().asSequence().toSet())

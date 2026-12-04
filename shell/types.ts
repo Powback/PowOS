@@ -1731,7 +1731,11 @@ export interface Bridge {
    */
   voice: {
     start(mode: VoiceMode, settings?: VoiceSettings): Promise<"started" | "asked" | "unavailable" | "unconfigured">;
-    stop(): Promise<void>;
+    /**
+     * Ends the session ([why]: logged by the host). A conversation mid-reply plays the reply out and answers its phone
+     * tool first, its events still coming, "voice.end" last; otherwise it ends now.
+     */
+    stop(why?: string): Promise<void>;
     /** A control message to the server as is ({ type: "barge_in" } also silences the reply here at once). */
     send(message: { type: string; [k: string]: unknown }): Promise<void>;
     /** Settings > voice's choices from the owner's VoiceAgent (an older host: absent). */

@@ -510,7 +510,7 @@ function native(host: NonNullable<Window["PowosHost"]>): Bridge {
     },
     voice: {
       start: (mode, settings) => call("voice.start", mode, settings ?? null),
-      stop: () => call("voice.stop"),
+      stop: (why) => call("voice.stop", why ?? ""),
       send: (message) => call("voice.send", JSON.stringify(message)),
       catalog: () => call<VoiceCatalog>("voice.catalog"),
       preview: (voice) => call<boolean>("voice.preview", voice),
@@ -1378,9 +1378,11 @@ function mock(): Bridge {
       };
     })(),
     // A mock VoiceAgent (dev/gate scenes): a turn heard a word at a time, then (converse) the reply's tokens and its
-    // speaking; window.__voiceMock: the starts, the last start's mode/settings, the messages sent, interrupt() barges in.
+    // speaking; window.__voiceMock: the starts, the last start's mode/settings, the messages sent, interrupt() barges in,
+    // stops (each stop's why), winding (stopped mid-reply: it plays out and ends at the next listening, VoiceSession.stop).
     voice: (() => {
-      const mock = { starts: 0, mode: "", settings: null as unknown, sent: [] as unknown[], previews: [] as string[], open: false, interrupt: () => {} };
+      const mock = { starts: 0, mode: "", settings: null as unknown, sent: [] as unknown[], previews: [] as string[], open: false, interrupt: () => {}, stops: [] as string[], winding: false };
+      let phase = "";
       (window as unknown as { __voiceMock: typeof mock }).__voiceMock = mock;
       let timers: number[] = [];
       const at = (ms: number, f: () => void) => timers.push(window.setTimeout(f, ms));
@@ -1388,6 +1390,7 @@ function mock(): Bridge {
       const end = (error: string | null) => {
         if (!mock.open) return;
         mock.open = false;
+        mock.winding = false;
         clear();
         events.emit("voice.end", { error });
       };
@@ -1398,7 +1401,11 @@ function mock(): Bridge {
           mock.mode = mode;
           mock.settings = settings ?? null;
           mock.open = true;
-          const state = (phase: string) => events.emit("voice.state", { phase, mode });
+          phase = "";
+          const state = (p: string) => {
+            events.emit("voice.state", { phase: (phase = p), mode });
+            if (mock.winding && p === "listening") end(null);
+          };
           const words = "what is the weather tomorrow".split(" ");
           at(20, () => state("listening"));
           words.forEach((_, i) => at(60 + i * 80, () => events.emit("voice.transcript", { text: words.slice(0, i + 1).join(" "), final: false })));
@@ -1417,7 +1424,11 @@ function mock(): Bridge {
           }
           return "started" as const;
         },
-        stop: async () => end(null),
+        stop: async (why?: string) => {
+          mock.stops.push(why ?? "");
+          if (mock.open && mock.mode === "converse" && (phase === "processing" || phase === "speaking")) mock.winding = true;
+          else end(null);
+        },
         send: async (message: unknown) => void mock.sent.push(message),
         // Settings > voice's choices as VoiceAgent lists them; previews are counted (gate VO1).
         catalog: async (): Promise<VoiceCatalog> => ({
