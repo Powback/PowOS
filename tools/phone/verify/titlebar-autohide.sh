@@ -13,9 +13,14 @@
 #            the body's rect is unchanged (it overlays the app)
 #   idle     4 s later the bar is hidden again (BAR_REVEAL 2250 ms)
 #   leave    tapped again (exitFullscreen): within 2 s the bar is laid out again, "TB1: status bar back"
+# titlebar-autohide.sh floating: FS1 (the user, 12-04: "The title bar still shows when a full screen video whatever is
+# showing") - the same with Chrome left FLOATING: its full screen maximises the window for it (immersiveMax) and the bar
+# auto-hides as above; leaving full screen puts it back at its floating frame (no restore, the same x/y/w/h).
 # Opens Chrome only when the user isn't running it (stopped after). Exit 0 PASS, 1 FAIL, 3 not now.
 set -uo pipefail
-NAME=titlebar-autohide; . "$(dirname "$0")/wwc-lib.sh"
+MODE=${1:-maximised}
+case "$MODE" in maximised|floating) ;; *) echo "usage: titlebar-autohide.sh [maximised|floating]" >&2; exit 2 ;; esac
+NAME=titlebar-autohide-$MODE; . "$(dirname "$0")/wwc-lib.sh"
 CHROME=com.android.chrome PAGE="" FORWARD=""
 CHROME_OWNED=0 SERVER_OWNED=0
 TOKEN=tb-$(date +%s)-$$-$RANDOM
@@ -116,9 +121,14 @@ sh_ "am start --display $D -a android.intent.action.VIEW -d $URL -p $CHROME" > "
 FORWARD=$("$A" forward tcp:0 localabstract:chrome_devtools_remote | tr -d '\r')
 case "$FORWARD" in ''|*[!0-9]*) FORWARD=""; bad "delivery: Chrome CDP forward failed"; wwc_end ;; esac
 require_page load
-ev "importShim('./ui/webwindows.tsx').then(m=>{const w=m.webWins.value.find(w=>w.id===${WID#w});if(w&&!w.restore)m.toggleMaximise(w.id);return 'ok'})" >/dev/null
+# The window's model: "<maximised 0|1> <immersiveMax 0|1> x y w h".
+model() { ev "importShim('./ui/webwindows.tsx').then(m=>{const w=m.webWins.value.find(w=>w.id===${WID#w});return w?[w.restore?1:0,w.immersiveMax?1:0,w.x,w.y,w.w,w.h].map(Math.round).join(' '):''})"; }
+if [ "$MODE" = maximised ]; then want=false; else want=true; fi
+ev "importShim('./ui/webwindows.tsx').then(m=>{const w=m.webWins.value.find(w=>w.id===${WID#w});if(w&&!w.restore!==$want)m.toggleMaximise(w.id);return 'ok'})" >/dev/null
 require_page load
-until_ 8 laid || bad "control: maximised, not immersive - its bar isn't laid out (bar '$(part .webwindow-title)', body '$(part .webwindow-body)')"
+FRAME=$(model); say "window before full screen: $FRAME"
+[ "$MODE" = floating ] && [ "${FRAME%% *}" != 0 ] && bad "control: the window isn't floating ($FRAME)"
+until_ 8 laid || bad "control: $MODE, not immersive - its bar isn't laid out (bar '$(part .webwindow-title)', body '$(part .webwindow-body)')"
 mark_native || { bad "precondition native timestamp: invalid/failed device date (see native-errors.log); no native verdict"; wwc_end; }
 c=$(wwbody "$WID"); set -- $c; cx=$(( ($1 + $3) / 2 )) cy=$(( ($2 + $4) / 2 ))
 sh_ "input tap $cx $cy"; say "tapped the page at $cx $cy (full screen)"
@@ -126,6 +136,11 @@ require_page enter
 until_ 4 hid || bad "hide: 2 s after the app went full screen its bar isn't auto-hidden (bar '$(part .webwindow-title)', body '$(part .webwindow-body)')"
 logged "hides its status bar (immersive)" || bad "hide: the host never logged the app's immersive request"
 logged "TB1: status bar hidden" || bad "hide: the host never hid the status bar"
+if [ "$MODE" = floating ]; then
+  m=$(model); say "window in full screen: $m"
+  case "$m" in "1 1 "*) ;; *) bad "FS1 hide: the floating window wasn't maximised for its app's full screen ($m)" ;; esac
+  c=$(wwbody "$WID"); set -- $c; cx=$(( ($1 + $3) / 2 )) cy=$(( ($2 + $4) / 2 ))
+fi
 before=$(part .webwindow-body)
 sh_ "input swipe $cx 4 $cx 260 250"; say "swiped down from the top edge at x $cx"
 until_ 2 shown || bad "reveal: a swipe from the top didn't slide the bar in"
@@ -140,4 +155,8 @@ tap_diagnostics after-exit
 require_page exit
 until_ 4 laid || bad "leave: 2 s after the app left full screen its bar isn't back (bar '$(part .webwindow-title)')"
 until_ 4 'logged "TB1: status bar back"' || bad "leave: the host never showed the status bar again"
-wwc_end "maximised Chrome: bar auto-hid on its full screen, a top swipe slid it in over the app, it hid again, back on leaving"
+if [ "$MODE" = floating ]; then
+  m=$(model); say "window after full screen: $m"
+  [ "$m" = "$FRAME" ] || bad "FS1 leave: the window isn't back at its floating frame ('$FRAME' -> '$m')"
+fi
+wwc_end "$MODE Chrome: bar auto-hid on its full screen, a top swipe slid it in over the app, it hid again, back on leaving"

@@ -1909,7 +1909,9 @@ class WebWindows(
      * One [immersiveScan] [IMMERSIVE_POLL_MS] from now, unless one is queued. HACK: polled - a window's requested insets
      * reach only the task organizer (WM Shell's onTaskInfoChanged, AOSP TaskOrganizerController.onTaskInfoChanged),
      * never a task stack listener, so a launcher isn't told. Real fix: PowOS as a WM Shell task organizer (none for an
-     * app). Polls only while an Android window is maximised on home (or one was immersive); nothing otherwise.
+     * app). Polls only while an Android window is on home (or one was immersive); nothing otherwise. FS1 (the user, 12-04:
+     * "The title bar still shows when a full screen video whatever is showing"): a floating or tiled window is watched
+     * too - the page maximises it for its app's full screen (webwindows.tsx immersiveChanged).
      */
     private fun immersiveSoon() {
         if (wins.isEmpty() || !immersivePending.compareAndSet(false, true)) return
@@ -1929,10 +1931,10 @@ class WebWindows(
         if (watched.isNotEmpty()) immersiveSoon()
     }
 
-    /** [immersiveScan]'s: [w] is an Android window shown on home, maximised, with a task ([immersiveWatched]). */
+    /** [immersiveScan]'s: [w] is an Android window shown on home with a task ([immersiveWatched]) - floating, tiled or maximised. */
     private fun watchedImmersive(w: Win): Boolean {
         val onHome = w.shown && w.leftAt == 0L && !w.full && !w.pip && !w.minimised
-        return immersiveWatched(w.linux == null && !w.closed, onHome, w.taskId, w.geo?.maximised == true)
+        return immersiveWatched(w.linux == null && !w.closed, onHome, w.taskId)
     }
 
     @Suppress("DEPRECATION")
@@ -1952,7 +1954,7 @@ class WebWindows(
     ) {
         if (on == w.appImmersive) return
         w.appImmersive = on
-        WindowLog.i(TAG, "window ${w.id} (${w.component.packageName}): its app ${if (on) "hides its status bar (immersive): its bar auto-hides" else "is not immersive (or not maximised): its bar stays"}")
+        WindowLog.i(TAG, "window ${w.id} (${w.component.packageName}): its app ${if (on) "hides its status bar (immersive): its bar auto-hides" else "is not immersive (or not on home): its bar stays"}")
         main.post { emit("webwindows.immersive", mapOf("id" to w.id, "on" to on)) }
     }
 
@@ -5208,13 +5210,12 @@ class WebWindows(
         /** TB1: AOSP's TaskInfo.requestingImmersive - the app asks its status bar hidden. -1 (unreadable): not. */
         fun requestingImmersive(requestedVisibleTypes: Int): Boolean = requestedVisibleTypes != -1 && requestedVisibleTypes and STATUS_BARS == 0
 
-        /** TB1: whose immersive request [immersiveScan] reads - an open [android] window on home (not left / full / PiP / minimised), with a task, maximised. */
+        /** TB1/FS1: whose immersive request [immersiveScan] reads - an open [android] window on home (not left / full / PiP / minimised), with a task, maximised or not. */
         fun immersiveWatched(
             android: Boolean,
             onHome: Boolean,
             taskId: Int,
-            maximised: Boolean,
-        ): Boolean = android && onHome && taskId >= 0 && maximised
+        ): Boolean = android && onHome && taskId >= 0
 
         /** Gesture arbitration uses the rendered header, not an overlay window's possibly zero status inset. */
         fun hiddenHeaderOwnsEdge(onScreen: Boolean, autoHidden: Boolean, revealed: Boolean): Boolean =

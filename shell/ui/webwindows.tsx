@@ -70,6 +70,12 @@ export interface WebWin {
    * top slides it back in over the app ([barAutoHidden], ui/barreveal.ts).
    */
   immersive?: boolean;
+  /**
+   * FS1 (the user, 12-04: "The title bar still shows when a full screen video whatever is showing"): it was floating or
+   * tiled when its app went immersive, so it was maximised for it ([immersiveChanged]) - its bar auto-hides as TB1's;
+   * the app leaving immersive puts it back at [restore]. Dropped with [restore] (the user moved or restored it).
+   */
+  immersiveMax?: boolean;
   /** In a tile (see "Tiles" below): the floating frame it had before, where "float" puts it back. */
   untiled?: { x: number; y: number; w: number; h: number };
   /** Its app's content shows ("webwindows.live"): the body paints nothing; until then, the placeholder. */
@@ -891,6 +897,8 @@ function capture(e: PointerEvent) {
 
 export function update(id: number, change: Partial<WebWin>) {
   const was = change.minimised === undefined ? undefined : !!webWins.value.find((w) => w.id === id)?.minimised;
+  // FS1: a window no longer maximised (moved, restored, tiled) isn't the immersive app's to put back any more.
+  if ("restore" in change && !change.restore) change = { ...change, immersiveMax: undefined };
   webWins.value = webWins.value.map((w) => (w.id === id ? { ...w, ...change } : w));
   if (was !== undefined && was !== !!change.minimised) minimisedChanged(id, !was);
 }
@@ -1021,12 +1029,40 @@ function onFull(m: { id: number; on: boolean; task?: number }) {
 }
 /** The host lost or re-made layer state (a mirror made again, home's surface re-attached): every window's state again. */
 powos.on("webwindows.resend", () => resendNow());
-/** TB1: its app hides its status bar (immersive) or shows it again, while maximised (WebWindows.immersiveScan). */
-powos.on("webwindows.immersive", (m: { id: number; on: boolean }) => {
-  if (!!webWins.value.find((w) => w.id === m.id)?.immersive === m.on) return;
-  update(m.id, { immersive: m.on || undefined });
-  if (!m.on) revealGone(m.id);
-});
+/** TB1: its app hides its status bar (immersive) or shows it again (WebWindows.immersiveScan). */
+powos.on("webwindows.immersive", (m: { id: number; on: boolean }) => immersiveChanged(m.id, m.on));
+
+/**
+ * TB1 + FS1: window [id]'s app immersive [on] (a video's full screen, a game) or not. A floating or tiled window is
+ * maximised for it first (FS1, the user 12-04: "The title bar still shows when a full screen video whatever is
+ * showing"), so its bar auto-hides and the app gets the whole screen ([barAutoHidden]); immersive off, a window
+ * maximised that way goes back to its frame. A window the user maximised stays maximised. An own-frame window (its
+ * app's own decorations) is left as it is.
+ */
+export function immersiveChanged(id: number, on: boolean) {
+  const w = webWins.value.find((v) => v.id === id);
+  if (!w || !!w.immersive === on) return;
+  update(id, { immersive: on || undefined });
+  const how = on ? immersiveFit(id, w) : immersiveBack(id, w);
+  if (!on) revealGone(id);
+  console.info(`[ww] window ${id}: its app ${on ? "is immersive: its bar auto-hides" : "left immersive"}${how}`);
+}
+
+/** FS1: [w] (floating or tiled, a frame of PowOS's) maximised for its app's full screen; what was done, for the log. */
+function immersiveFit(id: number, w: WebWin): string {
+  if (w.restore || w.ownFrame || w.full || w.minimised || w.pip || w.quick) return "";
+  toggleMaximise(id);
+  if (!webWins.value.find((v) => v.id === id)?.restore) return "";
+  update(id, { immersiveMax: true });
+  return " (maximised for it, FS1)";
+}
+
+/** FS1: [w], maximised for its app's full screen and still so, back at its frame; what was done, for the log. */
+function immersiveBack(id: number, w: WebWin): string {
+  if (!w.immersiveMax || !w.restore) return "";
+  toggleMaximise(id);
+  return " (back to its frame, FS1)";
+}
 /** TB2: a full-screen Linux window's bar slid in by a pull from the top edge, or hidden again (WebWindows.revealFull). */
 powos.on("webwindows.reveal", (m: { id: number; on: boolean }) => {
   if (m.on) fullReveal.value = m.id;
@@ -2631,7 +2667,7 @@ function maximisedWord(w: WebWin): number {
 /**
  * TB1 (docs/WEB_WINDOWS.md "Title bar: native parity"): window [w]'s bar auto-hides - its app is immersive while the
  * window fills the work area (maximised, not tiled), as AOSP's desktop header in full immersive. A floating or tiled
- * window keeps its bar whatever its app asks (AOSP: a freeform task's header is always shown).
+ * window is maximised when its app goes immersive (FS1, [immersiveChanged]); one the user drags back out keeps its bar.
  */
 export function barAutoHidden(w: WebWin): boolean {
   return !!w.immersive && !!w.restore && !w.ownFrame && tiledOn(w.id) == null;

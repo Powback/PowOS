@@ -697,15 +697,15 @@ tile (TS1), the merged maximised bar (TB1/TB2 of 10-31) and the own-frame (CSD) 
 
 | | native | PowOS now |
 |---|---|---|
-| when it hides | full-immersive desktop task (app hid its status bar) | a **maximised** window whose app asks its status bar hidden (`barAutoHidden`); a floating or tiled window keeps its bar, as a freeform header does. A Linux full screen has none (as before) |
-| detection | `TaskInfo.requestedVisibleTypes` via the task organizer | the same field, read from `getRunningTasks` every 300 ms while an Android window is maximised on home (`WebWindows.immersiveScan`). HACK: launchers get no task-info callback. Real fix: PowOS as a WM Shell organizer. Sent as `"webwindows.immersive" {id, on}` |
+| when it hides | full-immersive desktop task (app hid its status bar) | a **maximised** window whose app asks its status bar hidden (`barAutoHidden`). FS1 (the user, 12-04: "The title bar still shows when a full screen video whatever is showing"): a floating or tiled window whose app goes immersive is maximised for it (`immersiveChanged`, `immersiveMax`) so its bar hides too, and goes back to its frame when the app leaves immersive (one the user dragged out meanwhile stays where it is). A Linux full screen has none (as before) |
+| detection | `TaskInfo.requestedVisibleTypes` via the task organizer | the same field, read from `getRunningTasks` every 300 ms while an Android window is on home (floating, tiled or maximised: FS1) (`WebWindows.immersiveScan`). HACK: launchers get no task-info callback. Real fix: PowOS as a WM Shell organizer. Sent as `"webwindows.immersive" {id, on}` |
 | content takes the space | task at display bounds, status bar hidden | the bar leaves the layout (`.ww-bar-auto`: the body is the whole frame), and the page's maximised word `2` (the window in front) makes the host hide home's status bar (`immersiveBars`, `BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE`). home's `system.insets` keeps the status bar's room while it is hidden (`ShellBridge.insets` keepStatusRoom), so home never relays out |
 | reveal | swipe in from the top: transient status bar + header, overlaying | a pull down (24 px) from the body's top edge (`ui/barreveal.ts edgeDown/edgeMove`) slides the bar in **over** the app (absolute, `transform` only; the body's rect is unchanged) under the status bar's room. The app gets the touches too. Linux full screen: a top-edge pull now calls `revealFull`: the host crops the full-screen layer's top under the bar (the app keeps its size), routes touches on the bar to the page (`revealTouch`), and the page shows `FullBar` (the app, *Back to window*, *Close*). The bottom-edge pull still leaves full screen (FL3) |
 | auto-hide | 2250 ms after the last touch on it, 350 ms after a touch on the app | the same timeouts (`BAR_REVEAL`, `WebWindows.BAR_REVEAL_MS`/`BAR_USER_HIDE_MS`); kept while pressed or while its tile menu is open |
 | leaving | app stops asking: back to normal | `"webwindows.immersive"` off (or not maximised any more): the bar is back in the layout, the status bar shows. Dragging the slid-in bar un-maximises the window, so its bar is back |
 
-Checks: gate `ww-bar-autohide` (control: a maximised bar in the layout; a floating immersive window keeps its bar; a
-press lower down never reveals). JVM `WebWindowsBarAutoHideTest`. Device: `tools/phone/verify/titlebar-autohide.sh`.
+Checks: gate `ww-bar-autohide` (control: a maximised bar in the layout; FS1: a floating immersive window is maximised with its bar hidden, back at its frame after; a
+press lower down never reveals). JVM `WebWindowsBarAutoHideTest`. Device: `tools/phone/verify/titlebar-autohide.sh` (and `titlebar-autohide.sh floating`: FS1).
 Both screens and all rotations use the same code path: the bar is placed from the frame and `--inset-top`, never
 from fixed sizes.
 

@@ -11886,7 +11886,7 @@ async function webWindowPipLeave() {
  */
 async function tbSteps(page) {
   const fails = [];
-  for (const step of [tbSetup, tbAuto, tbReveal, tbHold, tbFull]) fails.push(...(await page.evaluate(step)));
+  for (const step of [tbSetup, tbAuto, tbReveal, tbHold, tbBack, tbFull]) fails.push(...(await page.evaluate(step)));
   return fails;
 }
 
@@ -11937,7 +11937,11 @@ async function tbSetup() {
   return [];
 }
 
-/** TB1: control (a maximised bar laid out, word 1); immersive: hidden, the body takes its room, word 2; a floating one keeps it. */
+/**
+ * TB1: control (a maximised bar laid out, word 1); immersive: hidden, the body takes its room, word 2. FS1 (the user,
+ * 12-04: "The title bar still shows when a full screen video whatever is showing"): a floating window whose app goes
+ * immersive is maximised for it, its bar hidden too (tbHold: immersive off puts it back at its frame).
+ */
 async function tbAuto() {
   const { W, until, parts, laidOut, hidden, word, P } = window.__tb;
   const fails = [];
@@ -11948,11 +11952,14 @@ async function tbAuto() {
   if (!(await until(() => parts(981) && parts(982), 1000))) return ["TB1: the windows never showed"];
   if (!laidOut(parts(981))) fails.push("TB1 control: a maximised window's bar isn't in the layout before its app is immersive");
   if (word(981) !== "1") fails.push(`TB1 control: a maximised window's maximised word is ${word(981)}, not 1`);
-  window.__mockEvents.emit("webwindows.immersive", { id: 981, on: true });
   window.__mockEvents.emit("webwindows.immersive", { id: 982, on: true });
+  if (!(await until(() => hidden(parts(982)), 1000))) fails.push(`FS1: a floating window's app went full screen (immersive) and its bar still shows (${JSON.stringify(parts(982))})`);
+  const fs = W.webWins.value.find((w) => w.id === 982);
+  if (!fs?.restore || !fs.immersiveMax) fails.push("FS1: a floating window whose app went immersive wasn't maximised for it");
+  W.raise(981); // the maximised one in front again for the TB1 steps below
+  window.__mockEvents.emit("webwindows.immersive", { id: 981, on: true });
   if (!(await until(() => hidden(parts(981)), 1000))) fails.push(`TB1: its app immersive, the maximised window's bar didn't auto-hide with the body taking its room (${JSON.stringify(parts(981))})`);
   if (word(981) !== "2") fails.push(`TB1: an immersive maximised window in front sends maximised word ${word(981)}, not 2 (the host keeps the status bar)`);
-  if (!laidOut(parts(982))) fails.push("TB1: a floating window's bar went with its app's immersive (AOSP keeps a freeform header)");
   return fails;
 }
 
@@ -11990,6 +11997,17 @@ async function tbHold() {
   if (slidIn(parts(981))) fails.push("TB1 control: a pull from the middle of the app slid the bar in");
   window.__mockEvents.emit("webwindows.immersive", { id: 981, on: false });
   if (!(await until(() => laidOut(parts(981)), 1000))) fails.push("TB1: immersive off, the bar didn't come back into the layout");
+  return fails;
+}
+
+/** FS1: the floating window maximised for its app's full screen (tbAuto) - immersive off, back at its floating frame with its bar. */
+async function tbBack() {
+  const { W, until, parts, laidOut } = window.__tb;
+  const fails = [];
+  window.__mockEvents.emit("webwindows.immersive", { id: 982, on: false });
+  if (!(await until(() => laidOut(parts(982)), 1000))) fails.push("FS1: immersive off, the floating window's bar didn't come back");
+  const fl = W.webWins.value.find((w) => w.id === 982);
+  if (!fl || fl.restore || fl.x !== 60 || fl.y !== 140 || fl.w !== 300 || fl.h !== 260) fails.push(`FS1: immersive off, the window maximised for it isn't back at its floating frame (${JSON.stringify(fl && { x: fl.x, y: fl.y, w: fl.w, h: fl.h, restore: fl.restore })})`);
   return fails;
 }
 

@@ -32,14 +32,13 @@ class WebWindowsBarAutoHideTest {
         assertFalse("an unreadable request reads as immersive", WebWindows.requestingImmersive(-1))
     }
 
-    /** Only a maximised Android window on home with a task is watched (the poll is nothing otherwise). */
+    /** FS1: every Android window on home with a task is watched - floating and tiled too (the page maximises it for a full-screen video). */
     @Test
-    fun onlyMaximisedAndroidWindowsOnHomeAreWatched() {
-        assertTrue(WebWindows.immersiveWatched(android = true, onHome = true, taskId = 7, maximised = true))
-        assertFalse(WebWindows.immersiveWatched(android = true, onHome = true, taskId = 7, maximised = false))
-        assertFalse(WebWindows.immersiveWatched(android = false, onHome = true, taskId = 7, maximised = true))
-        assertFalse(WebWindows.immersiveWatched(android = true, onHome = false, taskId = 7, maximised = true))
-        assertFalse(WebWindows.immersiveWatched(android = true, onHome = true, taskId = -1, maximised = true))
+    fun androidWindowsOnHomeAreWatchedMaximisedOrNot() {
+        assertTrue(WebWindows.immersiveWatched(android = true, onHome = true, taskId = 7))
+        assertFalse(WebWindows.immersiveWatched(android = false, onHome = true, taskId = 7))
+        assertFalse(WebWindows.immersiveWatched(android = true, onHome = false, taskId = 7))
+        assertFalse(WebWindows.immersiveWatched(android = true, onHome = true, taskId = -1))
     }
 
     @Test
