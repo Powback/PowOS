@@ -102,7 +102,9 @@ def host_of(path, default="phone"):
     if not path.startswith("/") and not path.startswith("*/"):
         return None
     if default == "mac":
-        return None if path.startswith(("/tmp", "/dev/", "/private/tmp")) or path.startswith("*") else ("mac", path)
+        # /data/local/tmp is a device's staging dir (an `adb shell "... > /data/local/tmp/x"` in a Mac deploy script, e.g.
+        # emu.sh's commit stamps inside the emulator) - never a path on the Mac (12-04: it refused a rooted deploy).
+        return None if path.startswith(("/tmp", "/dev/", "/private/tmp", "/data/local/tmp")) or path.startswith("*") else ("mac", path)
     if path.startswith("/data/powos/root/") or path == "/data/powos/root":
         p = path[len("/data/powos/root"):] or "/"
         return None if p.startswith(STAGING) or p == "/" else ("phone", p)
