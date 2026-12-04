@@ -58,6 +58,7 @@ class Stdb:
     def __init__(self, dbs):
         self.dbs = dbs  # db -> table -> {"cols": [(name, type)], "pk": [i], "rows": [dict]}
         self.writes = []
+        self.refuse = 0  # the next N writes fail (a SpacetimeDB that refuses the INSERT)
 
     def schema(self, db):
         if db not in self.dbs:
@@ -72,6 +73,9 @@ class Stdb:
             t = self.dbs[db][name(tk[3])]
             return [{"schema": {"elements": [{"name": {"some": n}} for n, _ in t["cols"]]},
                      "rows": [[r[n] for n, _ in t["cols"]] for r in t["rows"]]}]
+        if self.refuse:
+            self.refuse -= 1
+            raise RuntimeError(f"{db}: refused")
         self.writes.append(q)
         if tk[0] == "INSERT":
             t = self.dbs[db][name(tk[2])]
@@ -118,7 +122,7 @@ def lights_db():
 
 class Realm:
     def __init__(self):
-        self.rows, self.seq, self.devices = {}, 0, {}
+        self.rows, self.seq, self.devices, self.status = {}, 0, {}, {}
 
     def http(self, url, body=None, token=None, method=None, raw=None, timeout=15):
         dev = next((d for d, t in self.devices.items() if t == token), None)
@@ -145,6 +149,9 @@ class Realm:
                                 "seq": self.seq}
                 applied += 1
             return 200, json.dumps({"applied": applied}).encode()
+        if path == "/v1/account/status":
+            self.status[dev] = body
+            return 200, b'{"ok":true}'
         return 404, b"{}"
 
 
@@ -237,6 +244,19 @@ a.t("local-lights", "home_bridge").clear()
 a.round()
 b.round()
 check(b.t("local-lights", "home_bridge") == [], "A's delete removes the row on B")
+
+# A row this device couldn't write (12-04, the S25 never showed the OnePlus's pairing) is retried next round, not
+# lost behind the cursor, and the account hears which table doesn't sync here.
+a.t("local-lights", "home_bridge").append({"id": 0, "bridge_id": "ecb5fa", "ip": "192.168.178.143", "name": "Hue", "paired_ms": 2})
+a.round()
+b.db.refuse = 1
+r = b.round()
+check(r["tables"].get("local.lights|home_bridge", "").startswith("couldn't write"), f"a refused write is reported: {r['tables']}")
+check(b.t("local-lights", "home_bridge") == [], "the refused row isn't there yet")
+check("local.lights|home_bridge" in realm.status["s25"].get("why", ""), f"the account hears it: {realm.status['s25']}")
+r = b.round()
+check(b.t("local-lights", "home_bridge") == a.t("local-lights", "home_bridge"), f"the next round writes it ({r['tables']})")
+check(r["tables"].get("local.lights|home_bridge") == "ok" and "home_bridge" not in realm.status["s25"].get("why", ""), "and says ok again")
 
 # A table SQL can't write is reported, not synced.
 c = Device("desk", realm, work, apps=[{"id": "x.ts", "module": {"database": "local-lights"}, "sync": {"tables": ["bridge"]}}])

@@ -333,7 +333,11 @@ class Agent:
         except Unreachable as x:
             out["why"], out["offline"] = f"PowStation not reachable ({x}): syncs when back on the LAN/VPN", True
             return self.finish(out)
-        self.st["tables"] = sorted(known)
+        # A table a row couldn't be written into this round isn't "seen": the next round takes the account's rows for
+        # it from the start again, so that row is retried instead of lost behind the cursor (12-04, the S25 never
+        # showed the OnePlus's Hue pairing and nothing said why).
+        failed = {k for k in known if out["tables"].get(k, "ok") != "ok"}
+        self.st["tables"] = sorted(known - failed)
         for k in known:
             out["tables"].setdefault(k, "ok")
         out["ok"] = True
@@ -344,6 +348,11 @@ class Agent:
         """The round's outcome to the realm (POST /v1/account/status): every device's AI page Devices tab shows it
         ("synced 2 min ago", "3 apps missing"). Best effort: an older realm without it (404) or a blip changes nothing."""
         body = {k: out.get(k) for k in ("at", "ok", "offline", "why", "missing") if out.get(k) is not None}
+        # A table that doesn't sync here goes up too (as "why"), so the account shows which app doesn't follow on this
+        # device and why - before, the round said ok while an app's table never synced (the S25's Lights, 12-04).
+        bad = [f"{k}: {v}" for k, v in sorted(out.get("tables", {}).items()) if v != "ok"]
+        if bad and not body.get("why"):
+            body["why"] = "; ".join(bad)
         try:
             self.account(e, "/v1/account/status", body)
         except (RuntimeError, Unreachable, Revoked, OSError, ValueError):

@@ -28,6 +28,8 @@ PY
 echo "$acct" | sed 's/^/  realm: /'
 grep -q '^ENROLLED yes' <<<"$acct" || fail "the S25 isn't enrolled in the account"
 awk '/^SYNC/ { exit !($2 == "ok" && $3 < 600) }' <<<"$acct" || fail "the S25's last sync round isn't ok/recent"
+# Since 12-04 the S25 reports a table that doesn't sync there (its "why"): Lights named = its rows never arrive.
+! grep -q '^SYNC.*local\.lights|' <<<"$acct" || fail "Lights doesn't sync on the S25: $(grep '^SYNC' <<<"$acct" | cut -d' ' -f4-)"
 grep -q '^BRIDGE [1-9]' <<<"$acct" || fail "the account has no Lights bridge row (pair on the OnePlus)"
 grep -q '^SECRET 1' <<<"$acct" || fail "the account has no Hue key"
 
