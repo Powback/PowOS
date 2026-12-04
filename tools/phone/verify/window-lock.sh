@@ -71,6 +71,12 @@ wl_may_wake() {
     if [ "$2" -lt "${WAKE_IDLE_S:-600}" ]; then WL_WHY="the screen is off and the phone was touched in the last $2 s (since the queue's last window, or the check's idle time) - not woken"
     else WL_WHY="the screen is off and the phone was touched in the last ${WAKE_IDLE_S:-600} s - not woken until it's untouched that long"; fi
     return 1; fi
+  # A PIN/pattern lock: a wake can't reach an unlocked phone (checks never enter credentials), so it only lit the screen
+  # for nothing - 12-04 21:00-00:30 ~once a minute all night (the OnePlus got a PIN ~12-03). Not woken; the checks wait
+  # for the user's own unlock (the screen on + idle path above). One `dumpsys lock_settings` per wake decision.
+  case "$("$1/adb.sh" shell 'dumpsys lock_settings 2>/dev/null | grep -m1 CredentialType' 2>/dev/null | tr -d '\r')" in
+    *PIN*|*PASSWORD*|*PATTERN*) WL_WHY="the phone has a PIN/pattern lock - a wake can't unlock it, not woken"; return 1 ;;
+  esac
   bat=$("$1/adb.sh" shell 'dumpsys battery' 2>/dev/null | tr -d '\r')
   WL_BATT=$(sed -n 's/^ *level: *\([0-9]*\).*/\1/p' <<<"$bat" | head -1)
   pw=0; grep -qE '^ *(AC|USB|Wireless|Dock) powered: true' <<<"$bat" && pw=1
