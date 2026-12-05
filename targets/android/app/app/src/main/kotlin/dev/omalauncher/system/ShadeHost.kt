@@ -78,6 +78,8 @@ class ShadeHost(
     private val edgeContext = service.createDisplayContext(display).createWindowContext(TYPE_EDGE, null)
     private val shadeWm = shadeContext.getSystemService(WindowManager::class.java)
     private val edgeWm = edgeContext.getSystemService(WindowManager::class.java)
+    private val probeContext = service.createDisplayContext(display).createWindowContext(WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, null)
+    private val probeWm = probeContext.getSystemService(WindowManager::class.java)
 
     /** Its token holds the disable flags: kept for the process's life, so they go when it does. */
     private val statusBar = service.getSystemService(Context.STATUS_BAR_SERVICE)
@@ -85,6 +87,7 @@ class ShadeHost(
     private var host: ShellHost? = null
     private var shade: Root? = null
     private var edge: Edge? = null
+    private var probe: View? = null
     private var statusChrome: StatusChrome? = null
     private var shadeParams: WindowManager.LayoutParams? = null
     private var edgeParams: WindowManager.LayoutParams? = null
@@ -102,20 +105,32 @@ class ShadeHost(
             if (field == value) return
             field = value
             // Read by tools/phone/verify/statusbar-immersive.sh.
-            Log.i(TAG, "status bar strip: shown=$value (status bar ${barTop}px visible=$barVisible, revealed=${revealUntil > android.os.SystemClock.uptimeMillis()})")
+            Log.i(
+                TAG,
+                "status bar strip: shown=$value (probe ${probeTop}px visible=$probeVisible, strip ${barTop}px visible=$barVisible, " +
+                    "revealed=${revealUntil > android.os.SystemClock.uptimeMillis()})",
+            )
             PetOverlay.current?.update()
             flags()
             edgeLayoutChanged()
+            // Off the screen with the status bar (12-05: 'PowOS status bar' stayed isOnScreen over Jellyfin). Only on the
+            // probe's word: the strip, gone, would hear no insets of its own to come back on.
+            edge?.visibility = if (value || probeTop == 0) View.VISIBLE else View.GONE
         }
     /** The strip's last insets: the status bar's height (0: told of none) and whether it shows ([StatusBarVisibility]). */
     private var barTop = 0
     private var barVisible = true
 
+    /** The probe's last insets ([probeLayout]): the status bar as any app-level window sees it, the focused app's. */
+    private var probeTop = 0
+    private var probeVisible = true
+
     /** A top-edge swipe over a full-screen app shows the strip with Android's transient bars until then (uptime ms). */
     private var revealUntil = 0L
 
     private fun barShownNow() {
-        statusBarShown = StatusBarVisibility.shown(barTop, barVisible, android.os.SystemClock.uptimeMillis(), revealUntil)
+        val (top, visible) = StatusBarVisibility.source(probeTop, probeVisible, barTop, barVisible)
+        statusBarShown = StatusBarVisibility.shown(top, visible, android.os.SystemClock.uptimeMillis(), revealUntil)
     }
 
     /** The finger down for a possible transient-bars swipe ([reveal]): where it went down, null when none is followed. */
@@ -226,6 +241,7 @@ class ShadeHost(
         }
         stripHeight = statusBarHeight()
         edgeParams = edgeLayout(stripHeight).also { edgeWm.addView(strip, it) }
+        addProbe()
         dev.omalauncher.shell.HighRefresh.followers += followHome
         // The handles' holes as the tasks are, before the first tap on one: a split just made had its handle under the
         // strip's old region until a finger down re-read them, so that first tap on "•••" was the strip's.
@@ -250,6 +266,8 @@ class ShadeHost(
         stopTasks?.invoke()
         stopTasks = null
         edge?.let { runCatching { edgeWm.removeView(it) } }
+        probe?.let { runCatching { probeWm.removeView(it) } }
+        probe = null
         watchdog?.stop()
         watchdog = null
         shade?.let { runCatching { shadeWm.removeView(it) } }
@@ -893,6 +911,43 @@ class ShadeHost(
             fitInsetsTypes = 0
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
             insetsIgnoringZOrder(this)
+        }
+
+    /**
+     * The status bar probe: 1 px, transparent, untouchable, UNDER SystemUI's status bar (an app overlay), so its insets
+     * are an ordinary window's - the status bar's source, hidden while the focused app hides it ([StatusBarVisibility]).
+     */
+    private fun addProbe() {
+        val v =
+            View(probeContext).apply {
+                setOnApplyWindowInsetsListener { _, insets ->
+                    val top = insets.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars()).top
+                    val visible = insets.isVisible(WindowInsets.Type.statusBars())
+                    if (top != probeTop || visible != probeVisible) Log.i(TAG, "status bar probe: ${top}px visible=$visible")
+                    probeTop = top
+                    probeVisible = visible
+                    barShownNow()
+                    insets
+                }
+            }
+        runCatching { probeWm.addView(v, probeLayout()) }
+            .onSuccess { probe = v }
+            .onFailure { Log.w(TAG, "no status bar probe (the strip stays over full-screen apps)", it) }
+    }
+
+    private fun probeLayout() =
+        WindowManager.LayoutParams(
+            1,
+            1,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+                WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            PixelFormat.TRANSPARENT,
+        ).apply {
+            title = "PowOS status bar probe"
+            gravity = Gravity.TOP or Gravity.START
+            fitInsetsTypes = 0
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
         }
 
     /**

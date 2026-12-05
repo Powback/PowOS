@@ -1,5 +1,6 @@
 package dev.omalauncher.system
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -35,5 +36,17 @@ class StatusBarVisibilityTest {
         assertFalse(StatusBarVisibility.swipeReveals(dx = 60f, dy = 40f, slop = 20f))
         assertFalse(StatusBarVisibility.swipeReveals(dx = 0f, dy = 10f, slop = 20f))
         assertFalse(StatusBarVisibility.swipeReveals(dx = 0f, dy = -40f, slop = 20f))
+    }
+
+    @Test
+    fun theProbeUnderTheBarDecides() {
+        // 12-05 03:3x, Jellyfin full screen: the strip (above SystemUI's bar) still said visible, the probe under it didn't.
+        assertEquals(1 to false, StatusBarVisibility.source(probeTop = 1, probeVisible = false, stripTop = 126, stripVisible = true))
+        assertEquals(1 to true, StatusBarVisibility.source(probeTop = 1, probeVisible = true, stripTop = 0, stripVisible = false))
+    }
+
+    @Test
+    fun noProbeInsetFallsBackToTheStrip() {
+        assertEquals(126 to false, StatusBarVisibility.source(probeTop = 0, probeVisible = false, stripTop = 126, stripVisible = false))
     }
 }
