@@ -101,10 +101,34 @@ class ShadeHost(
         private set(value) {
             if (field == value) return
             field = value
+            // Read by tools/phone/verify/statusbar-immersive.sh.
+            Log.i(TAG, "status bar strip: shown=$value (status bar ${barTop}px visible=$barVisible, revealed=${revealUntil > android.os.SystemClock.uptimeMillis()})")
             PetOverlay.current?.update()
             flags()
             edgeLayoutChanged()
         }
+    /** The strip's last insets: the status bar's height (0: told of none) and whether it shows ([StatusBarVisibility]). */
+    private var barTop = 0
+    private var barVisible = true
+
+    /** A top-edge swipe over a full-screen app shows the strip with Android's transient bars until then (uptime ms). */
+    private var revealUntil = 0L
+
+    private fun barShownNow() {
+        statusBarShown = StatusBarVisibility.shown(barTop, barVisible, android.os.SystemClock.uptimeMillis(), revealUntil)
+    }
+
+    /** The finger down for a possible transient-bars swipe ([reveal]): where it went down, null when none is followed. */
+    private var revealFrom: Pair<Float, Float>? = null
+    private val revealSlop by lazy { ViewConfiguration.get(shadeContext).scaledTouchSlop.toFloat() }
+
+    /** The swipe brought Android's transient bars over the full-screen app: PowOS's strip shows with them. */
+    private fun reveal() {
+        revealUntil = android.os.SystemClock.uptimeMillis() + StatusBarVisibility.REVEAL_MS
+        barShownNow()
+        edge?.postDelayed({ barShownNow() }, StatusBarVisibility.REVEAL_MS + 16)
+    }
+
     /** The shade is down (or being pulled): read by the launcher overlay's home pull ([PullHost]). */
     var shown = false
         private set
@@ -517,6 +541,15 @@ class ShadeHost(
     val pull =
         object : GestureConsumer {
             override fun onDown(e: MotionEvent): Boolean {
+                revealFrom = null
+                // A full-screen app hides the status bar: a swipe from its top edge is Android's (its transient bars);
+                // followed without taking it, so PowOS's strip shows with them ([reveal]).
+                if (!statusBarShown && barTop > 0 && e.rawY <= barTop && !keyguard && !DeviceLock.locked(service) &&
+                    !dev.omalauncher.shell.WebWindows.headerRevealOwnsTopEdge(e.rawX)
+                ) {
+                    revealFrom = e.rawX to e.rawY
+                    return true
+                }
                 val from = pullable(e.rawX, e.rawY) ?: return false
                 // The status bar's right half pulls the control center, the rest the notifications - as on OnePlus's.
                 // Down on home's body: the notifications, as a stock launcher's.
@@ -528,7 +561,29 @@ class ShadeHost(
                 return true
             }
 
-            override fun onEvent(e: MotionEvent): GestureConsumer.Verdict = shadeEvent(e)
+            override fun onEvent(e: MotionEvent): GestureConsumer.Verdict = revealFrom?.let { revealEvent(e, it) } ?: shadeEvent(e)
+
+            private fun revealEvent(
+                e: MotionEvent,
+                from: Pair<Float, Float>,
+            ): GestureConsumer.Verdict {
+                if (e.actionMasked != MotionEvent.ACTION_MOVE) {
+                    if (e.actionMasked == MotionEvent.ACTION_UP || e.actionMasked == MotionEvent.ACTION_CANCEL) revealFrom = null
+                    return if (revealFrom == null) GestureConsumer.Verdict.DROP else GestureConsumer.Verdict.FOLLOW
+                }
+                val dx = e.rawX - from.first
+                val dy = e.rawY - from.second
+                if (StatusBarVisibility.swipeReveals(dx, dy, revealSlop)) {
+                    revealFrom = null
+                    reveal()
+                    return GestureConsumer.Verdict.DROP
+                }
+                if (abs(dx) > revealSlop || dy < -revealSlop) {
+                    revealFrom = null
+                    return GestureConsumer.Verdict.DROP
+                }
+                return GestureConsumer.Verdict.FOLLOW
+            }
 
             private fun shadeEvent(e: MotionEvent): GestureConsumer.Verdict =
                 when (e.actionMasked) {
@@ -837,7 +892,22 @@ class ShadeHost(
             gravity = Gravity.TOP or Gravity.START
             fitInsetsTypes = 0
             layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+            insetsIgnoringZOrder(this)
         }
+
+    /**
+     * The strip sits above SystemUI's status bar, and a window is only told of the insets of windows above it: it never
+     * heard that a full-screen app hid the status bar (12-05, Jellyfin: the strip stayed over the video). SystemUI's own
+     * windows ask for every inset regardless of z-order; so does the strip ([StatusBarVisibility]).
+     * HACK: LayoutParams.receiveInsetsIgnoringZOrder is hidden (Android 14+), reflected past the checks. Real fix: none
+     * public - a window can't otherwise follow the focused app's status bar visibility.
+     */
+    private fun insetsIgnoringZOrder(p: WindowManager.LayoutParams) {
+        runCatching {
+            HiddenApi.allow()
+            WindowManager.LayoutParams::class.java.getField("receiveInsetsIgnoringZOrder").setBoolean(p, true)
+        }.onFailure { Log.w(TAG, "the status bar strip can't see the status bar's visibility (it stays over full-screen apps)", it) }
+    }
 
     /**
      * The status bar strip asks for home's mode while home's page does (HighRefresh.wanted): always on screen and over
@@ -1003,7 +1073,9 @@ class ShadeHost(
                 val top = insets.getInsetsIgnoringVisibility(WindowInsets.Type.statusBars()).top
                 // Hidden only if this window is told of a status bar at all (top > 0) and it's hidden: a window above the
                 // status bar, as this one is, may be given no status bar inset, and that's not a full-screen app.
-                statusBarShown = top == 0 || insets.isVisible(WindowInsets.Type.statusBars())
+                barTop = top
+                barVisible = insets.isVisible(WindowInsets.Type.statusBars())
+                barShownNow()
                 if (top > 0) stripHeight = top
                 edgeLayoutChanged(top.takeIf { it > 0 })
                 insets
