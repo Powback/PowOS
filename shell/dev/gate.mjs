@@ -14497,6 +14497,10 @@ function shadowPiece(p, n, F, { P, S }) {
   const out = [];
   if (!(near(b.left, col[0]) && near(b.width, col[1]) && near(b.top, row[0]) && near(b.height, row[1])))
     out.push(`piece ${name} at ${Math.round(b.left)},${Math.round(b.top)} ${Math.round(b.width)}x${Math.round(b.height)}, want ${Math.round(col[0])},${Math.round(row[0])} ${Math.round(col[1])}x${Math.round(row[1])}`);
+  // SH2 (12-05): a piece casts nothing of its own - only its .ww-s9-in does (a focused window's pieces each cast a
+  // full shadow: tinted hard-edged tiles around the frame, which this box-only check passed).
+  const own = getComputedStyle(p).boxShadow;
+  if (own !== "none") out.push(`piece ${name} casts its own shadow (${own.slice(0, 48)}), not only its caster`);
   return [...out, ...window.__shadowCast(p.firstElementChild.getBoundingClientRect(), [i, j], F).map((e) => `piece ${name} ${e}`)];
 }
 /** SH1, in the page: the caster box [c]'s edges a piece at column/row [ij] shows (a corner its two, an edge its one) on frame [F]'s. */

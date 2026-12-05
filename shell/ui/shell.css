@@ -4246,15 +4246,19 @@ html[data-sideways] .home.dock-right:not(.wide) > .bar { margin-right: var(--sid
 /* WS1: a window's drop shadow (its own element under the frame: a hole in the frame never cuts it), deeper than a
    widget's lift as a window floats higher; the focused window's stronger. The frame keeps only --lift-edge. */
 .ww-shadow { position: absolute; pointer-events: none; }
-.ww-shadow > div { position: absolute; border-radius: var(--radius); box-shadow: var(--lift-window); }
-.ww-shadow.focused > div { box-shadow: var(--lift-window-focused); }
+/* SH2 (the user, 12-05: "the shadow ... goes like a little bit outside the window"): the caster by its own class. As
+   `.ww-shadow > div` it also matched each 9-slice piece, and `.ww-shadow.focused > div` (0,3,1) outranked the pieces'
+   own no-shadow rule (0,2,0): through a resize - always the focused window - every piece cast its own full shadow, a
+   tiled box of hard-edged tints a pad wide around the frame. */
+.ww-shadow-cast { position: absolute; border-radius: var(--radius); box-shadow: var(--lift-window); }
+.ww-shadow.focused > .ww-shadow-cast { box-shadow: var(--lift-window-focused); }
 /* RS6 (webwindows.tsx sliceShadow): through a resize drag the shadow is 8 composited pieces of itself moved by transform;
    the frames on the page are their own layers then too, so a move repaints no page-wide layer. */
-.ww-shadow.sliced > div:first-child { visibility: hidden; }
-.ww-shadow > .ww-s9 { border-radius: 0; box-shadow: none; overflow: hidden; transform-origin: 0 0; will-change: transform; }
+.ww-shadow.sliced > .ww-shadow-cast { visibility: hidden; }
+.ww-s9 { position: absolute; overflow: hidden; transform-origin: 0 0; will-change: transform; }
 .ww-s9-in { position: absolute; border-radius: var(--radius); box-shadow: var(--lift-window); }
 .ww-shadow.focused .ww-s9-in { box-shadow: var(--lift-window-focused); }
-.page-windows:has(.webwindow.ww-resizing) :is(.webwindow, .ww-shadow, .ww-shadow > div:first-child, .webwindow > .webwindow-title) { will-change: transform; }
+.page-windows:has(.webwindow.ww-resizing) :is(.webwindow, .ww-shadow, .ww-shadow-cast, .webwindow > .webwindow-title) { will-change: transform; }
 /* RS8 (gate ww-resize-cost 12-02: the dragged frame repainted its whole layer, 120x at 31% of the page over 120 moves -
    its rounded inset edge and the RS7 ring are drawn from its box, so each size change re-rastered all of it): while its
    shadow is a 9-slice the frame draws neither - the slice's pieces carry the ring and the edge (stretched along their

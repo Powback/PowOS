@@ -335,6 +335,15 @@ frame of drag latency; measure it before turning it on for drags (animations fir
   or a box too small for the corners gets the whole shadow, and a drag's start drops any stale slice. Gate
   `ww-shadow-track`: real touches on all 8 zones, out / into a strip's reach / in to the smallest window / out, with
   forced renders mid-drag; every move each piece's box and its caster's edges against the frame (1 px).
+  SH2 (12-05, the user: "When I resize a window, the shadow ... goes like a little bit outside the window"; 12:53
+  screenshot over Steam): SH1's geometry was right - the PIXELS weren't. `.ww-shadow > div` styled the whole shadow's
+  caster and ALSO each 9-slice piece, and `.ww-shadow.focused > div { box-shadow: --lift-window-focused }` (0,3,1) beat
+  the pieces' `box-shadow: none` (0,2,0): through a resize (always the focused window) every piece cast its own full
+  shadow round its own square - a tiled box of hard-edged tints one SHADOW_PAD wide around the frame (on the phone's
+  bright wallpaper it read as a lighter box past the window; measured: its edges exactly frame + 64 CSS px at dpr
+  2.7625, its inner seam the corner piece's). Found by holding a resize on the emulator over a flat grey page and
+  reading the pieces' computed style. Now the caster has its own class (`.ww-shadow-cast`) and the piece rules can't
+  meet it. Gate `ww-shadow-track` also asserts each piece casts nothing of its own; it only compared boxes before.
   RZ8 (ww-shadow.sh 11-23 on f785d92e: n and s resized the Calculator, w, se and nw did not): Chrome lay under the
   Calculator's west zones and RZ7 passed every zone press over another window's frame on to it - w and nw raised
   Chrome. Now RZ7 passes on only a press on another window's BAR (its buttons, a bar tap's switch: the cascade case);

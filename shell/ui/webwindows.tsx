@@ -4181,7 +4181,7 @@ function WindowShadow({ win, z, focused }: { win: WebWin; z: number; focused: bo
   };
   return (
     <div class={`ww-shadow ${focused ? "focused" : ""} ${reflowing.value === win.page ? "ww-reflow" : ""} ${s ? "sliced" : ""} ${snapped ? "ww-snapped" : ""}`} data-wwid={win.id} style={style}>
-      <div style={{ inset: `${SHADOW_PAD}px` }} />
+      <div class="ww-shadow-cast" style={{ inset: `${SHADOW_PAD}px` }} />
     </div>
   );
 }
