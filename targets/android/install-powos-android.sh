@@ -190,7 +190,12 @@ test -x /root/.local/bin/claude || { echo "powos: Claude Code missing after inst
 # own login. Without endpoint.conf (not one of the owner's devices) Claude Code's own sign-in stays.
 # Plain "$P/current/src/..." lines: tools/phone-files.sh maps them, so powos-core brings both to installed phones too.
 install -Dm 644 "$P/current/src/config/etc/profile.d/45-powos-claude-endpoint.sh" /etc/profile.d/45-powos-claude-endpoint.sh
-install -Dm 644 "$P/current/src/units/phone/claude-code.json" /etc/powos/units.d/claude-code.json
+# Its unit record: the manifest is PRIVATE fleet state (units/ moved to Powback/powos-fleet, 5a630fa4 - this source tree
+# and powos-core's tarball no longer carry it; copying it from there failed every powos-core build since, 12-04..12-05).
+# Recorded from this device's fleet checkout (`powos units fleet sync`), else said and skipped.
+fleet_unit=${POWOS_FLEET_DIR:-/var/lib/powos/fleet}/units/phone/claude-code.json
+if [ -f "$fleet_unit" ]; then install -Dm 644 "$fleet_unit" /etc/powos/units.d/claude-code.json
+else echo "powos: no fleet checkout - unit claude-code not recorded (powos units fleet sync records it)"; fi
 # claude-login (~/Projects/claude-login, staged by build-rootfs.sh via tools/stage-claude-login.sh): the real `claude
 # /login` run headless, which PowOS's native Claude sign-in (lib/ai/manager/fleet_login.py, direct mode) drives. Without
 # it the AI page's Login said "the sign-in stopped - try again" at once. The /usr/bin wrapper is a plain shims/ line, so
