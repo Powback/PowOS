@@ -5,6 +5,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import android.provider.MediaStore
 import android.util.Base64
 import android.util.Log
@@ -34,12 +35,30 @@ object PageFiles {
         if (activity == null) return false
         pending?.onReceiveValue(null)
         pending = callback
-        val intent = params.createIntent().putExtra(Intent.EXTRA_ALLOW_MULTIPLE, params.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE)
+        val intent = mediaPicker(params) ?: params.createIntent().putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple(params))
         @Suppress("DEPRECATION")
         return runCatching { activity.startActivityForResult(intent, REQUEST) }.onFailure {
             Log.w(TAG, "no file picker: ${it.message}")
             pending = null
         }.isSuccess
+    }
+
+    private fun multiple(params: WebChromeClient.FileChooserParams) = params.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE
+
+    /**
+     * An input that takes only photos/videos (an accept of video or image types only): the system photo picker. GET_CONTENT went to the
+     * Files app on the OnePlus (DocumentsUI, priority 120 over the photo picker): its Recent/cloud entries are documents
+     * that may never load as a video (12-05, PowCut: "picked one -> processing -> nothing"). The photo picker answers
+     * local media URIs readable at once, and is the one the emulator used. Null: any other accept (Files, as before).
+     */
+    private fun mediaPicker(params: WebChromeClient.FileChooserParams): Intent? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return null
+        val types = params.acceptTypes.flatMap { it.split(',') }.map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+        if (types.isEmpty() || !types.all { it.startsWith("image/") || it.startsWith("video/") }) return null
+        val intent = Intent(MediaStore.ACTION_PICK_IMAGES)
+        if (types.all { it.startsWith("video/") }) intent.type = "video/*" else if (types.all { it.startsWith("image/") }) intent.type = "image/*"
+        if (multiple(params)) intent.putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, MediaStore.getPickImagesMaxLimit())
+        return intent
     }
 
     /** The picker answered: one file ([Intent.getData]) or several ([Intent.getClipData]); cancelled: none. */
