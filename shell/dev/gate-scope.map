@@ -22,6 +22,7 @@ dev/join-check.js       ^join-.*$
 dev/drawer-order-check.js  ^drawer-order$
 dev/updates-check.js    ^updates-.*$
 dev/glass-method-check.js  ^glass-method$
+dev/net-binary-check.js  ^net-binary$
 dev/voice-settings-check.js  ^voice-settings$
 ui/voicesettings.tsx    ^voice-settings$
 ui/assist.*             ^(assist-draw-.*|assist-talk-.*|send-dictation-assist-.*)$

@@ -17812,6 +17812,10 @@ try {
       await r.page.waitForFunction(() => window.__powosAlive === true, { timeout: READY_MS, polling: 50 });
       return (await r.page.evaluate(async () => (await importShim("./dev/glass-method-check.js")).glassReloaded("lens-sharp", 2))).fails;
     })));
+  // NB1 (dev/net-binary-check.js): host.net's binary body round-trips byte-exact (every byte value), a string body is
+  // unchanged, over the limit and an older host (no "caps") are refused saying so - PowCut's 16-bit WAV for stt.pow.
+  if (process.env.SHELL_PAGES !== "0")
+    runs.push(open(browser, `${ORIGIN}/index.html`, "net-binary").then((r) => whenReady(r, async () => (await r.page.evaluate(async () => (await importShim("./dev/net-binary-check.js")).netBinary())).fails)));
   // VO1 (dev/voice-settings-check.js; docs/VOICE.md "Everything is a setting"): Settings > voice - the catalogue's
   // brains and voices, every row's pick stored at once (store "voice" / "speech"), the preview, found by the search.
   if (process.env.SHELL_PAGES !== "0")

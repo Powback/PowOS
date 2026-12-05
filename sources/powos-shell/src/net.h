@@ -4,7 +4,8 @@
 // certificate (pinned on first use, per app and host:port). Secrets (a bridge's key) stay here: `capture` takes one
 // out of a response, `${secret:name}` in a header puts it in. Kept in ~/.local/share/powos/net/ (0600).
 //
-//   n.req {"id","op","app",...}: fetch {url, method?, headers?, body?, capture?} -> n.res {id, status, body}
+//   n.req {"id","op","app",...}: fetch {url, method?, headers?, body? | bodyBase64?, capture?} -> n.res {id, status, body}
+//                                caps -> {bodyBase64: true, maxBody} (binary bodies: raw bytes, at most maxBinaryBody)
 //                                events {sub, url, headers?} -> n.ev {app, sub, event, data} / n.st {app, sub, state}
 //                                close {sub} | mdns {type, ms?} -> {services} | secret {name} -> {has} | forget {host?, secret?}
 #pragma once
@@ -19,6 +20,9 @@ class QNetworkAccessManager;
 class QNetworkReply;
 class QNetworkRequest;
 class QSslError;
+
+/** The largest binary request body, raw bytes (shell/apps/net.ts MAX_BINARY_BODY, the phone's ShellNet.kt). */
+inline constexpr int maxBinaryBody = 4 * 1024 * 1024;
 
 class Net : public QObject {
     Q_OBJECT

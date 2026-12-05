@@ -112,6 +112,8 @@ class ShellNet(
         val ok = JSONObject()
         when (r.optString("op")) {
             "fetch" -> return fetch(app, r)
+            // What this host takes (the page asks once per port; an older APK answers "no such op").
+            "caps" -> return ok.put("bodyBase64", true).put("maxBody", MAX_BINARY_BODY)
             "events" -> {
                 val sub = app + "/" + r.getString("sub")
                 val url = allowed(app, r.getString("url"))
@@ -295,10 +297,10 @@ class ShellNet(
         val c = open(app, u, headers(app, r.optJSONObject("headers")))
         try {
             c.requestMethod = r.optString("method", "GET").uppercase()
-            if (r.has("body")) {
+            bodyOf(r)?.let { (bytes, type) ->
                 c.doOutput = true
-                if (c.getRequestProperty("Content-Type") == null) c.setRequestProperty("Content-Type", "application/json")
-                c.outputStream.use { it.write(r.getString("body").toByteArray()) }
+                if (c.getRequestProperty("Content-Type") == null) c.setRequestProperty("Content-Type", type)
+                c.outputStream.use { it.write(bytes) }
             }
             val (status, raw) = readAndRelease(c)
             var body = raw
@@ -531,6 +533,27 @@ class ShellNet(
             val body = (if (status >= 400) c.errorStream else c.inputStream)?.use { it.readBytes().decodeToString() } ?: ""
             return status to body
         }
+        /** The largest binary request body, raw bytes (shell/apps/net.ts MAX_BINARY_BODY, the desktop's net.cpp). */
+        internal const val MAX_BINARY_BODY = 4 * 1024 * 1024
+
+        /**
+         * A fetch's request body and its default Content-Type, or null: "bodyBase64" decoded to the exact bytes the page
+         * had (application/octet-stream; over [MAX_BINARY_BODY] refused), else "body" as UTF-8 (application/json).
+         * ShellNetBodyTest: every byte value round-trips.
+         */
+        internal fun bodyOf(r: JSONObject): Pair<ByteArray, String>? {
+            if (r.has("bodyBase64")) {
+                val b64 = r.getString("bodyBase64")
+                // base64 is 4 chars per 3 bytes: refused before decoding a huge one.
+                require(b64.length / 4 * 3 <= MAX_BINARY_BODY + 2) { "body too big (at most $MAX_BINARY_BODY bytes)" }
+                val bytes = java.util.Base64.getDecoder().decode(b64)
+                require(bytes.size <= MAX_BINARY_BODY) { "body too big (${bytes.size} bytes, at most $MAX_BINARY_BODY)" }
+                return bytes to "application/octet-stream"
+            }
+            if (r.has("body")) return r.getString("body").toByteArray() to "application/json"
+            return null
+        }
+
         /** A manifest's "net" entries, lowercased; none for no manifest or a broken one (ShellNetDeclaredTest). */
         internal fun netOf(manifest: String?): List<String> {
             val net = runCatching { JSONObject(manifest ?: return emptyList()).optJSONArray("net") }.getOrNull() ?: return emptyList()

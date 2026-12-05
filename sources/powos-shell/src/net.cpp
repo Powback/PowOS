@@ -187,6 +187,9 @@ void Net::command(const QString &json)
         return fail(QStringLiteral("bad app id"));
     if (op == QLatin1String("fetch"))
         return fetch(id, app, r);
+    // What this host takes (the page asks once per port; an older host answers "no such op").
+    if (op == QLatin1String("caps"))
+        return answer(id, QJsonObject{{QStringLiteral("bodyBase64"), true}, {QStringLiteral("maxBody"), maxBinaryBody}});
     if (op == QLatin1String("mdns"))
         return mdns(id, app, r);
     if (op == QLatin1String("secret"))
@@ -249,10 +252,23 @@ void Net::fetch(const QString &id, const QString &app, const QJsonObject &r)
         return answer(id, QJsonObject{{QStringLiteral("error"), why}});
     req.setTransferTimeout(20000);
     const QByteArray method = r.value(QStringLiteral("method")).toString(QStringLiteral("GET")).toUpper().toUtf8();
-    const bool hasBody = r.contains(QStringLiteral("body"));
+    // A binary body ("bodyBase64", shell/apps/net.ts) goes byte-exact; a string one ("body") as UTF-8, as before.
+    const bool binary = r.contains(QStringLiteral("bodyBase64"));
+    const bool hasBody = binary || r.contains(QStringLiteral("body"));
+    QByteArray body;
+    if (binary) {
+        const auto decoded = QByteArray::fromBase64Encoding(r.value(QStringLiteral("bodyBase64")).toString().toLatin1(), QByteArray::AbortOnBase64DecodingErrors);
+        if (!decoded)
+            return answer(id, QJsonObject{{QStringLiteral("error"), QStringLiteral("bodyBase64 isn't base64")}});
+        if (decoded.decoded.size() > maxBinaryBody)
+            return answer(id, QJsonObject{{QStringLiteral("error"), QStringLiteral("body too big (%1 bytes, at most %2)").arg(decoded.decoded.size()).arg(maxBinaryBody)}});
+        body = decoded.decoded;
+    } else if (hasBody) {
+        body = r.value(QStringLiteral("body")).toString().toUtf8();
+    }
     if (hasBody && !req.hasRawHeader("Content-Type"))
-        req.setHeader(QNetworkRequest::ContentTypeHeader, QStringLiteral("application/json"));
-    QNetworkReply *reply = m_nam->sendCustomRequest(req, method, hasBody ? r.value(QStringLiteral("body")).toString().toUtf8() : QByteArray());
+        req.setHeader(QNetworkRequest::ContentTypeHeader, binary ? QStringLiteral("application/octet-stream") : QStringLiteral("application/json"));
+    QNetworkReply *reply = m_nam->sendCustomRequest(req, method, body);
     pinCheck(reply, app);
     const QJsonObject cap = r.value(QStringLiteral("capture")).toObject();
     connect(reply, &QNetworkReply::finished, this, [this, reply, id, app, cap] {
