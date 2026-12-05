@@ -69,8 +69,11 @@ document.addEventListener("cancel",e=>{if(e.target instanceof HTMLInputElement)w
 
 # A real tap on a button of the page, by its text (CSS px -> screen px).
 tapb() {
-  local r; r=$(unq "$(ev "(async()=>{const s=document.querySelector('.app-screen');for(let i=0;i<40;i++){const b=s&&[...s.querySelectorAll('button')].find(b=>b.textContent.includes('$1'));
-if(b){const r=b.getBoundingClientRect(),k=devicePixelRatio;return Math.round((r.x+r.width/2)*k)+' '+Math.round((r.y+r.height/2)*k)}await new Promise(r=>setTimeout(r,250))}return 'none'})()")")
+  # The JS in a single-quoted variable, the label put in after: /bin/bash 3.2 misparses quotes and parens inside
+  # "$(...)" (the 15:17 run evaluated a mangled script: "Unexpected token 'const'").
+  local js='(async()=>{const s=document.querySelector(".app-screen");for(let i=0;i<40;i++){const b=s&&[...s.querySelectorAll("button")].find(b=>b.textContent.includes(LABEL));
+if(b){const r=b.getBoundingClientRect(),k=devicePixelRatio;return Math.round((r.x+r.width/2)*k)+" "+Math.round((r.y+r.height/2)*k)}await new Promise(r=>setTimeout(r,250))}return "none"})()'
+  local r; r=$(ev "${js/LABEL/\"$1\"}"); r=$(unq "$r")
   [ "$r" != none ] && [ -n "$r" ] || { echo "no button '$1' ($r)"; return 1; }
   echo "tap '$1' at [$r]"
   # shellcheck disable=SC2046
