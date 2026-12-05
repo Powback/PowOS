@@ -94,6 +94,7 @@ if [ -z "$fail" ]; then
   # The test file in the picker: its name (DocumentsUI) or the first video tile (the photo picker); DocumentsUI may open
   # on Recent - else its Videos root.
   pick=""
+  sleep 2
   for try in 1 2 3; do
     "$A" shell "uiautomator dump /data/local/tmp/pcp-ui.xml >/dev/null 2>&1; cat /data/local/tmp/pcp-ui.xml" | tr -d '\r' > "$OUT/ui$try.xml"
     pick=$(python3 - "$OUT/ui$try.xml" "$NAME" <<'PY'
@@ -107,7 +108,7 @@ def centre(n):
 for n in nodes:
     if sys.argv[2] in attr(n, "text") or sys.argv[2] in attr(n, "content-desc"): print(centre(n)); sys.exit()
 for n in nodes:
-    if re.match(r'(?i)video', attr(n, "content-desc")) and attr(n, "clickable") == "true": print(centre(n)); sys.exit()
+    if re.match(r'(?i)video', attr(n, "content-desc")): print(centre(n)); sys.exit()
 PY
 )
     [ -n "$pick" ] && break
@@ -130,7 +131,7 @@ for n in re.findall(r"<node [^>]*>",x):
     c=$(python3 -c 'import re,sys
 x=open(sys.argv[1]).read()
 for n in re.findall(r"<node [^>]*>",x):
-    if re.search(r"text=\"(Add|Select|Done|OK)( \(\d+\))?\"",n) and "clickable=\"true\"" in n:
+    if re.search(r"text=\"(Add|Select|Done|OK)( \(\d+\))?\"",n):
         b=list(map(int,re.findall(r"\d+",re.search(r"bounds=\"([^\"]*)\"",n).group(1))));print((b[0]+b[2])//2,(b[1]+b[3])//2);break' "$OUT/ui-confirm.xml")
     # shellcheck disable=SC2086
     [ -n "$c" ] && { echo "confirm at $c"; "$A" shell input tap $c; }
