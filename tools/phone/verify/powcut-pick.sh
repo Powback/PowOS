@@ -9,18 +9,34 @@
 #   4. the page: the File it got (name, size, its first bytes read), a <video> on it (loadedmetadata or error), and
 #      PowCut's own state - PASS needs a clip on the timeline (Export enabled) within 30 s;
 #   5. "Add" again opens the picker again (one chooser callback pending at a time), Back cancels it, the page is fine.
+#   powcut-pick.sh [small|phone]: the clip - 3 s H.264 (default), or a phone camera's shape (1080p HEVC, moov last).
+# --dev phone: read-only diagnostics (the picker app answering GET_CONTENT video/*, the log), never a tap; SKIP.
 # Logcat (PageFiles, chromium) and the page's file/video events are printed for the diagnosis either way.
 set -uo pipefail
 cd "$(dirname "$0")/../../.." || exit 1
-[ "${POWOS_DEVICE:-phone}" = emu ] || { echo "SKIP: emulator only (it taps Android's picker)"; exit 0; }
 A=tools/phone/adb.sh
+# The phone: read-only, nothing tapped - which app answers the page's picker intent there, and the log's lines about it.
+if [ "${POWOS_DEVICE:-phone}" != emu ]; then
+  echo "phone: read-only (no taps)"
+  "$A" shell cmd package query-activities --brief -a android.intent.action.GET_CONTENT -t 'video/*' -c android.intent.category.OPENABLE 2>&1 | tr -d '\r' | head -8
+  "$A" shell "logcat -d -b main,system,crash 2>/dev/null | grep -iE 'PageFiles|cr_.*(file|media|blob)|chromium.*(media|file|blob|Decoder)|MediaCodec.*(err|fail)|Transcod|PhotoPicker|photopicker|oplus.gallery.*(pick|result)|FATAL' | tail -80" 2>&1 | tr -d '\r' | cut -c1-300
+  echo "SKIP: phone lane is diagnostics only (the pick itself runs on the emulator)"; exit 0
+fi
 ev() { tools/phone/cdp.sh eval home "$1" 2>&1 | tail -1; }
 unq() { local s=${1#\"}; s=${s%\"}; printf %s "$s"; }
 OUT=$HOME/.cache/powos-verify/powcut-pick; mkdir -p "$OUT"
-NAME=powcut-check.mp4
+# The clip: "small" (default: 3 s H.264, moov first) or "phone" (a phone camera's shape: 1080p HEVC, 20 s, moov last).
+KIND=${1:-small}
+NAME=powcut-check-$KIND.mp4
 clip=$OUT/$NAME
-[ -s "$clip" ] || ffmpeg -loglevel error -y -f lavfi -i testsrc=size=320x240:rate=30 -t 3 -c:v libx264 -pix_fmt yuv420p \
-  -movflags +faststart "$clip" || { echo "SKIP: no ffmpeg test clip"; exit 0; }
+if [ ! -s "$clip" ]; then
+  if [ "$KIND" = phone ]; then
+    ffmpeg -loglevel error -y -f lavfi -i testsrc2=size=1920x1080:rate=30 -f lavfi -i sine=f=440 -t 20 -c:v libx265 -tag:v hvc1 \
+      -pix_fmt yuv420p -b:v 12M -c:a aac -shortest "$clip"
+  else
+    ffmpeg -loglevel error -y -f lavfi -i testsrc=size=320x240:rate=30 -t 3 -c:v libx264 -pix_fmt yuv420p -movflags +faststart "$clip"
+  fi || { echo "SKIP: no ffmpeg test clip"; exit 0; }
+fi
 "$A" push "$clip" "/sdcard/Movies/$NAME" >/dev/null || { echo "FAIL: push of the test clip"; exit 1; }
 "$A" shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d "file:///sdcard/Movies/$NAME" >/dev/null 2>&1
 "$A" shell content call --uri content://media --method scan_volume --arg external_primary >/dev/null 2>&1
