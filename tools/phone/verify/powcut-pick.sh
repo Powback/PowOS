@@ -72,8 +72,9 @@ tapb() {
   local r; r=$(unq "$(ev "(async()=>{const s=document.querySelector('.app-screen');for(let i=0;i<40;i++){const b=s&&[...s.querySelectorAll('button')].find(b=>b.textContent.includes('$1'));
 if(b){const r=b.getBoundingClientRect(),k=devicePixelRatio;return Math.round((r.x+r.width/2)*k)+' '+Math.round((r.y+r.height/2)*k)}await new Promise(r=>setTimeout(r,250))}return 'none'})()")")
   [ "$r" != none ] && [ -n "$r" ] || { echo "no button '$1' ($r)"; return 1; }
+  echo "tap '$1' at [$r]"
   # shellcheck disable=SC2086
-  "$A" shell input tap $r
+  "$A" shell input tap $(printf %s "$r" | tr -cd '0-9 ')
 }
 top() { "$A" shell dumpsys activity activities 2>/dev/null | grep -m1 -E 'topResumedActivity|mResumedActivity' | tr -d '\r'; }
 picker_up() { for _ in $(seq 20); do top | grep -qv com.powos.app && { top; return 0; }; sleep 0.5; done; return 1; }
@@ -152,7 +153,7 @@ if tapb "$b"; then
 else fail="$fail no-$b-button"; fi
 echo "after cancel: top=$(top) page: $(state)"
 echo "--- logcat"
-"$A" logcat -d 2>/dev/null | grep -iE 'PageFiles|chromium|cr_|ShellHost|FileChooser|MediaProvider.*powcut|AndroidRuntime|avc:.*powos' | grep -v 'Choreographer' | tail -60
+"$A" logcat -d 2>/dev/null | grep -iE 'PageFiles|chromium|cr_|ShellHost|FileChooser|MediaProvider.*powcut|AndroidRuntime|avc:.*powos' | grep -vE "Choreographer|"$'\t'"at |destroyed WebView|Throwable" | tail -60
 echo "---"
 [ -n "$fail" ] && { echo "FAIL:$fail"; exit 1; }
 echo "PASS ($mode): picked $NAME through Android's picker: a clip on the timeline, and the picker opened again (cancelled)"
