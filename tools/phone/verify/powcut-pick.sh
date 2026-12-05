@@ -34,7 +34,8 @@ if [ "$(unq "$(ev "!!($has)")")" != true ]; then
   for _ in $(seq 30); do [ "$(unq "$(ev "!!($has)")")" = true ] && break; sleep 1; done
 fi
 "$A" shell input keyevent KEYCODE_HOME; sleep 1.5
-trap "ev 'window.__powosApps&&window.__powosApps.closeApp(),1' >/dev/null; \"$A\" shell rm -f /sdcard/Movies/$NAME" EXIT
+cleanup() { ev 'window.__powosApps&&window.__powosApps.closeApp(),1' >/dev/null; "$A" shell rm -f "/sdcard/Movies/$NAME"; }
+trap cleanup EXIT
 "$A" logcat -c
 o=$(unq "$(ev '(()=>{const A=window.__powosApps;if(!A)return "no-api";if(!A.installedApps.value.some(a=>a.id==="local.powcut"))return "not-installed";A.openApp("local.powcut");return "opened"})()')")
 [ "$o" = opened ] || { echo "FAIL: couldn't open PowCut ($o)"; exit 1; }
