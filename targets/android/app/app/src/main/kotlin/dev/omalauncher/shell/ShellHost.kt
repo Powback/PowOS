@@ -87,6 +87,13 @@ class ShellHost(
                         val ok = HdmiIn.grantable(context, request.origin?.toString(), shell, request.resources)
                         if (ok.isEmpty()) request.deny() else request.grant(ok)
                     }
+
+                    // A PowOS app's <input type="file"> (a video editor's "pick videos"): Android's picker (PageFiles).
+                    override fun onShowFileChooser(
+                        view: WebView,
+                        callback: android.webkit.ValueCallback<Array<Uri>>,
+                        params: WebChromeClient.FileChooserParams,
+                    ): Boolean = PageFiles.choose(activity, callback, params)
                 }
         }
 

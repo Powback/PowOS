@@ -472,6 +472,7 @@ class ShellActivity : Activity() {
     ) {
         super.onActivityResult(requestCode, resultCode, data)
         if (requestCode == ShellScreens.PICK_IMAGE_REQUEST) host.bridge.screens.imagePicked(data?.data?.takeIf { resultCode == RESULT_OK })
+        if (requestCode == PageFiles.REQUEST) PageFiles.answered(resultCode, data)
     }
 
     override fun onRequestPermissionsResult(

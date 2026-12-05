@@ -628,6 +628,8 @@ class ShellBridge(
             // The launcher's "Quick launch" folders (FilePlaces.kt): only those that open here, and opening one.
             "files.places" -> places.list()
             "files.open" -> places.open(a.getString(0))
+            // A PowOS app's finished video into the gallery, in chunks (PageFiles.save; fileIo keeps their order).
+            "gallery.save" -> PageFiles.save(context, a.getJSONObject(0))
             "store.get" -> store(a.getString(0)).takeIf { it.isFile }?.readText()?.let { RawJson(it) }
             "store.set" -> {
                 store(a.getString(0)).writeText(a.get(1).let { if (it is String) JSONObject.quote(it) else it.toString() })
@@ -2476,7 +2478,7 @@ class ShellBridge(
         }
 
         /** The bridge calls that only touch files or re-serialize (perf.publish: the meter's own ~4 Hz cost): run by [callOffMain], never on the main thread. */
-        private val OFF_MAIN = setOf("store.get", "store.set", "perf.save", "perf.publish", "automations.actions", "system.tool")
+        private val OFF_MAIN = setOf("store.get", "store.set", "gallery.save", "perf.save", "perf.publish", "automations.actions", "system.tool")
 
         /**
          * Calls that are package manager lookups, answered from [lookups] (not [fileIo]: a store read mustn't wait on

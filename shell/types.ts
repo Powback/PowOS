@@ -1352,6 +1352,11 @@ export interface Bridge {
     /** Opens its layout editor. False: no game session up to edit on. */
     edit(): Promise<boolean>;
   };
+  /**
+   * A PowOS app's finished video into the phone's gallery (Movies/PowOS; PageFiles.kt): one base64 chunk per call, in
+   * order; the last one names it and resolves its content URI. The phone's only (an older APK rejects).
+   */
+  gallery?: { save(part: GalleryPart): Promise<string | null> };
   /** What's playing ("media.changed" brings it again once asked): the control center's media card. */
   media: {
     state(): Promise<MediaState>;
@@ -2124,4 +2129,13 @@ export interface SystemToolResult {
   data?: unknown;
   undo?: { action: string; args: Record<string, unknown> };
   needs_confirm?: boolean;
+}
+
+/** One chunk of a video going into the gallery (Bridge.gallery.save): [data] base64, [name] on the last one only. */
+export interface GalleryPart {
+  id: string;
+  data: string;
+  first: boolean;
+  name: string | null;
+  mime: string;
 }

@@ -26,6 +26,7 @@ import { DetailSheet, type DetailSheetProps } from "./sheet.ts";
 import { notifications, type AppNotifications } from "./notify.tsx";
 import { setBadge } from "./badge.ts";
 import { thisDevice, type ThisDevice } from "./thisdevice.ts";
+import { saveVideo } from "./gallery.ts";
 import { DbConnection as AgentsDb } from "../vendor/powos-agents.js";
 
 export const STDB_URL = "ws://127.0.0.1:3410";
@@ -103,6 +104,8 @@ export interface IslandHost {
   badge?(app: string, n: number): void;
   /** This phone itself (apps/thisdevice.ts): its lock from other devices without root. Calls reject on an older APK. */
   thisDevice?: ThisDevice;
+  /** A finished video into the phone's gallery (apps/gallery.ts): its content URI; rejects where there is none. */
+  saveVideo?(name: string, blob: Blob, onProgress?: (done: number) => void): Promise<string>;
 }
 
 export interface AppWidgetHost {
@@ -627,4 +630,5 @@ export const host: IslandHost = {
   notifications,
   badge: setBadge,
   thisDevice,
+  saveVideo,
 };

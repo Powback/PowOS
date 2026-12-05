@@ -358,6 +358,7 @@ function native(host: NonNullable<Window["PowosHost"]>): Bridge {
       overlay: (on) => call<boolean>("pad.overlay", on),
       edit: () => call<boolean>("pad.edit"),
     },
+    gallery: { save: (part) => call<string | null>("gallery.save", part) },
     media: {
       state: () => call<MediaState>("media.state"),
       control: (command, pkg) => call("media.control", command, pkg ?? ""),
