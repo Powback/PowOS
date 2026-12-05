@@ -42,6 +42,10 @@ object HiddenApi {
             "Landroid/window/IRemoteTransition",
             "Landroid/window/TransitionInfo",
             "Landroid/app/StatusBarManager",
+            // PowOS's status bar strip is a status bar to the window manager (ShadeHost.edgeLayout): it provides the
+            // statusBars insets source like SystemUI's bar (LayoutParams.providedInsets, an InsetsFrameProvider).
+            "Landroid/view/WindowManager\$LayoutParams;->providedInsets",
+            "Landroid/view/InsetsFrameProvider",
             // The gesture input (system/gesture/GestureMonitor): the display's input monitor and its receiver.
             "Landroid/hardware/input/InputManager",
             "Landroid/view/InputMonitor",
