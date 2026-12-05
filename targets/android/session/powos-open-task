@@ -60,7 +60,9 @@ Prints one status line for the caller, then exits (COMMAND keeps running):
     powos-open-task: task       shown as its own task
     powos-open-task: desktop    not as a task - no window tasks (the PowOS app isn't connected to KWin, KWin not up or
                                 off the session bus: COMMAND started at once),
-                                a window KWin doesn't export, or no window in time: the caller shows the desktop
+                                a window KWin doesn't export, or no window in time: the caller shows the desktop.
+                                No window in WAIT_S while COMMAND's tree still runs (slow_start: FEX apps): "desktop",
+                                and the helper stays - "task" when its window comes, "failed" if the tree ends first
     powos-open-task: failed: exited N   COMMAND ended (it and every process it started) with no window: nothing will
                                 show. Said within GONE_GRACE_S of its end, not after WAIT_S, so the caller's placeholder
                                 says "couldn't start" with COMMAND's last output at once (exit 3). Not for Steam/games:
@@ -537,6 +539,11 @@ def session_alive(sid):
     return False
 
 
+def tree_alive(child):
+    """COMMAND [child] or anything it started still runs (its session: start_new_session) - its launch is still going."""
+    return child is not None and (child.poll() is None or session_alive(child.pid))
+
+
 def started_ms_ago():
     """How long ago (ms) this process started (/proc/self/stat starttime): the interpreter's own start before main()."""
     try:
@@ -611,18 +618,18 @@ def main():
     def watch_child(gone_at=None):
         """COMMAND ended with nothing left of it and no window of the app's came: "failed" at once, not after WAIT_S
         (Dolphin 2026-10-30 21:00: the placeholder said loading for 20 s, and the reason was nowhere)."""
-        if state["done"] or state["picked"] or state["shown"]:
+        if state["done"] or state["shown"]:
             return
         child = state["child"]
-        rc = child.poll()
-        if rc is None or session_alive(child.pid):
+        # A window picked but not shown yet (KWin may refuse its show a few times) still counts as the launch going on.
+        if state["picked"] or tree_alive(child):
             QTimer.singleShot(500, watch_child)
             return
         if gone_at is None:
             QTimer.singleShot(GONE_GRACE_S * 1000, lambda: watch_child(time.monotonic()))
             return
         state["timer"] += 1  # the WAIT_S timeout is moot now
-        finish(f"failed: exited {rc}")
+        finish(f"failed: exited {child.poll()}")
 
     def kwin(method, *call_args):
         msg = QDBusMessage.createMethodCall("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", method)
@@ -859,9 +866,21 @@ def main():
             state["timer"] += 1
             QTimer.singleShot(wait_s * 1000, lambda g=state["timer"]: g == state["timer"] and timed_out())
             return
+        if slow_start():
+            return
         if state.get("launch"):
             state.pop("launch").done(False)
         finish("task" if state["shown"] else "desktop")
+
+    def slow_start():
+        """No window in WAIT_S but COMMAND's process tree still runs (an x86 app under FEX takes its time): the launch
+        is still going, never a failure. "desktop" for the caller (folded: the desktop shows its window when it comes;
+        web windows: home's placeholder stays "starting"), and this helper stays: its window shows as a task when it
+        comes, and the tree ending with no window is "failed: exited N" (watch_child) - the caller's only failure."""
+        if game or steam_client or state["shown"] or not tree_alive(state["child"]):
+            return False
+        status("desktop")
+        return True
 
     service = Service()
     if not bus.isConnected() or not bus.registerService(name):

@@ -7,7 +7,7 @@
 // home's surface, exactly where this file measures the body every frame (position, clip, visibility, z), on the same
 // draw. Over the body the page is transparent; anything above it in the DOM paints over the app and takes its taps.
 import { effect, signal } from "@preact/signals";
-import { useLayoutEffect, useRef, useState } from "preact/hooks";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { geometryChannel, native, nextFrameId, sendGeometry } from "../apps/port.ts";
 import { powos } from "../bridge.ts";
 import { wideHome } from "../hosts/wide.ts";
@@ -87,8 +87,13 @@ export interface WebWin {
   pending?: boolean;
   /** Its element's key: a placeholder's id, kept when KWin's window takes it (the same element: no jump). */
   el?: number;
-  /** Not live in [LINUX_START] (or its app gone): "couldn't start", with the reason - its body shows it and a close. */
+  /**
+   * "Couldn't start", with the reason - its body shows it and a close: its launch's process tree ended with no window
+   * ("apps.launchfailed"), Steam's launch ended, or its offered window never drew in [LINUX_START].
+   */
   failed?: string;
+  /** A Linux launch's placeholder ([linuxPlaceholder]): when it was tapped (ms) - its "starting" line counts up from it. */
+  since?: number;
   /**
    * SL1: a game Steam is launching (PowOS's tap or Steam's own UI, "apps.launching" - [steamLaunches]): Steam reports
    * its steps and its end, so it waits [STEAM_START] (a cold Proton start under FEX takes a minute), not [LINUX_START].
@@ -169,17 +174,21 @@ async function linuxWindow(key: string, label: string, page: number): Promise<nu
   return existingWindow(key, page) ?? linuxPlaceholder(key, label, page);
 }
 
-/** How long a Linux launch's window may take to show (LW3): then "couldn't start". The gate shortens it. */
+/**
+ * How long a window KWin offered may take to draw its first frame: then "couldn't start". Never a bound on the launch
+ * itself: a tap's placeholder waits while the launch's process tree runs (FEX apps take minutes; the user 12-05: "shown
+ * as FAILED while it is still starting") and fails only when the host says the tree ended ("apps.launchfailed",
+ * powos-open-task "failed: exited N"). The gate shortens it.
+ */
 export const LINUX_START = { ms: 20_000 };
 let placeholders = 0;
 
 /** A Linux launch's placeholder window (LW3) on [page], on top, and the launch itself (the host: powos-run). */
 function linuxPlaceholder(key: string, label: string, page: number): number {
   const id = --placeholders;
-  webWins.value = [...webWins.value, { id, el: id, key, label, page, ...cascade(), pending: true }];
+  webWins.value = [...webWins.value, { id, el: id, key, label, page, ...cascade(), pending: true, since: Date.now() }];
   fillEmptyTile(page, id);
   reach(id);
-  watchStart(id);
   void powos.apps.launch(key).catch(() => update(id, { failed: "The launch failed." }));
   return id;
 }
@@ -194,8 +203,9 @@ powos.on("apps.launchfailed", ({ key, reason }: { key: string; reason?: string }
 powos.on("webwindows.failed", ({ id, reason }: { id: number; reason: string }) => update(id, { live: false, failed: reason }));
 
 /**
- * Window [id] not live in [LINUX_START] (no toplevel, or one that never drew): "couldn't start" - never forever. A
- * Steam game's ([WebWin.steam]) gets [STEAM_START] in all: Steam says itself when its launch ends ([steamLaunches]).
+ * Window [id] - KWin's window, or a Steam launch's placeholder - not live in [LINUX_START]: "couldn't start" - never
+ * forever. A Steam game's ([WebWin.steam]) gets [STEAM_START] in all: Steam says itself when its launch ends
+ * ([steamLaunches]). A tap's own placeholder has no deadline ([linuxPlaceholder]): the host ends it.
  */
 function watchStart(id: number, ms = LINUX_START.ms) {
   setTimeout(() => {
@@ -4259,7 +4269,7 @@ function Placeholder({ win, icon }: { win: WebWin; icon: string | undefined }) {
     <div class={`ww-placeholder ${win.failed ? "failed" : ""}`}>
       {icon && <img class="ww-placeholder-icon" src={icon} alt="" draggable={false} />}
       {!win.failed && <div class="ww-progress" />}
-      {!win.failed && win.phase && <div class="ww-phase">{win.phase}</div>}
+      {!win.failed && <WaitLine win={win} />}
       {win.failed && <div class="ww-failed-text">Couldn't start {win.label}. {win.failed}</div>}
       {win.failed && (
         <button class="ww-failed-close" onPointerDown={(e) => e.stopPropagation()} onClick={(e) => (e.stopPropagation(), close(win.id))}>
@@ -4268,6 +4278,22 @@ function Placeholder({ win, icon }: { win: WebWin; icon: string | undefined }) {
       )}
     </div>
   );
+}
+
+/** Under the progress line: Steam's phase, else a tap's launch time ([Starting]). */
+function WaitLine({ win }: { win: WebWin }) {
+  if (win.phase) return <div class="ww-phase">{win.phase}</div>;
+  return win.pending && win.since != null ? <Starting since={win.since} /> : null;
+}
+
+/** A launch still going: "Starting - N s", counting up while its process tree runs (the host says when it ends). */
+function Starting({ since }: { since: number }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, []);
+  return <div class="ww-phase">Starting - {Math.max(0, Math.round((now - since) / 1000))} s</div>;
 }
 
 /**

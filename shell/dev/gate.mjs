@@ -15540,29 +15540,45 @@ async function lw3Alts() {
   return fails;
 }
 
-/** LW3: no window in LINUX_START - "couldn't start" with a close; a tap again is a new try. */
+/**
+ * LW3 / slow starts (the user 12-05: a slow FEX app "shown as FAILED while it is still starting"): no deadline on a
+ * launch - well past LINUX_START its placeholder still says "Starting - N s"; only the host's word that its process
+ * tree ended ("apps.launchfailed") makes it "couldn't start", with a close.
+ */
 async function lw3Timeout() {
-  const { S, W, g, els, wait } = await window.__lw3f.lw3Env();
+  const { S, W, els, wait } = await window.__lw3f.lw3Env();
   W.webWins.value = [];
   W.LINUX_START.ms = 200;
   await S.launch("l:org.kde.kate");
-  await wait(400);
+  await wait(1300);
   await window.__gw.settled();
   const w = W.webWins.value.find((v) => v.key === "l:org.kde.kate");
-  return [!(w?.failed && els("l:org.kde.kate")[0]?.querySelector(".ww-failed-close")) && `no "couldn't start" after the timeout: ${JSON.stringify(w)}`].filter(Boolean);
+  const phase = els("l:org.kde.kate")[0]?.querySelector(".ww-phase")?.textContent ?? "";
+  const fails = [
+    w?.failed && `a launch still running was shown as failed after LINUX_START: ${JSON.stringify(w)}`,
+    !/^Starting - [1-9]\d* s$/.test(phase) && `the waiting placeholder shows no live "Starting - N s" (${JSON.stringify(phase)})`,
+  ];
+  return [...fails, ...(await window.__lw3f.lw3TreeEnded())].filter(Boolean);
+}
+
+/** [lw3Timeout]'s end: the host says the launch's tree ended with no window - "couldn't start" with a close. */
+async function lw3TreeEnded() {
+  const { W, els } = await window.__lw3f.lw3Env();
+  window.__mockEvents.emit("apps.launchfailed", { key: "l:org.kde.kate", reason: "It exited 1 with no window" });
+  await window.__gw.settled();
+  const w = W.webWins.value.find((v) => v.key === "l:org.kde.kate");
+  return [!(w?.failed && els("l:org.kde.kate")[0]?.querySelector(".ww-failed-close")) && `no "couldn't start" once the host said the launch ended: ${JSON.stringify(w)}`];
 }
 
 /** LW3: a tap on an app that couldn't start is a new try (a stuck window never blocks the app). */
 async function lw3Retry() {
-  const { S, W, g, wait } = await window.__lw3f.lw3Env();
+  const { S, W, g } = await window.__lw3f.lw3Env();
   const fails = [];
   W.LINUX_START.ms = 600_000;
   const n = g.launched.length;
   await S.launch("l:org.kde.kate");
   const kate = W.webWins.value.filter((v) => v.key === "l:org.kde.kate");
   fails.push(!(g.launched.length === n + 1 && kate.length === 1 && !kate[0].failed) && "a tap on an app that couldn't start did not launch it again");
-  W.LINUX_START.ms = 200;
-  await wait(400);
   return fails.filter(Boolean);
 }
 
@@ -15745,7 +15761,7 @@ async function lw3End() {
 }
 
 /** The LW3 run's steps into the page (window.__lw3f); evaluates to []. */
-const LW3_HELPERS = `(window.__lw3f = { ${[lw3Env, lw3Launch, lw3Offer, lw3Alts, lw3Timeout, lw3Retry, lw3BadExec, lw3HostFailed, lw3SteamLaunch, lw3SteamPhase, lw3Fills, lw3SteamTaken, lw3GameBar, lw3SteamEnded, lw3SteamFolded, lw3End].map((f) => `${f.name}: ${f}`).join(", ")} }, [])`;
+const LW3_HELPERS = `(window.__lw3f = { ${[lw3Env, lw3Launch, lw3Offer, lw3Alts, lw3Timeout, lw3TreeEnded, lw3Retry, lw3BadExec, lw3HostFailed, lw3SteamLaunch, lw3SteamPhase, lw3Fills, lw3SteamTaken, lw3GameBar, lw3SteamEnded, lw3SteamFolded, lw3End].map((f) => `${f.name}: ${f}`).join(", ")} }, [])`;
 
 /**
  * N1 (docs/WEB_WINDOWS.md "Native-glued windows"; the user, 11-07: "the pages should have the windows absolutely glued
@@ -16519,8 +16535,8 @@ try {
 
   }
   // LW3 (the user, 2026-10-30: "they shoulf have a splash screen"): a Linux launch on the unfolded home with web
-  // windows on shows its placeholder window at once; KWin's offer with its key takes it (the same element); a launch
-  // that fails, or no window in LINUX_START, shows "couldn't start" with a close. Renders: /cache/lw3-*.png.
+  // windows on shows its placeholder window at once; KWin's offer with its key takes it (the same element); a slow
+  // launch stays "Starting - N s"; one that fails (the host: its tree ended) shows "couldn't start" with a close. Renders: /cache/lw3-*.png.
   runs.push(open(browser, `${ORIGIN}/index.html`, "linux-splash", { width: 821, height: 883 }).then((r) => whenReady(r, async () => {
     const shot = (name) => r.page.screenshot({ path: `/cache/lw3-${name}.png` });
     await r.page.evaluate(LW3_HELPERS);
