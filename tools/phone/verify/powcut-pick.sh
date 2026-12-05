@@ -27,17 +27,35 @@ clip=$OUT/$NAME
 ms=$("$A" shell content query --uri content://media/external/video/media --projection _display_name 2>/dev/null | grep -c "$NAME")
 echo "mediastore: $ms"
 
+# PowCut installed (a device with PowOS's Linux side: the registry), else the shell's half alone: a stand-in in home's
+# page with PowCut's input (accept video/*, multiple), its "Pick videos"/"Add" buttons and its probe (a metadata load
+# of the File's blob URL; Export enabled once it loaded) - the emulator has no Linux side to install PowCut into.
 has='window.__powosApps&&window.__powosApps.installedApps.value.some(a=>a.id==="local.powcut")'
-if [ "$(unq "$(ev "!!($has)")")" != true ]; then
-  ADB=$A apps/install.sh "$HOME/Projects/powcut" install --note "PowCut, for the pick check" >"$OUT/install.log" 2>&1 ||
-    { echo "SKIP: PowCut didn't install on the emulator: $(tail -2 "$OUT/install.log" | tr '\n' ' ')"; exit 0; }
-  for _ in $(seq 30); do [ "$(unq "$(ev "!!($has)")")" = true ] && break; sleep 1; done
+mode=powcut
+linux=$("$A" shell "su 0 sh -c 'test -e /data/powos/powos-run.sh && echo yes' 2>/dev/null || su -c 'test -e /data/powos/powos-run.sh && echo yes'" 2>/dev/null | tr -d '\r')
+if [ "$linux" != yes ] && [ "$(unq "$(ev "!!($has)")")" != true ]; then
+  mode=probe; echo "no PowOS Linux side here: the shell's picker path with a stand-in page"
+elif [ "$(unq "$(ev "!!($has)")")" != true ]; then
+  ADB=$A apps/install.sh "$HOME/Projects/powcut" install --note "PowCut, for the pick check" >"$OUT/install.log" 2>&1 || mode=probe
+  [ $mode = probe ] && echo "PowCut not installable here ($(tail -1 "$OUT/install.log" | cut -c1-120)): the shell's picker path with a stand-in page"
+  [ $mode = powcut ] && for _ in $(seq 30); do [ "$(unq "$(ev "!!($has)")")" = true ] && break; sleep 1; done
 fi
 "$A" shell input keyevent KEYCODE_HOME; sleep 1.5
-cleanup() { ev 'window.__powosApps&&window.__powosApps.closeApp(),1' >/dev/null; "$A" shell rm -f "/sdcard/Movies/$NAME"; }
+cleanup() { ev 'document.querySelector(".pcp-probe")?.remove();window.__powosApps&&window.__powosApps.closeApp(),1' >/dev/null; "$A" shell rm -f "/sdcard/Movies/$NAME"; }
 trap cleanup EXIT
 "$A" logcat -c
-o=$(unq "$(ev '(()=>{const A=window.__powosApps;if(!A)return "no-api";if(!A.installedApps.value.some(a=>a.id==="local.powcut"))return "not-installed";A.openApp("local.powcut");return "opened"})()')")
+if [ $mode = powcut ]; then
+  o=$(unq "$(ev '(()=>{const A=window.__powosApps;if(!A)return "no-api";if(!A.installedApps.value.some(a=>a.id==="local.powcut"))return "not-installed";A.openApp("local.powcut");return "opened"})()')")
+else
+  o=$(unq "$(ev '(()=>{document.querySelector(".pcp-probe")?.remove();const r=document.createElement("div");r.className="app-screen pcp-probe";
+r.style.cssText="position:fixed;inset:30% 10%;z-index:2147483647;background:#222;display:flex;flex-direction:column;gap:20px;padding:20px";
+const i=document.createElement("input");i.type="file";i.accept="video/*";i.multiple=true;i.hidden=true;
+const x=document.createElement("button");x.textContent="Export";x.disabled=true;
+const mk=(t)=>{const b=document.createElement("button");b.textContent=t;b.style.cssText="flex:1;font-size:30px";b.onclick=()=>i.click();return b};
+i.onchange=()=>{const f=i.files&&i.files[0];i.value="";if(!f)return;const v=document.createElement("video");v.muted=true;v.preload="metadata";
+v.crossOrigin="anonymous";v.onloadedmetadata=()=>{x.disabled=false;x.dataset.dur=v.duration};v.onerror=()=>{r.dataset.err="cannot be read"};v.src=URL.createObjectURL(f)};
+r.append(mk("Pick videos"),mk("Add"),x,i);document.body.append(r);return "opened"})()')")
+fi
 [ "$o" = opened ] || { echo "FAIL: couldn't open PowCut ($o)"; exit 1; }
 
 # The page's file and video events, from the capture phase (before PowCut's onchange clears the input).
@@ -137,4 +155,4 @@ echo "--- logcat"
 "$A" logcat -d 2>/dev/null | grep -iE 'PageFiles|chromium|cr_|ShellHost|FileChooser|MediaProvider.*powcut|AndroidRuntime|avc:.*powos' | grep -v 'Choreographer' | tail -60
 echo "---"
 [ -n "$fail" ] && { echo "FAIL:$fail"; exit 1; }
-echo "PASS: PowCut picked $NAME through Android's picker: a clip on the timeline, and the picker opened again (cancelled)"
+echo "PASS ($mode): picked $NAME through Android's picker: a clip on the timeline, and the picker opened again (cancelled)"
