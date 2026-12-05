@@ -62,6 +62,15 @@ import json, os, sys, time
 S = os.environ["FAKE_STATE"]
 st = json.load(open(S))
 def save(): json.dump(st, open(S, "w"))
+
+
+def on_kb_button(a):
+    """A tap on the keyboard button toggles the keyboard; one on the window's body (outside kb_button_rect, when the
+    test gives it) leaves it up and bound - home's SystemIME.reclaimFocus hands the keyboard back to the window."""
+    r = st.get("kb_button_rect")
+    if not r: return True
+    x, y = int(float(a[1])), int(float(a[2]))
+    return r[0] <= x < r[0] + r[2] and r[1] <= y < r[1] + r[3]
 me, a = os.path.basename(sys.argv[0]), sys.argv[1:]
 def stamp(): t = time.time(); return time.strftime("%m-%d %H:%M:%S", time.localtime(t)) + f".{int(t * 1000) % 1000:03d}"
 uid = int(os.environ.get("FAKE_UID", "2000"))
@@ -109,7 +118,7 @@ elif me == "settings":
 elif me == "input":
     if a[:2] == ["keyevent", "KEYCODE_BACK"]: st["dream"] = None; st["ime_shown"] = False
     if a[:1] == ["tap"] and st.get("tap_ends_dream", True): st["dream"] = None  # a dream ends on a touch
-    if a[:1] == ["tap"] and st.get("kb_button") and st.get("wins"):  # the title bar's keyboard button (toggleKeyboard)
+    if a[:1] == ["tap"] and st.get("kb_button") and st.get("wins") and on_kb_button(a):  # the title bar's keyboard button (toggleKeyboard)
         up = not st.get("ime_shown")
         if st["kb_button"] == "up-only": up = True
         st["ime_shown"] = up; st["ime_bound"] = up

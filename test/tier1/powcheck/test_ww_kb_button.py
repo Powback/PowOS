@@ -22,14 +22,14 @@ class WwKbButton(CheckRun):
         os.chmod(user, 0o755)
         dom = {'.webwindow[data-wwid="7"]': [{"rect": [100, 100, 600, 300], "children": {
             '.ww-button[aria-label="Keyboard"]': [{"rect": [500, 100, 40, 40]}]}}]}
-        self.f.set(dom={"home": dom}, size0="1116x2484", **{"kb_button": True, **state})
+        self.f.set(dom={"home": dom}, size0="1116x2484", **{"kb_button": True, "kb_button_rect": [500, 100, 40, 40], **state})
         return self.f.run([sys.executable, str(ROOT / "tools/phone/verify/ww-kb-button.py"), os.path.join(self.tmp, "o")],
                           env={**os.environ, **self.f.env, "POWCHECK_USER": user, "POWCHECK_BUDGET_S": "60"})
 
     def test_ww_kb_button_pass(self):
         r = self.kb()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        self.assertIn("committed into w7 through the keyboard's input connection", r.stdout)
+        self.assertIn("committed into w7 through the input connection the keyboard serves after the tap", r.stdout)
         self.assertIn("PASS: down: the second tap put the keyboard down", r.stdout)
         st = self.f.state()
         self.assertFalse(st.get("ime_shown"))
