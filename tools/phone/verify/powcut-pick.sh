@@ -73,7 +73,7 @@ tapb() {
 if(b){const r=b.getBoundingClientRect(),k=devicePixelRatio;return Math.round((r.x+r.width/2)*k)+' '+Math.round((r.y+r.height/2)*k)}await new Promise(r=>setTimeout(r,250))}return 'none'})()")")
   [ "$r" != none ] && [ -n "$r" ] || { echo "no button '$1' ($r)"; return 1; }
   echo "tap '$1' at [$r]"
-  # shellcheck disable=SC2086
+  # shellcheck disable=SC2046
   "$A" shell input tap $(printf %s "$r" | tr -cd '0-9 ')
 }
 top() { "$A" shell dumpsys activity activities 2>/dev/null | grep -m1 -E 'topResumedActivity|mResumedActivity' | tr -d '\r'; }
