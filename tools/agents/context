@@ -1003,15 +1003,13 @@ def main():
             json.dump(res, open(cfile, 'w'))
         except OSError:
             pass
+    # --brief: the brief heads the pack, in the file too (12-05: `--brief - --out X.pack.md` wrote the pack alone - two
+    # agents were pointed at a file without their brief and had to find the brief's .txt themselves).
+    text = brief.rstrip() + '\n\n' + res['pack'] if a.brief else res['pack']
     if a.out:
         with open(a.out, 'w') as f:
-            f.write(res['pack'])
-    if a.json:
-        print(json.dumps(res))
-    elif a.brief:
-        print(brief.rstrip() + '\n\n' + res['pack'])
-    else:
-        print(res['pack'])
+            f.write(text)
+    print(json.dumps(res) if a.json else text)
     print(f"context: {toks(res['pack'])} tok, {len(res['files'])} files", file=sys.stderr)
 
 
