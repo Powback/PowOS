@@ -6,7 +6,9 @@
 # when it is installed, XIM apps reach it through ibus-daemon --xim (XMODIFIERS=@im=ibus, plasma-workspace env
 # powos-ime.sh). This program runs ibus-daemon and is its panel, the one process IBus tells which input context has
 # the focus; it passes that on to KWin (org.kde.KWin /org/powos/Keyboard SetX11TextFocus, patch 0016), which shows or
-# hides Android's keyboard. Typed text goes back as key events (KWin's InputMethod without text-input).
+# hides Android's keyboard. Typed text comes back as text: KWin's X11Commit signal (patch 0077, while an X11 field has
+# the focus) -> this panel's commit_text -> IBus commits it to the focused input context (XIM / IBus IM module), so any
+# character reaches the app whatever its keyboard layout (key events made from KWin's layout typed @ as " in Wine).
 #
 # Started by the session's autostart (/etc/xdg/autostart/ibus.desktop, ours). Log: $XDG_RUNTIME_DIR/powos-ime-bridge.log
 import signal
@@ -72,6 +74,15 @@ class Bridge:
         self.tell_kwin(False)
         return False
 
+    def x11_commit(self, _conn, _sender, _path, _iface, _member, params):
+        if self.panel:
+            self.panel.commit_text(IBus.Text.new_from_string(params.unpack()[0]))
+
+    def listen_kwin(self):
+        self.session.signal_subscribe(
+            "org.kde.KWin", "org.powos.Keyboard", "X11Commit", "/org/powos/Keyboard", None,
+            Gio.DBusSignalFlags.NONE, self.x11_commit)
+
     def connected(self, bus):
         # The panel: IBus calls FocusIn/FocusOut on whoever owns org.freedesktop.IBus.Panel (no panel of its own:
         # --panel=disable), the focused context first.
@@ -89,6 +100,7 @@ def main():
     IBus.init()
     bus = IBus.Bus()
     bridge = Bridge()
+    bridge.listen_kwin()
     loop = GLib.MainLoop()
 
     def daemon_gone(pid, status):

@@ -1,0 +1,156 @@
+diff --git a/src/backends/anland/anland_backend.cpp b/src/backends/anland/anland_backend.cpp
+index 94a8778..f9e260d 100644
+--- a/src/backends/anland/anland_backend.cpp
++++ b/src/backends/anland/anland_backend.cpp
+@@ -253,7 +253,8 @@ bool AnlandBackend::initialize()
+         });
+         // X11 apps (Xwayland: no text-input): powos-ime-bridge calls SetX11TextFocus on IBus's focus changes.
+         if (!QDBusConnection::sessionBus().registerObject(QStringLiteral("/org/powos/Keyboard"), this,
+-                                                          QDBusConnection::ExportScriptableSlots)) {
++                                                          QDBusConnection::ExportScriptableSlots
++                                                              | QDBusConnection::ExportScriptableSignals)) {
+             qCWarning(KWIN_ANLAND) << "Android keyboard: /org/powos/Keyboard not registered - X11 text fields won't show it";
+         }
+     }
+@@ -786,9 +787,8 @@ void AnlandBackend::updateConsumerKeyboard(bool showRequested, const char *why)
+     }
+     // An X11 text field: IBus has the focus in one (SetX11TextFocus) and the keyboard focus is Xwayland's, so a
+     // focus IBus reported late can't bring the keyboard up over a Wayland window.
+-    if (!active && m_x11TextFocus) {
+-        SurfaceInterface *keyboardSurface = seat->focusedKeyboardSurface();
+-        active = keyboardSurface && keyboardSurface->client() == waylandServer()->xWaylandConnection();
++    if (!active) {
++        active = x11TextFocused();
+     }
+     // A request counts until the text field it was for has the focus (as KWin's m_shouldShowPanel): Qt enables
+     // text input before the surface gets the keyboard focus, so opening the launcher's search asked first and became
+@@ -802,6 +802,15 @@ void AnlandBackend::updateConsumerKeyboard(bool showRequested, const char *why)
+     setConsumerKeyboard(want, why);
+ }
+ 
++bool AnlandBackend::x11TextFocused() const
++{
++    if (!m_x11TextFocus) {
++        return false;
++    }
++    SurfaceInterface *keyboardSurface = waylandServer()->seat()->focusedKeyboardSurface();
++    return keyboardSurface && keyboardSurface->client() == waylandServer()->xWaylandConnection();
++}
++
+ void AnlandBackend::SetX11TextFocus(bool focused)
+ {
+     m_x11TextFocus = focused;
+@@ -986,27 +995,33 @@ void AnlandBackend::sendClipboardToKWin(const QByteArray &text)
+ // ---------------------------------------------------------------------------
+ 
+ /*
+- * Inject UTF-8 text the consumer's IME committed into the focused KWin client.
+- *
+- * The pipeline is IME -> compositor -> app. The consumer's Android keyboard is
+- * the IME; this hands the committed text to KWin's InputMethod at exactly the
+- * point a zwp_input_method_v1 commit_string arrives (InputMethod::commitText ->
+- * commitString). KWin then owns delivery: to the focused text-input client
+- * (text-input v1/v2/v3, carrying CJK / emoji) or as synthesized key events when
+- * the client has no text-input interface. We deliberately do not write to the
+- * client's text-input ourselves — this code is not the compositor's IME router.
++ * Text the Android keyboard committed (the desktop's consumer or a window task's) goes to the focused text field AS
++ * TEXT, never as key presses guessed from KWin's keymap:
++ * - an X11 text field (IBus has the focus in one: SetX11TextFocus, and the keyboard focus is Xwayland's): X11Commit
++ *   to powos-ime-bridge, which commits it through IBus (XIM / IBus IM modules) - X11 has no text-input, and KWin's
++ *   own fallback (InputMethod::commitString -> forwardKeySym) types a keycode of KWin's layout with its modifiers
++ *   as wl_keyboard state, which the app reads with its own layout (Wine: Windows' kbd tables, so US Shift+2 for @
++ *   came out as GB's "), and a character KWin's layout lacks (æøå) as a keymap swap Xwayland never applies in time;
++ * - anything else: KWin's InputMethod, at the point a zwp_input_method_v1 commit_string arrives (text-input v2/v3).
+  */
+-void AnlandBackend::sendTextInputToKWin(const QByteArray &text)
++void AnlandBackend::commitText(const QString &text)
+ {
+-    if (m_inFallback)
++    if (text.isEmpty()) {
+         return;
+-
+-    const QString str = QString::fromUtf8(text);
+-    if (str.isEmpty())
++    }
++    if (x11TextFocused()) {
++        Q_EMIT X11Commit(text);
+         return;
+-
++    }
+     if (InputMethod *im = kwinApp()->inputMethod()) {
+-        im->commitText(str);
++        im->commitText(text);
++    }
++}
++
++void AnlandBackend::sendTextInputToKWin(const QByteArray &text)
++{
++    if (!m_inFallback) {
++        commitText(QString::fromUtf8(text));
+     }
+ }
+ 
+diff --git a/src/backends/anland/anland_backend.h b/src/backends/anland/anland_backend.h
+index 304bdbe..ea84756 100644
+--- a/src/backends/anland/anland_backend.h
++++ b/src/backends/anland/anland_backend.h
+@@ -168,6 +168,15 @@ public Q_SLOTS:
+     // powos-ime-bridge (the session's IBus panel) reports IBus's input-context focus here over D-Bus.
+     Q_SCRIPTABLE void SetX11TextFocus(bool focused);
+ 
++Q_SIGNALS:
++    // PowOS: text the Android keyboard committed while an X11 text field has the focus; powos-ime-bridge commits it
++    // through IBus to that field (AnlandBackend::commitText).
++    Q_SCRIPTABLE void X11Commit(const QString &text);
++
++public:
++    /** The Android keyboard's committed text (the desktop's or a window task's), to the focused text field. */
++    void commitText(const QString &text);
++
+ private:
+     void sendClipboardToConsumer(const QByteArray &text);
+     void sendClipboardToKWin(const QByteArray &text);
+@@ -209,6 +218,7 @@ private:
+     // or the desktop's (surface 0).
+     QPointer<AnlandWindowTask> m_keyboardTask;
+     bool m_keyboardOnTask = false;
++    bool x11TextFocused() const; // an X11 text field has IBus's focus and Xwayland the keyboard's
+     bool m_x11TextFocus = false; // SetX11TextFocus: an X11 text field has IBus's focus
+     QElapsedTimer m_showRequestedAt; // a client's last request to show the keyboard (see updateConsumerKeyboard)
+ };
+diff --git a/src/backends/anland/anland_window_task.cpp b/src/backends/anland/anland_window_task.cpp
+index 57eeded..25f29bf 100644
+--- a/src/backends/anland/anland_window_task.cpp
++++ b/src/backends/anland/anland_window_task.cpp
+@@ -16,7 +16,6 @@
+ #include "core/rendertarget.h"
+ #include "core/renderviewport.h"
+ #include "effect/effect.h"
+-#include "inputmethod.h"
+ #include "main.h"
+ #include "opengl/eglcontext.h"
+ #include "opengl/eglnativefence.h"
+@@ -1797,8 +1796,8 @@ void AnlandWindowTask::processInputEvent(const InputEvent &ev)
+         directReleased(ev.input_action.action);
+         break;
+     case INPUT_TYPE_TEXT_INPUT: {
+-        // The task's own Android keyboard committed text (window-ime): into KWin's input method, as the desktop's
+-        // (AnlandBackend::sendTextInputToKWin) - to the focused text field, this window's while its task has the focus.
++        // The task's own Android keyboard committed text (window-ime): as the desktop's (AnlandBackend::commitText),
++        // to the focused text field - this window's while its task has the focus.
+         const uint32_t size = ev.text_input.size;
+         if (size == 0 || size > 65536) {
+             break;
+@@ -1807,11 +1806,7 @@ void AnlandWindowTask::processInputEvent(const InputEvent &ev)
+         if (poll_input_event_extend_data(m_display, text.data(), size, 5000) != 1) {
+             break;
+         }
+-        const QString str = QString::fromUtf8(text);
+-        InputMethod *im = kwinApp()->inputMethod();
+-        if (im && !str.isEmpty()) {
+-            im->commitText(str);
+-        }
++        m_tasks->backend()->commitText(QString::fromUtf8(text));
+         break;
+     }
+     default:
