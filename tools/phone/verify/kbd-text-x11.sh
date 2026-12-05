@@ -9,12 +9,14 @@
 # text-input for Konsole; X11Commit -> powos-ime-bridge -> IBus for xterm, kwin patch 0077). PASS: both files read
 # exactly "@æøå". Exit 0 PASS, 1 FAIL, 3 not now / a KWin without 0077.
 set -uo pipefail
+# shellcheck disable=SC2034 # NAME and T0 are wwc-lib.sh's (its OUT dir, touched())
 NAME=kbd-text-x11; . "$(dirname "$0")/wwc-lib.sh"
 WANT='@æøå'
 kw=$(ww_us 'pacman -Q kwin' | tail -1)
 case $(wwc_ses 'dbus-send --session --print-reply --dest=org.kde.KWin /org/powos/Keyboard org.freedesktop.DBus.Introspectable.Introspect') in
   *X11Commit*) ;; *) echo "SKIP running KWin ($kw) has no X11Commit (patch 0077 loads with the next session)"; exit 3 ;; esac
 s=$("$T/idle.sh"); case $s in *screen=Awake*) ;; *) echo "SKIP screen not on ($s)"; exit 3 ;; esac
+# shellcheck disable=SC2034
 T0=$SECONDS
 wwc_extra() { wwc_ses 'pkill -f powos-kbt-; rm -f /tmp/powos-kbt-*.txt; true' >/dev/null; }
 # case <name> <command line that runs the reader $R in a fresh terminal window>
