@@ -335,8 +335,11 @@ files_json=$(printf '"%s",' "$@"); files_json="[${files_json%,}]"
 json_note=$(printf '%s' "$note" | tr -d '\n\r\t' | sed 's/\\/\\\\/g; s/"/\\"/g' | cut -c1-300)
 manifest=$(printf '{"at":%s,"files":%s,"note":"%s","from":"%s","test":%s,"testTo":"%s","silent":%s}' "$(date +%s)" "$files_json" "$json_note" "$(hostname -s 2>/dev/null || echo mac)" "$([ -n "$test" ] && echo true || echo false)" "$test_to" "$([ -n "$silent" ] && echo true || echo false)" | base64 | tr -d '\n')
 as_app "rm -rf files/shell-prev && echo $manifest | base64 -d > files/shell-push.json"
-# Only a push whose tree is known: a test/ push leaves the layer's stamp as it is.
-case "${POWOS_PUSH_LAYER:-}" in [0-9]*\ [0-9a-f]*) only_test "$@" || as_app "echo '$POWOS_PUSH_LAYER' > files/shell-layer.txt" ;; esac
+# Only a push whose tree is known: a test/ push leaves the layer's stamp as it is. Unquoted on purpose: as_app wraps its
+# command in single quotes, so the old `echo '<stamp>'` closed them - su ran `echo <time>` alone and no push since
+# 10-31 wrote the stamp (12-05: the app then marked the page with the APK's commit, and the ship service re-pushed the
+# same shell every loop turn). The value is checked to be "<digits> <40 hex>" first.
+[[ "${POWOS_PUSH_LAYER:-}" =~ ^[0-9]+\ [0-9a-f]{40}$ ]] && { only_test "$@" || as_app "echo $POWOS_PUSH_LAYER > files/shell-layer.txt"; }
 # Atomic: every file staged on the phone first (one adb push of a tar, unpacked into files/shell-staging - the same
 # filesystem as files/shell), then all of them renamed into files/shell in one call, between files/shell/.pushing
 # written (echo, a CLOSE_WRITE - touch only opens it read-only) and removed. A page reloads once, on the whole push:

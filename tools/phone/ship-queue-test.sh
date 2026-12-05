@@ -48,10 +48,10 @@ case "$all" in
     sh=$(vol /shell "$@"); pc=""; prev=""; rest=(); seen=""
     for a in "$@"; do
       [ -n "$seen" ] && rest+=("$a")
-      [ "$prev" = -e ] && case "$a" in POWOS_PUSH_COMMITS=*) pc=${a#POWOS_PUSH_COMMITS=} ;; esac
+      [ "$prev" = -e ] && case "$a" in POWOS_PUSH_COMMITS=*) pc=${a#POWOS_PUSH_COMMITS=} ;; POWOS_PUSH_LAYER=*) pl=${a#POWOS_PUSH_LAYER=} ;; esac
       [ "$a" = _ ] && seen=1; prev=$a
     done
-    cd "$sh" && POWOS_GATE_DONE=1 POWOS_PUSH_COMMITS="$pc" exec bash push.sh "${rest[@]}" ;;
+    cd "$sh" && POWOS_GATE_DONE=1 POWOS_PUSH_COMMITS="$pc" POWOS_PUSH_LAYER="${pl:-}" exec bash push.sh "${rest[@]}" ;;
 esac
 exit 0
 EOF
@@ -486,6 +486,25 @@ rm -f "$HOME/gate-down"
 for _ in $(seq 150); do [ -s "$Q/gate-deferred/postgate" ] || [ -s "$Q/postgate.pid" ] || break; sleep 0.2; done
 [ "$(grep -c '^GATE' "$LOG")" = 2 ] && [ ! -s "$Q/gate-deferred/postgate" ] && [ ! -e "$Q/postgate-failed" ] && ! grep -q '^MAIL' "$LOG" &&
   ok "gate machine back: the post-deploy gate runs again and passes" || { bad "post-gate not retried: $(grep -c '^GATE' "$LOG") gates"; cat "$LOG"; tail -8 "$Q/runner.log"; }
+
+# 18. 12-05 15:36-15:52 (8256b83f7, 8 pushes): a shell-only tip ships while its APK waits (hold-apk); the page's own
+#     commit mark (served_shell, window.__powosShellCommit) stays at the installed APK's - the screen is off, so the
+#     page reloads only when it shows - while the pushed layer's stamp (files/shell-layer.txt) is already the tip.
+#     Exactly ONE shell push: the stamp on disk says what the phone serves next, re-pushing changes nothing.
+for _ in $(seq 150); do [ -n "$(cat "$Q/runner.lock/pid" 2>/dev/null)" ] || break; sleep 0.2; done
+: > "$LOG"; touch "$HOME/hold-apk"
+# the mark: the installed APK's while the page is hidden (until the install restarts it), then what the stamps serve
+printf '#!/bin/bash\nif [ -e "$HOME/hold-apk" ]; then cat "$HOME/.cache/powos-installed-commit"; else cut -d" " -f2 "$PHONE/files/shell-layer.txt"; fi\n' > "$T/bin/served-stale"
+printf '#!/bin/bash\ncat "$PHONE/files/shell-layer.txt"\n' > "$T/bin/layer-read"; chmod +x "$T/bin/served-stale" "$T/bin/layer-read"
+( export SHIP_SERVED_CMD=$T/bin/served-stale SHIP_LAYER_CMD=$T/bin/layer-read
+  land targets/android/app/Main.kt 'class Main18' "kt18"; req --note "eighteen apk"
+  for _ in $(seq 100); do grep -q '^APKSTART' "$LOG" && break; sleep 0.2; done
+  land shell/ui/a.tsx 'export const a = 18' "a18"; req --note "eighteen shell" ); t18=$(tip)
+for _ in $(seq 100); do grep -q 'a = 18' "$PHONE/files/shell/ui/a.tsx" && break; sleep 0.2; done; sleep 4   # ~20 loop turns
+[ "$(grep -c '^PUSH' "$LOG")" = 1 ] && grep -q "$t18" "$PHONE/files/shell-layer.txt" && ! grep -q "${t18:0:9}: the phone serves" "$Q/runner.log" &&
+  ok "APK pending + shell-only tip, page mark stale: exactly one shell push" || { bad "shell re-shipped: $(grep -c '^PUSH' "$LOG") pushes"; tail -12 "$Q/runner.log"; }
+rm -f "$HOME/hold-apk"
+drained 60 && grep -q "^APK [0-9a-f]* svc=1 --note eighteen apk" "$LOG" && ok "its APK then installs" || { bad "APK after 18"; cat "$LOG"; tail -8 "$Q/runner.log"; }
 
 for _ in $(seq 75); do [ -n "$(cat "$Q/runner.lock/pid" 2>/dev/null)" ] || break; sleep 0.2; done
 runner_left=$(cat "$Q/runner.lock/pid" 2>/dev/null)

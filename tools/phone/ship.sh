@@ -672,6 +672,24 @@ run)
       o=$(CDP_TIMEOUT_S=15 "$SR/tools/phone/cdp.sh" eval home 'window.__powosShellCommit || ""' 2>/dev/null) || true; fi
     c=$(echo "$o" | grep -oE '[0-9a-f]{40}' | head -1)
     [ -n "$c" ] && git cat-file -e "$c^{commit}" 2>/dev/null && echo "$c"; }
+  # stored_shell: the commit the phone serves on the page's NEXT load, from its files - ShellSource's own rule on the
+  # stamps: the shipped layer's (files/shell-layer.txt, written by every push) when it is at least as new as the
+  # installed APK's shell (shell-build.txt = the installed commit's "%ct %H"), else the APK's. Empty when unreadable.
+  # Why (12-05 15:36-15:52, 8256b83f7): served_shell is the page's mark, set when the page loads; a push to a hidden
+  # page (screen off, an app in front) reloads it only once it shows, so the mark kept the installed APK's 8819b84b5
+  # and every loop turn re-pushed the same two files (8 times in 16 min, each a reload queued on the user's phone).
+  # Off in tests (SHIP_DIR) unless SHIP_LAYER_CMD stands in for the read.
+  stored_shell() { local o l lt it
+    if [ -n "${SHIP_LAYER_CMD:-}" ]; then o=$($SHIP_LAYER_CMD 2>/dev/null) || true
+    else [ -z "${SHIP_DIR:-}" ] || return 0
+      o=$("$SR/tools/phone/adb.sh" shell "su -c 'cat /data/data/com.powos.app/files/shell-layer.txt 2>/dev/null; echo end'" 2>/dev/null) || return 0
+      case "$o" in *end*) ;; *) return 0 ;; esac; fi
+    l=$(echo "$o" | grep -oE '^[0-9]+ [0-9a-f]{40}' | head -1)
+    [ -n "$inst" ] && git cat-file -e "$inst^{commit}" 2>/dev/null || return 0
+    [ -n "$l" ] || { echo "$inst"; return 0; }   # no layer stamp: an install reset it - the APK's own shell
+    lt=${l%% *}; l=${l#* }; it=$(git log -1 --format=%ct "$inst")
+    git cat-file -e "$l^{commit}" 2>/dev/null || return 0
+    if [ "$lt" -ge "$it" ]; then echo "$l"; else echo "$inst"; fi; }
   # shell_check WHAT TIP: after an install, the shell the phone renders must contain the latest shipped shell (the
   # "live" record before the install, $1 here: LIVE). Older = SHELL BEHIND, marked as window_gate marks a FAIL (the
   # APK failed, shipped.log, a mail) and the newer shell re-applied at once by a silent request. Returns 1 on a FAIL.
@@ -1030,11 +1048,18 @@ run)
       d=; [ -n "$base" ] && git cat-file -e "$base^{commit}" 2>/dev/null && d=$(delta "$base" "$T")
       # "Nothing differs" only against what the phone SERVES (served_shell), never the record alone: a record ahead of
       # the rendered shell (an install left an older one) diffs from the rendered commit instead.
+      # The page's mark lags a push until the page reloads (stored_shell above): the files on the phone decide - what
+      # the next load serves - and the mark alone only when they can't be read.
       if [ -z "$d" ] && [ -n "$base" ]; then
         sv=$(served_shell)
         if [ -n "$sv" ] && [ "$sv" != "$base" ] && ! git merge-base --is-ancestor "$T" "$sv" 2>/dev/null; then
-          echo "$(date +%T) ${T:0:9}: the phone serves ${sv:0:9}, not the recorded ${base:0:9} - shipping the difference from what it serves"
-          base=$sv; d=$(delta "$base" "$T")
+          sd=$(stored_shell); [ -n "$sd" ] || sd=$sv
+          if [ "$sd" != "$base" ] && ! git merge-base --is-ancestor "$T" "$sd" 2>/dev/null && [ -n "$(delta "$sd" "$T")" ]; then
+            echo "$(date +%T) ${T:0:9}: the phone serves ${sd:0:9}, not the recorded ${base:0:9} - shipping the difference from what it serves"
+            base=$sd; d=$(delta "$base" "$T")
+          elif [ "$(cat "$Q/served-lag" 2>/dev/null)" != "$T $sv" ]; then echo "$T $sv" > "$Q/served-lag"
+            echo "$(date +%T) ${T:0:9}: the page still shows ${sv:0:9} (it reloads when it shows); its files are ${sd:0:9}'s - nothing to ship"
+          fi
         fi
       fi
       add=$(echo "$d" | sed -n 's/^+//p'); gone=$(echo "$d" | sed -n 's/^-//p')
