@@ -92,6 +92,27 @@ check "configured path is used"        '[[ "$(vu_detect_bf3)" == "$TMP/bf3" ]]'
 vu_conf_set gamepath "$TMP/does-not-exist"
 check "stale configured path ignored"  '! vu_detect_bf3 2>/dev/null'
 
+# The one resolver: BF3 in Steam with no vu.conf gamepath is found AND saved, so the launcher and status agree (board
+# venice-unleashed-launcher-says-not-installed: the drawer's launcher read only vu.conf and said "no gamepath").
+_STEAM_BF3="$HOME/.local/share/Steam/steamapps/common/Battlefield 3"
+mkdir -p "$_STEAM_BF3"; touch "$_STEAM_BF3/bf3.exe"; rm -f "$VU_CONF"
+check "Steam BF3 auto-detected"        '[[ "$(vu_detect_bf3)" == "$_STEAM_BF3" ]]'
+check "auto-detected path saved"       '[[ "$(vu_conf_get gamepath)" == "$_STEAM_BF3" ]]'
+vu_conf_set gamepath "$TMP/does-not-exist"
+check "stale conf falls back to Steam" '[[ "$(vu_detect_bf3)" == "$_STEAM_BF3" ]]'
+check "stale conf replaced"            '[[ "$(vu_conf_get gamepath)" == "$_STEAM_BF3" ]]'
+rm -f "$VU_CONF"
+_status="$(vu_status_cmd 2>&1)"
+check "status flags the unsaved path"  'grep -q "was not in vu.conf" <<<"$_status"'
+mkdir -p "$TMP/vu/client" && touch "$TMP/vu/client/vu.exe"
+rm -f "$VU_CONF"; vu_write_wrapper >/dev/null 2>&1
+check "launcher carries the resolved path" 'grep -qF "GAMEPATH=\"$_STEAM_BF3\"" "$VU_WRAPPER"'
+rm -rf "$HOME/.local/share/Steam" "$TMP/vu/client" "$VU_WRAPPER"; rm -f "$VU_CONF"
+vu_write_wrapper >/dev/null 2>&1
+check "no BF3 -> launcher has no path"  'grep -qx "GAMEPATH=\"\"" "$VU_WRAPPER"'
+check "...and refuses with the fix"     '! "$VU_WRAPPER" 2>/dev/null'
+rm -f "$VU_WRAPPER"
+
 echo
 echo "-- prefix choice: own vs BF3's Steam prefix (vu-proton style) --"
 
@@ -186,7 +207,7 @@ check "wrapper handles dev branch"     'grep -q -- "-updateBranch dev" "$VU_WRAP
 
 vu_write_desktop >/dev/null 2>&1
 check "desktop entry written"          '[[ -f "$VU_DESKTOP" ]]'
-check "desktop Exec points at wrapper" 'grep -q "^Exec=$VU_WRAPPER" "$VU_DESKTOP"'
+check "desktop Exec resolves via play" 'grep -qx "Exec=powos mods vu play" "$VU_DESKTOP"'
 check "desktop is a Game"              'grep -q "Categories=Game" "$VU_DESKTOP"'
 
 echo

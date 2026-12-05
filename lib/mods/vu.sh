@@ -212,8 +212,10 @@ vu_has_vcrun() {
 
 # ── BF3 discovery ─────────────────────────────────────────────────────────────
 
-# VU needs the BF3 game files (the user owns them via Origin/EA). Look in the
-# usual places, then fall back to whatever the user configured.
+# THE gamepath resolver - status, play, the launcher (its gamepath is written from this), activate and the server all
+# ask here, so they can't disagree (they did: the drawer's launcher read only vu.conf and said "no BF3 gamepath" while
+# status found BF3 in Steam). vu.conf's gamepath when it is a directory, else the usual install places - and a place
+# found there is saved to vu.conf, so the next caller (and the user) sees one configured path.
 vu_detect_bf3() {
     local configured; configured="$(vu_conf_get gamepath 2>/dev/null || true)"
     if [[ -n "$configured" && -d "$configured" ]]; then
@@ -227,7 +229,9 @@ vu_detect_bf3() {
         "/var/mnt/games/Battlefield 3" \
         "$HOME/Games/EABattlefield3/drive_c/Program Files (x86)/Origin Games/Battlefield 3"
     do
-        [[ -f "$c/bf3.exe" ]] && { printf '%s' "$c"; return 0; }
+        [[ -f "$c/bf3.exe" ]] || continue
+        vu_conf_set gamepath "$c"
+        printf '%s' "$c"; return 0
     done
     return 1
 }
@@ -247,9 +251,11 @@ vu_status_cmd() {
         echo -e "  Client:        $mark_no not installed  ${DIM}(powos mods vu install)${NC}"
     fi
 
-    # BF3
-    local bf3; bf3="$(vu_detect_bf3 || true)"
-    if [[ -n "$bf3" ]]; then
+    # BF3 - through the launcher's own resolver; a path it had to find (no vu.conf gamepath yet) is flagged
+    local saved bf3; saved="$(vu_conf_get gamepath 2>/dev/null || true)"; bf3="$(vu_detect_bf3 || true)"
+    if [[ -n "$bf3" && "$bf3" != "$saved" ]]; then
+        echo -e "  BF3 gamepath:  $mark_warn $bf3  ${DIM}(was not in vu.conf - found and saved now)${NC}"
+    elif [[ -n "$bf3" ]]; then
         echo -e "  BF3 gamepath:  $mark_ok $bf3"
     else
         echo -e "  BF3 gamepath:  $mark_no not found  ${DIM}(powos mods vu install --gamepath DIR)${NC}"
@@ -429,6 +435,7 @@ set -uo pipefail
 VU_CLIENT_DIR="${VU_CLIENT_DIR}"
 VU_PREFIX="${VU_PREFIX}"
 VU_CONF="${VU_CONF}"
+GAMEPATH="$(vu_detect_bf3 || true)"
 COMPAT="${MODLIST_COMPAT_DIR:-$HOME/.steam/root/compatibilitytools.d}"
 EOF
     cat >> "$VU_WRAPPER" <<'EOF'
@@ -439,12 +446,10 @@ if [[ ! -x "$PROTON" ]]; then
 fi
 
 conf_get() { [[ -f "$VU_CONF" ]] && sed -n "s/^$1=//p" "$VU_CONF" | head -1; }
-GAMEPATH="$(conf_get gamepath)"
 BRANCH="$(conf_get branch)"
 
-if [[ -z "$GAMEPATH" ]]; then
-    echo "venice-unleashed: no BF3 gamepath configured." >&2
-    echo "  powos mods vu install --gamepath /path/to/bf3" >&2
+if [[ -z "$GAMEPATH" || ! -d "$GAMEPATH" ]]; then
+    echo "venice-unleashed: Battlefield 3 not found - install it in Steam, or: powos mods vu install --gamepath DIR" >&2
     exit 1
 fi
 
@@ -549,7 +554,7 @@ vu_write_desktop() {
 Type=Application
 Name=Venice Unleashed
 Comment=Battlefield 3 community client and modding framework
-Exec=$VU_WRAPPER
+Exec=powos mods vu play
 Icon=$icon
 Terminal=false
 Categories=Game;ActionGame;
@@ -604,7 +609,7 @@ vu_activate_cmd() {
 vu_play_cmd() {
     vu_installed || { perr "VU not installed. Run: powos mods vu install"; return 1; }
     vu_apply_prefix_choice
-    vu_write_wrapper   # rewrite so the launcher reflects the current prefix choice
+    vu_write_wrapper   # rewrite so the launcher carries the current prefix choice and resolved gamepath
     if ! vu_has_d3dcompiler || ! vu_has_vcrun; then
         vu_has_d3dcompiler || pwarn "Native d3dcompiler_47 is missing — expect a blank WebUI."
         vu_has_vcrun       || pwarn "VC++ 2015-2022 runtime (vcrun2022) is missing — launcher will crash on startup."
