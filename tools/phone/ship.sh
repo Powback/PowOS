@@ -241,8 +241,9 @@ run)
   # rooted-mode part, f105 part 1; apps/<app>/ is the "apps" kind above, part 2). The paths are DERIVED from the deploy
   # at B (tools/phone/rooted-inputs.py: rooted.sh's pushes, narrowed to what powos-deploy.sh installs), never a hand
   # list: that list fell behind twice (lib/devices, efcf8483; 11-24 most of lib/apps - a27864d4's Steam stall fix in
-  # lib/apps/powos-sleep-gui would never have reached the phone). test/tier1/test-rooted-inputs.py guards it. A
-  # staged-but-not-installed file (lib/apps/powos-noroot-services: the APK's) and shell/APK files start no deploy.
+  # lib/apps/powos-sleep-gui would never have reached the phone). test/tier1/test-rooted-inputs.py guards it. All of
+  # bin/ and lib/ count (the deploy applies them, lib/self-phone.sh; 12-05: lib/mods sat 7 weeks old); shell/APK
+  # files start no deploy.
   # targets/android/pkgs counts whole: the deploy installs our packages (kwin, xwayland-kgsl, spacetimedb ...) from
   # out/pkgs, which the "pkgs" step below builds first - a PKGBUILD change alone must deploy too. `deploy`, never
   # `install` (which also re-pushes the rootfs tarball - a human step).

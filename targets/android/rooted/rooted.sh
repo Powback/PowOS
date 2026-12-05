@@ -135,7 +135,6 @@ deploy)
   done
   adb push -q "$HERE/../../../bin/powos-panel-phone" /data/local/tmp/powos-panel-phone
   adb push -q "$HERE/../../../desktop/autostart/powos-panel-phone.desktop" /data/local/tmp/powos-panel-phone.desktop
-  adb push -q "$HERE/../../../lib/powos-tmux-shell" /data/local/tmp/powos-tmux-shell
   adb push -q "$HERE/../../../config/etc/profile.d/60-powos-picker-key.sh" /data/local/tmp/60-powos-picker-key.sh
   # A Unity game's Steam launch option runs ~/.local/share/powos/unity-screen (a copy, not the repo file): every deploy
   # refreshes it, so a change to targets/android/steam/unity-screen reaches the phone without a manual re-copy.
@@ -180,15 +179,11 @@ deploy)
   adb shell rm -rf /data/local/tmp/powos-plasmoids
   adb push -q "$HERE/../../../desktop/plasmoid" /data/local/tmp/powos-plasmoids
   # PowOS apps (docs/POWOS-APPS-FEASIBILITY.md): the runtime switch, the system tier's supervisor, the app CLI and the
-  # service manifests (lib/apps), the CLI's front doors (bin/powos, lib/config.sh), SpacetimeDB (our package of the
+  # service manifests (lib/apps; bin/powos, lib/config.sh and lib/powos_py come with the source tree below), SpacetimeDB (our package of the
   # official binaries, build-pkgs.sh spacetimedb-bin) and the app registry's module (apps/build.sh registry).
   adb shell rm -rf /data/local/tmp/powos-apps
   adb push -q "$HERE/../../../lib/apps" /data/local/tmp/powos-apps
-  adb push -q "$HERE/../../../bin/powos" /data/local/tmp/powos-apps/powos
   adb push -q "$HERE/../../../bin/pow-compose" /data/local/tmp/powos-apps/pow-compose
-  adb push -q "$HERE/../../../lib/config.sh" /data/local/tmp/powos-apps/config.sh
-  # The helpers PowOS's Python tools share (lib/powos_py: owner config, SpacetimeDB identity), next to those tools.
-  adb push -q "$HERE/../../../lib/powos_py" /data/local/tmp/powos-apps/powos_py
   # The device agent (lib/devices/powos-deviced: the Devices app's control channel, docs/DEVICES.md).
   adb push -q "$HERE/../../../lib/devices" /data/local/tmp/powos-apps/devices
   # Dolphin's places (lib/devices/powos-places, unit dolphin-places) and its session autostart.
@@ -223,9 +218,10 @@ deploy)
   reg=$HERE/../../../apps/registry/out/module.wasm
   if [ -f "$reg" ]; then adb push -q "$reg" /data/local/tmp/powos-apps/registry.wasm
   else echo "rooted.sh: no apps/registry/out/module.wasm (apps/build.sh registry) - the registry not updated"; fi
-  # The whole source as the update payload (git archive HEAD, like the rootfs build): powos-deploy.sh seeds
-  # /var/lib/powos/src from it ONLY when absent, so a phone installed before source was baked gets attached without a
-  # reinstall. An existing tree (the user's edits, git state) is never touched; `powos self update` moves it.
+  # The whole source as the update payload (git archive HEAD, like the rootfs build): powos-deploy.sh applies its bin/
+  # and lib/ (lib/self-phone.sh self_phone_apply: /usr/bin, /usr/lib/powos, the revision) - COMMITTED code only, so
+  # bin/powos, lib/mods, common.sh ... are this commit's - and seeds /var/lib/powos/src from it ONLY when absent. An
+  # existing tree (the user's edits, git state) is never touched; `powos self update` moves it.
   src_tar=$(mktemp "${TMPDIR:-/tmp}/powos-src.XXXXXX") && git -C "$HERE/../../.." archive HEAD > "$src_tar" &&
     adb push -q "$src_tar" /data/local/tmp/powos-src.tar && git -C "$HERE/../../.." rev-parse HEAD > "$src_tar" &&
     adb push -q "$src_tar" /data/local/tmp/powos-src.rev; rm -f "$src_tar"

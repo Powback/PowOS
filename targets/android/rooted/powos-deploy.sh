@@ -8,6 +8,25 @@
 set -e
 T=/data/local/tmp
 R=/data/powos/root
+# PowOS's own code: the pushed tree's bin/ -> /usr/bin and lib/ -> /usr/lib/powos, revision stamped, through the ONE
+# routine the rootfs build and `powos self apply` use (lib/self-phone.sh self_phone_apply). Before 12-05 only
+# hand-picked files were installed and the tree only SEEDED /var/lib/powos/src: lib/mods, common.sh and the rest stayed
+# at the 10-28 rootfs while /usr/bin/powos was current (382260f9's vu.sh fix never reached the phone). First, so the
+# phone-only installs below land over it and everything run below runs the new code. lib/ai/sandbox is left out: unit
+# ai-sandbox swaps it in whole (sources + deps) below. /var/lib/powos/src (the user's edits) is only seeded when absent.
+if [ -f $T/powos-src.tar ] && [ -f $T/self-phone.sh ]; then
+  . $T/self-phone.sh
+  rm -rf $T/powos-src && mkdir -p $T/powos-src
+  if [ -e $R/var/lib/powos/src ]; then tar -x -C $T/powos-src -f $T/powos-src.tar bin lib; else tar -x -C $T/powos-src -f $T/powos-src.tar; fi
+  [ -e $R/var/lib/powos/src ] || { self_phone_seed $T/powos-src $R && echo "source: seeded /var/lib/powos/src"; }
+  rm -rf $T/powos-src/lib/ai/sandbox
+  if self_phone_apply $T/powos-src "$(cat $T/powos-src.rev)" $R; then echo "source: bin/ + lib/ applied ($(cut -c1-9 $T/powos-src.rev))"
+  else echo "source: FAILED to apply bin/ + lib/ - the phone runs the previous code"; fi
+  rm -rf $T/powos-src
+else
+  echo "source: no powos-src.tar pushed - bin/ and lib/ not updated"
+fi
+rm -f $T/powos-src.tar $T/powos-src.rev $T/self-phone.sh
 install -m 755 $T/powos-start.sh /data/powos/powos-start.sh
 mkdir -p /data/adb/service.d
 install -m 755 $T/powos-start.sh /data/adb/service.d/powos.sh
@@ -105,11 +124,9 @@ install -Dm 644 $T/powos-plasma/powos-ime.sh $R/etc/profile.d/60-powos-ime.sh
 # rooted phone whose rootfs came from an older image has it.
 install -m 755 $T/powos-panel-phone $R/usr/bin/powos-panel-phone
 install -m 644 $T/powos-panel-phone.desktop $R/etc/xdg/autostart/powos-panel-phone.desktop
-# The terminals' tmux shell (the launcher's terminal tiles and PowOS's terminals).
-install -m 755 $T/powos-tmux-shell $R/usr/lib/powos/powos-tmux-shell
 # Left twice on an empty prompt in a tmux session: back to its session picker (config/etc/profile.d, as the image).
 install -Dm 644 $T/60-powos-picker-key.sh $R/etc/profile.d/60-powos-picker-key.sh
-rm -f $T/powos-panel-phone $T/powos-panel-phone.desktop $T/powos-tmux-shell $T/60-powos-picker-key.sh
+rm -f $T/powos-panel-phone $T/powos-panel-phone.desktop $T/60-powos-picker-key.sh
 # The desktop over Android's wallpaper (as install-powos-android.sh): transparent wallpaper + its update script.
 W=$R/usr/share/plasma/wallpapers/org.powos.transparent
 install -Dm 644 $T/powos-plasma/org.powos.transparent/metadata.json $W/metadata.json
@@ -359,9 +376,6 @@ if [ -d $A ]; then
   done
   L=$R/usr/lib/powos/apps
   mkdir -p $L/services $L/registry
-  # The helpers PowOS's Python tools share (lib/powos_py/common.py: owner config, SpacetimeDB identity). The tools in
-  # usr/lib/powos/apps, devices and ai/agents import it from usr/lib/powos/powos_py (as from lib/ on x86 and the Mac).
-  mkdir -p $R/usr/lib/powos/powos_py && install -m 644 $A/powos_py/*.py $R/usr/lib/powos/powos_py/
   # powos-container: containers with hard limits in Android's cgroups (docs/PHONE-KERNEL-CONTAINERS.md section 12;
   # `powos containers run`, the runtime's container mode). It installs its OCI hooks itself on first use.
   # powos-units: /data/powos/root/usr/lib/powos/apps/powos-runtime /data/powos/root/usr/lib/powos/apps/powos-supervisor /data/powos/root/usr/lib/powos/apps/powos-app /data/powos/root/usr/lib/powos/apps/powos-container /data/powos/root/usr/lib/powos/apps/powos-units /data/powos/root/usr/bin/powos-runtime /data/powos/root/usr/bin/powos-supervisor /data/powos/root/usr/bin/powos-app /data/powos/root/usr/bin/powos-container /data/powos/root/usr/bin/powos-units
@@ -439,25 +453,11 @@ if [ -d $A ]; then
   # `powos app new`'s templates (lib/apps/templates).
   if [ -d $A/templates ]; then rm -rf $L/templates && cp -r $A/templates $L/templates && chmod -R a+rX $L/templates; fi
   [ -f $A/registry.wasm ] && install -m 644 $A/registry.wasm $L/registry/module.wasm
-  install -m 755 $A/powos $R/usr/bin/powos
-  install -m 644 $A/config.sh $R/usr/lib/powos/config.sh
   U=$(stat -c %u /data/data/com.powos.app)
   for d in /var/lib/powos/runtime /var/lib/powos/stdb /var/lib/powos/sleep; do mkdir -p $R$d && chown $U:$U $R$d; done
   mkdir -p $R/var/log/powos
   rm -rf $A
 fi
-# Source seeding for phones installed before source was baked: the payload's tree becomes /var/lib/powos/src only when
-# absent (lib/self-phone.sh, the routine the rootfs build uses), plus the marker and branch `powos self` needs.
-if [ -f $T/powos-src.tar ] && [ -f $T/self-phone.sh ]; then
-  . $T/self-phone.sh
-  if [ ! -e $R/var/lib/powos/src ]; then
-    rm -rf $T/powos-src && mkdir -p $T/powos-src && tar -x -C $T/powos-src -f $T/powos-src.tar &&
-      self_phone_seed $T/powos-src $R && echo "source: seeded /var/lib/powos/src ($(cat $T/powos-src.rev))"
-    rm -rf $T/powos-src
-  fi
-  [ -e $R/usr/lib/powos/.powos-src-commit ] || cp $T/powos-src.rev $R/usr/lib/powos/.powos-src-commit
-fi
-rm -f $T/powos-src.tar $T/powos-src.rev $T/self-phone.sh
 # unity-screen (targets/android/steam/unity-screen): the copy a Unity game's Steam LaunchOptions run
 # (`~/.local/share/powos/unity-screen %command%`, set by `unity-screen --install <appid>`). Refreshed on every deploy so
 # the launch option always runs the shipped version; the LaunchOptions themselves stay the user's (--install/--remove).

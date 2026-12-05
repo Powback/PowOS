@@ -8,8 +8,8 @@ most of lib/apps (11-24: the Steam stall fix a27864d4 in lib/apps/powos-sleep-gu
 How: every `adb push` in rooted.sh's `deploy)` block is resolved to its repo source ($HERE, loop lists, simple
 assignments; generated files through GENERATED below). A pushed FILE counts as is. A pushed DIRECTORY counts only for
 what targets/android/rooted/powos-deploy.sh installs from its staged copy (`$T/<dest>/<path>`, aliases like
-A=$T/powos-apps, `for f in ...` lists expanded): lib/apps/powos-noroot-services (the APK's) is staged with lib/apps but
-never installed, so it doesn't start a rooted deploy. The two deploy scripts themselves always count.
+A=$T/powos-apps, `for f in ...` lists expanded). All of bin/ and lib/ count anyway: the deploy applies the pushed source
+tree's bin/ + lib/ (src_tar, lib/self-phone.sh). The two deploy scripts themselves always count.
 
 A push this can't resolve is an error (exit 1), never a silent gap: add the variable to GENERATED.
 
@@ -39,7 +39,7 @@ GENERATED = {
     "oc": ["tools/phone/owner.json", "lib/devices/powos-deviced"],  # owner.conf, rendered by owner-apply
     "wpk": ["tools/agents/where"],        # the where pack (`where --pack`): refreshed with every rooted deploy
     "gs": [],                             # the ship gate's secret (~/.config, not the repo)
-    "src_tar": [],                        # git archive HEAD: seeds /var/lib/powos/src only when absent
+    "src_tar": ["bin", "lib"],            # git archive HEAD: powos-deploy.sh applies its bin/ + lib/ (self_phone_apply)
 }
 # Build outputs a push reads -> their sources.
 OUT = {"apps/composed/out": "apps/composed/module", "apps/registry/out": "apps/registry/module",

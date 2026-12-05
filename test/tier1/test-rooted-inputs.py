@@ -26,7 +26,9 @@ ANCHORS = ["lib/apps/powos-sleep-gui", "lib/apps/powos-sleep", "lib/apps/powos-u
            "bin/powos", "lib/config.sh", "lib/devices/powos-deviced", "targets/android/play/powos-steam",
            "targets/android/rooted/powos-deploy.sh", "targets/android/session/powos-android-app",
            "lib/ai/agents/powos-agentsd", "lib/ai/manager/manager.py", "lib/ai/manager/manager.sh", "tools/app-api/appcap_serve.py", "lib/powos_py/common.py"]
-NEGATIVE = ["lib/apps/powos-noroot-services", "shell/index.html", "targets/android/app/build.gradle.kts",
+# lib/apps/powos-noroot-services is no negative since 12-05: every rooted deploy applies all of bin/ and lib/.
+ANCHORS += ["lib/mods/vu.sh", "lib/common.sh", "bin/powos-heal"]
+NEGATIVE = ["shell/index.html", "targets/android/app/build.gradle.kts",
             "lib/ai/sandbox/node_modules/x/index.js", "targets/android/pkgs/kwin/test/run.sh",
             "targets/android/rooted/app-frida.sh", "README.md"]
 
