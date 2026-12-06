@@ -12,11 +12,17 @@ cd "$(git -C "$(dirname "$0")" rev-parse --show-toplevel)" || exit 5
 q=${1:-"Search my phone for Venice Unleashed, then tell me in one sentence what you found."}
 tmp=$HOME/.cache/powos-voice-wind; mkdir -p "$tmp"
 say -v Albert -o "$tmp/q.aiff" "$q" && afconvert -f WAVE -d LEI16@16000 -c 1 "$tmp/q.aiff" "$tmp/q.wav" || exit 1
-d=/sdcard/Android/data/com.powos.app/files/speech-test
-tools/phone/adb.sh shell "mkdir -p $d" && tools/phone/adb.sh push "$tmp/q.wav" "$d/wind-q.wav" >/dev/null || { echo "voice-wind: push failed"; exit 5; }
+# The WAV goes into the app's own files/speech-test (root, owned by the app - the speech.test recipe). A copy adb's
+# shell user pushes into /sdcard/Android/data/<pkg>/files isn't reliably readable by the app: VoiceWindTest looks
+# there FIRST and answered "no file" (or threw) silently - 12-04's SKIP and voice-echo.sh's 12-01 SKIP. That copy goes.
+tools/phone/adb.sh push "$tmp/q.wav" /data/local/tmp/powos-wind-q.wav >/dev/null || { echo "voice-wind: push failed"; exit 5; }
+placed=$(tools/phone/adb.sh shell 'su -c "u=\$(stat -c %u /data/data/com.powos.app); d=/data/data/com.powos.app/files/speech-test; mkdir -p \$d && cp /data/local/tmp/powos-wind-q.wav \$d/wind-q.wav && chown -R \$u:\$u \$d && chmod 600 \$d/wind-q.wav && restorecon -R \$d && rm -f /data/local/tmp/powos-wind-q.wav /sdcard/Android/data/com.powos.app/files/speech-test/wind-q.wav && ls -ln \$d/wind-q.wav"' | tr -d '\r')
+echo "wav: ${placed:-not placed}"
+grep -q "wind-q.wav" <<<"$placed" || { echo "voice-wind: couldn't place the WAV in the app's files (root?)"; exit 5; }
 tools/phone/adb.sh logcat -b crash -c
-# The main buffer covers seconds on this phone: stream the voice tag for the whole run instead of reading it after.
-tools/phone/adb.sh shell 'timeout 170 logcat -T 1 -v time -s voice:I' > "$tmp/log" 2>&1 &
+# The main buffer covers seconds on this phone: stream the voice tag (and the bridge's failures: a thrown test call
+# logs "voice.windTest failed" there) for the whole run instead of reading it after.
+tools/phone/adb.sh shell 'timeout 170 logcat -T 1 -v time -s voice:I PowosShell:W' > "$tmp/log" 2>&1 &
 lp=$!
 sleep 2
 r=$(tools/phone/cdp.sh eval home "(()=>{window.PowosHost.postMessage(JSON.stringify([910003,'voice.windTest',JSON.stringify(['wind-q.wav'])]));return 1})()" 2>&1)
@@ -45,7 +51,14 @@ fails=()
 case "$v" in
   *"verdict PASS"*) ;;
   *"verdict FAIL"*) fails+=("${v#wind-test: verdict }") ;;
-  *"NO TURN"*|"") echo "voice-wind: no turn (voice server/brain down? bridge: $r) - can't tell"; exit 5 ;;
+  *"NO TURN"*) echo "voice-wind: the server never started thinking (brain down?) - can't tell"; exit 5 ;;
+  "")
+    # Say which stage it stopped at: the log stream, the bridge call, the session's start, its connection.
+    if [ ! -s "$tmp/log" ]; then echo "voice-wind: the logcat stream captured nothing - can't tell"
+    elif grep -q "voice.windTest failed" <<<"$log"; then echo "voice-wind: the bridge call threw: $(grep -A1 "voice.windTest failed" <<<"$log" | tail -1)"
+    elif ! grep -qE "session #[0-9]+ \(converse\): start" <<<"$log"; then echo "voice-wind: no session started (bridge: $r; the call never reached voice.windTest, or it answered 'no file')"
+    else echo "voice-wind: the session started but no verdict came (connection? see the lifecycle above)"; fi
+    exit 5 ;;
 esac
 if [ ${#fails[@]} -eq 0 ]; then echo "voice-wind: PASS"; exit 0; fi
 for f in "${fails[@]}"; do echo "FAIL $f"; done
