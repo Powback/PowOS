@@ -1,5 +1,5 @@
 #!/bin/bash
-# lanes: phone
+# lanes: phone emu
 # screen-record-nonroot.sh (board screen-record-works-on-galaxy-and-razr): on the UNROOTED razr fold (RAZR serial, default
 # its Mac-adb mdns name adb-ZY22MQL54Q, as nonroot-desktop.sh), the control center's screen-record path short of the
 # user's consent (which only a tap can give):
@@ -11,19 +11,30 @@
 # The razr is a PRODUCTION phone: waits for its own idle (screen on, unlocked, no touch for RAZR_IDLE_S=120 s), exits 3
 # (stays queued) when away/in use/locked or when the APK predates the recorder. No input is injected; it ends with a
 # HOME intent (nothing force-stopped).
+# Also the EMULATOR lane (POWOS_DEVICE=emu, emulator-$EMU_PORT): 11-27..12-09 the razr-only form was retried 131 times
+# with the razr off and never ran once. The tile's path depends only on the OnePlus recorder app being absent
+# (QuickSettings.screenRecord), not on root - ScreenRecord.kt never uses su - so the AVD (rooted, no OnePlus apps,
+# Android's own MediaProjectionPermissionActivity) judges the same path; the rooted-phone SKIP is for the OnePlus,
+# whose tile opens its recorder app. The emulator has no user: no idle wait there.
 set -u
 ADB=${ADB:-$HOME/Library/Android/sdk/platform-tools/adb}
 PKG=com.powos.app
-S=${RAZR:-$("$ADB" devices | awk '/^(adb-ZY22MQL54Q[^ \t]*|192\.168\.50\.203:[0-9]+)[ \t]+device$/{print $1; exit}')}
-[ -n "$S" ] || { echo "the razr isn't on the Mac's adb (adb mdns services: no adb-ZY22MQL54Q) - stays queued"; exit 3; }
+emu=; [ "${POWOS_DEVICE:-phone}" = emu ] && emu=1
+if [ -n "$emu" ]; then
+  S=emulator-${EMU_PORT:-5584}
+  "$ADB" devices | grep -q "^$S[[:space:]]*device$" || { echo "FAIL: ENV: the emulator ($S) isn't on adb"; exit 1; }
+else
+  S=${RAZR:-$("$ADB" devices | awk '/^(adb-ZY22MQL54Q[^ \t]*|192\.168\.50\.203:[0-9]+)[ \t]+device$/{print $1; exit}')}
+  [ -n "$S" ] || { echo "the razr isn't on the Mac's adb (adb mdns services: no adb-ZY22MQL54Q) - stays queued"; exit 3; }
+fi
 sh_() { perl -e 'alarm 30; exec @ARGV' "$ADB" -s "$S" shell "$@" | tr -d '\r'; }
-[ "$(sh_ 'su -c id 2>/dev/null | grep -c uid=0')" = 1 ] && { echo "SKIP: $S is rooted - this check is for the unrooted path"; exit 5; }
+[ -z "$emu" ] && [ "$(sh_ 'su -c id 2>/dev/null | grep -c uid=0')" = 1 ] && { echo "SKIP: $S is rooted - this check is for the unrooted path"; exit 5; }
 
 pw=$(sh_ 'dumpsys power' 2>/dev/null)
 grep -q 'mWakefulness=Awake' <<<"$pw" || { echo "razr screen not awake - stays queued"; exit 3; }
 ago=$(sed -n 's/.*mLastUserActivityTime=.*(\([0-9][0-9]*\) ms ago).*/\1/p' <<<"$pw" | head -1)
-[ -n "$ago" ] || { echo "razr idle unreadable - stays queued"; exit 3; }
-[ "$ago" -ge $(( ${RAZR_IDLE_S:-120} * 1000 )) ] || { echo "razr in use (last touch $((ago / 1000)) s ago) - stays queued"; exit 3; }
+[ -n "$emu" ] || [ -n "$ago" ] || { echo "razr idle unreadable - stays queued"; exit 3; }
+[ -n "$emu" ] || [ "$ago" -ge $(( ${RAZR_IDLE_S:-120} * 1000 )) ] || { echo "razr in use (last touch $((ago / 1000)) s ago) - stays queued"; exit 3; }
 focus=$(sh_ 'dumpsys window' 2>/dev/null | awk '/mCurrentFocus=/{print; exit}')
 case "$focus" in *NotificationShade*|*Keyguard*|*null*) echo "razr locked/shade in front ($focus) - stays queued"; exit 3 ;; esac
 
