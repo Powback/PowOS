@@ -2830,7 +2830,7 @@ class WebWindows(
     private fun onTouch(ev: MotionEvent): Boolean {
         val a = ev.actionMasked
         logImmersiveTouch(ev)
-        imeGesture(a)
+        imeGesture(ev)
         if (popupGesture(ev)) return true
         if (a == MotionEvent.ACTION_DOWN) {
             gesture?.recycle()
@@ -3398,40 +3398,75 @@ class WebWindows(
     /** The current gesture pressed an Android window's body ([forward] "down"); reset at each DOWN on home. */
     @Volatile private var androidGesture = false
 
-    /** Home's window is the IME target (no FLAG_ALT_FOCUSABLE_IM): what [homeIme] last set. */
+    /** Home's window may take the focus (no FLAG_NOT_FOCUSABLE): what [homeIme] last set. */
     private var homeImeOn = true
 
     /**
      * Every touch on home ([onTouch]): a gesture that was not an Android window's body (home's own UI, a title bar, a
-     * Linux body) gives home the keyboard back at its UP. Posted: the page's "down" for this gesture (bridge thread) is
-     * in long before its UP.
+     * Linux body) gives home the focus and the keyboard back - at its DOWN when the finger is on no Android window's body
+     * at all ([onAndroidBody], so a tap into home's own field finds home focusable), else at its UP once the page has
+     * said what it was on (a menu or another window over a body). Posted: the page's "down" for this gesture (bridge
+     * thread) is in long before its UP.
      */
-    private fun imeGesture(action: Int) {
-        if (action == MotionEvent.ACTION_DOWN) androidGesture = false
+    private fun imeGesture(ev: MotionEvent) {
+        val action = ev.actionMasked
+        if (action == MotionEvent.ACTION_DOWN) {
+            androidGesture = false
+            if (!homeImeOn && !onAndroidBody(ev)) homeIme(true)
+        }
         if (action == MotionEvent.ACTION_UP) main.post { if (!androidGesture) homeIme(true) }
     }
 
+    /** [ev]'s first finger is on a shown Android window's body (what the page last measured; home's window px). */
+    private fun onAndroidBody(ev: MotionEvent): Boolean {
+        val at = IntArray(2).also(web::getLocationInWindow)
+        val x = (ev.getX(0) + at[0]).toInt()
+        val y = (ev.getY(0) + at[1]).toInt()
+        return runCatching { wins.values.toList() }.getOrDefault(emptyList()).any { w ->
+            val g = w.geo
+            w.linux == null && !w.closed && !w.minimised && g != null && g.visible && g.clip.contains(x, y)
+        }
+    }
+
     /**
-     * On main: home's window may (true) or may not (false) take the keyboard. Off from a press on an Android window's
-     * body until a gesture on home that is not one, so the app keeps the keyboard and its input connection.
-     * Why (measured 2026-10-30 20:46, Discord on trusted display 90, dumpsys input_method): Discord's showSoftInput
-     * reached the IME (mSoftInputShowHideHistory SHOW_SOFT_INPUT focused/request = Discord) and failed ("TYPE_SHOW -
-     * STATUS_FAIL - com.discord ... PHASE_SERVER_UPDATE_CLIENT_VISIBILITY"), because 2 ms later home's WebView took the
-     * IME client back ("StartInput #1210 20:46:00.366 reason=CHECK_FOCUS targetWin=[com.powos.app] targetDisplayId=0")
-     * - the real finger is on home's window, which keeps display 0's focus (both displays hold a focused window here).
-     * From then on mCurClient / mCurFocusedWindow = HomeShell, the IME's insets control target on display 0 = HomeShell
-     * (which asks for no keyboard): none shows, and any later home touch hid it again. With ALT_FOCUSABLE_IM home's
-     * window can't be an IME target, so the app's request stands and the keyboard (DISPLAY_IME_POLICY_FALLBACK_DISPLAY,
-     * [imePolicy]) shows on display 0 over home; touches on the keyboard go to the IME window, never through home.
+     * FF2, on main: home's window may (true) or may not (false) take the FOCUS - and with it the keyboard. Off while an
+     * Android web window is the user's (its launch, a press on its body) until a gesture on home that is not one; on
+     * again, home's task is given the top focus back ([Helper.focusDisplay]: its own touches no longer take it).
+     *
+     * Why FLAG_NOT_FOCUSABLE, not only "no keyboard": the real finger of every press on a window's body lands on home's
+     * window (display 0) before the page forwards it to the app's display. A focusable home that isn't the focused
+     * window makes that press a "pointer down outside focus" (InputDispatcher -> WindowManagerService
+     * handlePointerDownOutsideFocus): display 0 becomes the top focused display, the app's window loses its window focus,
+     * and gets it back only when the injected DOWN (FF1) moves it again - through SurfaceFlinger's input windows, 300 ms
+     * to 1.2 s late on the phone (ww-keyboard 12-03 23:36-23:37: "windowFocus false" 170 ms AFTER the app's DOWN, back
+     * 460 ms later; tap 2's DOWN and UP arrived with windowFocus false). The field the tap focused asked for its keyboard
+     * in that gap and was refused client-side ("Ignoring showSoftInput() ... is not served", PHASE_CLIENT_VIEW_SERVED),
+     * and nothing asks again: the first tap into a field brought no keyboard. A NOT_FOCUSABLE window can't receive focus
+     * from a tap outside (WindowState.receiveFocusFromTapOutside = canReceiveKeys), so the press never moves the focus
+     * off the app: the app keeps its window focus, its served view and the IME across every press on its body.
+     * It also keeps home from being the IME client (as FLAG_ALT_FOCUSABLE_IM did before: 2026-10-30 Discord, home's
+     * WebView took the IME client back with CHECK_FOCUS 2 ms after the app's show) - mayUseInputMethod is false for a
+     * NOT_FOCUSABLE window, and canBeImeTarget too (only both flags or neither may be one), so the keyboard
+     * (DISPLAY_IME_POLICY_FALLBACK_DISPLAY, [imePolicy]) still shows on display 0 for the app; its touches go to the IME
+     * window, never through home.
      * HACK: a window flag toggled from touches. Real fix: the S4 injector's process takes the real touch for bodies
      * (home never sees it, so never takes the focus or the IME), or the page tells the host which element owns the IME.
      */
     private fun homeIme(on: Boolean) {
         if (on == homeImeOn) return
-        val window = activityOf(web.context)?.window ?: return
+        val activity = activityOf(web.context) ?: return
         homeImeOn = on
-        if (on) window.clearFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM) else window.addFlags(WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM)
-        WindowLog.i(TAG, "home's window ${if (on) "takes the keyboard again" else "leaves the keyboard to the web window's app"}")
+        if (on) activity.window.clearFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE) else activity.window.addFlags(WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE)
+        // Its own touch no longer moved the focus to display 0 (it came while home wasn't focusable): home's task gets it.
+        if (on) helper.focusDisplay(android.view.Display.DEFAULT_DISPLAY, activity.taskId)
+        WindowLog.i(TAG, "home's window ${if (on) "takes the focus and the keyboard again" else "leaves the focus and the keyboard to the web window's app"}")
+    }
+
+    /** FF2: [w] (an Android window) is going: home takes the focus back when no other Android window is up to keep it. */
+    private fun homeImeAfter(w: Win) {
+        if (w.linux != null || homeImeOn) return
+        if (wins.values.any { it.linux == null && !it.closed && !it.minimised }) return
+        homeIme(true)
     }
 
     private fun activityOf(c: Context): android.app.Activity? {
@@ -3501,6 +3536,7 @@ class WebWindows(
             publishBars()
             immersiveBars()
             if (revealedFull == w.id) revealFull(-1, "window closed")
+            homeImeAfter(w)
         }
         val displayId = w.displayId
         WebWindowDisplays.remove(displayId)
@@ -4537,6 +4573,8 @@ class WebWindows(
         }
 
     private fun launch(w: Win) {
+        // FF2: the app launched here takes the focus; home's window doesn't take it back with the first press on its body.
+        main.post { if (!w.closed) homeIme(false) }
         w.landed = false
         checkLanded(w)
         // A launch held for this window (a notification, a widget, settings search: WebWindowLaunch) starts on its
@@ -4758,9 +4796,15 @@ class WebWindows(
         }
 
         /** FF1: [w]'s display to the top focus ahead of its DOWN - on [input], so ahead of [touch]'s line. */
-        fun focusFirst(w: Win) {
+        fun focusFirst(w: Win) = focusDisplay(w.displayId, w.taskId)
+
+        /** [displayId] (task [taskId], -1: its top one) to the top focus, on [input] in order with the touches. */
+        fun focusDisplay(
+            displayId: Int,
+            taskId: Int,
+        ) {
             if (process?.isAlive != true) return
-            val line = FocusFirst.line(w.displayId, w.taskId)
+            val line = FocusFirst.line(displayId, taskId)
             input.post { if (!send(line)) WindowLog.w(TAG, "input: '$line' not sent") }
         }
 

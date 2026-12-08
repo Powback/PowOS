@@ -603,6 +603,14 @@ the app's window loses its focus for a moment and its field's show is refused ("
 served") with nothing asking again. The chat now re-asks on regaining focus (as a messenger does), the SKIP names the
 tap -> keyboard path, and a FAIL names its stage: the page never fitted (home got no keyboard inset) or the host never
 resized the display.
+FF2 (12-08, the root of that SKIP): home's window is FLAG_NOT_FOCUSABLE (was FLAG_ALT_FOCUSABLE_IM) from an Android
+window's launch or a press on its body until a gesture on home that is not one (at its DOWN when the finger is on no
+Android body, else at its UP), and then home's task is given the top focus back (the helper's `focus 0 <task>`). A
+focusable, unfocused home made every body press a "pointer down outside focus": display 0 took the top focus, the app
+lost its window focus and got it back (FF1's injected DOWN) 0.3-1.2 s later through SurfaceFlinger, after its field's
+own show was refused. A NOT_FOCUSABLE window takes no focus from a tap, so the app keeps its focus, served view and IME
+across its presses - every app's own tap-to-keyboard works the first time, no re-ask anywhere (the test chat's re-ask
+of d9daac8b is gone: it hid this). `WebWindows.homeIme`.
 
 Home stays put (KB2, 11-26; the user: "it just bugs the page, it doesn't deal with actual windows, it's like scrolling
 the wrong thing"): `--inset-keyboard` (home's bar/dock lift, its stage and pages shortened) went to home on every

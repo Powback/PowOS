@@ -14,7 +14,11 @@ if [ -f "$apk" ] && [ -z "$(find "$here" -newer "$apk" -type f)" ]; then echo "$
 docker run --rm -v "$here:/src:ro" -v "$out:/out" --entrypoint bash android-app-dev-android-builder:latest -c '
   set -euo pipefail; B=/opt/android-sdk/build-tools/35.0.0; J=/opt/android-sdk/platforms/android-36/android.jar
   rm -rf /tmp/t && mkdir -p /tmp/t/classes /tmp/t/dex
-  javac -source 8 -target 8 -nowarn -bootclasspath "$J" -d /tmp/t/classes $(find /src/src -name "*.java") 2>&1 | grep -v "^warning" || true
+  # the javac status decides: its output filtered of warnings, a failed compile fails the build (a `| grep || true`
+  # here hid every javac error - d8 then dexed the stale or missing classes, or failed on "no input").
+  rc=0; javac -source 8 -target 8 -nowarn -bootclasspath "$J" -d /tmp/t/classes $(find /src/src -name "*.java") > /tmp/t/javac.log 2>&1 || rc=$?
+  grep -v "^warning" /tmp/t/javac.log >&2 || true
+  [ "$rc" = 0 ] || { echo "javac failed (rc $rc)" >&2; exit "$rc"; }
   "$B/d8" --release --min-api 30 --lib "$J" --output /tmp/t/dex $(find /tmp/t/classes -name "*.class")
   "$B/aapt2" link -o /tmp/t/base.apk -I "$J" --manifest /src/AndroidManifest.xml
   (cd /tmp/t/dex && zip -q /tmp/t/base.apk classes.dex)
