@@ -595,6 +595,14 @@ ending at the keyboard's top (`fitted()` in webwindows.tsx: the frame, its shado
 up to keep MIN_H). The body is the app's size in `w.f`, so the host resizes the virtual display / KWin window to the
 room left and the app relayouts there. The stored frame is untouched: keyboard down, the old size is back. Gate
 `ww-keyboard-fit`, device check `tools/phone/verify/ww-keyboard.sh` (emu: tools/emu/testwin's Chat).
+Audit 12-08 (code, no device run): the fit reaches the app by the same pipe as a resize drag - `fitted()` -> the body's
+layout size in the `w.f` entry (`sizeOf`, asserted by the gate) -> `Geo.appSize` -> `resizeContent` -> the helper's
+`VirtualDisplay.resize` / KWin's `size`; no step drops it. Every ww-keyboard run up to 12-03 SKIPped before judging it:
+the check's own chat was there, but the keyboard never came for the tap - the real press lands on home's window first,
+the app's window loses its focus for a moment and its field's show is refused ("Ignoring showSoftInput() ... is not
+served") with nothing asking again. The chat now re-asks on regaining focus (as a messenger does), the SKIP names the
+tap -> keyboard path, and a FAIL names its stage: the page never fitted (home got no keyboard inset) or the host never
+resized the display.
 
 Home stays put (KB2, 11-26; the user: "it just bugs the page, it doesn't deal with actual windows, it's like scrolling
 the wrong thing"): `--inset-keyboard` (home's bar/dock lift, its stage and pages shortened) went to home on every

@@ -133,7 +133,11 @@ while read -r k fx fy <&3; do
   try "$k" "$fx" "$fy" && { up=1; break; }
 done 3<<<"$CANDS"
 [ -n "$busy" ] && say "not used (running already - maybe the user's):$busy"
-if [ -z "$up" ]; then say "SKIP: no app free to type in (running:${busy:- none}; the others brought no keyboard) - nothing judged"; wwc_clean; exit 5; fi
+if [ -z "$up" ]; then
+  # The check's own chat opened but no keyboard came for the taps: the tap -> IME path (WebWindows.homeIme, the focus
+  # race), not the fit this check judges - named as such, never "no app" (12-03: the chat was there every run).
+  [ -n "${FIXED:-}" ] && { say "SKIP: the keyboard never came up for taps on the check's own chat's field (tap -> keyboard path, see 'why' above) - the fit not judged"; wwc_clean; exit 5; }
+  say "SKIP: no app free to type in (running:${busy:- none}; the others brought no keyboard) - nothing judged"; wwc_clean; exit 5; fi
 sleep 1.5
 top=$(ime_top)
 read -r _ bt1 _ bb1 <<<"$(body_of)"
@@ -142,6 +146,13 @@ bottom=$((bt1 + h1))
 say "keyboard up: its top at $top; body $bt1..$bb1, display ${h1} px high -> the app's content ends at $bottom"
 [ "$bottom" -le $((top + 2)) ] || bad "the app's content ends at $bottom, under the keyboard's top $top ($((bottom - top)) px hidden): the display wasn't fitted above the keyboard"
 [ "$h1" -lt "$h0" ] || bad "the app's display stayed $h1 px high (was $h0): the app never relayouted for the keyboard"
+# Which stage failed, for the board: the page's fit (home's keyboard inset -> the body ends at the keyboard's top,
+# webwindows.tsx fitted) or the host's resize (the body's size -> the virtual display, WebWindows.resizeContent).
+if [ "$bottom" -gt $((top + 2)) ] || [ "$h1" -ge "$h0" ]; then
+  kb=$(ev "importShim('./ui/webwindows.tsx').then(m=>String(m.kbTop.value)).catch(e=>'ERR '+e)")
+  if [ "${bb1:-0}" -gt $((top + 2)) ]; then say "  stage: the PAGE never fitted the window (its body ends at $bb1, under the keyboard's top $top; the page's keyboard top: $kb CSS px - Infinity = home got no keyboard inset)"
+  else say "  stage: the page fitted the body (ends at $bb1, above the keyboard's top $top) but the app's display is $h1 px (was $h0): the HOST never resized the app to the body"; fi
+fi
 if [ "$PKG" = "${FIX:-}" ]; then
   f=$("$A" logcat -d -s PowosTestChat:I 2>/dev/null | grep -oE "field [0-9-]+ [0-9-]+ [0-9]+ [0-9]+ root [0-9]+" | tail -1)
   read -r _ _ fyy _ fh _ _ <<<"$f"
