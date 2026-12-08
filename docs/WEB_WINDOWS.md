@@ -309,6 +309,21 @@ frame of drag latency; measure it before turning it on for drags (animations fir
   against the verdict before changing anything: window layers carry `setCornerRadius` (WebWindows.cornerRadius) and
   home carries blur regions (GlassBlur) - both force SF client (GPU) composition on most HWCs, matching the 360/361
   GPU-composited frames of 10-27; and `linuxResize` sets the content layer's buffer size per relayout.
+  12-09 attribution (no device run; the first VALID traced Kate run, 12-01 09:44 on c9402916, `kate-edge-in.pftrace`
+  read with trace_processor): 87 missed over the edge drag (44 in, 43 out; 29+25 "held", 15+18 "late"). The shell's
+  renderer main thread is over a 120 Hz frame on most frames: `ProxyMain::BeginMainFrame` median 9.4 ms, 51 of 96 over
+  8.3 ms, max 35 ms. Per frame: rAF callbacks (`ExecuteFrameCallbacks`) ~2 ms avg, up to 10 ms; ~108 forced layouts
+  (`Document::UpdateStyleAndLayout` 10390 calls, cheap each - the gate's glass pass shows the same 100 reads a move);
+  ResizeObservers ~1.4 ms (2 rounds a frame); paint 1.3-2 ms, up to 17.5 ms (re-raster each frame: 204 RasterTasks).
+  Home's RenderThread `WebViewFunctor::drawGl` avg 5 ms, max 38-54 ms with `GPU completion waitForever` 509 ms over the
+  1.8 s drag: the GPU is shared by home's draw, SF's client composition (106/106 display frames GPU-composited) and
+  Kate/KWin's relayout. So both leads hold: the page's per-move work is ~4x the gate's desktop numbers (workP50 2-3 ms
+  there) and does not fit 8.3 ms on the phone, and SF GPU-composites every frame. Next: (1) a phone trace with V8
+  sampling (`v8.cpu_profiler`) to name the rAF callbacks beyond `tick` (glass measure, reachSoon); (2) A/B the window
+  layer's `setCornerRadius` 0 during a resize (does SF go back to HWC?). The 12-05 run is not evidence: an external
+  display (LG TV) was attached and the drags didn't resize. The 12-03 emulator "kate: no web window within 30 s" was
+  the emulator having no Linux session (ww-resize is `lanes: phone`, `needs: kwin`; it ran as a --try-emu trial) -
+  ww-resize.py now reports a device without KWin as not judged instead of a 30 s FAIL.
   Page side, 11-08 (RS5, gate `ww-resize-cost`, four windows, the top one's corner dragged; `GATE_PROFILE=1` prints the
   trace's self ms and style invalidations a move): renders read no layout per window (79 -> 11 reads a move); the
   windows under the dragged one no longer re-render for their masks (WebWindowsOn's `cutAll` writes them after the

@@ -493,6 +493,12 @@ def main():
             continue
         c.step(f"{app}: open it")
         if app in ("kate", "dolphin"):
+            # A device with no Linux session (the emulator lane: no KWin, `# needs: kwin`; or KWin down) opens no Linux
+            # window, so a launch there measures nothing - not judged, as linux-cold-open.sh's SKIP (12-03 try-emu run:
+            # "kate: no web window within 30 s of its launch" was the emulator, not a slow launch).
+            if not p.root("pidof kwin_wayland").out.strip():
+                unjudged.append(f"{app}: needs kwin - KWin isn't running on this device (no Linux session)")
+                continue
             key = f"l:org.kde.{app}"
             if sess(f"pgrep -xc {app}").strip().splitlines()[-1:] == ["0"]:
                 started.append(app)
