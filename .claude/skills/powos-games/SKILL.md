@@ -398,6 +398,8 @@ Access, idle windows and on-device rules: the powos-phone skill (adb/root/idle/c
   kept); Valve does the same under gamescope. Trace a game's Wine side: game-resize GAME_ENV=PROTON_LOG=1,WINEDEBUG=
   +timestamp,+tid,+win,+x11drv -> ~/steam-<appid>.log (grep "config changed", "WM_STATE", "xinerama_init").
   /usr/bin/steam now syncs user_settings.py into each Proton on every call (a launch forward too).
+- Borderless is the DEFAULT since 12-09 (G1: a plain launch drew Broforce's own 16:9 fullscreen band / Besiege's stretched
+  2560x1600; only WINDOW_MODE=borderless checks passed). Opt out per game: `powos game <appid> window own`.
 - Window override (11-11, owner-approved option a): `powos game <appid> window borderless|default` (unity-screen
   --window; steam-compat.json apps.<id>.window). For a Unity game that forces exclusive full screen itself (Besiege's
   Config.xml beats -screen-fullscreen 0): at each launch at render scale 100, before the game starts, unity-screen sets

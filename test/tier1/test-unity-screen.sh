@@ -149,9 +149,9 @@ PATH="$T/bin:$PATH" DISPLAY=:9 SteamAppId=8 STEAM_COMPAT_DATA_PATH="$T/compat/8"
 [ "$(args)" = "-windowed -ResX=2268 -ResY=2440" ] && grep -q "70% not applied: no GameUserSettings.ini yet" "$T/err" && [ "$(rec 8 applied)" = False ] \
   && ok "no ini yet: says so, starts at full size" || bad "ue no ini" "$(args) / $(cat "$T/err")"
 
-# Window mode override (powos game <x> window borderless|default): the game's own settings say windowed at the
-# container's size for a scale-100 launch, the values before are put back by default / a launch with it off; a launch
-# at scale < 100 changes nothing.
+# Window mode (powos game <x> window borderless|own|default; borderless = the default since 12-09): the game's own
+# settings say windowed at the container's size for a scale-100 launch, the values before are put back by own / a launch
+# with it own; a launch at scale < 100 changes nothing.
 CDB="$T/compat/346010"; REGF="$CDB/pfx/user.reg"; mkdir -p "$CDB/pfx" "$T/bes/Besiege_Data"
 printf 'WINE REGISTRY Version 2\r\n\r\n[Software\\\\Spiderling Games\\\\Besiege] 1794305750\r\n#time=1dd\r\n"Screenmanager Is Fullscreen mode_h3981298716"=dword:00000001\r\n"Screenmanager Resolution Height_h2627697771"=dword:00000640\r\n"Screenmanager Resolution Width_h182942802"=dword:000008dc\r\n"UnityGraphicsQuality_h1669003810"=dword:00000003\r\n' > "$REGF"
 printf '<?xml version="1.0" encoding="Windows-1252"?>\r\n<BesiegeConfig>\r\n  <WindowedMode>false</WindowedMode>\r\n  <ScreenWidth>2560</ScreenWidth>\r\n  <ScreenHeight>1600</ScreenHeight>\r\n  <MasterVolume>75</MasterVolume>\r\n</BesiegeConfig>' > "$T/bes/Besiege_Data/Config.xml"
@@ -163,6 +163,9 @@ bes
 cmp -s "$REGF" "$T/reg0" && cmp -s "$T/bes/Besiege_Data/Config.xml" "$T/xml0" && [ ! -e "$T/data/powos/window-mode/346010.json" ] \
   && ok "window borderless at scale 50: user.reg and Config.xml untouched, no record" || bad "wm scale<100" "$(cat "$T/err")"
 python3 -c 'import json,sys; s=json.load(open(sys.argv[1])); s["apps"]["346010"]["scale"]=100; json.dump(s,open(sys.argv[1],"w"))' "$T/data/powos/steam-compat.json"
+python3 -c 'import json,sys; s=json.load(open(sys.argv[1])); assert "window" not in s["apps"]["346010"]' "$T/data/powos/steam-compat.json" \
+  && ok "borderless is the default: nothing stored for it" || bad "borderless stored" "$(cat "$T/data/powos/steam-compat.json")"
+[ "$(PATH="$T/bin:$PATH" sh "$US" --window 346010)" = borderless ] && ok "no setting reads borderless" || bad "default setting"
 bes
 grep -q '"Screenmanager Is Fullscreen mode_h3981298716"=dword:00000000' "$REGF" && grep -q 'Width_h182942802"=dword:000008dc' "$REGF" \
   && grep -q 'Height_h2627697771"=dword:00000988' "$REGF" && grep -q 'UnityGraphicsQuality_h1669003810"=dword:00000003' "$REGF" \
@@ -174,11 +177,12 @@ grep -q '<WindowedMode>true</WindowedMode>' "$T/bes/Besiege_Data/Config.xml" && 
 # The game changes another setting meanwhile (kept), and a second launch at another size keeps the FIRST originals.
 sed -i.b 's/<MasterVolume>75/<MasterVolume>40/' "$T/bes/Besiege_Data/Config.xml"
 FAKE_SIZE="1116 2484" bes
-PATH="$T/bin:$PATH" XDG_DATA_HOME="$T/data" HOME="$T/home" sh "$US" --window 346010 default > "$T/out2" 2>&1
-cmp -s "$REGF" "$T/reg0" && ok "default: user.reg byte for byte as before" || bad "wm reg restore" "$(diff "$T/reg0" "$REGF")"
+PATH="$T/bin:$PATH" XDG_DATA_HOME="$T/data" HOME="$T/home" sh "$US" --window 346010 own > "$T/out2" 2>&1
+cmp -s "$REGF" "$T/reg0" && ok "own: user.reg byte for byte as before" || bad "wm reg restore" "$(diff "$T/reg0" "$REGF")"
 sed 's/<MasterVolume>75/<MasterVolume>40/' "$T/xml0" | cmp -s - "$T/bes/Besiege_Data/Config.xml" && [ ! -e "$T/data/powos/window-mode/346010.json" ] \
-  && ok "default: Config.xml's own values back, the game's later change kept, record gone" || bad "wm xml restore" "$(cat "$T/bes/Besiege_Data/Config.xml") / $(cat "$T/out2")"
-# POWOS_WINDOW_MODE (a check): this launch only - the setting stays default; the next launch puts the values back.
+  && ok "own: Config.xml's own values back, the game's later change kept, record gone" || bad "wm xml restore" "$(cat "$T/bes/Besiege_Data/Config.xml") / $(cat "$T/out2")"
+[ "$(PATH="$T/bin:$PATH" sh "$US" --window 346010)" = own ] && ok "own is stored" || bad "own setting"
+# POWOS_WINDOW_MODE (a check): this launch only - the setting stays own; the next launch puts the values back.
 POWOS_WINDOW_MODE=borderless bes
 grep -q '<WindowedMode>true' "$T/bes/Besiege_Data/Config.xml" && ok "POWOS_WINDOW_MODE=borderless: this launch" || bad "wm env" "$(cat "$T/err")"
 bes
@@ -189,12 +193,14 @@ mkdir -p "$T/bro/Saves"; cp "$T/game" "$T/bro/Broforce_beta.exe"
 printf '<?xml version="1.0" encoding="us-ascii"?>\r\n<PlayerOptions>\r\n  <musicVolume>0.3</musicVolume>\r\n  <resolutionW>1920</resolutionW>\r\n  <resolutionH>1080</resolutionH>\r\n  <fullscreen>true</fullscreen>\r\n</PlayerOptions>' > "$T/bro/Saves/Options.xml"
 cp "$T/bro/Saves/Options.xml" "$T/bro0"
 bro() { PATH="$T/bin:$PATH" DISPLAY=:9 SteamAppId=274190 sh "$US" "$T/bro/Broforce_beta.exe" > "$T/out" 2> "$T/err"; }
-POWOS_WINDOW_MODE=borderless bro
+bro
 grep -q '<resolutionW>2268</resolutionW>' "$T/bro/Saves/Options.xml" && grep -q '<resolutionH>2440</resolutionH>' "$T/bro/Saves/Options.xml" \
   && grep -q '<fullscreen>false</fullscreen>' "$T/bro/Saves/Options.xml" && grep -q '<musicVolume>0.3' "$T/bro/Saves/Options.xml" \
-  && ok "borderless: Broforce's Options.xml windowed at the container's size" || bad "wm bro" "$(cat "$T/bro/Saves/Options.xml") / $(cat "$T/err")"
-bro
-cmp -s "$T/bro/Saves/Options.xml" "$T/bro0" && ok "Broforce: the next launch without it puts Options.xml back" || bad "wm bro restore" "$(cat "$T/err")"
+  && ok "default (no setting): Broforce's Options.xml windowed at the container's size" || bad "wm bro" "$(cat "$T/bro/Saves/Options.xml") / $(cat "$T/err")"
+POWOS_WINDOW_MODE=own bro
+cmp -s "$T/bro/Saves/Options.xml" "$T/bro0" && ok "Broforce: a launch with own puts Options.xml back" || bad "wm bro restore" "$(cat "$T/err")"
+PATH="$T/bin:$PATH" sh "$US" --window 274190 own > /dev/null; PATH="$T/bin:$PATH" sh "$US" --window 274190 default > /dev/null
+[ "$(PATH="$T/bin:$PATH" sh "$US" --window 274190)" = borderless ] && ok "default after own: borderless again" || bad "default resets"
 
 # End to end with a real X server: the root's _POWOS_SCREEN_SIZE (kwin 0051) wins over the root size.
 if command -v Xvfb >/dev/null && command -v xprop >/dev/null && command -v python3 >/dev/null; then

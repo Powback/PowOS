@@ -299,8 +299,9 @@ Verbs (thin wrappers — each dispatches to the subsystem that owns it):
   aot [status|on|off]     Mono AOT images (legacy-Mono Unity games, off by default): on places the images built off the
                           phone (tools/games/mono-aot.sh) beside the game's assemblies, skipping any whose assembly
                           changed since; off removes exactly those (manifest), never a game file   (from its next launch)
-  window borderless|default   A Unity game that forces exclusive full screen (Besiege) runs windowed at the screen's
-                          size instead (its own settings set at each launch, at scale 100); default puts its own back
+  window borderless|own|default   A Unity game runs in a borderless window at the screen's size, also one whose own
+                          settings force exclusive full screen (Besiege, Broforce: set at each launch, at scale 100) -
+                          the default; own keeps the game's own settings (puts them back); default = borderless
                           → ~/.local/share/powos/unity-screen --window
 
 A Steam game out of sight for 15 s is frozen with Steam on its own and launching it again resumes it at once
