@@ -22,7 +22,7 @@ PKG=com.powos.app
 emu=; [ "${POWOS_DEVICE:-phone}" = emu ] && emu=1
 if [ -n "$emu" ]; then
   S=emulator-${EMU_PORT:-5584}
-  "$ADB" devices | grep -q "^$S[[:space:]]*device$" || { echo "FAIL: ENV: the emulator ($S) isn't on adb"; exit 1; }
+  "$ADB" devices | grep -q "^${S}[[:space:]]*device$" || { echo "FAIL: ENV: the emulator ($S) isn't on adb"; exit 1; }
 else
   S=${RAZR:-$("$ADB" devices | awk '/^(adb-ZY22MQL54Q[^ \t]*|192\.168\.50\.203:[0-9]+)[ \t]+device$/{print $1; exit}')}
   [ -n "$S" ] || { echo "the razr isn't on the Mac's adb (adb mdns services: no adb-ZY22MQL54Q) - stays queued"; exit 3; }
