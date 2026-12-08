@@ -1699,20 +1699,23 @@ Java_andro_marchy_Native_nativeSendClipboard(
     free(buf);
 }
 
-JNIEXPORT void JNICALL
+/* The Android keyboard's committed text (UTF-8) to KWin on the desktop's connection. False: no desktop connection
+ * (home is the launcher with web windows, MainActivity's surface is gone) - the caller sends it on a window's
+ * (SystemIME.DESKTOP -> WebWindowSource.textToWindow; KWin commits either to the focused text field). */
+JNIEXPORT jboolean JNICALL
 Java_andro_marchy_Native_nativeSendTextInput(
     JNIEnv *env, jclass clazz, jbyteArray data)
 {
     if (!g_state.ctx)
-        return;
+        return JNI_FALSE;
 
     jsize len = (*env)->GetArrayLength(env, data);
     if (len <= 0)
-        return;
+        return JNI_TRUE;
 
     char *buf = malloc(len);
     if (!buf)
-        return;
+        return JNI_TRUE;
     (*env)->GetByteArrayRegion(env, data, 0, len, (jbyte *)buf);
 
     struct InputEvent ev = {
@@ -1721,6 +1724,7 @@ Java_andro_marchy_Native_nativeSendTextInput(
     };
     push_input_event_with_length(g_state.ctx, &ev, buf, len);
     free(buf);
+    return JNI_TRUE;
 }
 
 JNIEXPORT void JNICALL

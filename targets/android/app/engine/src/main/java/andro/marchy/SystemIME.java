@@ -62,7 +62,13 @@ public final class SystemIME {
     }
 
     static final Sink DESKTOP = new Sink() {
-        @Override public void text(byte[] utf8) { Native.nativeSendTextInput(utf8); }
+        // No desktop connection (home is the launcher: Linux windows are web windows, MainActivity's surface is gone):
+        // the text went nowhere (kbd-text-x11 12-05: Konsole read nothing). KWin commits a window connection's text to
+        // the focused field as the desktop's (AnlandBackend::commitText), so it goes on a live window's connection.
+        @Override public void text(byte[] utf8) {
+            if (!Native.nativeSendTextInput(utf8) && !WebWindowSource.textToWindow(utf8))
+                android.util.Log.w("SystemIME", "keyboard text: no desktop and no window connection, dropped");
+        }
         @Override public void key(int action, int evdevCode) { Native.nativeSendKey(action, evdevCode); }
     };
 
@@ -517,6 +523,16 @@ public final class SystemIME {
         View focused = activity.getCurrentFocus();
         if (imm == null) imm = activity.getSystemService(InputMethodManager.class);
         return focused != null && imm != null && imm.isActive(focused) ? focused : null;
+    }
+
+    /** Where the view focus is, for a log line: the focused view, whether IMM serves it, the hidden input's state. */
+    String focusNote() {
+        View focused = activity.getCurrentFocus();
+        if (imm == null) imm = activity.getSystemService(InputMethodManager.class);
+        return "focus " + (focused == null ? "none" : focused == hiddenInput ? "hidden input" : focused.getClass().getSimpleName())
+            + (focused != null && imm != null ? (imm.isActive(focused) ? ", served" : ", not served") : "")
+            + ", hidden input " + (hiddenInput.isEnabled() ? "enabled" : "disabled")
+            + ", window focus " + activity.hasWindowFocus();
     }
 
     /** The keyboard up for this object's hidden input, whatever else of the window had it (home's own page). */

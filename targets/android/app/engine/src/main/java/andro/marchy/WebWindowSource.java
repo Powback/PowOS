@@ -419,6 +419,23 @@ public final class WebWindowSource {
     };
 
     /**
+     * The keyboard's text with no desktop connection (SystemIME.DESKTOP: MainActivity's surface is gone, home is the
+     * launcher): on the bound window's connection, else any live one - KWin (kwin 0043/0077 AnlandBackend::commitText)
+     * commits a window connection's text to the focused text field exactly as the desktop's. False: no window either.
+     */
+    static boolean textToWindow(byte[] utf8) {
+        synchronized (IME_LOCK) {
+            long h = imeHandle;
+            if (h == 0 && !liveHandles.isEmpty())
+                h = liveHandles.iterator().next();
+            if (h == 0)
+                return false;
+            Native.nativeSendWindowTextInput(h, utf8);
+            return true;
+        }
+    }
+
+    /**
      * A check's typing (ShellBridge "webwindows.imeText", tools/phone/verify/ww-kb-button.py): [text] committed through
      * the keyboard input's own InputConnection exactly as an IME commits it (commitText -> WINDOW_SINK.text ->
      * nativeSendWindowTextInput), then Enter as the IME's key event when [enter]. `input text` never took this path: its
@@ -439,7 +456,8 @@ public final class WebWindowSource {
             android.view.View served = i.servedView();
             if (served != i.getInputView()) {
                 Log.w(TAG, "keyboard text for a web window: the keyboard serves "
-                    + (served == null ? "no view" : served.getClass().getSimpleName()) + ", not the window's input");
+                    + (served == null ? "no view" : served.getClass().getSimpleName()) + ", not the window's input ("
+                    + i.focusNote() + ")");
                 return;
             }
             android.view.inputmethod.InputConnection ic = served.onCreateInputConnection(new android.view.inputmethod.EditorInfo());
@@ -479,6 +497,8 @@ public final class WebWindowSource {
     private static final android.os.Handler MAIN = new android.os.Handler(android.os.Looper.getMainLooper());
     /** A held ask's tap raises the keyboard this long after the up, unless KWin's hide (the tap moved the focus) came. */
     private static final long TAP_RAISE_DELAY_MS = 250;
+    /** The hidden input's lost focus is taken back this long after (see [imeFor]): a page field's editor state is known. */
+    private static final long FOCUS_RECLAIM_DELAY_MS = 150;
 
     private static TapKeyboard tapsOf(long handle) {
         return taps.computeIfAbsent(handle, h -> new TapKeyboard(WindowTasks.kwinCan("keyboard-live")));
@@ -586,6 +606,21 @@ public final class WebWindowSource {
             public void onImeVisibilityChanged(boolean visible) {}
         }, WINDOW_SINK);
         ((ViewGroup) decor).addView(i.getInputView(), new ViewGroup.LayoutParams(1, 1));
+        // The focus taken off the hidden input while it types into a window, by anything but a text field of home's
+        // page: back to it. A touch's reclaim ([userTouch]) runs right after the up, but the WebView (Chromium) takes the
+        // view focus again later, from its renderer's answer to the tap - IMM then served the WebView with no connection
+        // and the window got no text (ww-kb-button 12-04: "the keyboard serves no view" 5 s after the reclaim). After a
+        // short delay, so a field of the page the tap focused is already a text editor and keeps the keyboard.
+        i.getInputView().setOnFocusChangeListener((v, has) -> {
+            if (has)
+                return;
+            long h;
+            synchronized (IME_LOCK) {
+                h = imeHandle;
+            }
+            if (h != 0)
+                MAIN.postDelayed(() -> reclaimFocus(h), FOCUS_RECLAIM_DELAY_MS);
+        });
         ime = i;
         imeActivity = a;
         return i;
@@ -679,7 +714,7 @@ public final class WebWindowSource {
         }
         SystemIME i = ime;
         if (bound && i != null && i.reclaimFocus())
-            Log.i(TAG, "keyboard focus back on the web window's input after a touch on it");
+            Log.i(TAG, "keyboard focus back on the web window's input");
     }
 
     /** The user's touch on window [handle]: what lets KWin's keyboard ask raise the keyboard ([TapKeyboard]). */

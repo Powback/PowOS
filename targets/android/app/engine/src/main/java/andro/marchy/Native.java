@@ -33,7 +33,8 @@ public final class Native {
     public static native void nativeSendMouseScroll(int axis, float value);
     public static native void nativeSetRefreshRate(float hz);
     public static native void nativeSendClipboard(byte[] data);
-    public static native void nativeSendTextInput(byte[] data);
+    /** False: no desktop connection, nothing sent (SystemIME.DESKTOP then types on a web window's). */
+    public static native boolean nativeSendTextInput(byte[] data);
     public static native void nativeSetMicEnabled(boolean enabled);
     public static native void nativeSetAudioLatency(int speakerMs, int micMs);
     public static native void nativeSetAudioKeepalive(boolean enabled);
