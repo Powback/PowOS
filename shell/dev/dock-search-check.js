@@ -533,6 +533,60 @@ export async function searchDragOut() {
 }
 
 /**
+ * The search widget carried as the fold changes (shell inbox 12-06: "Cannot read properties of null (reading 'item')" at
+ * searchwidget.tsx aimSearch): a carry set within FOLD_GRIP_MS of a fold change is the fold's grip, which state.ts ends
+ * at once (carry null). Picked up then (grid.tsx startCarry, as a long press on the widget does), and moved and dropped
+ * after a fold change mid-carry: nothing throws, nothing stays carried, the dock and the foot aim at nothing.
+ */
+export async function searchFoldGrip() {
+  const S = await importShim("./state.ts");
+  const G = await importShim("./ui/grid.tsx");
+  const W = await importShim("./ui/searchwidget.tsx");
+  const { wideHome } = await importShim("./hosts/wide.ts");
+  const fails = [];
+  const thrown = [];
+  const onErr = (e) => thrown.push(String(e.message ?? e));
+  addEventListener("error", onErr);
+  // A fold change, as the host's: wide flips (state.ts stamps foldedAt) - and back, so the layout stays this one.
+  const fold = () => ((wideHome.value = !wideHome.value), (wideHome.value = !wideHome.value));
+  const dock = document.querySelector(".home > .dock:not(.dock-tray)");
+  const [dx, dy] = dock ? centre(dock) : [innerWidth / 2, innerHeight - 40];
+  const finger = (type, x, y) => new PointerEvent(type, at(x, y));
+  try {
+    // Picked up in the grip's window: the carry ends as it starts.
+    fold();
+    S.editing.value = true;
+    try {
+      G.startCarry({ item: W.searchItem() }, finger("pointerdown", dx, dy - 200));
+    } catch (e) {
+      thrown.push(`startCarry: ${e.message}`);
+    }
+    dispatchEvent(finger("pointermove", dx, dy));
+    dispatchEvent(finger("pointerup", dx, dy));
+    if (S.carry.value) fails.push("picked up within the fold's grip: still carried");
+    await sleep(1100);
+    // Picked up well after it, then the fold changes under the finger: the next move is the grip's, the drop lets go.
+    G.startCarry({ item: W.searchItem() }, finger("pointerdown", dx, dy - 200));
+    if (!S.carry.value) fails.push("picked up 1 s after the fold change: no carry (the scene's premise)");
+    fold();
+    for (const f of [0.5, 1]) {
+      dispatchEvent(finger("pointermove", dx, dy - 200 * (1 - f)));
+      await sleep(60);
+    }
+    dispatchEvent(finger("pointerup", dx, dy));
+    await sleep(300);
+    if (S.carry.value) fails.push("the fold changed mid-carry: still carried after the drop");
+    if (S.dockAim.value) fails.push("dropped: the dock still makes room");
+    if (W.footAim.value) fails.push("dropped: the foot still lit up");
+  } finally {
+    removeEventListener("error", onErr);
+    S.carry.value = null;
+    S.editing.value = false;
+  }
+  return [...fails, ...thrown.map((t) => `threw: ${t}`)].map((f) => `fold grip: ${f}`);
+}
+
+/**
  * The widget per screen: this screen docked (a check's, searchTry) and the other's the bar, the one home item stays (the
  * other screen's) but isn't on this grid; undocked again it is.
  */

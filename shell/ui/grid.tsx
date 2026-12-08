@@ -320,7 +320,12 @@ const minCells = (i: HomeItem): [number, number] => (i.appWidget ? appWidgetMin(
 export function startCarry(what: { item?: HomeItem; app?: string; fromDock?: boolean; lifted?: boolean; toWindow?: boolean; fromFolder?: string }, e: PointerEvent, grab = { x: 0, y: 0 }) {
   const g = geometry.value;
   carry.value = { ...what, x: e.clientX - g.left, y: e.clientY - g.top, grab };
-  hoverDock(carry.value, e.clientX, e.clientY, false);
+  // Setting the carry can end it at once: a press within FOLD_GRIP_MS of a fold change is the fold's grip (state.ts
+  // endEditByFold clears carry and edit mode in an effect, synchronously) - nothing to follow then. Re-read, it was
+  // null and hoverDock -> searchwidget.tsx aimSearch threw (shell inbox 12-06: "Cannot read properties of null").
+  const lifted = carry.value;
+  if (!lifted) return;
+  hoverDock(lifted, e.clientX, e.clientY, false);
   const join = joinSnap();
   let edgeSince = 0;
   const turner = window.setInterval(() => {
@@ -341,12 +346,15 @@ export function startCarry(what: { item?: HomeItem; app?: string; fromDock?: boo
     if (ev.pointerId !== e.pointerId || !carry.value) return;
     const geo = geometry.value;
     carry.value = { ...carry.value, x: ev.clientX - geo.left, y: ev.clientY - geo.top };
+    // The move can be the fold's grip too (a fold change under the finger mid-carry, state.ts): carry ended, up lets go.
+    const c = carry.value;
+    if (!c) return;
     // Over the dock, the dock makes room for it (an app; a widget or a folder passes over it).
-    hoverDock(carry.value, ev.clientX, ev.clientY);
+    hoverDock(c, ev.clientX, ev.clientY);
     // Off the dock, a dock app's ghost shows the half (split screen) or the middle (a window) it would open in.
-    hoverOut(carry.value, ev.clientX, ev.clientY);
-    hoverFoot(carry.value, ev.clientX, ev.clientY);
-    join(carry.value);
+    hoverOut(c, ev.clientX, ev.clientY);
+    hoverFoot(c, ev.clientX, ev.clientY);
+    join(c);
   };
   const release = ownTouch(e);
   const up = async (ev: PointerEvent) => {

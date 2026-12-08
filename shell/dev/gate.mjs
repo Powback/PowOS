@@ -17676,6 +17676,10 @@ try {
         console.log(`dock-speech-renders-${label}: renders over 20 words ${JSON.stringify(o.counts)}`);
         return o.fails;
       })));
+  // SG1 (dev/dock-search-check.js searchFoldGrip; shell inbox 12-06 "Cannot read properties of null (reading 'item')"
+  // at searchwidget.tsx aimSearch): the search widget picked up, moved and dropped as the fold changes - never throws.
+  if (process.env.SHELL_PAGES !== "0")
+    runs.push(open(browser, `${ORIGIN}/index.html`, "search-fold-grip", { width: 404, height: 899 }).then((r) => whenReady(r, () => r.page.evaluate(async () => (await importShim("./dev/dock-search-check.js")).searchFoldGrip()))));
   // SW1 (dev/dock-search-check.js; the user, 2026-10-31 15:34): edit mode's drag docks home's search and back - the old
   // hidden setting migrates, the defaults, the bar onto the dock (a gap at the separator, then the button, no bar), the
   // button onto home (the bar widget at the drop cell), the spot kept across reloads.
