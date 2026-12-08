@@ -4,17 +4,19 @@
 # user 11-25: "we are missing basic features such as a media control on the lockscreen if media is playing", "lock
 # screen camera button or whatever?"). In a free window (window-lock.sh), on the device as the user would:
 #   1. nothing of the user's may be playing (any active session PLAYING: SKIP - never touch their music);
-#   2. a short, near-silent tone (made here, pushed to /sdcard/Music, deleted at the end) opened in the phone's own
-#      audio player through MediaStore (no player we ship); its MediaSession must reach PLAYING;
+#   2. the check's own player (tools/emu/testwin `build.sh player`, dev.powos.testplayer: a near-silent looped tone in
+#      a foreground media service with an active MediaSession), installed for the run and uninstalled at its end; its
+#      session must reach PLAYING. (12-03: a WAV opened through MediaStore went to YouTube Music's preview activity,
+#      which never published a session - "SKIP: no player played the tone" judged nothing. Same player on phone + emu.)
 #   3. the screen off and on: the PowOS lock face (PowosLockActivity) must show the media card with the tone's title;
 #   4. play/pause on the card (an input tap at the card's button, the rect read over read-only CDP): the session must go
 #      PAUSED, then PLAYING again - with the phone still locked;
 #   5. the torch shortcut held (a long press): the face shows it on, held again: off;
 #   6. the camera shortcut held: a camera activity in front over the lock (keyguard still locked), Back to the face;
 #   7. stock's double-press power for the camera, over the face (informational: SystemUI's own gesture, never failed on);
-#   8. the tone paused and its player stopped (only a player that wasn't running before), the file deleted, the face
-#      swiped up (it has no PIN; never enter a credential).
-# Screens go to $OUT (lock face with the card, torch on). FAIL on the card or controls; SKIP when no player took the file.
+#   8. the player stopped and uninstalled, the face swiped up (it has no PIN; never enter a credential).
+# Screens go to $OUT (lock face with the card, torch on). FAIL on the card or controls; exit 5 with a SKIP line naming
+# the stage when the check's own player didn't build, install or play (the check broken, never a product FAIL).
 set -u
 cd "$(dirname "$0")/../../.." || exit 1
 A=tools/phone/adb.sh
@@ -22,8 +24,8 @@ OUT=${OUT:-$HOME/.cache/powos-verify-queue/lock-media-$(date +%Y%m%d-%H%M%S)}
 mkdir -p "$OUT"
 . tools/phone/verify/window-lock.sh
 window_lock lock-media 60 || exit 3
-FILE=/sdcard/Music/powos-lock-media-check.wav
-TITLE=powos-lock-media-check
+PKG=dev.powos.testplayer
+SVC=$PKG/dev.powos.testplayer.PlayerService
 
 # The MediaSession records: "pkg state" per active session (dumpsys media_session).
 sessions() {
@@ -59,29 +61,27 @@ if echo "$before" | grep -q ' PLAYING'; then echo "SKIP: something of the user's
 
 fails=()
 player=""
+installed=""
 cleanup() {
-  [ -n "$player" ] && "$A" shell "cmd media_session dispatch pause" </dev/null >/dev/null 2>&1
-  if [ -n "$player" ] && ! echo "$before" | grep -q "^$player "; then "$A" shell am force-stop "$player" </dev/null >/dev/null 2>&1; fi
-  "$A" shell "rm -f $FILE; content delete --uri content://media/external/audio/media --where \"_display_name='$TITLE.wav'\"" </dev/null >/dev/null 2>&1
+  # Only our own player: never a media-button dispatch, which reaches whatever session holds the buttons.
+  [ -n "$installed" ] && "$A" shell "am stopservice -n $SVC; sleep 0.5; pm uninstall $PKG" </dev/null >/dev/null 2>&1
   # The face swiped up (no PIN on this phone; a PIN pad that comes up is left alone).
   case "$(focus)" in *PowosLock*) "$A" shell "input swipe $((W / 2)) $((H * 85 / 100)) $((W / 2)) $((H * 25 / 100)) 250" </dev/null; sleep 1.5 ;; esac
 }
 trap cleanup EXIT
 
-# 2. The tone: 60 s at 440 Hz, amplitude 1/1000 (inaudible at any volume worth having), 8 kHz mono.
-tmp=$(mktemp -d)
-python3 -I - "$tmp/$TITLE.wav" <<'PY'
-import math, struct, sys, wave
-w = wave.open(sys.argv[1], "wb"); w.setnchannels(1); w.setsampwidth(2); w.setframerate(8000)
-w.writeframes(b"".join(struct.pack("<h", int(32 * math.sin(2 * math.pi * 440 * i / 8000))) for i in range(8000 * 60)))
-PY
-"$A" push "$tmp/$TITLE.wav" "$FILE" >/dev/null 2>&1; rm -rf "$tmp"
-"$A" shell "am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file://$FILE" </dev/null >/dev/null 2>&1; sleep 3
-id=$("$A" shell "content query --uri content://media/external/audio/media --projection _id --where \"_display_name='$TITLE.wav'\"" </dev/null | grep -o '_id=[0-9]*' | head -1 | cut -d= -f2)
-[ -z "$id" ] && { echo "SKIP: MediaStore didn't index the tone"; exit 0; }
-"$A" shell "am start -a android.intent.action.VIEW -t audio/wav -d content://media/external/audio/media/$id" </dev/null >/dev/null 2>&1
-for _ in 1 2 3 4 5 6 7 8; do sleep 1; player=$(sessions | awk '$2 == "PLAYING" { print $1; exit }'); [ -n "$player" ] && break; done
-if [ -z "$player" ]; then echo "SKIP: no player played the tone (no default audio player?) - focus $(focus)"; "$A" shell input keyevent KEYCODE_BACK </dev/null; exit 0; fi
+# 2. The check's own player (tools/emu/testwin/build.sh player): installed, notifications granted (its MediaStyle
+# notification), its foreground media service started from the shell.
+apk=$(tools/emu/testwin/build.sh player) || { echo "SKIP: the test player didn't build (tools/emu/testwin/build.sh player)"; exit 5; }
+"$A" install -r "$apk" </dev/null >/dev/null 2>&1 || { echo "SKIP: the test player didn't install ($apk)"; exit 5; }
+installed=1
+"$A" shell "pm grant $PKG android.permission.POST_NOTIFICATIONS" </dev/null >/dev/null 2>&1
+started=$("$A" shell "am start-foreground-service -n $SVC" </dev/null 2>&1 | tr -d '\r')
+for _ in 1 2 3 4 5 6 7 8; do sleep 1; [ "$(state_of "$PKG")" = PLAYING ] && { player=$PKG; break; }; done
+if [ -z "$player" ]; then
+  echo "SKIP: the check's own player ($PKG) never reached PLAYING (am: ${started:-nothing}; sessions: $(sessions | tr '\n' ';')) - the check is broken, the lock face not judged"
+  exit 5
+fi
 echo "player: $player (PLAYING)"
 
 # 3. Locked: the face with the card.

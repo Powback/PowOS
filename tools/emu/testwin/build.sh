@@ -3,6 +3,8 @@
 # the android-builder image (javac, d8, aapt2, apksigner; its own throwaway signing key under ~/.cache/powos-emu) and
 # prints the APK's path. Rebuilt only when a source is newer than the APK. `build.sh chat`: the same sources under
 # AndroidManifest-chat.xml (package dev.powos.testchat, the chat alone) -> testchat.apk, ww-keyboard.sh's phone fixture.
+# `build.sh player`: under AndroidManifest-player.xml (dev.powos.testplayer, a media session + tone) -> testplayer.apk,
+# lock-media.sh's player.
 # Already exists - don't hand-roll this app again with mkdir+cat; edit src/ and re-run this script.
 # javac MUST stay `-source 8 -target 8 ... -bootclasspath` (android.jar has no module system): `-target 11` or
 # `--release` rejects -bootclasspath, and a lambda (`v -> ...`) in src/ fails ("cannot find symbol ...
@@ -12,6 +14,7 @@ set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd -P)
 out=$HOME/.cache/powos-emu/testwin; apk=$out/testwin.apk; man=AndroidManifest.xml; mkdir -p "$out"
 [ "${1:-}" = chat ] && { apk=$out/testchat.apk; man=AndroidManifest-chat.xml; }
+[ "${1:-}" = player ] && { apk=$out/testplayer.apk; man=AndroidManifest-player.xml; }
 if [ -f "$apk" ] && [ -z "$(find "$here" -newer "$apk" -type f)" ]; then echo "$apk"; exit 0; fi
 docker run --rm -v "$here:/src:ro" -v "$out:/out" -e MAN="$man" -e APK="${apk##*/}" --entrypoint bash android-app-dev-android-builder:latest -c '
   set -euo pipefail; B=/opt/android-sdk/build-tools/35.0.0; J=/opt/android-sdk/platforms/android-36/android.jar

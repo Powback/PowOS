@@ -15,6 +15,14 @@ log=$T/log; printf 'build: x\n04:46:36 SKIP: the running KWin has no window-ime 
 eval "$line"
 case $skipwhy in *": SKIP: the running KWin has no window-ime cap") ok "a clock-prefixed SKIP line is the reason" ;;
   *) bad "clock-prefixed SKIP reason" "$skipwhy" ;; esac
+# 1b. No verdict line at all (12-04 voice-wind: "SKIP test error (rc 5): " - empty): the last non-empty line is the reason.
+printf 'bridge: 1\n== crash buffer: 0\nvoice-wind: no turn - cannot tell\n\n' > "$log"
+eval "$line"
+case $skipwhy in *": voice-wind: no turn - cannot tell") ok "no verdict line -> the last line is the reason" ;;
+  *) bad "rc-5 reason without a verdict line" "$skipwhy" ;; esac
+# 1c. voice-wind.sh's can't-run lines lead with "SKIP:" (only its PASS line is a bare "voice-wind: ...").
+n=$(grep -cE 'echo "voice-wind: [^P]' "$root/tools/phone/verify/voice-wind.sh")
+[ "$n" = 0 ] && ok "voice-wind's can't-run lines say SKIP:" || bad "voice-wind lines without SKIP:" "$n"
 
 # 2. window-task-ime prints its SKIP reason last (after restore's lines), via skip().
 grep -q 'trap .*restore.*echo "\$WHY"' "$w" && ok "window-task-ime's EXIT trap prints the reason after restore" \

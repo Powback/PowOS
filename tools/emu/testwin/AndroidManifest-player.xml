@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- tools/emu/testwin, the media player alone under PowOS's own test package (build.sh player -> testplayer.apk): the
+     player tools/phone/verify/lock-media.sh brings (dev.powos.testplayer.PlayerService), so the lock face's media card
+     never depends on which app the device opens a WAV in. Installed by the check, uninstalled when it ends. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.powos.testplayer"
+    android:versionCode="1" android:versionName="testplayer-1">
+    <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="36" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <application android:label="PowOS test player">
+        <service android:name="dev.powos.testplayer.PlayerService" android:exported="true"
+            android:foregroundServiceType="mediaPlayback" />
+    </application>
+</manifest>

@@ -58,7 +58,16 @@ internal object VoiceWindTest {
         settings: VoiceSettings,
     ): String {
         require(name.matches(Regex("[A-Za-z0-9_.-]+\\.wav"))) { "bad test file" }
-        val f = listOfNotNull(c.getExternalFilesDir(null), c.filesDir).map { File(it, "speech-test/$name") }.firstOrNull { it.isFile } ?: return "no file"
+        // The app's own files first: that is where voice-wind.sh puts it (as root, owned by the app); an external-dir copy
+        // adb's shell user pushed may not be readable. Each miss and the file used are logged: the bridge's answer never
+        // reaches the check (it posts the call and returns), so 12-04's "no file" was a SKIP with no reason.
+        val dirs = listOfNotNull(c.filesDir, c.getExternalFilesDir(null)).map { File(it, "speech-test/$name") }
+        val f = dirs.firstOrNull { it.isFile && it.canRead() }
+        if (f == null) {
+            Log.w(TAG, "wind-test: no file (looked in ${dirs.joinToString { it.path }})")
+            return "no file"
+        }
+        Log.i(TAG, "wind-test: file ${f.path} (${f.length()} bytes)")
         val seen = WindSeen()
         var session: VoiceSession? = null
         var done = false

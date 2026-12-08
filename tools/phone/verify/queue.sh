@@ -1342,7 +1342,8 @@ EOS
         skipwhy=
         if [ $envskip = 0 ] && [ "$why" != timeout ]; then
           # A check's reason line may carry its own clock ("04:46:36 SKIP: ...", window-task-ime's log()): read past it.
-          if [ $rc = 5 ]; then skipwhy="test error (rc 5): $(grep -m1 -E '^([0-9:]+ )?(SKIP|ENV|FAIL)' "$log" | sed -E 's/^[0-9:]+ //' | cut -c1-120)"
+          # No verdict line: the check's last line says why (12-04 voice-wind: "SKIP test error (rc 5): " with no reason).
+          if [ $rc = 5 ]; then skipwhy="test error (rc 5): $( { grep -m1 -E '^([0-9:]+ )?(SKIP|ENV|FAIL)' "$log" || grep -v '^[[:space:]]*$' "$log" | tail -1; } | sed -E 's/^[0-9:]+ //' | cut -c1-120)"
           elif [ $rc = 137 ] || [ $rc = 143 ]; then skipwhy="killed (rc $rc)"
           # 12-01: 126/127 = the check never ran (no exec bit / not in the checkout / a command it calls is missing) -
           # the check's own state, never a product FAIL (check-quality.md class 1).
