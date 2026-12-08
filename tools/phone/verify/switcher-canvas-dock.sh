@@ -150,8 +150,12 @@ wwc_start
 sess_start; say "sessions: shell ${SH_PID:+on}${SH_PID:-off}, page ${CDP_PID:+on}${CDP_PID:-off}"
 # 1. Open Canvas available (unfolded: be-on inner above).
 c=$(hcall tasks.canvas "[]" "v=>String(v)")
+# false on a device with no Open Canvas app (com.oplus.pscanvas - OxygenOS only) is the product's right answer
+# (CanvasDock.why: "This phone has no Open Canvas"), not a defect: the 12-03 --try-emu run FAILed here on the emulator's
+# Google APIs image (powos-open AVD: 2268x2440 @ 442 dpi = 821 dp smallest, wide enough) - nothing to dock into there.
 case $c in true) say "canvas: available (unfolded)" ;; *"no such call"*|*"unknown"*) wwc_skip "this APK has no tasks.canvas yet ($c)" ;;
-  *) bad "canvas: tasks.canvas says $c on the unfolded screen"; wwc_end "-" ;; esac
+  *) case $(sh_ "pm path com.oplus.pscanvas") in *package:*) ;; *) wwc_skip "no Open Canvas on this device (com.oplus.pscanvas not installed; tasks.canvas $c is right)" ;; esac
+     bad "canvas: tasks.canvas says $c on the unfolded screen (Open Canvas installed)"; wwc_end "-" ;; esac
 
 # 2. Calculator, then Chrome (Chrome the newest: its partner is Calculator).
 KID=$(start $K); say "start: calculator task ${KID:-none}"

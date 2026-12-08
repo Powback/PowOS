@@ -25,12 +25,18 @@
 #   queue.sh add --dev auto --close keyboard-resizes-the-window-but-not-the-content tools/phone/verify/ww-keyboard.sh
 set -uo pipefail
 NAME=ww-keyboard; . "$(dirname "$0")/wwc-lib.sh"
+# Every shell call over ONE adb shell (ww-lib.sh sess_start, as switcher-canvas-dock.sh does), the dumps grepped on the
+# device: the 12-03/12-05 emulator runs spent ~80 s in each tap's "12 s" keyboard wait (24 polls of a whole
+# `dumpsys input_method` over a fresh adb each, ~3 s a poll) - two taps + the 'why' ended at 244-266 s, and the 12-05
+# 12:37 run (opening took 37 s) was killed at the 300 s budget inside tap 1's wait with no verdict. A call the session
+# can't carry falls back to the per-call path (sess_sh rc 75).
+sh_() { sess_sh "$*" && return 0; [ $? = 75 ] || return 0; "$A" shell "$(su_q "$*")" </dev/null 2>/dev/null | tr -d '\r'; }
 # ime_top: the keyboard's top on screen (device px), empty when no keyboard shows.
 ime_top() { local f t
   # Any display's IME state, not the first block's: an app window's keyboard shows for its own display (12-03 emulator:
   # the first mInputShown was display 0's false while the window's keyboard was up).
-  local im; im=$(sh_ "dumpsys input_method"); [[ $im == *mInputShown=true* ]] || return 0
-  f=$(sh_ "dumpsys window InputMethod" | grep -m1 -oE "mFrame=\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]")
+  [ "$(sh_ "dumpsys input_method | grep -c mInputShown=true")" -gt 0 ] 2>/dev/null || return 0
+  f=$(sh_ "dumpsys window InputMethod | grep -m1 -oE 'mFrame=\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]'")
   t=$(sed -E 's/mFrame=\[[0-9]+,([0-9]+)\].*/\1/' <<<"$f")
   if [ -z "$t" ] || [ "$t" = 0 ]; then
     t=$(ev "(()=>{const k=parseFloat(document.documentElement.style.getPropertyValue('--inset-keyboard'))||0;return k>0?String(Math.round((innerHeight-k)*devicePixelRatio)):''})()"); fi
@@ -77,10 +83,15 @@ try() { local fx=$2 fy=$3 tx ty
   for n in 1 2; do
     sh_ "echo \$(( \$(date +%s) + 6 )) > /data/local/tmp/powos-selfinput; input tap $tx $ty"
     say "tapped the field at $tx,$ty (tap $n)"
-    # up to 12 s: the keyboard took 6 s to show for a window's app on the emulator (12-03 logcat SHOW_SOFT_INPUT -> shown)
-    top=""; for _ in $(seq 1 24); do sleep 0.5; top=$(ime_top); [ -n "$top" ] && return 0; done
+    # up to 12 s by the clock, not a poll count (24 polls were ~80 s on the emulator): the keyboard took 6 s to show for a
+    # window's app on the emulator (12-03 logcat SHOW_SOFT_INPUT -> shown)
+    local until=$((SECONDS + 12))
+    top=""; while [ "$SECONDS" -lt "$until" ]; do sleep 0.5; top=$(ime_top); [ -n "$top" ] && return 0; done
     touched && wwc_end
     "$A" logcat -d -s PowosTestChat:I 2>/dev/null | grep -E "touch ACTION_(DOWN|UP)|focus " | tail -3 | sed 's/^/  tap '"$n"': /'
+    say "no keyboard 12 s after tap $n"
+    # The second tap only while the verdict and the clean-up still fit the queue's budget (WW_DEADLINE).
+    [ "$SECONDS" -lt $((WW_DEADLINE - 40)) ] || { say "no time left for a second tap (deadline ${WW_DEADLINE} s)"; break; }
   done
   say "no keyboard came up for the tap in $APP (the field wasn't hit?) - not judged, next"
   why_no_keyboard "$tx" "$ty"
@@ -99,9 +110,10 @@ why_no_keyboard() { local js=${HIT_JS/TX/$1}; js=${js/TY/$2}
 drop() { [ -n "${WID:-}" ] && ww_close "$WID"; sleep 1
   [ -n "${MINE_PKG:-}" ] && [ "${POWOS_DEVICE:-phone}" != emu ] && sh_ "am force-stop $MINE_PKG"; WID="" MINE_W="" MINE_PKG=""; }
 wwc_extra() { [ -n "${MINE_PKG:-}" ] && [ "${POWOS_DEVICE:-phone}" != emu ] && sh_ "am force-stop $MINE_PKG"; MINE_PKG=""
-  [ -n "${FIXED:-}" ] && "$A" uninstall "$FIX" >/dev/null 2>&1; FIXED=""; }
+  [ -n "${FIXED:-}" ] && "$A" uninstall "$FIX" >/dev/null 2>&1; FIXED=""; sess_stop; }
 
 wwc_start
+sess_start; say "sessions: shell ${SH_PID:+on}${SH_PID:-off}, page ${CDP_PID:+on}${CDP_PID:-off}"
 # A page screen (settings' sheets, the first-run "join" step) is over the whole page: a tap on the window's body hit the
 # sheet, not the window (emulator 12-03 04:22: elementFromPoint at the field = div.scr-body < div.scr.tile.sheet, no
 # "input: window" from home, no touch in the chat). Shut, as Back would, before the window opens.
