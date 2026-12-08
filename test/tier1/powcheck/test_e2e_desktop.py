@@ -218,6 +218,31 @@ class E2eJourneyRules(unittest.TestCase):
             self.assertFalse(ok)
             self.assertIn("FAIL", steps)
 
+    def test_chrome_not_in_dock_opens_from_registry_as_a_window(self):
+        # mig15 part 3: "no dock cell for Chrome (none)" - Chrome neither pinned nor recent. The scroll step opens it
+        # from home's app registry, as a window (fullScreen:false: never the drawer's full screen), the dock untouched.
+        j = self.journey()
+        launches = []
+        key = "a:com.android.chrome/com.google.android.apps.chrome.Main"
+
+        def ev(js, page="home", timeout=20):
+            if js == "document.visibilityState":
+                return "visible"
+            if "m.apps.value" in js:
+                return key
+            if "m.launch" in js:
+                launches.append(js)
+                return "ok"
+        j.ev, j.pt, j.tap = ev, (lambda js: "none"), (lambda x, y, what: self.fail("tapped a dock cell"))
+        part = self.m.Part3(j)
+        self.assertTrue(part.app_open(self.m.CHROME, "Chrome"))
+        self.assertEqual(part.source, "home's app registry")
+        self.assertEqual(len(launches), 1)
+        self.assertIn("fullScreen:false", launches[0])
+        src = (ROOT / "tools/phone/verify/e2e-desktop.py").read_text()
+        body = src[src.index("    def scroll(self):"):src.index("    def home_rest(self")]
+        self.assertIn('self.app_open(CHROME, "Chrome")', body)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)

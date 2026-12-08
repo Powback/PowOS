@@ -185,25 +185,31 @@ class Parts:
         j.check(gone, f"{name}'s window ({wid}) is gone", f"{name}'s window {wid} is still there after its close button")
 
     def calculator_open(self):
+        return self.app_open(CALC, "Calculator")
+
+    def app_open(self, pkg, name):
+        """[name] opened in a window: its dock cell when the dock has one (pinned, or a recent), else home's app
+        registry's launch with the drawer shut (a web window, never the drawer's full screen; the dock is the user's,
+        never changed: mig15's 'no dock cell for Chrome (none)' was a Chrome neither pinned nor recent)."""
         j = self.j
         if j.ev("document.visibilityState") != "visible":
-            j.fail("no home to launch Calculator (home's page isn't visible)")
+            j.fail(f"no home to launch {name} (home's page isn't visible)")
             return False
-        p = j.pt(dockel(f"a:{CALC}/"))
+        p = j.pt(dockel(f"a:{pkg}/"))
         if p == "none":
             self.source = "home's app registry"
-            key = j.ev(f"importShim('./state.ts').then(m=>m.apps.value.find(a=>a.key.startsWith('a:{CALC}/'))?.key||'none')")
-            if not str(key).startswith(f"a:{CALC}/"):
-                j.fail(f"Calculator not found in home's apps ({key})")
+            key = j.ev(f"importShim('./state.ts').then(m=>m.apps.value.find(a=>a.key.startsWith('a:{pkg}/'))?.key||'none')")
+            if not str(key).startswith(f"a:{pkg}/"):
+                j.fail(f"{name} not found in home's apps ({key})")
                 return False
-            r = j.ev(f"importShim('./state.ts').then(m=>m.launch('{key}')).then(()=>'ok',e=>'ERR '+e)")
+            r = j.ev(f"importShim('./state.ts').then(m=>m.launch('{key}',{{fullScreen:false}})).then(()=>'ok',e=>'ERR '+e)")
             if r != "ok":
-                j.fail(f"Calculator launch failed ({r})")
+                j.fail(f"{name} launch failed ({r})")
                 return False
-            j.note("Calculator is not dock-pinned; launched from home's app registry without changing the dock")
+            j.note(f"{name} is not in the dock; launched from home's app registry without changing the dock")
             return True
         self.source = "dock"
-        return self.calc_tap()
+        return self.dock_tap(f"a:{pkg}/", name)
 
     def calc_tap(self):
         return self.dock_tap(f"a:{CALC}/", "Calculator")
@@ -586,11 +592,11 @@ class Part3(Parts):
         j = self.j
         ch = None
         with j.phase("scroll", 90):
-            if not self.dock_tap(f"a:{CHROME}/", "Chrome"):
+            if not self.app_open(CHROME, "Chrome"):
                 return
             ch = j.waitwin(CHROME, 8)
             b = self.settled(ch) if ch else None
-            j.step("chrome", "Chrome opened from the dock")
+            j.step("chrome", f"Chrome opened from {self.source}")
             # Its scroll steps need a floating window's frame (round 263 part 3: an unset bound ended the shell part).
             if j.check(ch and floating(b, j.W), f"Chrome floats ({ch}, {b})", f"no floating Chrome ({ch}, {b})"):
                 x, y1, y2 = (b[0] + b[2]) // 2, b[1] + (b[3] - b[1]) * 80 // 100, b[1] + (b[3] - b[1]) * 35 // 100
