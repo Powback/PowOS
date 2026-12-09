@@ -183,8 +183,9 @@ boot() {
   running && return 0
   say "booting $AVD on $SERIAL"
   "$ADB" start-server >/dev/null 2>&1
+  local g; read -ra g <<<"$(gpu_args)"
   nohup "$EMU" -avd "$AVD" -port "$PORT" -no-window -no-audio -no-boot-anim -writable-system \
-    $(gpu_args) -camera-back none -camera-front none -dns-server "$EMU_DNS" "$@" \
+    "${g[@]}" -camera-back none -camera-front none -dns-server "$EMU_DNS" "$@" \
     > "$STATE/emulator.log" 2>&1 &
   echo $! > "$STATE/emulator.pid"
   local i; for i in $(seq 120); do running && break; kill -0 "$(cat "$STATE/emulator.pid")" 2>/dev/null || die "the emulator exited: $(tail -5 "$STATE/emulator.log")"; sleep 1; done
