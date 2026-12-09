@@ -455,8 +455,10 @@ class Part1(Parts):
                     j.tap(p[0], p[1], "the letter bar's C")
                 else:
                     j.note(f"no letter bar C ({p})")
-            # The cell in the list's view and still (the letter's scroll landed): the spot the tap reads.
-            hit, p = j.stable(lambda: j.pt(cel) if j.ev(inlist) is True else "off", 4, ok=lambda v: isinstance(v, tuple))
+            # The cell in the list's view and still (the letter's scroll landed): the spot the tap reads. The emulator's
+            # page answers CDP reads in seconds (emu 1209-0751: only 2 reads fit in 4 s, the second the cell, never twice).
+            hit, p = j.stable(lambda: j.pt(cel) if j.ev(inlist) is True else "off", 10 if j.emu else 4,
+                              ok=lambda v: isinstance(v, tuple))
             if not hit:
                 j.fail(f"Chrome's drawer cell isn't on screen ({p})")
                 return j.back()
