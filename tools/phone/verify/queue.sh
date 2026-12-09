@@ -556,7 +556,7 @@ relify() {
   done
   cmd=("${out[@]}"); cwd=${1:-.}; rel=1
 }
-# verify_tree: the runner's checkout - made if missing (shell/node_modules linked from powos-multiplatform), then
+# verify_tree: the runner's checkout - made if missing (shell/node_modules: node-base.sh), then
 # fast-forwarded to origin's tip.
 verify_tree() {
   local VR=${1:-$VR}
@@ -571,9 +571,8 @@ verify_tree() {
     git -C "$VR" merge -q --ff-only "origin/$BASE" 2>/dev/null || { echo "verify checkout: not a fast-forward - reset to origin"
       git -C "$VR" reset -q --hard "origin/$BASE"; }
   fi
-  local nm=$POWOS_RUN_ROOT/powos-multiplatform/shell/node_modules
-  [ -d "$nm" ] || nm=$REPO/.claude/worktrees/powos-multiplatform/shell/node_modules
-  [ -e "$VR/shell/node_modules" ] || [ ! -d "$nm" ] || ln -s "$nm" "$VR/shell/node_modules"
+  # shell/node_modules: the shared install for this tip's lock (tools/agents/node-base.sh; was powos-multiplatform's, retired).
+  "$VR/tools/agents/node-base.sh" link "$VR" >/dev/null || echo "$(date +%T) shared node_modules failed (above) - the gate refuses to run without tsc"
 }
 # supersede_key <cmd...>: what makes two queued jobs of one task the same check (f317): the command without its
 # --round N (an e2e round number) and, for kwin-install.sh, without its version (only the newest install matters).

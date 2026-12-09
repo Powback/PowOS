@@ -3,7 +3,7 @@
 # for this at all - app-api/pet/sketch each had a ui/tsconfig.json nobody ever ran, and none of them resolve
 # "preact" without a node_modules of their own; apps/build.sh only compiles the module, not the UI's types).
 #   apps/typecheck.sh <app|dir>   e.g. apps/typecheck.sh counter, apps/typecheck.sh ~/Projects/hue-rooms
-# Needs shell/node_modules (npm ci in shell/ first if missing - same requirement as shell/dev/gate.sh's own tsc
+# Needs shell/node_modules (tools/agents/node-base.sh link . if missing - same requirement as shell/dev/gate.sh's own tsc
 # step). An app whose UI imports its generated bindings (apps/<app>/ui/bindings, gitignored) needs a build first
 # (apps/build.sh <app>) or tsc reports a real-looking "cannot find module" that is actually just "not built yet".
 set -euo pipefail
@@ -12,7 +12,7 @@ APP=${1:?usage: apps/typecheck.sh <app>}
 case $APP in */*) D=$(cd "$APP" && pwd) ;; *) D=$HERE/$APP ;; esac
 [ -d "$D/ui" ] || { echo "typecheck.sh: $D has no ui/ (module-only app, nothing to typecheck)" >&2; exit 1; }
 TSC=$HERE/../shell/node_modules/.bin/tsc
-[ -x "$TSC" ] || { echo "typecheck.sh: no shell/node_modules/.bin/tsc - run 'npm ci' in shell/ first" >&2; exit 1; }
+[ -x "$TSC" ] || { echo "typecheck.sh: no shell/node_modules/.bin/tsc - run tools/agents/node-base.sh link . first" >&2; exit 1; }
 
 # tsc resolves node_modules by walking UP from the files it compiles; apps/<app>/ui has none of its own (preact etc.
 # are shell devDependencies, shared), so point it at shell's with a throwaway symlink - same pattern worktree.sh

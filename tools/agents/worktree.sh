@@ -2,8 +2,9 @@
 # One worktree per task, removed when it is pushed.
 #   worktree.sh new <name> [--task T]   worktree at $POWOS_WT_ROOT/<name> (default ~/pw/<name>, OUTSIDE the repo - an agent
 #                            in it never picks up ~/Projects/CLAUDE.md or any ancestor .claude/ skill catalog) on
-#                            branch agent/<name>, from origin's tip, shell/node_modules linked from
-#                            powos-multiplatform (no per-worktree install), the APK's gitignored inputs staged
+#                            branch agent/<name>, from origin's tip, shell/node_modules linked to the shared
+#                            install for its package-lock (tools/agents/node-base.sh: npm ci once per lock, under a
+#                            lock - no per-worktree install), the APK's gitignored inputs staged
 #                            (targets/android/prep-app.sh: PowStream natives, bundled apps - cached, seconds), and a
 #                            "ready: ..." self-check line on stderr; with --task T attaches board task T (a user
 #                            task; created when missing - tools/agents/board-task-ensure). Without --task: NO board
@@ -24,6 +25,8 @@
 #                            what it would remove, touches nothing. Run from tools/agents/board-sweep.sh each
 #                            sweep (board-sweep.sh fetches and runs origin's copy, same as it does for the
 #                            agents CLI, so a fix here reaches every sweep without each worktree updating by hand).
+#                            Then prunes shared node_modules installs nothing links to (node-base.sh gc: never the
+#                            key in use, nothing outside $POWOS_RUN_ROOT/node-base).
 set -euo pipefail
 BASE=${POWOS_BASE:-main}
 # Resolve from CWD (git-common-dir is identical across every worktree of this repo, main or not), never from $0:
@@ -101,7 +104,7 @@ find_wt() { [ -e "$WTR/$1/.git" ] && { echo "$WTR/$1"; return; }; [ -e "$WT/$1/.
 # ready_line <dir>: one line saying whether a worktree has what the gate, tsc, jvm-offload and compile-check need.
 ready_line() {
   local d=$1 bad="" rev want n want_n
-  [ -x "$d/shell/node_modules/.bin/tsc" ] || bad+=" shell/node_modules"
+  [ -x "$d/shell/node_modules/.bin/tsc" ] || bad+=" shell/node_modules(fix: tools/agents/node-base.sh link .)"
   want=$(sed -n 's/^ANDROID_CLIENT_REV="\(.*\)"/\1/p' "$d/sources/powstream/source.conf" 2>/dev/null)
   rev=$(cat "$d/targets/android/app/engine/powstream-native/include/powstream-source-revision" 2>/dev/null) || rev=""
   [ -n "$want" ] && [ "$rev" != "$want" ] && bad+=" powstream-natives"
@@ -130,22 +133,21 @@ new)
     git -C "$REPO" worktree add -q --no-track -b "agent/$n" "$d" "origin/$BASE"
   fi
   date +%s > "$(git -C "$d" rev-parse --absolute-git-dir)/powos-created"   # gc's age floor (f407)
-  # Absolute symlink target: $d is no longer a fixed two-levels-deep sibling of powos-multiplatform (it can be
-  # anywhere under $WTR), so the old relative "../../powos-multiplatform/..." target would resolve wrong.
-  # powos-multiplatform itself is moving to $POWOS_RUN_ROOT/powos-multiplatform (wt-move-rest); prefer that,
-  # fall back to the old $WT location while it still has the real checkout.
-  PMP=$POWOS_RUN_ROOT/powos-multiplatform
-  [ -d "$PMP/shell/node_modules" ] || [ ! -d "$WT/powos-multiplatform/shell/node_modules" ] || PMP=$WT/powos-multiplatform
-  [ -d "$PMP/shell/node_modules" ] && ln -s "$PMP/shell/node_modules" "$d/shell/node_modules"
   # The setup steps below are independent of each other, and each is mostly waiting (cache hits, the board's ~10 s
   # answer): they run side by side, each writing its lines to its own file, printed in this order once all are done.
   # One after another they took 75-150 s on a loaded Mac (12-09: three agents reported `new` >120 s; measured fetch 5,
   # worktree add 7, build-inputs gets 4, owl-jar 5, prep-app 45-64, board task + context pack ~10-20 each).
   gd=$(git -C "$d" rev-parse --absolute-git-dir); out=$gd/powos-new; rm -rf "$out"; mkdir -p "$out"; t0=$SECONDS
+  # shell/node_modules: the shared install for this worktree's shell/package-lock.json (node-base.sh: $POWOS_RUN_ROOT/
+  # node-base/<lockhash>/node_modules, npm ci the first time a lock is seen, a lock file keeps two agents from
+  # installing at once). It was a link into powos-multiplatform; that checkout was retired, new worktrees got none and
+  # the gate skipped tsc silently (12-09). A failure is said in the ready line below, and the gate refuses to run.
+  nb=$d/tools/agents/node-base.sh
+  [ ! -x "$nb" ] || { "$nb" link "$d" >/dev/null || echo "worktree.sh: shared node_modules failed (above) - tsc/the gate need it: tools/agents/node-base.sh link ."; } > "$out/0-node" 2>&1 &
   # Android package build inputs git ignores (out/powos-rootfs.tar.gz, pkgs/steam/sysvipc-emu.tar.gz): a fresh
   # worktree had neither, and agents hard-linked them by hand from another worktree (friction f76, f87). The
   # shared Mac-side cache (tools/agents/build-inputs-cache.sh, content-addressed, never pruned) has them once;
-  # link them in here the way shell/node_modules is linked above. Best-effort: a worktree that never builds
+  # link them in here. Best-effort: a worktree that never builds
   # Android packages, or a cache that's empty (no rootfs built yet), is fine without either.
   bic=$REPO/tools/agents/build-inputs-cache.sh
   if [ -x "$bic" ]; then
@@ -157,8 +159,9 @@ new)
   fi
   # The OWL CLI (targets/android/app/owl/build/cli/owl.jar, gitignored): the widget sweep (shell/dev/preview.sh)
   # needs it and a fresh worktree's offline gradle can't build it (friction f402). owl-jar.sh puts in the one built
-  # from these exact sources - from the shared cache, or seeded from powos-multiplatform's when its sources match.
-  [ ! -x "$d/shell/dev/owl-jar.sh" ] || { OWL_JAR_FROM=$PMP "$d/shell/dev/owl-jar.sh" "$d" >/dev/null 2>&1 || true; } &
+  # from these exact sources - from the shared cache, or seeded from the main checkout's ($REPO) when its sources match
+  # (it was powos-multiplatform's, retired 12-09).
+  [ ! -x "$d/shell/dev/owl-jar.sh" ] || { OWL_JAR_FROM=$REPO "$d/shell/dev/owl-jar.sh" "$d" >/dev/null 2>&1 || true; } &
   # The APK's gitignored inputs (targets/android/prep-app.sh: the pinned PowStream natives, the bundled apps, the shell
   # stamp), so jvm-offload.sh, compile-check.sh and the gate run at once: 11-25 four agents hand-copied the natives
   # from other worktrees first. Both come from the build-inputs cache when this source was built before (seconds); a
@@ -264,6 +267,9 @@ gc)
     else
       echo "gc: couldn't remove $name (left as is)" >&2
     fi
-  done ;;
+  done
+  # The shared node_modules installs (node-base.sh) no checkout links to any more - after the removals above.
+  nb=$(dirname "$0")/node-base.sh; [ -x "$nb" ] || nb=$REPO/tools/agents/node-base.sh
+  [ ! -x "$nb" ] || "$nb" gc ${dry:+--dry-run} || echo "gc: node-base gc failed (left as is)" >&2 ;;
 *) sed -n '2,22p' "$0"; exit 1 ;;
 esac

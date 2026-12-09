@@ -154,7 +154,9 @@ column names the file to Read; `.claude/skills/<skill>/SKILL.md` has a `## <old-
   when none exists.
 - Board wording (manager, 2026-10-22): notes are plain words for the user, no commit hashes; status `waiting` only for
   something the USER must do (it shows as a Needs-you card), never for a queued check or another agent.
-- Worktrees: `tools/agents/worktree.sh new <name>` (origin tip, shared node_modules, and the Android build's
+- Worktrees: `tools/agents/worktree.sh new <name>` (origin tip, shell/node_modules linked to the shared install for
+  its package-lock - `tools/agents/node-base.sh`, `~/pw/node-base/<lockhash>/node_modules`, `npm ci` once per lock;
+  it was linked from `powos-multiplatform` until that checkout was retired 12-09 - and the Android build's
   gitignored inputs linked from the shared cache - see "KWin patches" below - plus the APK's staged inputs:
   PowStream natives and bundled apps, cached by source; it ends with a `ready: ...` line, `worktree.sh ready`
   repeats it), `done <name>` once pushed (refuses unpushed/uncommitted work), `list`. Never leave a merged worktree behind. From a stale
@@ -513,8 +515,8 @@ widened first; out of scope here. `tools/emu/emu.sh` otherwise needed no change 
   unmanaged host installs.
 - PowOS apps: `powos app new|build|install|ui|publish|dev` (lib/apps/powos-app), run inside PowOS; the repo's apps/*
   with apps/build.sh + `apps/install.sh <app> [install|publish|ui] --note "..."`.
-- Typechecking an app's UI (preact/tsx): `apps/typecheck.sh <app>` - needs shell/node_modules (`npm ci` in shell/
-  if missing), and a built module first if the UI imports its generated bindings (`apps/build.sh <app>`). There
+- Typechecking an app's UI (preact/tsx): `apps/typecheck.sh <app>` - needs shell/node_modules
+  (`tools/agents/node-base.sh link .` if missing), and a built module first if the UI imports its generated bindings (`apps/build.sh <app>`). There
   was no recipe for this at all before (friction f109).
 - An app's own UI importing shell code: apps build in isolation (apps/build.sh mounts only the app's own folder),
   so only `shell/ui/shared/` is reachable, as `@powos/shared/*` - an esbuild alias in apps/build.sh, mirrored as a
@@ -861,6 +863,10 @@ Git and process
 - A task waiting on the user gets a `--note` that is the ACTION, in plain imperative words ("Pull down on home to try
   the single shade", "Plug the phone into the Mac for the kernel test"), never a status ("in installed APK; user to
   try in edit mode"). The AI page shows the note as the card's action line (manager, 2026-10-22).
+- No shell/node_modules = no gate (12-09): `shell/dev/gate.sh` and `tools/lint/changed-lints.sh` FAIL with
+  `tools/agents/node-base.sh link <checkout>` instead of skipping tsc. They used to print "tsc: skipped" and pass, so
+  after powos-multiplatform (the old link source) was retired every new worktree gated untyped. `worktree.sh new`,
+  ship.sh and the verify runner link the shared install; `worktree.sh gc` prunes installs nothing links to.
 - `shell/.gitignore` ignores `node_modules` (no trailing slash) so a SYMLINKED shell/node_modules (from another
   worktree, for tsc) is ignored too; `node_modules/` matched only a directory and the link made the tree dirty for
   build-app.sh. Write ignore rules that match a symlink when one may be linked.

@@ -54,7 +54,7 @@ if [ ${#files[@]} -gt 0 ] || [ -n "$apps" ]; then
 fi
 if [ ${#files[@]} -gt 0 ] && [ "${GATE_LINT:-1}" != 0 ]; then
   tsc=$root/shell/node_modules/.bin/tsc
-  if [ ! -x "$tsc" ]; then echo "lints: tsc skipped (no shell/node_modules)" >&2
+  if [ ! -x "$tsc" ]; then echo "FAIL tsc: no shell/node_modules - never skipped. Fix: $root/tools/agents/node-base.sh link $root"; s=1
   elif ! out=$(cd "$root/shell" && "$tsc" --noEmit -p . 2>&1); then echo "$out" | grep -v '^ ' | head -30 | sed 's/^/FAIL tsc: /'; s=1
   fi
 fi

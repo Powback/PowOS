@@ -295,6 +295,14 @@ if [ "${GATE_PRIORITY:-}" != ship ] && [ "$base" = head ] && [ "${GATE_SCOPE:-}"
     echo "     changed-file lints: ${#changed[@]} file(s) in $(( $(date +%s) - tl )) s"
   fi
 fi
+# No type-checking is no gate: without shell/node_modules tsc can't run, and until 12-09 the gate skipped it with one
+# quiet line - the shared checkout new worktrees linked it from was retired and agents' gates passed untyped for days.
+# Refuse loudly, before the cache (a pass cached then never ran tsc), with the command that fixes it.
+if [ "${GATE_SHELL_PAGES:-1}" != 0 ] && [ -z "$skip_tsc" ] && [ ! -x "$SHELL_DIR/node_modules/.bin/tsc" ]; then
+  root=$(cd "$SHELL_DIR/.." && pwd)
+  echo "FAIL tsc: $SHELL_DIR/node_modules has no .bin/tsc - the gate never runs without type-checking. Fix: $root/tools/agents/node-base.sh link $root"
+  exit 1
+fi
 # The pass cache: the same composed tree (+ scope + flags) that passed once passes again at once - an agent's rerun
 # (a flaky tool timeout, a re-check before landing) costs nothing. Failures are never cached.
 cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/powos-gate/pass"
@@ -303,7 +311,7 @@ mkdir -p "$cache_dir" && find "$cache_dir" -type f -mtime +3 -delete 2>/dev/null
 cache_key=$( { (cd "$S" && find . -path ./node_modules -prune -o -type f -print0 | sort -z | xargs -0 shasum 2>/dev/null)
   [ -n "${app:-}" ] && (cd "$app" && find out powos-app.json -type f -print0 2>/dev/null | sort -z | xargs -0 shasum 2>/dev/null)
   shasum "$SHELL_DIR/dev/gate.mjs" "$SHELL_DIR/dev/preview/sheet.tsx" "$SHELL_DIR/dev/preview/preview.mjs" 2>/dev/null
-  echo "$IMAGE|${GATE_ONLY:-}|${widgets:-}|${app:-}|${GATE_SHELL_PAGES:-1}|${IDLE_MS:-}|${GATE_THROTTLE:-}|$skip_tsc|$fast"; } | shasum | cut -c1-24)
+  echo "$IMAGE|${GATE_ONLY:-}|${widgets:-}|${app:-}|${GATE_SHELL_PAGES:-1}|${IDLE_MS:-}|${GATE_THROTTLE:-}|$skip_tsc|$fast|tsc-required"; } | shasum | cut -c1-24)
 if [ -z "$shots" ] && [ -z "${GATE_NOCACHE:-}" ] && [ $fail = 0 ] && [ -f "$cache_dir/$cache_key" ]; then
   echo "gate: pass in 0 s (cached: this exact tree already passed, $(cat "$cache_dir/$cache_key")) (slot wait $slot_wait s)"; exit 0
 fi
@@ -328,8 +336,6 @@ elif [ -x "$SHELL_DIR/node_modules/.bin/tsc" ]; then
   else echo "$out" | { grep -v '^ ' || true; } | head -40 | sed 's/^/FAIL tsc: /'; fail=1; fi
   # Kept after a failing run too: the build info records its errors, so a rerun re-reports them without re-checking.
   [ -z "$tsbi" ] || [ ! -f "$work/.tsbuildinfo" ] || { cp "$work/.tsbuildinfo" "$tsbi.$$" && mv -f "$tsbi.$$" "$tsbi"; } || true
-else
-  echo "     tsc: skipped (no shell/node_modules - npm ci in shell/)"
 fi
 t_tsc=$(( $(mark) - ts )); ts=$(mark)
 # 1b. The design language's style lint (docs/DESIGN-LANGUAGE.md): no raw colours, lines or shadows outside the tokens.

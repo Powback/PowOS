@@ -15,7 +15,9 @@ ok() { echo "  PASS $1"; pass=$((pass + 1)); }
 no() { echo "  FAIL $1"; fail=$((fail + 1)); }
 check() { if eval "$2"; then ok "$1"; else no "$1"; fi; }
 
-T=$(mktemp -d); trap 'kill $SLEEPER 2>/dev/null; rm -rf "$T"' EXIT; SLEEPER=
+# Physical path (macOS /var -> /private/var): worktree.sh seeds owl.jar from the git-resolved main checkout, and the
+# legacy owl.jar.src hash below includes the absolute path, so both must spell it the same.
+T=$(cd "$(mktemp -d)" && pwd -P); trap 'kill $SLEEPER 2>/dev/null; rm -rf "$T"' EXIT; SLEEPER=
 export HOME=$T/home POWOS_WT_ROOT=$T/pw POWOS_RUN_ROOT=$T/pw POWOS_BUILD_INPUTS_CACHE=$T/cache
 mkdir -p "$HOME" "$T/pw"
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t

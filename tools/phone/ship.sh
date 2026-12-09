@@ -209,9 +209,8 @@ run)
     else
       git -C "$SR" reset -q --hard "origin/$BASE"   # only the service uses it
     fi
-    local nm=$POWOS_RUN_ROOT/powos-multiplatform/shell/node_modules
-    [ -d "$nm" ] || nm=$REPO/.claude/worktrees/powos-multiplatform/shell/node_modules
-    [ -e "$SR/shell/node_modules" ] || [ ! -d "$nm" ] || ln -s "$nm" "$SR/shell/node_modules"
+    # shell/node_modules: the shared install for this tip's lock (tools/agents/node-base.sh; was powos-multiplatform's, retired).
+    "$SR/tools/agents/node-base.sh" link "$SR" >/dev/null || echo "$(date +%T) shared node_modules failed (above) - the gate refuses to run without tsc"
   }
   if [ -z "${SHIP_COPY:-}" ]; then
     cd "$HOME"; ship_tree || exit 1
@@ -478,9 +477,8 @@ run)
       git -C "$REPO" worktree add -q --detach "$SA" "$a" || return 1
       echo "the APK ship service (tools/phone/ship.sh)" > "$SA/.powos-runner-checkout"
     else git -C "$SA" reset -q --hard "$a" || return 1; fi
-    local nm=$POWOS_RUN_ROOT/powos-multiplatform/shell/node_modules
-    [ -d "$nm" ] || nm=$REPO/.claude/worktrees/powos-multiplatform/shell/node_modules
-    [ -e "$SA/shell/node_modules" ] || [ ! -d "$nm" ] || ln -s "$nm" "$SA/shell/node_modules"
+    # shell/node_modules: the shared install for this tip's lock (tools/agents/node-base.sh; was powos-multiplatform's, retired).
+    "$SA/tools/agents/node-base.sh" link "$SA" >/dev/null || echo "$(date +%T) shared node_modules failed (above) - the gate refuses to run without tsc"
     rm -rf "$Q/apk"; mkdir -p "$Q/apk"; echo "$a" > "$Q/apk/tip"; echo "$Q/done/$(date +%Y%m%d-%H%M%S)-${a:0:9}-apk.log" > "$Q/apk/log"
     # The user's no-idle-wait setting (file present = on): install at once, don't wait for the user to be idle.
     [ -e "$NOIDLE" ] && set -- "$@" --now
