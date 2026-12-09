@@ -27,6 +27,12 @@ at() { q "(()=>{const e=document.querySelector('$1');if(!e)return '';const r=e.g
 s=$(sh_ "dumpsys power | sed -n s/.*mWakefulness=//p | head -1")
 [ "$s" = Awake ] || { echo "the screen is $s - not woken (rule); nothing done"; exit 3; }
 home; sleep 1.5; chk home
+# Home over home (a web window open counts as home in front) opens the switcher (ShellActivity.homePressed, e2e-lib.sh
+# RC1): its layer covered the whole page and no bare spot was found (12-09 emulator: hits div.task-row / div.recents).
+# Back closes it to home; still up after two tries is a FAIL of its own.
+up() { [ "$(q '(()=>{const l=document.querySelector(".recents");return !!l&&l.classList.contains("shown")})()')" = true ]; }
+for _ in 1 2; do up || break; sh_ "input keyevent 4"; sleep 1.5; done
+up && { fail "the switcher stays open over home after Back"; exit 1; }
 # Not shipped yet (the ship service ships origin's tip when it's quiet): back on the queue, nothing touched.
 has=$(q '(async()=>(await (await fetch("./ui/searchwidget.tsx")).text()).includes("putBackInBar"))()')
 [ "$has" = true ] || { echo "the phone doesn't serve the search fix yet (searchwidget.tsx) - not run"; exit 3; }
