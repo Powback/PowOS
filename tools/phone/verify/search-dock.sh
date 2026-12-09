@@ -35,7 +35,9 @@ echo "wide=$WIDE" | tee -a "$OUT/log.txt"
 
 step "edit mode: a long press on a bare spot of the page"
 bare=$(q '(()=>{const pg=[...document.querySelectorAll(".page")].find(p=>{const r=p.getBoundingClientRect();return r.left>=-2&&r.left<innerWidth/2});if(!pg)return "";const r=pg.getBoundingClientRect(),d=devicePixelRatio;for(let y=r.bottom-30;y>r.top+40;y-=20)for(let x=r.left+30;x<r.right-30;x+=20){const e=document.elementFromPoint(x,y);if(e&&e.matches(".page, .page-track, .pages"))return Math.round(x*d)+" "+Math.round(y*d)}return ""})()')
-[ -n "$bare" ] || { fail "no bare spot to long-press for edit mode"; exit 1; }
+# No spot: say what covers the page (12-09 emulator: 'no bare spot' with nothing else to go on) - the pages' boxes and
+# the elements found over the visible one, most frequent first.
+[ -n "$bare" ] || { fail "no bare spot to long-press for edit mode - over the page: $(q '(()=>{const ps=[...document.querySelectorAll(".page")],pg=ps.map(p=>p.getBoundingClientRect()).map(r=>Math.round(r.left)+","+Math.round(r.top)+" "+Math.round(r.width)+"x"+Math.round(r.height));const v=ps.find(p=>{const r=p.getBoundingClientRect();return r.left>=-2&&r.left<innerWidth/2});if(!v)return "pages "+pg.join(" | ")+" (none at the left half, innerWidth "+innerWidth+")";const r=v.getBoundingClientRect(),n={};for(let y=r.top+40;y<r.bottom-30;y+=40)for(let x=r.left+30;x<r.right-30;x+=40){const e=document.elementFromPoint(x,y);const k=e?e.tagName.toLowerCase()+"."+[...e.classList].slice(0,2).join("."):"none";n[k]=(n[k]||0)+1}return "pages "+pg.join(" | ")+"; hits "+Object.entries(n).sort((a,b)=>b[1]-a[1]).slice(0,6).map(([k,c])=>k+" x"+c).join(", ")})()')"; exit 1; }
 set -- $bare; sh_ "input swipe $1 $2 $1 $2 900"; sleep 1.5; chk edit
 [ "$(q '!!document.querySelector(".home.editing")')" = true ] || { fail "no edit mode"; exit 1; }
 tile=$(at '.home-tile[data-key="panel:search"]' 0.3); dock=$(at ".home > .dock:not(.dock-tray)")
