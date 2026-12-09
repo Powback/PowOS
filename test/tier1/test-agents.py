@@ -62,6 +62,30 @@ class AgentsSpoolTest(unittest.TestCase):
         with open(os.path.join(self.tmp, "spool", "events", name + ".json")) as f:
             return json.load(f)["events"]
 
+    def test_waiting_session_says_what_it_asks(self):
+        """The agent page's pending question (board agent-page-is-useless-show-the-question-let-me-a): a permission
+        prompt keeps the command it asks about, a background job's <task-notification> turn is a plain event (never the
+        session's title, never raw tags), and the last report is kept whole."""
+        self.hook(hook_event_name="UserPromptSubmit", prompt="fix the surfel OOM")
+        note = "<task-notification>\n<task-id>b1</task-id>\n<status>completed</status>\n<summary>Agent \"Make the pass reproducible\" completed</summary>\n</task-notification>"
+        self.hook(hook_event_name="UserPromptSubmit", prompt=note)
+        inp = {"command": "rm -rf /tmp/surfel-cache"}
+        self.hook(hook_event_name="PreToolUse", tool_name="Bash", tool_use_id="b1", tool_input=inp)
+        self.hook(hook_event_name="Notification", notification_type="permission_prompt", message="Claude needs your permission to use Bash")
+        a = {r["id"]: r for r in self.fold()["agents"]}["mac:S1"]
+        self.assertEqual(a["title"], "fix the surfel OOM")
+        self.assertEqual((a["state"], a["question_tool"], a["question"]), ("needs_you", "Bash", "rm -rf /tmp/surfel-cache"))
+        prompts = [e for e in self.ring("mac:S1") if e["kind"] == "prompt"]
+        self.assertEqual((prompts[-1]["name"], prompts[-1]["hint"]), ("task-notification", 'Agent "Make the pass reproducible" completed'))
+        self.assertFalse(any("<" in e["hint"] for e in prompts), prompts)
+        self.hook(hook_event_name="PostToolUse", tool_name="Bash", tool_use_id="b1", tool_input=inp, tool_response={})
+        long = "The fair re-judge is done.\n\n" + "word " * 200 + "\nShould I ship it?"
+        self.hook(hook_event_name="Stop", last_assistant_message=long)
+        a = {r["id"]: r for r in self.fold()["agents"]}["mac:S1"]
+        self.assertEqual((a["state"], a["question"]), ("idle", ""))
+        self.assertTrue(a["report"].endswith("Should I ship it?"), a["report"][-60:])
+        self.assertIn("\n", a["report"])
+
     def test_a_turn(self):
         self.hook(hook_event_name="SessionStart")
         self.hook(hook_event_name="UserPromptSubmit", prompt="ship the agents view\nand more")

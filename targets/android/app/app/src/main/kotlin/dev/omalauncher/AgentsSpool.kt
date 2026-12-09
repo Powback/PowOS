@@ -187,6 +187,28 @@ object AgentsSpool {
     }
 
     /**
+     * Into a session's terminal, as typed there (`powos terms send`, the agent page's answer box): [key] first if any
+     * (Enter / Escape: a permission prompt's allow / deny), then [text] and Enter if any. Reaches the Mac's sessions over
+     * the terms link.
+     */
+    fun type(
+        host: String,
+        session: String,
+        text: String,
+        key: String?,
+    ) {
+        val name = Regex("[A-Za-z0-9_.:-]{1,64}")
+        require(host.matches(name) && session.matches(name)) { "bad session $host:$session" }
+        require(key == null || key == "Enter" || key == "Escape") { "bad key $key" }
+        require(key != null || text.isNotBlank()) { "nothing to type" }
+        val what = listOfNotNull(key?.let { "--key $it" }, text.takeIf { it.isNotEmpty() }?.let { dev.omalauncher.linux.shellQuote(it) }).joinToString(" ")
+        Thread({
+            runCatching { dev.omalauncher.linux.Guest.run("powos terms send $host $session $what") }
+                .onFailure { Log.w(TAG, "can't type into $host:$session", it) }
+        }, "agents-type").start()
+    }
+
+    /**
      * Ends [agent]'s current turn (SIGINT, as Esc or Ctrl-C at its terminal; the session stays). This phone's agents
      * only: a pid means something on its own host alone.
      */

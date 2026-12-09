@@ -906,6 +906,7 @@ class ShellBridge(
             "agents.takeOpen" -> dev.omalauncher.AgentsSpool.takeOpen()
             "agents.answer" -> dev.omalauncher.AgentsSpool.answer(a.getString(0), a.getString(1), a.optString(2).takeIf { it.isNotEmpty() && !a.isNull(2) })
             "agents.message" -> dev.omalauncher.AgentsSpool.message(a.getString(0), a.getString(1))
+            "agents.type" -> dev.omalauncher.AgentsSpool.type(a.getString(0), a.getString(1), a.optString(2), a.optString(3).takeIf { it.isNotEmpty() && !a.isNull(3) })
             // "Test now" on the AI page: the verify queue's runner (on the Mac) takes that task's phone checks now.
             "verify.go" -> VerifyRun.go(a.getString(0))
             // The runner's state (paused, or its heartbeat stale): the page's "checks paused · resume", as "verify.state".

@@ -20,8 +20,8 @@ import { fleet, headline, ownWords, restartNote, shorten, stepsOf, taskOf, title
 import { DbConnection as AgentsDb } from "../vendor/powos-agents.js";
 import { useDb, useRows } from "../apps/stdb.ts";
 import { takeTap } from "./taps.ts";
-import type { Agent, AgentConvoItem, AgentEvent, AgentTask, ChatItem, HomeItem } from "../types.ts";
-import { TermButton, useSessions } from "./terms.tsx";
+import type { Agent, AgentConvoItem, AgentEvent, AgentSession, AgentTask, ChatItem, HomeItem } from "../types.ts";
+import { TermButton, hostOf, termOf, useSessions } from "./terms.tsx";
 import { Item } from "./chat.tsx";
 import { Thread } from "./rich.tsx";
 
@@ -43,7 +43,7 @@ const isHandback = (name: string) => /handback/i.test(name);
 
 /** Plain sentences for the non-tool events, by kind; any hint that isn't plain words is left out. */
 const KIND_SENTENCE: Record<string, (h: string) => string> = {
-  prompt: (h) => (h ? `asked: ${h}` : "was asked something"),
+  prompt: (h) => (h ? `you asked: ${h}` : "you asked something"),
   stop: () => "finished its turn",
   sub_start: (h) => (h ? `started a helper: ${h}` : "started a helper"),
   sub_stop: (h) => (h ? `helper done: ${h}` : "a helper finished"),
@@ -52,10 +52,36 @@ const KIND_SENTENCE: Record<string, (h: string) => string> = {
   notify: (h) => h || "notified you",
 };
 
+/**
+ * Claude Code's notifications by type (powos-agentsd's notify events: their name), in the page's words - never its
+ * "Claude is waiting for your input" English twice over.
+ */
+const NOTIFY_SENTENCE: Record<string, (h: string) => string> = {
+  permission_prompt: () => "asked your permission",
+  idle_prompt: () => "waited for your answer",
+  ask: (h) => (h ? `asked to ${h}` : "asked your permission"),
+  allow: () => "you allowed it",
+  deny: () => "you said no",
+};
+
+/**
+ * A turn the user didn't type (the user, 12-09: "asked: <ta…>" rows): a background job's <task-notification> - by the
+ * daemon's event name, or by the raw tag an older daemon put in the hint - as what came back; never the tag.
+ */
+function promptSentence(e: AgentEvent, h: string) {
+  const raw = /^\s*</.test(e.hint);
+  if (e.name === "task-notification" || /^\s*<task-notification/.test(e.hint)) return h ? `a background job reported: ${h}` : "a background job reported back";
+  if (e.name === "command") return h ? `ran ${h}` : "ran a command";
+  if (raw || e.name === "other") return "got a note from Claude Code";
+  return KIND_SENTENCE.prompt(h);
+}
+
 /** A non-tool event (or the hand-back) as a short plain sentence for the timeline. */
 function sentence(e: AgentEvent) {
-  const h = plain(e.hint && e.hint !== e.name ? e.hint : "");
+  const h = plain(e.hint && e.hint !== e.name && !/^\s*</.test(e.hint) ? e.hint : "");
   if (e.kind === "tool") return h ? `handed back: ${h}` : "handed back its report";
+  if (e.kind === "prompt") return promptSentence(e, h);
+  if (e.kind === "notify" && NOTIFY_SENTENCE[e.name]) return NOTIFY_SENTENCE[e.name](h);
   return (KIND_SENTENCE[e.kind] ?? (() => "did something"))(h);
 }
 
@@ -70,30 +96,48 @@ const tapOnly = (run: () => void) => ({
   },
 });
 
-/** The timeline's rows: each run of tool calls one quiet "N steps" line, the rest (and the hand-back) a plain sentence. */
-type Row = { key: number; ts: number; text: string; fail?: boolean } | { key: number; ts: number; steps: number; failed: number };
+/**
+ * The timeline's rows: each run of tool calls and helpers one quiet "N steps · N helpers" line (the user, 12-09: "started
+ * a helper" / "a helper finished" over and over), the rest (and the hand-back) a plain sentence, the same one twice in a
+ * row once.
+ */
+type Row = { key: number; ts: number; text: string; fail?: boolean } | { key: number; ts: number; steps: number; failed: number; helpers: number };
 type Steps = Extract<Row, { steps: number }>;
 const fails = (e: AgentEvent) => (e.ok === false ? 1 : 0);
 /** [e] folded into [last] when that's a steps line; else a new one. */
 function addStep(out: Row[], e: AgentEvent) {
   const last = out.at(-1);
-  const n = Math.max(1, e.n);
-  if (!last || !("steps" in last)) return void out.push({ key: e.id, ts: e.ts, steps: n, failed: fails(e) });
+  const helper = e.kind === "sub_start" ? 1 : 0;
+  const n = e.kind === "tool" ? Math.max(1, e.n) : 0;
+  // A helper finishing says nothing of its own: it only moves the time of the line it belongs to.
+  if (!last || !("steps" in last)) return void (e.kind !== "sub_stop" && out.push({ key: e.id, ts: e.ts, steps: n, failed: fails(e), helpers: helper }));
   const s: Steps = last;
   s.steps += n;
   s.failed += fails(e);
+  s.helpers += helper;
   s.ts = e.ts;
 }
-function activityRows(events: AgentEvent[]): Row[] {
+const isWork = (e: AgentEvent) => (e.kind === "tool" && !isHandback(e.name)) || e.kind === "sub_start" || e.kind === "sub_stop";
+export function activityRows(events: AgentEvent[]): Row[] {
   const out: Row[] = [];
-  for (const e of events)
-    if (e.kind === "tool" && !isHandback(e.name)) addStep(out, e);
-    else out.push({ key: e.id, ts: e.ts, text: sentence(e), fail: e.kind === "fail" });
+  for (const e of events) {
+    if (isWork(e)) {
+      addStep(out, e);
+      continue;
+    }
+    const text = sentence(e);
+    const last = out.at(-1);
+    if (last && "text" in last && last.text === text) last.ts = e.ts;
+    else out.push({ key: e.id, ts: e.ts, text, fail: e.kind === "fail" });
+  }
   return out;
 }
 
+const count = (n: number, one: string) => `${n} ${one}${n > 1 ? "s" : ""}`;
 const stepsText = (r: Steps, now: boolean) =>
-  `${now ? "working" : "worked"} · ${r.steps} step${r.steps > 1 ? "s" : ""}${r.failed ? ` · ${r.failed} failed` : ""}`;
+  [now ? "working" : "worked", r.steps ? count(r.steps, "step") : "", r.helpers ? count(r.helpers, "helper") : "", r.failed ? `${r.failed} failed` : ""]
+    .filter(Boolean)
+    .join(" · ");
 function ActivityRow({ r, now }: { r: Row; now: boolean }) {
   const steps = "steps" in r;
   const fail = !steps && r.fail;
@@ -105,39 +149,68 @@ function ActivityRow({ r, now }: { r: Row; now: boolean }) {
 }
 
 /**
- * What reaches an agent from here (§6): mail to its comms inbox, and - this phone's own, while it works - ending its
- * turn (SIGINT, as Esc at its terminal; a second tap, so a stray one doesn't).
+ * Where the user's words to [a] go (the user, 12-09: the box said "message coder" and went to a comms inbox the Mac
+ * session never reads): its own terminal session, typed there as at its keyboard (`powos terms send`, over the terms
+ * link to the Mac), else - no session found, or a launcher older than agents.type - its role's comms inbox.
  */
-function Actions({ a }: { a: Agent }) {
+export function replyTo(a: Agent): { label: string; session: AgentSession | null } {
+  const session = powos.agents.type ? termOf(a) : null;
+  return session ? { label: `${session.name} on ${hostOf(session)}`, session } : { label: `${a.role}'s inbox`, session: null };
+}
+
+/** [text] (and/or [key] first) to [a] where replyTo says. */
+export function sayTo(a: Agent, text: string, key?: "Enter" | "Escape") {
+  const { session } = replyTo(a);
+  if (session && powos.agents.type) void powos.agents.type(hostOf(session), session.name, text, key);
+  else if (text) void powos.agents.message(a.role, text);
+}
+
+/** The answer box: what's typed goes to [a] (replyTo: its session by name); [hint] the placeholder's lead. */
+function SayBox({ a, hint = "answer" }: { a: Agent; hint?: string }) {
   const [text, setText] = useState("");
-  const [sure, setSure] = useState(false);
-  const [sent, setSent] = useState(false);
-  useEffect(() => setSure(false), [a.id, a.state]);
+  const [sent, setSent] = useState("");
+  const to = replyTo(a).label;
   const send = () => {
     const t = text.trim();
     if (!t) return;
-    powos.agents.message(a.role, t);
+    sayTo(a, t);
     setText("");
-    setSent(true);
+    setSent(t);
   };
   return (
+    <form
+      class="ag-say"
+      onSubmit={(e) => {
+        e.preventDefault();
+        send();
+      }}
+    >
+      <input
+        value={text}
+        onInput={(e) => (setText((e.currentTarget as HTMLInputElement).value), setSent(""))}
+        onFocus={() => powos.keyboard.show()}
+        placeholder={sent ? `sent to ${to}` : `${hint} · to ${to}`}
+        aria-label={`${hint} to ${to}`}
+        enterKeyHint="send"
+        autocomplete="off"
+      />
+      <button type="submit" class="ag-act" disabled={!text.trim()}>
+        send
+      </button>
+    </form>
+  );
+}
+
+/**
+ * What reaches an agent from here (§6): words to its session (SayBox), and - this phone's own, while it works - ending
+ * its turn (SIGINT, as Esc at its terminal; a second tap, so a stray one doesn't).
+ */
+function Actions({ a }: { a: Agent }) {
+  const [sure, setSure] = useState(false);
+  useEffect(() => setSure(false), [a.id, a.state]);
+  return (
     <div class="ag-actions">
-      <form
-        class="ag-say"
-        onSubmit={(e) => {
-          e.preventDefault();
-          send();
-        }}
-      >
-        <input
-          value={text}
-          onInput={(e) => (setText((e.currentTarget as HTMLInputElement).value), setSent(false))}
-          onFocus={() => powos.keyboard.show()}
-          placeholder={sent ? `sent to ${a.role}'s inbox` : `message ${a.role}`}
-          enterKeyHint="send"
-          autocomplete="off"
-        />
-      </form>
+      <SayBox a={a} hint="message" />
       {a.host === "phone" && a.state === "working" && a.pid > 1 && (
         <button
           type="button"
@@ -151,6 +224,86 @@ function Actions({ a }: { a: Agent }) {
   );
 }
 
+/** "run a command", "use WebFetch": a tool, as what it wants to do. */
+const wantsTo = (tool: string) => (tool === "Bash" ? "run a command" : /^(Edit|Write|MultiEdit|NotebookEdit)$/.test(tool) ? "change a file" : tool ? `use ${tool}` : "go on");
+
+/**
+ * Claude Code's own permission prompt, open at its terminal (no PowOS ask to answer: a Mac session's): what it wants
+ * (powos-agentsd's question: the command / file it asked about) and allow / deny as the keys at that prompt (Enter on
+ * its "Yes", Escape), deny with words after it. No session to type into: open its terminal.
+ */
+function PermissionPrompt({ a }: { a: Agent }) {
+  const [why, setWhy] = useState("");
+  const [done, setDone] = useState("");
+  const { label, session } = replyTo(a);
+  useEffect(() => setDone(""), [a.id, a.question, a.state]);
+  const answer = (key: "Enter" | "Escape") => (sayTo(a, key === "Escape" ? why.trim() : "", key), setWhy(""), setDone(key === "Enter" ? "allowed" : "denied"));
+  return (
+    <section class="ag-pending tile" aria-label="Waiting for you">
+      <div class="ag-pending-head">Wants to {wantsTo(a.question_tool ?? "")}</div>
+      {a.question ? <code class="ag-ask-what">{a.question}</code> : <div class="muted">Its permission prompt is open at its terminal.</div>}
+      {done ? (
+        <div class="muted">
+          {done} · sent to {label}
+        </div>
+      ) : session ? (
+        <>
+          <input
+            value={why}
+            onInput={(e) => setWhy((e.currentTarget as HTMLInputElement).value)}
+            onFocus={() => powos.keyboard.show()}
+            placeholder="or tell it what to do instead"
+            autocomplete="off"
+          />
+          <div class="ag-ask-do">
+            <span class="muted ag-to">to {label}</span>
+            <button type="button" class="ag-act" onClick={() => answer("Enter")} disabled={!!why.trim()}>
+              allow
+            </button>
+            <button type="button" class="ag-act danger" onClick={() => answer("Escape")}>
+              {why.trim() ? "deny + tell" : "deny"}
+            </button>
+          </div>
+        </>
+      ) : (
+        <div class="ag-ask-do">
+          <TermButton a={a} label="Answer at its terminal" />
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** Idle, its last words a question back: those words whole, and the answer box to its session. */
+function Question({ a }: { a: Agent }) {
+  return (
+    <section class="ag-pending tile" aria-label="Waiting for you">
+      <div class="ag-pending-head">Waiting for your answer · it said</div>
+      <div class="ag-pending-text">{a.report}</div>
+      <SayBox a={a} />
+    </section>
+  );
+}
+
+/** The question [a] waits on, whole, at the top with its answer (an open ask: Asks draws it). */
+function Pending({ a }: { a: Agent }) {
+  if (asks.value.some((x) => x.agent === a.id && x.answer == null)) return <Asks only={a.id} />;
+  if (a.state === "needs_you") return <PermissionPrompt a={a} />;
+  if (a.state === "idle" && a.report) return <Question a={a} />;
+  return null;
+}
+
+/** The last report, a few lines; a tap opens it whole (and closes it). */
+function Report({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <button type="button" class={`ag-report tile fl-report ${open ? "open" : ""}`} aria-expanded={open} onClick={() => setOpen(!open)}>
+      <span class="muted ag-report-head">Last report {open ? "▾" : "▸"}</span>
+      <span class="ag-report-text">{text}</span>
+    </button>
+  );
+}
+
 /** The open asks (§1.2 approvals), decided on the card itself: allow, deny, or deny with what to do instead. */
 function Asks({ only }: { only?: string } = {}) {
   const open = asks.value.filter((x) => x.answer == null && (!only || x.agent === only));
@@ -158,7 +311,7 @@ function Asks({ only }: { only?: string } = {}) {
   if (!open.length) return null;
   return (
     <section>
-      <h3 class="ai-heading muted">needs you</h3>
+      <h3 class="ai-heading fl-need">Waiting for you</h3>
       {open.map((x) => {
         const who = agent(x.agent)?.value.role ?? "an agent";
         const why = (reply[x.id] ?? "").trim();
@@ -628,7 +781,9 @@ function List({ f, foot }: { f: Fleet; foot?: preact.ComponentChildren }) {
 function nowOf(a: Agent, x: Worker | undefined) {
   if (x?.now) return x.now;
   if (a.state === "gone") return "Finished";
-  return a.state === "working" ? "Thinking" : "Idle";
+  if (a.state === "working") return "Thinking";
+  // Its turn over on words for the user (the page shows them as the question): it waits on them, not "Idle" beside it.
+  return a.state === "idle" && a.report ? "Waiting for your answer" : "Idle";
 }
 
 /** The live card's progress line (none without a plan). */
@@ -662,10 +817,9 @@ function LiveCard({ a, x, title }: { a: Agent; x: Worker | undefined; title: str
         <span class="fl-title">{a.role === "manager" ? "Manager" : title}</span>
         <Chip host={a.host} />
       </div>
-      {x?.reason && <div class="fl-need">{x.reason}</div>}
       <LiveProgress x={x} />
       <div class="fl-c3">
-        <span class="fl-now">{nowOf(a, x)}</span>
+        <span class={`fl-now ${x?.reason ? "fl-need" : ""}`}>{x?.reason ?? nowOf(a, x)}</span>
         <span class="muted fl-ago">{a.state === "working" ? running(a) : since(a.last)}</span>
       </div>
       <LiveAct x={x} />
@@ -810,23 +964,25 @@ function LiveView({ id, f }: { id: string; f: Fleet }) {
   const steps = stepsOf(w);
   const todo = tasks.value.get(id) ?? [];
   const r = recent.value.agent === id ? recent.value : null;
+  const pending = <Pending a={a} />;
+  // The question shown whole at the top is the report: not again below.
+  const asked = a.state === "idle" && !!a.report && !asks.value.some((q) => q.agent === a.id && q.answer == null);
   return (
-    <>
-      <LiveCard a={a} x={x} title={title} />
-      <LiveSteps steps={steps} todo={todo} />
-      <Asks only={id} />
-      {r?.convo ? <Convo a={a} items={r.convo} /> : <Activity events={r?.events.slice(-60) ?? []} working={a.state === "working"} />}
-      {!r?.convo && a.report && (
-        <div class="ag-report tile fl-report">
-          <span class="muted">Last report </span>
-          {a.report}
-        </div>
-      )}
+    <div class="ag-liveview">
+      <div class="ag-live-main">
+        <LiveCard a={a} x={x} title={title} />
+        {pending}
+        <LiveSteps steps={steps} todo={todo} />
+      </div>
+      <div class="ag-live-side">
+        {r?.convo ? <Convo a={a} items={r.convo} /> : <Activity events={r?.events.slice(-60) ?? []} working={a.state === "working"} />}
+        {!r?.convo && a.report && !asked && <Report text={a.report} />}
+      </div>
       <div class="ag-foot">
-        {a.state !== "gone" && <Actions a={a} />}
+        {a.state !== "gone" && !asked && a.state !== "needs_you" && <Actions a={a} />}
         <TermButton a={a} />
       </div>
-    </>
+    </div>
   );
 }
 

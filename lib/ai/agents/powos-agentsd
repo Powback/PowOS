@@ -127,6 +127,31 @@ def scrub(s):
     return _SECRET.sub("…", s) if isinstance(s, str) else ""
 
 
+# A whole report (its last message: often a question back to the user, shown in full on the agent page), lines kept.
+REPORT_CHARS = 4000
+
+
+def full_report(s):
+    if not isinstance(s, str):
+        return ""
+    s = scrub(re.sub(r"\n{3,}", "\n\n", s.strip()))
+    return s if len(s) <= REPORT_CHARS else s[: REPORT_CHARS - 1] + "…"
+
+
+_TAG = re.compile(r"<(summary|status|command-name)>\s*(.*?)\s*</\1>", re.S)
+
+
+def not_said(text):
+    """A user turn the user didn't type, as a prompt event's (name, hint): a background job's <task-notification> its
+    summary ("task-notification", "Build finished"), a slash command its name; never the raw tags."""
+    tags = {k: v for k, v in _TAG.findall(text or "")}
+    if text.lstrip().startswith("<task-notification"):
+        return "task-notification", clean(tags.get("summary") or tags.get("status") or "", 60)
+    if tags.get("command-name"):
+        return "command", clean(tags["command-name"], 60)
+    return "other", ""
+
+
 def first_line(s, n):
     if not isinstance(s, str):
         return ""
@@ -427,6 +452,7 @@ class Spool:
         # Not in the spool: what's needed only to fold (lost on a restart, harmless).
         self.pending = {}  # tool_use_id -> (agent id, start ms)
         self.fails = {}  # agent id -> failures in a row
+        self.asking = {}  # session agent id -> (tool, summary) of its last tool call: what a permission prompt asks
         self.described = {}  # session agent id -> [descriptions of Agent tool calls not started yet]
         self.refused = {}  # (role, tool, hint) -> ms last logged as friction (one per hour)
         self.transcripts = {}  # session agent id -> its transcript's path (the hook payload's transcript_path)
@@ -484,6 +510,9 @@ class Spool:
                 "subs": 0,
                 "unread": 0,
                 "report": "",
+                # Its open permission prompt's tool and command / file / URL (the agent page shows it whole); "": none.
+                "question": "",
+                "question_tool": "",
                 "work": "",
                 "sha": "",
                 "started": ts,
@@ -497,6 +526,9 @@ class Spool:
     def touch(self, a, ts, **changes):
         for k, v in changes.items():
             a[k] = v
+        # A permission prompt is answered once it moves on (or stops, or goes).
+        if changes.get("state") not in (None, "needs_you") and a.get("question"):
+            a["question"] = a["question_tool"] = ""
         a["last"] = max(a["last"], ts)
         a["rev"] += 1
         self.dirty_agents.add(a["id"])
@@ -666,6 +698,10 @@ class Spool:
 
         if ev == "SessionStart":
             self.touch(a, ts, state="idle" if a["state"] in ("gone", "idle", "blocked") else a["state"])
+        elif ev == "UserPromptSubmit" and _NOT_SAID.match(rec.get("prompt") or ""):
+            # A turn the user never typed (a background job's <task-notification>, a slash command): no title from it.
+            self.touch(a, ts, state="working", step="")
+            self.event(top, ts, "prompt", *not_said(rec.get("prompt")))
         elif ev == "UserPromptSubmit":
             self.fails[top] = 0
             line = first_line(rec.get("prompt"), 80)
@@ -692,6 +728,7 @@ class Spool:
                 if len(self.pending) > 512:
                     self.pending.pop(next(iter(self.pending)))
             step = plain_step(tool, rec.get("tool_input"))
+            self.asking[top] = (tool, summary_of(tool, rec.get("tool_input")))
             work = me.get("work", "")
             if tool == "Bash" and isinstance(rec.get("tool_input"), dict):
                 for claim, tid in work_of(rec["tool_input"].get("command") or ""):
@@ -745,13 +782,14 @@ class Spool:
         elif ev == "Notification":
             kind = rec.get("notification_type") or ""
             if kind == "permission_prompt":
-                self.touch(a, ts, state="needs_you")
+                tool, what = self.asking.get(top) or ("", "")
+                self.touch(a, ts, state="needs_you", question=what, question_tool=tool)
             elif kind == "idle_prompt" and a["state"] == "working":
                 self.touch(a, ts, state="idle")
             self.event(top, ts, "notify", kind, clean(rec.get("message"), 60))
         elif ev == "Stop":
             busy = self.live_subs(top) > 0
-            self.touch(a, ts, state="working" if busy else "idle", step="", report=clean(rec.get("last_assistant_message"), 280) or a["report"])
+            self.touch(a, ts, state="working" if busy else "idle", step="", report=full_report(rec.get("last_assistant_message")) or a["report"])
             self.event(top, ts, "stop")
         elif ev == "StopFailure":
             err = rec.get("error") or rec.get("message") or ""

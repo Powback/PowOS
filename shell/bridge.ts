@@ -503,6 +503,7 @@ function native(host: NonNullable<Window["PowosHost"]>): Bridge {
       takeOpen: () => call<boolean>("agents.takeOpen"),
       answer: (ask, behavior, reason) => call("agents.answer", ask, behavior, reason ?? null),
       message: (role, text) => call("agents.message", role, text),
+      type: (host, session, text, key) => call("agents.type", host, session, text, key ?? null),
       interrupt: (agent) => call("agents.interrupt", agent),
     },
     speech: {
@@ -2037,7 +2038,7 @@ export const powos: Bridge =
  */
 function mockAgents(
   events: Events,
-): Pick<Bridge["agents"], "snapshot" | "unsubscribe" | "events" | "takeOpen" | "answer" | "message" | "interrupt"> {
+): Pick<Bridge["agents"], "snapshot" | "unsubscribe" | "events" | "takeOpen" | "answer" | "message" | "type" | "interrupt"> {
   const now = Date.now();
   const row = (
     id: string,
@@ -2149,6 +2150,7 @@ function mockAgents(
     takeOpen: async () => false,
     answer: async (ask, behavior, reason) => console.log("[mock] answer", ask, behavior, reason),
     message: async (role, text) => console.log("[mock] message", role, text),
+    type: async (host, session, text, key) => console.log("[mock] type", host, session, text, key),
     interrupt: async (agent) => console.log("[mock] interrupt", agent),
   };
 }

@@ -627,6 +627,10 @@ const SCENES = [
   ["ai-tab-devices", "home", DEVICES_MOCK, "wallpaper", undefined, AI_TAB_SIZES],
   // The Devices tab's signed-in devices: Remove's confirm on the offline desktop; the Removed fold open.
   ["ai-devices-confirm", "home", DEVICES_CONFIRM, "wallpaper", undefined, SIZES],
+  // One agent's page (dev/agent-page-check.js; the user 12-09 "look at this page, it's bullshit"): a Mac session on
+  // Claude Code's permission prompt (the question whole at the top, allow / deny into its session), one idle on a question.
+  ["agent-page-waiting", "home", 'await (await U("./dev/agent-page-check.js")).showAgent("waiting");', "wallpaper", undefined, SIZES],
+  ["agent-page-idle", "home", 'await (await U("./dev/agent-page-check.js")).showAgent("idle");', "wallpaper", undefined, SIZES],
   // The header's counts off a mock board of every state (dev/ai-counts-check.js; the user 11-25): plain, "open" tapped, "done" tapped.
   ["ai-counts", "home", 'const K = await U("./dev/ai-counts-check.js"); await K.aiCountsSetup();', "wallpaper", undefined, SIZES],
   ["ai-counts-open", "home", 'const K = await U("./dev/ai-counts-check.js"); await K.aiCountsSetup(); await K.tapCount("open");', "wallpaper", undefined, SIZES],

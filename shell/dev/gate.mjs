@@ -17879,6 +17879,19 @@ try {
         const fails = await r.page.evaluate(async () => (await importShim("./dev/ai-counts-check.js")).aiCountsCheck());
         return fails.map((f) => `ai-counts-${label}: ${f}`);
       })));
+  // One agent's page (dev/agent-page-check.js; the user 12-09: "look at this page, it's bullshit"): a Mac session
+  // waiting on Claude Code's permission prompt - the question whole at the top, allow / deny / tell typed into its tmux
+  // session (agents.type), one state line, the activity in plain words - and one idle on a question, folded and unfolded.
+  if (process.env.SHELL_PAGES !== "0")
+    for (const [label, view] of [
+      ["folded", { width: 404, height: 899 }],
+      ["unfolded", { width: 821, height: 883 }],
+    ])
+      runs.push(open(browser, `${ORIGIN}/index.html`, `agent-page-${label}`, view).then((r) => whenReady(r, async () => {
+        const fails = await r.page.evaluate(async () => (await importShim("./dev/agent-page-check.js")).agentPageCheck());
+        await r.page.screenshot({ path: `/cache/agent-page-${label}.png` });
+        return fails.map((f) => `agent-page-${label}: ${f}`);
+      })));
   // The launcher search's contacts, files, math and web (dev/search-sources-check.js; board task
   // search-finds-contacts-files-web-and-does-quick-m) against the mock host's sources, folded and unfolded.
   if (process.env.SHELL_PAGES !== "0")

@@ -3458,6 +3458,38 @@ html:root .lock .lock-shortcut.tile.on { background: var(--color-foreground); co
 .ag-ask { padding: 10px 12px; margin-bottom: 6px; display: flex; flex-direction: column; gap: 6px; font-size: var(--text-small); }
 .ag-ask-what { white-space: pre-wrap; overflow-wrap: anywhere; color: var(--color-foreground); }
 .ag-ask-do { display: flex; gap: 8px; justify-content: flex-end; }
+/* One agent live (agents.tsx LiveView; the user, 12-09: "look at this page, it's bullshit"): the question it waits on whole
+ * at the top with its answer, the activity filling what is left, the message box at the foot of the screen. Wide (the
+ * inner display, the unfolded AI page): two columns, head + question + steps beside the activity. */
+.ag-liveview { flex: 1 0 auto; display: flex; flex-direction: column; gap: 12px; min-height: 100%; }
+.ag-live-main, .ag-live-side { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.ag-live-side { flex: 1 0 auto; }
+.ag-live-side > .fl-sec:first-child { flex: 1 0 auto; display: flex; flex-direction: column; }
+.ag-live-side > .fl-sec:first-child > .tile { flex: 1 0 auto; }
+.ag-liveview > .ag-foot { margin-top: auto; }
+@media (min-width: 700px) {
+  .ag-liveview { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 4fr); grid-template-rows: 1fr auto; align-items: stretch; }
+  .ag-liveview > .ag-foot { grid-column: 1 / -1; }
+}
+.ag-pending { padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+.ag-pending-head { font-weight: bold; color: var(--ai-danger-text); --ai-danger-text: color-mix(in srgb, var(--color-red) 45%, var(--color-foreground)); }
+.ag-pending-text { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; user-select: text; }
+.ag-pending input {
+  width: 100%;
+  font: var(--text-small) var(--font-body);
+  color: var(--color-foreground);
+  background: var(--soft-fill);
+  border: var(--frame) solid var(--line);
+  border-radius: var(--radius);
+  padding: 7px 9px;
+}
+.ag-say { display: flex; gap: 8px; align-items: center; }
+.ag-say input { flex: 1; min-width: 0; }
+.ag-to { flex: 1; min-width: 0; align-self: center; font-size: var(--text-small); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ag-report { display: block; width: 100%; text-align: start; font: inherit; font-size: var(--text-small); color: var(--color-foreground); cursor: pointer; border: 0; }
+.ag-report-head { display: block; margin-bottom: 2px; }
+.ag-report-text { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.ag-report.open .ag-report-text { display: block; white-space: pre-wrap; user-select: text; }
 
 /* A PowOS app's widget (ui/island.tsx): the module draws itself inside the tile. */
 .island-face {

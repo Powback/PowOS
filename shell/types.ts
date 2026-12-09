@@ -1724,6 +1724,12 @@ export interface Bridge {
     answer(ask: string, behavior: "allow" | "deny", reason?: string): Promise<void>;
     /** Mail to an agent's comms inbox (its role), as the user. */
     message(role: string, text: string): Promise<void>;
+    /**
+     * Into a session's terminal as typed there (`powos terms send`): [text] then Enter, or [key] alone (Enter / Escape:
+     * a permission prompt's allow / deny) - the agent page's answer box, to a Mac session over the terms link too. ?: a
+     * launcher older than it (the page mails the role's inbox instead).
+     */
+    type?(host: string, session: string, text: string, key?: "Enter" | "Escape"): Promise<void>;
     /** Ends an agent's current turn (SIGINT; the session stays). This phone's agents only. */
     interrupt(agent: string): Promise<void>;
   };
@@ -1931,6 +1937,12 @@ export interface Agent {
   prompt?: string;
   /** A finished subagent's landed commit sha, from its hand-back ("" or absent: none named). */
   sha?: string;
+  /**
+   * What its open permission prompt asks (powos-agentsd: the tool call before Claude Code's permission_prompt
+   * notification): [question_tool] and the command / file / URL. "" or absent: none, or an older daemon.
+   */
+  question?: string;
+  question_tool?: string;
   started: number;
   last: number;
   rev: number;

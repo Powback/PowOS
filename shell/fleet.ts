@@ -182,7 +182,8 @@ function failureOf(a: Agent): string | undefined {
 /** [a] waits on the user: its open ask, if any. */
 function askTrouble(a: Agent): Pick<Worker, "reason" | "action"> {
   const ask = asks.value.find((x) => x.agent === a.id && x.answer == null);
-  if (!ask) return { reason: "Waiting for your answer", action: "open" };
+  // Claude Code's own permission prompt (a Mac session's: no PowOS ask), what it asks about as powos-agentsd caught it.
+  if (!ask) return { reason: a.question_tool ? `Wants to ${a.question_tool === "Bash" ? "run a command" : `use ${a.question_tool}`}` : "Wants your permission", action: "open" };
   return { reason: `Wants to ${ask.tool === "Bash" ? "run a command" : `use ${ask.tool}`}`, action: "answer" };
 }
 

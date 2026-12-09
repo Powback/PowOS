@@ -24,6 +24,12 @@
   powos terms shell <host>             a plain shell there, no tmux: this host's login shell, another's over its link
                                        (ssh -t). Gone when this terminal closes.
   powos terms hosts                    the links: host name and how it's reached.
+  powos terms send <host> <session> [--key Enter|Escape] [text]
+                                       types [text] into the session's active pane and presses Enter (the agent page's
+                                       answer box: a Claude Code session waiting for its user); --key presses that key
+                                       first (Enter: allow its permission prompt, Escape: deny it), then the text if
+                                       any (deny + tell it what to do instead). Text goes as literal keys
+                                       (send-keys -l), never as tmux commands.
 
 Transport per host: this host's tmux directly; a linked host over the ssh link the host already has (BatchMode, its
 existing key and known_hosts: nothing here adds keys or changes auth). Links: ~/.config/powos/terms-hosts, one
@@ -423,6 +429,47 @@ def cmd_shell(args):
     os.execvp("ssh", SSH[:1] + ["-t"] + SSH[1:] + [target])
 
 
+SEND_KEYS = {"Enter", "Escape"}
+
+
+def send_cmds(session, text, key):
+    """The tmux commands that type [text] (then Enter) or press [key] in [session]'s active pane."""
+    t = f"={session}:"
+    cmds = [["tmux", "send-keys", "-t", t, key]] if key else []
+    if text:
+        # The prompt back after the key (the permission dialog closing) before typing; Enter apart and a moment later:
+        # Claude Code takes keys arriving together as a paste, the Enter in it a newline.
+        cmds += ([["sleep", "0.5"]] if key else []) + [
+            ["tmux", "send-keys", "-t", t, "-l", "--", text], ["sleep", "0.3"], ["tmux", "send-keys", "-t", t, "Enter"]]
+    return cmds
+
+
+def cmd_send(args):
+    key = None
+    if len(args) >= 4 and args[2] == "--key":
+        key = args[3]
+        args = args[:2] + args[4:]
+    if len(args) not in (2, 3):
+        die("usage: powos terms send <host> <session> [--key Enter|Escape] [text]")
+    host, session = args[0], args[1]
+    text = args[2] if len(args) == 3 else ""
+    if not NAME.match(session):
+        die(f"bad session name: {session}")
+    if key is not None and key not in SEND_KEYS:
+        die(f"key must be one of {', '.join(sorted(SEND_KEYS))}")
+    if key is None and not text.strip():
+        die("nothing to send")
+    local, target = link_of(host)
+    script = " && ".join(" ".join(shlex.quote(a) for a in c) for c in send_cmds(session, text, key))
+    argv = ["sh", "-c", script] if local else remote_cmd(target, script)
+    try:
+        r = subprocess.run(argv, capture_output=True, text=True, timeout=12, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        die(f"{host}: {str(e)[:160]}", 1)
+    if r.returncode != 0:
+        die(f"{host}: {r.stderr.strip()[:160] or 'tmux send-keys failed'}", 1)
+
+
 def cmd_hosts(_):
     print(f"{this_host()}  local")
     for name, target in links():
@@ -445,7 +492,7 @@ def main():
             except OSError:
                 pass
         return
-    cmds = {"list": cmd_list, "ls": cmd_list, "attach": cmd_attach, "new": cmd_new, "shell": cmd_shell, "hosts": cmd_hosts}
+    cmds = {"list": cmd_list, "ls": cmd_list, "attach": cmd_attach, "new": cmd_new, "shell": cmd_shell, "hosts": cmd_hosts, "send": cmd_send}
     if a[0] not in cmds:
         die(f"unknown command: {a[0]} (powos terms help)")
     cmds[a[0]](a[1:])
