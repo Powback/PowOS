@@ -31,17 +31,31 @@ NAME=ww-keyboard; . "$(dirname "$0")/wwc-lib.sh"
 # 12:37 run (opening took 37 s) was killed at the 300 s budget inside tap 1's wait with no verdict. A call the session
 # can't carry falls back to the per-call path (sess_sh rc 75).
 sh_() { sess_sh "$*" && return 0; [ $? = 75 ] || return 0; "$A" shell "$(su_q "$*")" </dev/null 2>/dev/null | tr -d '\r'; }
-# ime_top: the keyboard's top on screen (device px), empty when no keyboard shows.
-ime_top() { local f t
+# ime_top: the keyboard's top on screen (device px), empty when no keyboard shows. Sources, best first:
+#   1. the IME insets source Android itself hands apps ("InsetsSource ... type=ime frame=[l,t][r,b] ... visible=true",
+#      dumpsys window) - the keyboard's real rect on every version;
+#   2. the IME window's frame top + its given content insets' top ("mGivenContentInsets=[l,t][r,b]"): Android 14-15 print
+#      the frame as "mFrame=", Android 16 as "Frames: ... frame=". On 16 the IME window is the WHOLE screen under the
+#      status bar (12-09 emulator: frame=[0,66][2268,2440], content insets top 2241) - the frame top alone read 66, the
+#      status bar, and failed a page that had fitted (body ended at 1555 = its keyboard top 563.6 CSS px);
+#   3. home's own keyboard inset (--inset-keyboard).
+# A top in the screen's upper half is no keyboard's (the sanity check that would have caught 66): the next source.
+ime_top() { local t="" f fl ft ci H
   # Any display's IME state, not the first block's: an app window's keyboard shows for its own display (12-03 emulator:
   # the first mInputShown was display 0's false while the window's keyboard was up).
   [ "$(sh_ "dumpsys input_method | grep -c mInputShown=true")" -gt 0 ] 2>/dev/null || return 0
-  # Android 14-15 print "mFrame=[l,t][r,b]", Android 16 (the emulator) "Frames: parent=... display=... frame=[l,t][r,b]"
-  # (12-09: only mFrame= was read, so the emulator's keyboard - up, mInputShown=true - was never seen: "no keyboard").
-  f=$(sh_ "dumpsys window InputMethod | grep -m1 -oE '(mFrame| frame)=\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]'")
-  t=$(sed -E 's/^ ?m?[Ff]rame=\[[0-9]+,([0-9]+)\].*/\1/' <<<"$f")
-  if [ -z "$t" ] || [ "$t" = 0 ]; then
-    t=$(ev "(()=>{const k=parseFloat(document.documentElement.style.getPropertyValue('--inset-keyboard'))||0;return k>0?String(Math.round((innerHeight-k)*devicePixelRatio)):''})()"); fi
+  H=$(sh_ "wm size" | grep -oE "[0-9]+x[0-9]+" | tail -1 | cut -dx -f2)
+  ok() { [ -n "$1" ] && [ "$1" -gt $(( ${H:-0} / 2 )) ] 2>/dev/null; }
+  f=$(sh_ "dumpsys window | grep -E 'InsetsSource .*type=ime .*visible=true' | grep -m1 -oE ' frame=\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]'")
+  t=$(sed -nE 's/^ ?frame=\[[0-9]+,([0-9]+)\].*/\1/p' <<<"$f"); IME_SRC="ime insets source $f"
+  if ! ok "$t"; then
+    f=$(sh_ "dumpsys window InputMethod | grep -E 'mFrame=| frame=|mGivenContentInsets='")
+    fl=$(grep -m1 -oE '(mFrame| frame)=\[[0-9]+,[0-9]+\]' <<<"$f"); ft=$(sed -nE 's/.*=\[[0-9]+,([0-9]+)\]/\1/p' <<<"$fl")
+    ci=$(grep -m1 -oE 'mGivenContentInsets=\[[0-9]+,[0-9]+\]' <<<"$f" | sed -nE 's/.*=\[[0-9]+,([0-9]+)\]/\1/p')
+    t=""; [ -n "$ft" ] && t=$((ft + ${ci:-0})); IME_SRC="ime window $fl + content insets top ${ci:-0}"; fi
+  if ! ok "$t"; then
+    t=$(ev "(()=>{const k=parseFloat(document.documentElement.style.getPropertyValue('--inset-keyboard'))||0;return k>0?String(Math.round((innerHeight-k)*devicePixelRatio)):''})()")
+    IME_SRC="home's keyboard inset"; ok "$t" || t=""; fi
   echo "$t"; }
 # vd_h <display>: the app's display height (device px).
 vd_h() { sh_ "wm size -d $1" | grep -m1 -oE "[0-9]+x[0-9]+" | cut -dx -f2; }
@@ -113,7 +127,7 @@ why_no_keyboard() { local js=${HIT_JS/TX/$1}; js=${js/TY/$2}
     | grep -v "field [0-9]" | tail -40 | sed 's/^/  why: /'
   # What ime_top reads: the IME service's shown state and the IME window's.
   sh_ "dumpsys input_method" | grep -E "InputShown|InputViewShown|mCurFocusedWindow=|ImeVisibility|mShowRequested" | head -12 | sed 's/^/  why imm: /'
-  sh_ "dumpsys window InputMethod" | grep -E "Window #|mFrame=| frame=|isOnScreen|isVisible|mHasSurface|mViewVisibility|mDisplayId" | head -12 | sed 's/^/  why imewin: /'; }
+  sh_ "dumpsys window InputMethod" | grep -E "Window #|mFrame=| frame=|mGivenContentInsets|isOnScreen|isVisible|mHasSurface|mViewVisibility|mDisplayId" | head -12 | sed 's/^/  why imewin: /'; }
 # drop: the tried app's window closed and, started by this check, the app ended.
 drop() { [ -n "${WID:-}" ] && ww_close "$WID"; sleep 1
   [ -n "${MINE_PKG:-}" ] && [ "${POWOS_DEVICE:-phone}" != emu ] && sh_ "am force-stop $MINE_PKG"; WID="" MINE_W="" MINE_PKG=""; }
@@ -188,11 +202,12 @@ if [ -z "$up" ]; then
   [ -n "${FIXED:-}" ] && { say "SKIP: the keyboard never came up for taps on the check's own chat's field (tap -> keyboard path, see 'why' above) - the fit not judged"; wwc_clean; exit 5; }
   say "SKIP: no app free to type in (running:${busy:- none}; the others brought no keyboard) - nothing judged"; wwc_clean; exit 5; fi
 sleep 1.5
-top=$(ime_top)
+# Called in this shell (not $(...)) so IME_SRC, the source it read, reaches the verdict line.
+ime_top >"$OUT/ime-top.txt"; top=$(cat "$OUT/ime-top.txt")
 read -r _ bt1 _ bb1 <<<"$(body_of)"
 h1=$(vd_h "$disp")
 bottom=$((bt1 + h1))
-say "keyboard up: its top at $top; body $bt1..$bb1, display ${h1} px high -> the app's content ends at $bottom"
+say "keyboard up: its top at $top (from: ${IME_SRC:-?}); body $bt1..$bb1, display ${h1} px high -> the app's content ends at $bottom"
 [ "$bottom" -le $((top + 2)) ] || bad "the app's content ends at $bottom, under the keyboard's top $top ($((bottom - top)) px hidden): the display wasn't fitted above the keyboard"
 [ "$h1" -lt "$h0" ] || bad "the app's display stayed $h1 px high (was $h0): the app never relayouted for the keyboard"
 # Which stage failed, for the board: the page's fit (home's keyboard inset -> the body ends at the keyboard's top,
