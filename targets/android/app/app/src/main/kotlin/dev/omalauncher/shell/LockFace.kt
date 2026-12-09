@@ -87,7 +87,7 @@ object LockFace {
         // screen on (an `am start` home, a PIN bouncer's dismiss that went nowhere, a fold's relaunch above it) - it's
         // started again: singleTask brings its own task back in front. Returning on "alive" alone left the face behind
         // home under the keyguard for good (lock-fingerprint 12-03 19:11 FAIL: HomeShell resumed, keyguard showing).
-        PowosLockActivity.current?.let { if (!it.covered) return else UnlockLog.mark("face covered; brought back in front") }
+        PowosLockActivity.current?.let { if (!covered(app, it)) return else UnlockLog.mark("face covered; brought back in front") }
         app.startActivity(face(app))
         // Without root a screen-off start is a background activity start: Android allows it only while a PowOS overlay
         // window shows (BAL_ALLOW_NON_APP_VISIBLE_WINDOW), else refuses it silently (razr 11-08: BAL_BLOCK, result 102).
@@ -104,7 +104,7 @@ object LockFace {
      * heads-up banner on every screen-off, so nothing is posted). Gone as the face shows ([shown]).
      */
     private fun fullScreen(app: Context) {
-        if (PowosLockActivity.current?.covered == false) return
+        PowosLockActivity.current?.let { if (!covered(app, it)) return }
         // Unlocked meanwhile (screen back on before the lock): no face to show.
         val on = app.getSystemService(android.os.PowerManager::class.java).isInteractive
         if (on && !app.getSystemService(KeyguardManager::class.java).isKeyguardLocked) return
@@ -133,6 +133,26 @@ object LockFace {
         UnlockLog.mark("face start refused; full-screen intent")
         nm.notify(FSI_ID, n)
     }
+
+    /**
+     * Whether something is over the live face: its own word ([PowosLockActivity.covered]: paused or stopped with the
+     * screen on) or the system's - PowOS's top task isn't the face's (home over it). The system's is needed: on a
+     * starved main thread (emulator 12-09, "Activity pause timeout") the face's onPause/onStop come after the screen
+     * has gone off, so the face never learned home covered it and the next screen-on left home in front of the
+     * keyguard (lock-fingerprint 20261209-093922-4287: no "face covered", HomeShell resumed).
+     */
+    private fun covered(app: Context, face: PowosLockActivity): Boolean {
+        @Suppress("DEPRECATION") // still returns the caller's own tasks (home is one of them), top first
+        val top = runCatching { app.getSystemService(android.app.ActivityManager::class.java).getRunningTasks(1).firstOrNull()?.taskId }.getOrNull()
+        return isCovered(face.covered, face.taskId, top)
+    }
+
+    /** [covered]'s decision: the face's own flag, or a known top task that isn't the face's. Unknown top: the flag alone. */
+    internal fun isCovered(
+        flag: Boolean,
+        faceTask: Int,
+        topTask: Int?,
+    ) = flag || (topTask != null && topTask != faceTask)
 
     /** The face is up: its full-screen notification (if one was posted) has done its job. */
     internal fun shown(context: Context) {
@@ -240,6 +260,7 @@ class PowosLockActivity : Activity() {
     // Screen off, it stays: the lock may come a moment after the face.
     override fun onResume() {
         super.onResume()
+        covered = false
         val on = getSystemService(android.os.PowerManager::class.java).isInteractive
         UnlockLog.mark("face resumed (screen ${if (on) "on" else "off"})")
         if (on && !getSystemService(KeyguardManager::class.java).isKeyguardLocked) {
@@ -258,23 +279,25 @@ class PowosLockActivity : Activity() {
     }
 
     /**
-     * Something went over the face while the screen was on (stopped while interactive). A stop as the screen goes off
-     * isn't one: the face stays the one in front for the screen-on. LockFace.show starts it again when covered.
+     * Something went over the face while the screen was on (paused or stopped while interactive); cleared only when
+     * it's resumed again. A pause or stop with the screen off never clears it: on a busy main thread the stop for
+     * home's cover arrives after the screen went off (emulator 12-09) and cleared it there. LockFace.show starts the
+     * face again when covered (LockFace.covered also asks the system).
      */
     @Volatile var covered = false
         private set
 
-    override fun onStart() {
-        super.onStart()
-        covered = false
+    private fun coveredIfInteractive() {
+        if (getSystemService(android.os.PowerManager::class.java).isInteractive) covered = true
     }
 
     override fun onStop() {
-        covered = getSystemService(android.os.PowerManager::class.java).isInteractive
+        coveredIfInteractive()
         super.onStop()
     }
 
     override fun onPause() {
+        coveredIfInteractive()
         watchdog?.stop()
         glance?.stop()
         runCatching { unregisterReceiver(battery) }
