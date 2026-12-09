@@ -4,7 +4,8 @@
 # prints the APK's path. Rebuilt only when the sources' content changed (sha256, below). `build.sh chat`: the same sources under
 # AndroidManifest-chat.xml (package dev.powos.testchat, the chat alone) -> testchat.apk, ww-keyboard.sh's phone fixture.
 # `build.sh player`: under AndroidManifest-player.xml (dev.powos.testplayer, a media session + tone) -> testplayer.apk,
-# lock-media.sh's player.
+# lock-media.sh's player. `build.sh immersive`: under AndroidManifest-immersive.xml (dev.powos.testimmersive, a tap
+# toggles full screen) -> testimmersive.apk, titlebar-autohide.sh's app.
 # Already exists - don't hand-roll this app again with mkdir+cat; edit src/ and re-run this script.
 # javac MUST stay `-source 8 -target 8 ... -bootclasspath` (android.jar has no module system): `-target 11` or
 # `--release` rejects -bootclasspath, and a lambda (`v -> ...`) in src/ fails ("cannot find symbol ...
@@ -15,6 +16,7 @@ here=$(cd "$(dirname "$0")" && pwd -P)
 out=$HOME/.cache/powos-emu/testwin; apk=$out/testwin.apk; man=AndroidManifest.xml; mkdir -p "$out"
 [ "${1:-}" = chat ] && { apk=$out/testchat.apk; man=AndroidManifest-chat.xml; }
 [ "${1:-}" = player ] && { apk=$out/testplayer.apk; man=AndroidManifest-player.xml; }
+[ "${1:-}" = immersive ] && { apk=$out/testimmersive.apk; man=AndroidManifest-immersive.xml; }
 # Rebuilt only when the sources' CONTENT changed: the sha256 over every file here (path + bytes, sorted) is kept next
 # to the APK ($apk.src-sha256) and a match prints the cached APK. Was `find -newer` (mtime): a queue checkout of
 # origin gives every file a fresh mtime, so each check rebuilt unchanged code (12-09 02:33 ww-keyboard: build 98 s of

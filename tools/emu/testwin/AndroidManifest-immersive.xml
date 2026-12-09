@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- tools/emu/testwin, the full-screen app alone under PowOS's own test package (build.sh immersive ->
+     testimmersive.apk): titlebar-autohide.sh's app on the PHONE, so the title-bar check never depends on the user's
+     Chrome (it SKIPped while Chrome ran). Same sources as the emulator's client (Java package com.oneplus.calculator;
+     the activity is named in full). Installed by the check, uninstalled again when it ends. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="dev.powos.testimmersive"
+    android:versionCode="1" android:versionName="testimmersive-1">
+    <uses-sdk android:minSdkVersion="30" android:targetSdkVersion="36" />
+    <application android:label="PowOS test full screen" android:theme="@android:style/Theme.DeviceDefault.NoActionBar">
+        <activity android:name="com.oneplus.calculator.Immersive" android:exported="true" android:resizeableActivity="true"
+            android:label="PowOS test full screen"
+            android:configChanges="screenSize|smallestScreenSize|screenLayout|orientation|density">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

@@ -16,17 +16,22 @@
 # titlebar-autohide.sh floating: FS1 (the user, 12-04: "The title bar still shows when a full screen video whatever is
 # showing") - the same with Chrome left FLOATING: its full screen maximises the window for it (immersiveMax) and the bar
 # auto-hides as above; leaving full screen puts it back at its floating frame (no restore, the same x/y/w/h).
-# Opens Chrome only when the user isn't running it (stopped after). Exit 0 PASS, 1 FAIL, 3 not now.
+# Opens Chrome only when the user isn't running it (stopped after); while the user's Chrome runs, the check's own
+# full-screen app instead (tools/emu/testwin Immersive, dev.powos.testimmersive: a tap hides the system bars as a video's
+# full screen does; installed for the run, uninstalled after) - 12-04..12-09 it SKIPped 16 times on the user's Chrome.
+# Exit 0 PASS, 1 FAIL, 3 not now.
 set -uo pipefail
 MODE=${1:-maximised}
 case "$MODE" in maximised|floating) ;; *) echo "usage: titlebar-autohide.sh [maximised|floating]" >&2; exit 2 ;; esac
 NAME=titlebar-autohide-$MODE; . "$(dirname "$0")/wwc-lib.sh"
 CHROME=com.android.chrome PAGE="" FORWARD=""
 CHROME_OWNED=0 SERVER_OWNED=0
+OWN=0 OWN_PKG=dev.powos.testimmersive OWN_INSTALLED=0
 TOKEN=tb-$(date +%s)-$$-$RANDOM
 wwc_extra() {
   # wwc_skip cleans explicitly, then EXIT cleans again. Consume ownership before each action.
   if [ "$CHROME_OWNED" = 1 ]; then CHROME_OWNED=0; sh_ "am force-stop $CHROME" >/dev/null; fi
+  if [ "${OWN_INSTALLED:-0}" = 1 ]; then OWN_INSTALLED=0; "$A" uninstall "$OWN_PKG" >/dev/null 2>&1; fi
   if [ -n "$FORWARD" ]; then local f=$FORWARD; FORWARD=""; "$A" forward --remove "tcp:$f" >/dev/null 2>&1; fi
   if [ "$SERVER_OWNED" = 1 ]; then
     SERVER_OWNED=0
@@ -41,7 +46,7 @@ chrome_claim() {
   state=$(sh_ "p=\$(pidof $CHROME 2>&1); r=\$?; if [ \"\$r\" = 1 ] && [ -z \"\$p\" ]; then echo stopped; elif [ \"\$r\" = 0 ] && [ -n \"\$p\" ]; then echo running; else echo unknown; fi") || wwc_skip "Chrome running state unknown (query failed)"
   case $state in
     stopped) CHROME_OWNED=1 ;;
-    running) wwc_skip "Chrome runs (the user's)" ;;
+    running) OWN=1 ;;   # the user's Chrome: never touched - the check's own full-screen app instead
     *) wwc_skip "Chrome running state unknown ($state)" ;;
   esac; }
 until_() { local i; for i in $(seq 1 "$1"); do sleep 0.5; eval "$2" && return 0; done; return 1; }
@@ -91,7 +96,17 @@ page_ready() {
   [ "$rc" = 0 ] || return 1
   printf '%s' "$result" | python3 -I -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if isinstance(d,dict) and d.get("ok") is True else 1)' 2>/dev/null
 }
+# The own app's state from its log ("immersive 1|0", the latest line): load and exit want 0, enter wants 1.
+own_ready() { local want=0 got; [ "$1" = enter ] && want=1
+  got=$("$A" shell "logcat -d -s PowosTestImmersive:I" 2>/dev/null | tr -d '\r' | sed -n 's/.*immersive \([01]\)$/\1/p' | tail -1)
+  [ "$got" = "$want" ]; }
 require_page() {
+  if [ "$OWN" = 1 ]; then
+    until_ 8 "own_ready $1" && { say "test app confirmed: $1"; return; }
+    native_snapshot || true
+    bad "precondition $1: the test app's full screen state unconfirmed (logcat PowosTestImmersive; no native verdict)"
+    wwc_end
+  fi
   until_ 8 "page_ready $1" && { say "Chrome document confirmed: $1 ($URL)"; return; }
   native_snapshot || true
   chrome_cdp pages >> "$OUT/navigation.log" 2>&1 || true
@@ -114,12 +129,26 @@ case "$PORT" in ''|*[!0-9]*) bad "delivery: phone server failed (see server-star
 URL=http://127.0.0.1:$PORT/$TOKEN/tb.html
 say "delivery: phone-local server $URL ($PAGE, bounded 240 s)"
 chrome_claim   # parent shell, immediately before launch; ownership survives ww_open's command substitution
+if [ "$OWN" = 1 ]; then
+  say "the user's Chrome runs - not touched; the check's own full-screen app instead"
+  apk=$("$T/../emu/testwin/build.sh" immersive) || { bad "own app: build failed"; wwc_end; }
+  "$A" install -r "$apk" >/dev/null 2>&1 || { bad "own app: install failed"; wwc_end; }
+  OWN_INSTALLED=1
+  # home's apps list picks the new package up from its broadcast: wait for its key before opening it.
+  for _ in $(seq 1 20); do
+    [ "$(ev "importShim('./state.ts').then(m=>m.apps.value.some(a=>a.key.startsWith('a:$OWN_PKG/'))?'y':'n').catch(()=>'n')")" = y ] && break; sleep 1; done
+  APPNAME="the test app"
+WID=$(ww_open "a:$OWN_PKG/com.oneplus.calculator.Immersive" 40) || { bad "open the test app: $WID"; wwc_end; }
+  MINE_W="$MINE_W $WID"; say "opened the test app as $WID"
+else
+  APPNAME=Chrome
 WID=$(ww_open "a:$CHROME" 40) || { bad "open Chrome: $WID"; wwc_end; }
-MINE_W="$MINE_W $WID"; say "opened Chrome as $WID"
-D=$(wwhost "$WID" display)
-sh_ "am start --display $D -a android.intent.action.VIEW -d $URL -p $CHROME" > "$OUT/navigation-start.txt"
-FORWARD=$("$A" forward tcp:0 localabstract:chrome_devtools_remote | tr -d '\r')
-case "$FORWARD" in ''|*[!0-9]*) FORWARD=""; bad "delivery: Chrome CDP forward failed"; wwc_end ;; esac
+  MINE_W="$MINE_W $WID"; say "opened Chrome as $WID"
+  D=$(wwhost "$WID" display)
+  sh_ "am start --display $D -a android.intent.action.VIEW -d $URL -p $CHROME" > "$OUT/navigation-start.txt"
+  FORWARD=$("$A" forward tcp:0 localabstract:chrome_devtools_remote | tr -d '\r')
+  case "$FORWARD" in ''|*[!0-9]*) FORWARD=""; bad "delivery: Chrome CDP forward failed"; wwc_end ;; esac
+fi
 require_page load
 # The window's model: "<maximised 0|1> <immersiveMax 0|1> x y w h".
 model() { ev "importShim('./ui/webwindows.tsx').then(m=>{const w=m.webWins.value.find(w=>w.id===${WID#w});return w?[w.restore?1:0,w.immersiveMax?1:0,w.x,w.y,w.w,w.h].map(Math.round).join(' '):''})"; }
@@ -159,4 +188,4 @@ if [ "$MODE" = floating ]; then
   m=$(model); say "window after full screen: $m"
   [ "$m" = "$FRAME" ] || bad "FS1 leave: the window isn't back at its floating frame ('$FRAME' -> '$m')"
 fi
-wwc_end "$MODE Chrome: bar auto-hid on its full screen, a top swipe slid it in over the app, it hid again, back on leaving"
+wwc_end "$MODE $APPNAME: bar auto-hid on its full screen, a top swipe slid it in over the app, it hid again, back on leaving"

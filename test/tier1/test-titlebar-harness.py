@@ -112,10 +112,19 @@ wwc_skip() { echo "SKIP $*"; wwc_extra; exit 3; }
         return bash(code, MODE=mode)
 
     def test_preexisting_chrome_never_stopped(self):
+        # The user's Chrome is never touched: the check goes on with its own full-screen app (OWN=1), not a SKIP.
         r = self.cleanup('running')
-        self.assertEqual(r.returncode, 3)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertNotIn('STOP', r.stderr)
-        self.assertNotIn('LAUNCH', r.stdout)
+        self.assertIn('LAUNCH', r.stdout)
+
+    def test_own_app_when_chrome_runs(self):
+        self.assertIn('running) OWN=1 ;;', TITLE)
+        own = TITLE[TITLE.index('if [ "$OWN" = 1 ]; then\n  say'):TITLE.index('else\n  APPNAME=Chrome')]
+        self.assertIn('build.sh" immersive', own)
+        self.assertIn('ww_open "a:$OWN_PKG/com.oneplus.calculator.Immersive"', own)
+        self.assertNotIn(':$CHROME', own)
+        self.assertIn('"$A" uninstall "$OWN_PKG"', TITLE[TITLE.index('wwc_extra()'):TITLE.index('chrome_claim()')])
 
     def test_unknown_chrome_never_stopped(self):
         for mode in ['transport', 'truncated', 'diagnostic', 'broken']:
