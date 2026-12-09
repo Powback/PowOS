@@ -29,11 +29,7 @@ WH=$(sh_ "wm size" | sed -nE 's/.*(Override|Physical) size: ([0-9]+)x([0-9]+).*/
 W=${WH% *}; H=${WH#* }; echo "on: ${W}x${H}"
 [ "${W:-0}" -gt 2000 ] || { echo "FAIL: display 0 is ${W}x${H}, not the inner screen"; exit 1; }
 kg() { sh_ "dumpsys window policy | grep -m1 -E \"mIsShowing=\""; }
-if kg | grep -q true; then
-  sh_ "wm dismiss-keyguard"; sleep 1.5
-  kg | grep -q true && { sh_ "input swipe $((W / 2)) $((H * 9 / 10)) $((W / 2)) $((H / 4)) 300"; sleep 1.5; }
-  kg | grep -q true && { echo "ENV: the keyguard didn't go (a PIN?) - stopping"; exit 5; }
-fi
+keyguard_off "$W" "$H" || { echo "ENV: the keyguard didn't go (a PIN?) - stopping"; exit 5; }   # window-lock.sh: a PIN keyguard is never dismissed (exit 3, waits)
 sh_ "dumpsys window | grep -m1 mCurrentFocus" | grep -qi PowosLock && { sh_ "input swipe $((W / 2)) $((H * 9 / 10)) $((W / 2)) $((H / 4)) 300"; sleep 1.5; }
 chk lock
 sh_ "am start -W -a android.intent.action.MAIN -c android.intent.category.HOME >/dev/null"; sleep 1.5; chk home

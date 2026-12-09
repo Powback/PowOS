@@ -24,7 +24,7 @@ sh_ "dumpsys window policy | grep -m1 -E \"mIsShowing=\"" | grep -q true && { ec
 sh_ "cmd device_state state 3"; t=0
 while [ "$(sh_ "wm size" | sed -nE "s/.*(Override|Physical) size: ([0-9]+)x.*/\\2/p" | tail -1)" -le 2000 ] 2>/dev/null && [ $t -lt 15 ]; do sleep 1; t=$((t + 1)); done
 chk unfold
-sh_ "dumpsys window policy | grep -m1 -E \"mIsShowing=\"" | grep -q true && { sh_ "wm dismiss-keyguard"; sleep 1.5; }
+keyguard_off   # window-lock.sh: never on a PIN keyguard (exit 3)
 sh_ "cmd statusbar collapse; am start -W -a android.intent.action.MAIN -c android.intent.category.HOME >/dev/null"; sleep 1.5; chk home
 "$T/cdp.sh" eval home "(window.__powosHost.emit('system.home', null), 'ok')" >/dev/null 2>&1; sleep 1.2
 # The Lights island's room name on the page on screen, device px (the leaf whose text says room, not a control).

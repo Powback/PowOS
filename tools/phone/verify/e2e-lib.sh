@@ -487,8 +487,8 @@ e2e_setup() {
   kg() { sh_ "dumpsys window policy | grep -m1 -E \"mIsShowing=\""; }
   # kg_up: read to the end (a `kg | grep -q` closed the pipe on the session's answer: "Broken pipe" in every log).
   kg_up() { case $(kg) in *true*) return 0 ;; esac; return 1; }
-  if kg_up; then
-    sh_ "wm dismiss-keyguard"; sleep 1.5
+  # keyguard_off (window-lock.sh): a swipe keyguard dismissed, a PIN one never (exit 3: the queue waits for the unlock).
+  if ! keyguard_off; then
     kg_up && { swipe $((W / 2)) $((H * 9 / 10)) $((W / 2)) $((H / 4)) 300 "the lock face"; sleep 1.5; }
     kg_up && { echo "ENV: the keyguard didn't go (a PIN?) - stopping"; exit 5; }
   fi

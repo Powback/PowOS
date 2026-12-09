@@ -27,7 +27,7 @@ DID=$(sh_ "dumpsys display" | grep -E "^  DisplayDeviceInfo" | sed -nE 's/.*uniq
 echo "on: ${W}x${H} display $DID"
 # No PIN: the keyguard / PowOS lock face goes with a swipe up (as ai-wide.sh).
 up() { sh_ "input swipe $((W / 2)) $((H * 9 / 10)) $((W / 2)) $((H / 4)) 300"; sleep 1.5; }
-sh_ "dumpsys window policy | grep -m1 -E \"mIsShowing=\"" | grep -q true && { sh_ "wm dismiss-keyguard"; sleep 1.5; }
+keyguard_off   # window-lock.sh: never on a PIN keyguard (exit 3)
 sh_ "dumpsys window policy | grep -m1 -E \"mIsShowing=\"" | grep -q true && up
 sh_ "dumpsys window | grep -m1 mCurrentFocus" | grep -qi PowosLock && up
 chk lock

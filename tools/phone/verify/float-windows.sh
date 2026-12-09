@@ -53,11 +53,7 @@ W=${WH% *}; H=${WH#* }; echo "on: ${W}x${H}"
 [ "${W:-0}" -gt 0 ] && [ "${H:-0}" -gt 0 ] || { echo "ENV: no screen size (wm size) - stopping before any input"; exit 5; }
 [ "${W:-0}" -gt 2000 ] || { echo "ENV: display 0 is ${W:-?}x${H:-?}, not the unfolded inner screen (folded, or wm size unreadable)"; exit 5; }
 kg() { sh_ "dumpsys window policy | grep -m1 -E \"mIsShowing=\""; }
-if kg | grep -q true; then
-  sh_ "wm dismiss-keyguard"; sleep 1.5
-  kg | grep -q true && { sh_ "input swipe $((W / 2)) $((H * 9 / 10)) $((W / 2)) $((H / 4)) 300"; sleep 1.5; }
-  kg | grep -q true && { echo "ENV: the keyguard didn't go (a PIN?) - stopping"; exit 5; }
-fi
+keyguard_off "$W" "$H" || { echo "ENV: the keyguard didn't go (a PIN?) - stopping"; exit 5; }   # window-lock.sh: a PIN keyguard is never dismissed (exit 3, waits)
 if sh_ "dumpsys window | grep -m1 mCurrentFocus" | grep -qi "PowosLock"; then
   sh_ "input swipe $((W / 2)) $((H * 9 / 10)) $((W / 2)) $((H / 4)) 300"; sleep 1.5
 fi

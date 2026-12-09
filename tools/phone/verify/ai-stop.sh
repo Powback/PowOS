@@ -25,7 +25,7 @@ s=$(sh_ "dumpsys power | sed -n s/.*mWakefulness=//p | head -1")
 WH=$(sh_ "wm size" | sed -nE 's/.*(Override|Physical) size: ([0-9]+)x([0-9]+).*/\2 \3/p' | tail -1)
 W=${WH% *}; H=${WH#* }
 up() { sh_ "input swipe $((W / 2)) $((H * 9 / 10)) $((W / 2)) $((H / 4)) 300"; sleep 1.5; }
-sh_ "dumpsys window policy | grep -m1 -E \"mIsShowing=\"" | grep -q true && { sh_ "wm dismiss-keyguard"; sleep 1.5; }
+keyguard_off   # window-lock.sh: never on a PIN keyguard (exit 3)
 sh_ "dumpsys window policy | grep -m1 -E \"mIsShowing=\"" | grep -q true && up
 sh_ "dumpsys window | grep -m1 mCurrentFocus" | grep -qi PowosLock && up
 chk lock

@@ -130,11 +130,7 @@ WH=$(sh_ "wm size" | sed -nE 's/.*(Override|Physical) size: ([0-9]+)x([0-9]+).*/
 # Physically folded, the forced state 3 doesn't take (11-01 04:32: 1116x2484, the cover): not now, re-queued - not a FAIL.
 [ "${W:-0}" -gt 2000 ] || { log "display 0 is ${W:-?}x${H:-?}, not the unfolded inner screen (folded?): not now"; exit 3; }
 kg() { sh_ "dumpsys window policy | grep -m1 -E \"mIsShowing=\""; }
-if kg | grep -q true; then
-  sh_ "wm dismiss-keyguard"; sleep 1.5
-  kg | grep -q true && { sh_ "input swipe $((W / 2)) $((H * 9 / 10)) $((W / 2)) $((H / 4)) 300"; sleep 1.5; }
-  kg | grep -q true && { echo "ENV: the keyguard didn't go (a PIN?)"; exit 5; }
-fi
+keyguard_off "$W" "$H" || { echo "ENV: the keyguard didn't go (a PIN?)"; exit 5; }   # window-lock.sh: a PIN keyguard is never dismissed (exit 3, waits)
 sh_ "dumpsys window | grep -m1 mCurrentFocus" | grep -qi PowosLock && { sh_ "input swipe $((W / 2)) $((H * 9 / 10)) $((W / 2)) $((H / 4)) 300"; sleep 1.5; }
 sh_ "am start -W -a android.intent.action.MAIN -c android.intent.category.HOME >/dev/null"; sleep 2; chk home
 sh_ "logcat -c"
