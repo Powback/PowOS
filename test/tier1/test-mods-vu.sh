@@ -270,6 +270,7 @@ _SPFX="$_SL/compatdata/1238820/pfx"
 _EA="$_SPFX/drive_c/Program Files/Electronic Arts/EA Desktop/13.1.0/EA Desktop/EADesktop.exe"
 mkdir -p "$(dirname "$_EA")"; touch "$_EA"
 rm -f "$VU_CONF"; vu_conf_set gamepath "$_SL/common/Battlefield 3"
+_REAL_LSX_UP="$(declare -f vu_lsx_up)"
 vu_lsx_up() { command sleep 0.1; [[ -f "$MOCK_DIR/ea.started" || "${MOCK_EA_RUNNING:-0}" == 1 ]]; }
 sleep() { :; }
 
@@ -326,8 +327,7 @@ _out="$(MOCK_VU_OUT="Game activated successfully." vu_activate_cmd --token fake-
 check "token: -ea_token, rc 0"         '[[ $_rc -eq 0 ]] && grep -qx -- -ea_token "$MOCK_DIR/wine.argv" && grep -qx fake-token "$MOCK_DIR/wine.argv"'
 check "activate --help documents --password-stdin" 'vu_activate_cmd --help | grep -q -- --password-stdin'
 
-export PATH="$_OLDPATH" TMPDIR="$_OLDTMPDIR"; unset -f vu_lsx_up sleep
-source "$VU_LIB" >/dev/null 2>&1; plog() { :; }; pok() { :; }; pwarn() { :; }; perr() { :; }
+export PATH="$_OLDPATH" TMPDIR="$_OLDTMPDIR"; unset -f sleep; eval "$_REAL_LSX_UP"
 rm -f "$VU_CONF"; vu_conf_set gamepath "$TMP/bf3"
 
 echo
