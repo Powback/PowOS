@@ -26,13 +26,18 @@ TEXT = "held while the focus is on"
 CARDS = ('[...document.querySelectorAll(".notif-items .notif:not(.notif-digest)")]'
          f'.filter(e=>(e.textContent||"").includes({json.dumps(TEXT)})).length')
 DIGEST = 'document.querySelector(".notif-digest")?.textContent ?? ""'
-# The centre of an element in device pixels, or null while it isn't laid out.
-CENTER = ('(e=>{{if(!e)return null;{scroll}const r=e.getBoundingClientRect();if(r.height<=0)return null;'
-          'const d=devicePixelRatio;return [Math.round((r.left+r.width/2)*d),Math.round((r.top+r.height/2)*d)]}})({el})')
+# The centre of an element in device pixels once it stands still - its box the same for 2 animation frames in a row
+# (a panel still sliding in moves its tiles; a card list still laying out moves Show) - or null (none, never laid out,
+# still moving after 120 frames). ONE page-side read, a promise: on the emulator every CDP read takes seconds, so two
+# matching reads from here within the wait never came (12-09: "no Show" with Show in the card's text).
+CENTER = ('(e=>new Promise(ok=>{{if(!e)return ok(null);{scroll}let last=null,same=0,n=0;const f=()=>{{'
+          'const r=e.getBoundingClientRect();const k=r.height>0?[r.left,r.top,r.width,r.height].map(Math.round).join():null;'
+          'if(k&&k===last){{if(++same>=2){{const d=devicePixelRatio;'
+          'return ok([Math.round((r.left+r.width/2)*d),Math.round((r.top+r.height/2)*d)])}}}}else same=0;'
+          'last=k;if(++n>120)return ok(null);requestAnimationFrame(f)}};requestAnimationFrame(f)}}))({el})')
 TILE = CENTER.format(scroll="", el='document.querySelector("[data-key=\\"powos.focus\\"] button")')
 SHOW = CENTER.format(scroll='e.scrollIntoView({block:"center"});',
                      el='[...document.querySelectorAll(".notif-digest button")].find(e=>e.textContent.trim()==="Show")')
-
 
 def ev(js):
     return p.eval("shade", js)
@@ -50,8 +55,7 @@ READS = []  # the last settled()'s reads: (s since its start, value or the error
 
 
 def settled(js, timeout=5):
-    """js's value once it reads the same twice running (a panel still sliding in moves its tiles) -> it, or None."""
-    last = [None]
+    """js (a CENTER: it resolves once its element stood still in the page) -> its value, polled for presence only."""
     t0 = time.time()
     READS.clear()
 
@@ -62,11 +66,8 @@ def settled(js, timeout=5):
             READS.append((round(time.time() - t0, 1), f"error: {e}"[:160]))
             raise
         READS.append((round(time.time() - t0, 1), v))
-        same = v is not None and v == last[0]
-        last[0] = v
-        return v if same else None
+        return v
     return p.wait(f, timeout, 0.3)
-
 
 def tap(xy, where):
     p.shell(["input", "tap", xy[0], xy[1]])

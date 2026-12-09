@@ -40,6 +40,11 @@ object LockFace {
         if (registered) return
         registered = true
         val app = context.applicationContext
+        val main = Handler(Looper.getMainLooper())
+        // Heard on a thread of its own, not the main one: a busy main thread (a page drawing, the emulator's software
+        // GPU) held SCREEN_OFF/SCREEN_ON/USER_PRESENT back 15-45 s (emulator 12-09), so the face came late or went
+        // late. Starting the face (startActivity) is fine from here; only finishing an activity is posted to main.
+        val thread = android.os.HandlerThread("PowosLockFace").apply { start() }
         app.registerReceiver(
             object : BroadcastReceiver() {
                 override fun onReceive(
@@ -54,10 +59,14 @@ object LockFace {
                         Intent.ACTION_SCREEN_OFF -> show(app)
                         // Still the fallback (the face was closed meanwhile, or the off broadcast came late).
                         Intent.ACTION_SCREEN_ON ->
-                            if (app.getSystemService(KeyguardManager::class.java).isKeyguardLocked) show(app) else PowosLockActivity.current?.finish()
+                            if (app.getSystemService(KeyguardManager::class.java).isKeyguardLocked) {
+                                show(app)
+                            } else {
+                                main.post { PowosLockActivity.current?.finish() }
+                            }
                         // Unlocked (by the face's handoff, the fingerprint, anything): the face goes.
                         Intent.ACTION_USER_PRESENT -> {
-                            PowosLockActivity.current?.finish()
+                            main.post { PowosLockActivity.current?.finish() }
                             shown(app)
                         }
                     }
@@ -68,6 +77,8 @@ object LockFace {
                 addAction(Intent.ACTION_SCREEN_ON)
                 addAction(Intent.ACTION_USER_PRESENT)
             },
+            null,
+            Handler(thread.looper),
         )
     }
 
@@ -188,11 +199,18 @@ class PowosLockActivity : Activity() {
         // (USER_PRESENT above). FingerprintSensor.kt.
         FingerprintSensor.read(this).takeIf { it.enrolled }?.spot?.let { FingerprintSensor.touchHole(window, it) }
         // A face whose page doesn't answer (it never loaded, it hangs) can't be swiped away - the phone can't be
-        // unlocked through it (2026-10-20). It goes then: Android's own lock screen is under it, locked as before.
+        // unlocked through it (2026-10-20). But while it covers a locked keyguard a slow page is no reason to go (that
+        // drops the user to Android's own lock screen for nothing: emulator 12-09, a starved main thread's late answer
+        // closed the face): the page is reloaded instead, and only one hung for good (PageWatchdog.decide) - or an
+        // unlocked phone's - lets the face go, Android's own lock screen under it, locked as before.
         watchdog =
-            PageWatchdog(h.web, "PowOS lock face", skip = { !getSystemService(android.os.PowerManager::class.java).isInteractive }) {
-                finish()
-            }
+            PageWatchdog(
+                h.web,
+                "PowOS lock face",
+                skip = { !getSystemService(android.os.PowerManager::class.java).isInteractive },
+                mustStay = { getSystemService(KeyguardManager::class.java).isKeyguardLocked },
+                recover = { h.web.reload() },
+            ) { finish() }
         // Over the wallpaper, as home: the face lifted away shows what home stands on, not a blank window.
         window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
         window.addFlags(WindowManager.LayoutParams.FLAG_SHOW_WALLPAPER)
@@ -243,7 +261,7 @@ class PowosLockActivity : Activity() {
      * Something went over the face while the screen was on (stopped while interactive). A stop as the screen goes off
      * isn't one: the face stays the one in front for the screen-on. LockFace.show starts it again when covered.
      */
-    var covered = false
+    @Volatile var covered = false
         private set
 
     override fun onStart() {
@@ -294,7 +312,8 @@ class PowosLockActivity : Activity() {
     }
 
     companion object {
-        var current: PowosLockActivity? = null
+        /** Set and cleared on the main thread, read from LockFace's receiver thread too. */
+        @Volatile var current: PowosLockActivity? = null
     }
 }
 
