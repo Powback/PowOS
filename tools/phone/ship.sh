@@ -656,8 +656,11 @@ run)
   }
   # The known hacks to the Progress app (apps/powos-progress, its Hacks widget): the HACK registry of what just
   # shipped, pushed whole after each ship - no polling. In the background and never fatal: a ship doesn't wait on it.
+  # Then the daily-driver checklist's seed (apps/powos-progress/checklist.json): items the app lacks are added, the
+  # ones it has stay the manager's.
   sync_hacks() { [ -x lib/apps/powos-progress-cli ] || return 0
-    ( python3 lib/apps/powos-progress-cli hacks sync > "$Q/hacks-sync.log" 2>&1 || echo "hacks sync failed (rc $?)" >> "$Q/hacks-sync.log" ) & }
+    ( python3 lib/apps/powos-progress-cli hacks sync > "$Q/hacks-sync.log" 2>&1 || echo "hacks sync failed (rc $?)" >> "$Q/hacks-sync.log"
+      python3 lib/apps/powos-progress-cli item seed >> "$Q/hacks-sync.log" 2>&1 || echo "checklist seed failed (rc $?)" >> "$Q/hacks-sync.log" ) & }
   # pending_apk SHA: APK inputs changed up to it and aren't installed yet - its request is done once the APK is in.
   # own_apk SHA: its own commit changed them. A shell-only commit's note goes out with the shell push (it's visible
   # then), even while someone else's Kotlin below it waits for the APK; `noted=1` keeps the APK from repeating it.

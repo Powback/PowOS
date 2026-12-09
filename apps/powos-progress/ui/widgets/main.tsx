@@ -1,7 +1,8 @@
 /**
  * Progress on home: how far PowOS is from being the user's everyday phone. A big "Daily driver NN%" (checklist items
  * that work / all items), a bar per area (works / partly / broken / not tried), the top blockers (P0s on the board and
- * broken items, one plain line each), and "N being worked on · N need you". Live on both subscriptions (lib/progress).
+ * broken items, one plain line each), and the board's counts ("N open · N need you · N done today · N being worked
+ * on"). Live on both subscriptions (lib/progress).
  * The header opens the page; a blocker opens the page on its task.
  *
  * Fills its tile at every size (2x2 to 4x4): the box is a size container and the type is in cqmin, so a big tile is
@@ -54,8 +55,15 @@ function totals(areas: AreaBar[]) {
   );
 }
 
+/** The board's counts, most telling first: a count that doesn't fit wraps out of sight whole (Foot). */
 function countLines(p: ReturnType<typeof useProgress>, wide: boolean) {
-  return [wide ? `${p.on} being worked on` : `${p.on} on it`, `${p.you} need${p.you === 1 ? "s" : ""} you`, `${p.hacks.length} hacks`];
+  return [
+    `${p.open} open`,
+    `${p.you} need${p.you === 1 ? "s" : ""} you`,
+    wide ? `${p.today} done today` : `${p.today} today`,
+    wide ? `${p.on} being worked on` : `${p.on} on it`,
+    `${p.hacks.length} hacks`,
+  ];
 }
 
 const heroSide = (works: number, items: number) => (items ? `${works} of ${items} work` : "no checklist yet");

@@ -18322,6 +18322,10 @@ try {
   // up/down scrolls the list and dims nothing, sideways dims, a tap switches (11-01 "I can't scroll": a pill took every drag).
   if (apps().some((a) => a.id === "local.lights"))
     runs.push(open(browser, `${ORIGIN}/__gate_app.html`, "app local.lights pills", { width: 404, height: 900 }).then((r) => settleLightsPills(r)));
+  // Progress (apps/powos-progress, its UI through --app): the Daily driver widget on a seeded checklist and a mock
+  // board - the checklist's figure and area bars, and the board's counts (open, need you, done today) - at 2x2 and 4x4.
+  if (apps().some((a) => a.id === "local.powos-progress"))
+    runs.push(open(browser, `${ORIGIN}/__gate_app.html`, "app local.powos-progress widget", { width: 404, height: 900 }).then((r) => settleProgressWidget(r)));
   // App API (apps/app-api, its UI through --app): its page on a mock runtime, on both screens - the list and an app's
   // page - its text the theme's UI font, only ids/paths/generated views monospace (docs/DESIGN-LANGUAGE.md §4). Its
   // renders go to /cache/app-api-<screen>-<view>.png (the design review's shots: shots.mjs has no app UIs).
@@ -19064,6 +19068,70 @@ async function aaOpenApp() {
 }
 
 /** Lights' widget, 8 rooms on a 4x2-sized tile (a list that scrolls), its pills driven by CDP touches as a finger. */
+async function settleProgressWidget(r) {
+  try {
+    await r.page.evaluate(() => new Promise((ok) => (window.importShim ? ok() : addEventListener("load", ok))));
+    await r.page.evaluate(pwMount);
+    r.problems.push(...(await r.page.evaluate(pwAtSize, "2x2", [170, 170], ["3 open", "1 needs you", "1 today"])));
+    r.problems.push(...(await r.page.evaluate(pwAtSize, "4x4", [360, 360], ["3 open", "1 needs you", "1 done today", "2 of 4 work", "Calls & messages"])));
+  } catch (e) {
+    r.problems.push(`evaluate: ${e.message.split("\n")[0]}`);
+  }
+  r.problems.push(...r.uncaught);
+  return { ...r, ready: true, ms: Date.now() - r.started };
+}
+
+/**
+ * The Daily driver widget's mock (window.__pw; pwAtSize renders it): apps/powos-progress/ui/widgets/main.tsx on 4
+ * checklist items (2 work: 50%) in 2 areas and a board of 6 tasks - 3 open (1 waiting on the user), 1 done today, 1 done last week, 1 parked: "3 open", "1 needs you",
+ * "1 done today", "2 of 4 work" whole in the tile, and an area bar on the 4x4 (as many as fit: Fit).
+ */
+async function pwMount() {
+  const imp = (m) => window.importShim(m);
+  const { h, render } = await imp("preact");
+  const now = Date.now();
+  const it = (id, area, state, rank) => ({ id, area, capability: `${id} capability`, state, tasks: "", note: "", rank, updated: now });
+  const item = [it("calls-sms", "Calls & messages", "works", 10), it("replies", "Calls & messages", "partly", 20), it("search", "Home & launcher", "works", 10), it("typing", "Home & launcher", "broken", 20)];
+  const w = (id, status, extra = {}) => ({ id, title: `${id} task`, owner: "coder", status, note: "", project: "Windows", step: "", done: 0, updated: now, ...extra });
+  const work = [w("a", "working"), w("b", "queued"), w("c", "waiting"), w("d", "done", { done: now - 1000 }), w("e", "done", { done: now - 8 * 864e5 }), w("f", "backlog")];
+  const rows = { item, hack: [], work };
+  const host = {
+    useDb: () => ({ conn: { db: { item: {}, hack: {}, work: {} }, reducers: {} }, status: "connected", epoch: 1 }),
+    useRows: (_db, t) => rows[t] ?? [],
+    openApp: () => {},
+  };
+  const mod = await imp("./_app/local.powos-progress/widgets/main.js");
+  window.__pw = { h, render, host, mod };
+}
+
+/** The widget on a [name] tile of [wpx]x[hpx]: each of [want] shown whole in it, the checklist's figure 50%. */
+async function pwAtSize(name, [wpx, hpx], want) {
+  const { h, render, host, mod } = window.__pw;
+  // The texts in view: a count wrapped out of its line (the widget's Foot) is out of sight on purpose.
+  const pwShown = (root) => {
+    const rb = root.getBoundingClientRect();
+    const inView = (e) => {
+      const b = e.getBoundingClientRect();
+      return b.height > 0 && b.top >= rb.top - 1 && b.bottom <= rb.bottom + 1 && e.parentElement.getBoundingClientRect().bottom >= b.bottom - 1;
+    };
+    return [...root.querySelectorAll("span")].filter(inView).map((e) => e.textContent.replace(/^[·\s]+/, "").trim());
+  };
+  const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
+  const root = Object.assign(document.createElement("div"), { style: `width:${wpx}px;height:${hpx}px;position:absolute;left:20px;top:100px;font:14px sans-serif` });
+  document.body.append(root);
+  render(h(mod.default, { host, app: "local.powos-progress", base: "./_app/local.powos-progress/", cells: [Number(name[0]), Number(name[2])] }), root);
+  for (const end = Date.now() + 3000; Date.now() < end && !/open/.test(root.textContent); ) await sleep(25);
+  await sleep(150);
+  const text = root.textContent.replace(/\s+/g, " ");
+  const shown = pwShown(root);
+  const fails = want.filter((t) => !shown.includes(t)).map((t) => `${name}: "${t}" not shown whole in the tile (shown: ${JSON.stringify(shown.slice(0, 12))})`);
+  if (!/50\s*%/.test(text)) fails.push(`${name}: the checklist's figure isn't 50% (2 of 4 work): "${text.slice(0, 120)}"`);
+  if (/no checklist yet/.test(text)) fails.push(`${name}: "no checklist yet" with 4 items`);
+  render(null, root);
+  root.remove();
+  return fails;
+}
+
 async function settleLightsPills(r) {
   try {
     await r.page.evaluate(() => new Promise((ok) => (window.importShim ? ok() : addEventListener("load", ok))));

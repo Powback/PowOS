@@ -1,0 +1,33 @@
+{
+  "_doc": "The daily-driver checklist's seed: what the user needs from PowOS as their everyday phone, each with its state as of the board on 2026-12-09 and the board tasks it hangs on. `powos progress item seed` (run by tools/phone/ship.sh after each ship) adds the items the app doesn't have yet and never changes one it has - the manager owns states from then on (`powos progress item set <id> --state ...`). Add a new capability here and it reaches the widget on the next ship.",
+  "items": [
+    { "id": "calls-sms", "area": "Calls & messages", "capability": "Calls and SMS work", "state": "untested", "rank": 10, "note": "Android's dialer and messages under PowOS: no check yet" },
+    { "id": "messaging-replies", "area": "Calls & messages", "capability": "Reply to chats from the notification", "state": "partly", "rank": 20, "tasks": "shade-streamlined-no-drawer-panel-cc-floats-on-t", "note": "replies work; the notification screen redesign waits on the user" },
+
+    { "id": "home-search", "area": "Home & launcher", "capability": "Search finds apps, contacts, files and the web", "state": "works", "rank": 10, "tasks": "search-finds-contacts-files-web-and-does-quick-m" },
+    { "id": "drawer-order", "area": "Home & launcher", "capability": "App drawer in the same order folded and unfolded", "state": "works", "rank": 20, "tasks": "folded-drawer-same-order-as-unfolded" },
+    { "id": "home-workflows", "area": "Home & launcher", "capability": "Home set up for my workflows, widgets drop cleanly", "state": "partly", "rank": 30, "tasks": "home-screen-set-up-for-my-workflows,home-error-when-dropping-the-search-widget", "note": "dropping the search widget errors" },
+
+    { "id": "notifications", "area": "Notifications & lock", "capability": "Notifications and control center", "state": "partly", "rank": 10, "tasks": "shade-streamlined-no-drawer-panel-cc-floats-on-t,snooze-a-notification", "note": "snooze works; S1-S10 redesign waiting on the user" },
+    { "id": "status-bar", "area": "Notifications & lock", "capability": "Status bar right over full-screen apps", "state": "works", "rank": 20, "tasks": "powos-status-bar-stays-over-full-screen-apps" },
+    { "id": "unlock", "area": "Notifications & lock", "capability": "Fingerprint unlocks from the lock face", "state": "partly", "rank": 30, "tasks": "fingerprint-unlocks-straight-from-the-lock-face" },
+    { "id": "focus-modes", "area": "Notifications & lock", "capability": "Focus modes and a notification digest", "state": "partly", "rank": 40, "tasks": "focus-modes-and-a-notification-digest" },
+    { "id": "screen-record", "area": "Notifications & lock", "capability": "Screen recording", "state": "partly", "rank": 50, "tasks": "screen-record-works-on-galaxy-and-razr", "note": "being fixed for Galaxy and razr" },
+
+    { "id": "app-windows", "area": "Windows", "capability": "Android and Linux apps in windows, no races", "state": "partly", "rank": 10, "tasks": "native-windows,window-shadow-drifts-off-the-window-after-a-resi,slow-linux-launches-shown-as-failed-while-still,kwin-activation" },
+    { "id": "window-typing", "area": "Windows", "capability": "Typing in every window (keyboard, @, æøå)", "state": "broken", "rank": 20, "tasks": "keyboard-resizes-the-window-but-not-the-content,keyboard-doesn-t-open-for-text-fields-in-wine-li,typing-and-in-linux-apps", "note": "typing area hides behind the keyboard; Wine fields get no keyboard" },
+    { "id": "fullscreen-video", "area": "Windows", "capability": "Full-screen video without a title bar over it", "state": "broken", "rank": 30, "tasks": "title-bar-stays-over-a-full-screen-video" },
+    { "id": "split-screen", "area": "Windows", "capability": "Two apps side by side from the switcher", "state": "partly", "rank": 40, "tasks": "switcher-split-pick" },
+
+    { "id": "games-play", "area": "Games", "capability": "Games at the right resolution with a controller", "state": "partly", "rank": 10, "tasks": "games-resize-live-to-their-container-portrait-la,gamepad-edit-back-button-dead-backpad-unmapped-s" },
+    { "id": "games-vu", "area": "Games", "capability": "Venice Unleashed launches", "state": "broken", "rank": 20, "tasks": "venice-unleashed-launcher-says-not-installed", "note": "launcher says not installed" },
+
+    { "id": "assistant-voice", "area": "Assistant", "capability": "Voice chat with the assistant", "state": "broken", "rank": 10, "tasks": "voice-chat-leaks-no-tool-is-needed-and-repeats-o", "note": "leaks 'No tool is needed', repeats old replies" },
+    { "id": "devices-view", "area": "Assistant", "capability": "My devices and what each is missing", "state": "works", "rank": 20, "tasks": "devices-app-shows-no-devices-but-the-devices-tab,devices-show-which-apps-are-missing-per-device-a" },
+
+    { "id": "passwords", "area": "Across devices", "capability": "Passwords and passkeys fill in from PowAuth", "state": "works", "rank": 10, "tasks": "password-and-passkey-autofill-from-powauth" },
+    { "id": "send-to-device", "area": "Across devices", "capability": "Send to my other device from the share sheet", "state": "untested", "rank": 20, "tasks": "send-to-my-device-from-the-share-sheet" },
+    { "id": "clipboard-sync", "area": "Across devices", "capability": "One clipboard across my devices", "state": "untested", "rank": 30, "tasks": "universal-clipboard-across-my-devices" },
+    { "id": "handoff", "area": "Across devices", "capability": "Continue a page or app on another device", "state": "partly", "rank": 40, "tasks": "continue-a-page-or-app-on-another-device" }
+  ]
+}

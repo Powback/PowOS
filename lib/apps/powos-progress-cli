@@ -6,6 +6,8 @@
                                [--note N] [--rank R]
   powos progress item list [--json]
   powos progress item rm <id>
+  powos progress item seed [--file F] [--dry-run]   apps/powos-progress/checklist.json -> the app: adds the items it
+                               doesn't have, never changes one it has (the manager's states stand); ship.sh runs it
   powos progress hacks sync [--repo DIR] [--dry-run]   the HACK registry (docs/REMOTE-POWOS.md §4) -> the app, whole
   powos progress hacks list [--json]
 
@@ -117,8 +119,46 @@ def put(row):
     call("item_put", json.dumps({k: row[k] for k in ("id", "area", "capability", "state", "tasks", "note", "rank")}))
 
 
+SEED = "apps/powos-progress/checklist.json"
+REPO = os.path.normpath(os.path.join(os.path.dirname(os.path.realpath(__file__)), "../.."))
+
+
+def seed_rows(path):
+    try:
+        rows = json.load(open(path))["items"]
+    except (OSError, ValueError, KeyError) as e:
+        die(f"can't read the checklist seed {path}: {e}")
+    for r in rows:
+        if r.get("state") not in STATES or not r.get("id") or not r.get("area") or not r.get("capability"):
+            die(f"seed item {r.get('id')!r}: needs id, area, capability and a state ({', '.join(STATES)})")
+        r.setdefault("tasks", "")
+        r.setdefault("note", "")
+        r.setdefault("rank", 0)
+    return rows
+
+
+def seed(o):
+    """Adds the seed's items the app doesn't have yet; an item it has is the manager's and stays as it is."""
+    rows = (json.loads(zlib.decompress(base64.b64decode(o["data_z"]))) if o.get("data_z")
+            else seed_rows(o.get("file") or os.path.join(REPO, SEED)))
+    if o.get("dry_run"):
+        print(json.dumps(rows, indent=1))
+        return
+    try:
+        have = items()
+    except Down:
+        z = base64.b64encode(zlib.compress(json.dumps(rows).encode(), 9)).decode()
+        remote_or_die(["item", "seed", "--data-z", z])
+    new = [r for r in rows if r["id"] not in have]
+    for r in new:
+        put(dict(r))
+    print(f"checklist: {len(new)} added, {len(rows) - len(new)} kept as they are")
+
+
 def item(argv):
     verb, rest = (argv[0], argv[1:]) if argv else ("list", [])
+    if verb == "seed":
+        return seed(opts(rest, ("file", "data_z"))[0])
     o, pos = opts(rest, ITEM_OPTS)
     if verb in ("list", "ls"):
         rows = sorted(items().values(), key=lambda r: (r["area"], r["rank"], r["id"]))

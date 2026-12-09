@@ -191,8 +191,11 @@ export function useProgress(host: Host) {
     pct: pctOf(items),
     areas: areas(items),
     blockers: blockers(work, items),
+    /** The board's counts: open (not done, not parked), being worked on, needing the user, finished today. */
+    open: open.length,
     on: open.filter((w) => laneOf(w) === "on").length,
     you: open.filter((w) => laneOf(w) === "you").length,
+    today: doneToday(work).length,
     hacks,
   };
 }
