@@ -71,7 +71,13 @@ class BuildTests(unittest.TestCase):
         shutil.copytree(BUILD, self.here)
         unit = self.base / 'units/gpu-195'
         unit.mkdir(parents=True)
-        shutil.copy(ROOT / 'units/gpu-195/gpu-unlock.json', unit)
+        # The manifest is private fleet state (Powback/powos-fleet, linked at <PowOS>/units); build.sh only packages
+        # it, so a checkout without the link (CI) builds with a stand-in.
+        real = ROOT / 'units/gpu-195/gpu-unlock.json'
+        if real.is_file():
+            shutil.copy(real, unit)
+        else:
+            (unit / 'gpu-unlock.json').write_text(json.dumps({'name': 'gpu-unlock'}) + '\n')
         self.headers = self.base / 'headers'
         (self.headers / CURRENT).mkdir(parents=True)
         (self.headers / TARGET).mkdir()

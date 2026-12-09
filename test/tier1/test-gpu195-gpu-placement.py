@@ -15,6 +15,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 QUADLETS = ROOT / 'hosts/gpu-195/quadlets'
 UNITS = ROOT / 'units/gpu-195'
+# The unit manifests are private fleet state (Powback/powos-fleet), linked at <PowOS>/units by `powos units fleet
+# sync`; a checkout without them (CI, a fresh clone) skips the manifest checks only.
+NO_FLEET = 'no fleet manifests at <PowOS>/units (private repo; powos units fleet sync)'
 GPU0 = 'GPU-589a4c17-7c2d-78bc-1188-2aadb37ba2b4'  # PCI 01:00.0, monitor/games, CDI "0" = /dev/nvidia1
 GPU1 = 'GPU-1a118f88-9cb5-2316-ddda-1ea80ff0af37'  # PCI 02:00.0, CDI "1" = /dev/nvidia0
 EXPECTED = {'voice-stt': GPU1, 'voice-tts': GPU1, 'stt-batch': GPU1, 'voice-llm': GPU0}
@@ -36,6 +39,7 @@ class Placement(unittest.TestCase):
             self.assertNotIn('CUDA_VISIBLE_DEVICES', text, name)
             self.assertNotRegex(text, r'WHISPER__DEVICE_INDEX=[1-9]', name)
 
+    @unittest.skipUnless(UNITS.is_dir(), NO_FLEET)
     def test_unit_manifests_match_quadlets(self):
         for name, uuid in EXPECTED.items():
             self.assertEqual(json.loads((UNITS / f'{name}.json').read_text())['gpu'], f'nvidia.com/gpu={uuid}', name)
@@ -120,7 +124,7 @@ class GatewayLease(unittest.TestCase):
         self.assertIn('Volume=/var/lib/powos/gpu-lease:/gpu-lease\n', quadlet)
         self.assertIn('"/gpu-lease/gpu0-wake-room.lock"', self.src)
         self.assertIn('gpu0-wake-room.lock', (ROOT / 'hosts/gpu-195/install.sh').read_text())
-        for name in ('voice-llm-gateway', 'llm-pool'):
+        for name in ('voice-llm-gateway', 'llm-pool') if UNITS.is_dir() else ():
             files = json.loads((UNITS / f'{name}.json').read_text())['files']
             self.assertIn('/var/lib/powos/gpu-lease/gpu0-wake-room.lock', files)
 

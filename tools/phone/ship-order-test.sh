@@ -59,8 +59,9 @@ chmod +x "$T/bin/"*; export PATH="$T/bin:$PATH"
 # --- the repo: origin (bare), the shipper's clone A, another agent's clone B ---
 git init -q --bare "$T/origin.git"
 git clone -q "$T/origin.git" "$T/seed" 2>/dev/null; cd "$T/seed"; git checkout -q -b main
-mkdir -p tools/phone tools/lib shell/dev shell/ui targets/android; cp "$src/tools/lib/need-docker.sh" tools/lib/
+mkdir -p tools/phone/verify tools/lib shell/dev shell/ui targets/android; cp "$src/tools/lib/need-docker.sh" tools/lib/
 cp "$src/tools/phone/ship-apk.sh" "$src/tools/phone/ship-guard.sh" "$src/tools/phone/apk-inputs.sh" tools/phone/; cp "$src/shell/push.sh" shell/
+cp "$src/tools/phone/verify/window-lock.sh" tools/phone/verify/   # ship-guard check's keyguard rule (WL_DISMISS_SH)
 cat > shell/dev/gate.sh <<'EOF'
 #!/bin/bash
 # fake gate: logs, takes GATE_SLEEP seconds (a loaded Mac), fails on a file containing BROKEN

@@ -73,7 +73,8 @@ VA="$T/verify-agent"
 git clone -q "$T/origin.git" "$VA" 2>/dev/null
 (cd "$VA" && git checkout -q main)
 mkdir -p "$VA/tools/phone/verify"
-cp "$src/tools/phone/verify/queue.sh" "$VA/tools/phone/verify/queue.sh"
+# queue.sh sources game-lib.sh (game_up) from its own directory.
+cp "$src/tools/phone/verify/queue.sh" "$src/tools/phone/verify/game-lib.sh" "$VA/tools/phone/verify/"
 
 VQ="$T/verify-queue"
 run_queue() { (cd "$VA" && QUEUE_DIR="$VQ" bash tools/phone/verify/queue.sh "$@") 2>&1; }
@@ -82,13 +83,14 @@ out=$(run_queue pause); rc=$?
 [ $rc -ne 0 ] && grep -qi "why.*required" <<<"$out" && ok "queue.sh pause without --why is refused" \
   || bad "queue.sh pause without --why is refused" "rc=$rc: $out"
 
-out=$(run_queue pause --why "waiting on a phone update" --until "tonight"); rc=$?
+# --until takes HH:MM, a duration, an epoch or never (12-01: every pause ends; free text like "tonight" is refused).
+out=$(run_queue pause --why "waiting on a phone update" --until never); rc=$?
 [ $rc -eq 0 ] && ok "queue.sh pause --why --until exits 0" || bad "queue.sh pause --why --until exits 0" "rc=$rc: $out"
 grep -q "by verify-agent: waiting on a phone update" <<<"$out" && ok "queue.sh pause's own message names who and why" \
   || bad "queue.sh pause's own message names who and why" "$out"
 
 out=$(run_queue list)
-grep -q "PAUSED by verify-agent: waiting on a phone update (until tonight)" <<<"$out" \
+grep -q "PAUSED by verify-agent: waiting on a phone update (until never)" <<<"$out" \
   && ok "queue.sh list shows who/why/until" || bad "queue.sh list shows who/why/until" "$out"
 
 run_queue resume >/dev/null

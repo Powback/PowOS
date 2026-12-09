@@ -89,7 +89,6 @@ lib/reload.sh:cmd_reload 23
 lib/self.sh:cmd_self 13
 lib/self.sh:self_push 17
 lib/setup.sh:setup_nexus_cmd 17
-lib/stream.sh:cmd_stream 16
 lib/sync.sh:cmd_sync 17
 lib/sync.sh:get_diff_for_ai 17
 lib/uninstall.sh:cmd_remove 17

@@ -174,7 +174,10 @@ ww_us() { echo "PHONE $*" >&2; }
         self.assertIn('forward tcp:0 localabstract:chrome_devtools_remote', TITLE)
         self.assertIn('cdp_warm_run "$FORWARD"', TITLE)
         self.assertIn('chrome_cdp eval "$URL"', TITLE)
-        self.assertLess(TITLE.index('require_page load\nuntil_ 8 laid'), TITLE.index('sh_ "input tap'))
+        # The page is confirmed loaded (again after the maximise toggle, FS1) before the control check, before the tap.
+        self.assertLess(TITLE.rindex('require_page load\n', 0, TITLE.index('until_ 8 laid')), TITLE.index('until_ 8 laid'))
+        self.assertNotIn('\nsh_ ', TITLE[TITLE.rindex('require_page load\n'):TITLE.index('until_ 8 laid')])
+        self.assertLess(TITLE.index('until_ 8 laid'), TITLE.index('sh_ "input tap'))
         self.assertLess(TITLE.index('require_page enter\nuntil_'), TITLE.index('until_ 4 hid'))
         self.assertLess(TITLE.index('require_page exit'), TITLE.index('until_ 4 laid'))
 

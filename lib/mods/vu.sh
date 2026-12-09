@@ -238,6 +238,28 @@ vu_detect_bf3() {
 
 # ── Status ────────────────────────────────────────────────────────────────────
 
+# The two pieces VU's WebUI needs in the prefix: d3dcompiler_47 (else a blank WebUI) and the VC++ runtime (msvcp140).
+_vu_status_webui_runtime() {
+    local mark_ok="${GREEN}●${NC}" mark_no="${RED}○${NC}" mark_warn="${YELLOW}◐${NC}"
+    if [[ ! -d "$(vu_wineprefix)" ]]; then
+        echo -e "  d3dcompiler:   $mark_no prefix not created yet"
+        echo -e "  vcrun2022:     $mark_no prefix not created yet"
+    else
+        if vu_has_d3dcompiler; then
+            echo -e "  d3dcompiler:   $mark_ok native d3dcompiler_47 present"
+        else
+            echo -e "  d3dcompiler:   $mark_warn MISSING — WebUI will render blank"
+            echo -e "                 ${DIM}powos mods vu d3dcompiler${NC}"
+        fi
+        if vu_has_vcrun; then
+            echo -e "  vcrun2022:     $mark_ok VC++ 2015-2022 runtime present"
+        else
+            echo -e "  vcrun2022:     $mark_warn MISSING — launcher crashes on startup (msvcp140)"
+            echo -e "                 ${DIM}powos mods vu d3dcompiler${NC}"
+        fi
+    fi
+}
+
 vu_status_cmd() {
     echo -e "${BOLD}Venice Unleashed${NC}"
     echo    "════════════════════════════════════════"
@@ -269,23 +291,7 @@ vu_status_cmd() {
     fi
 
     # The gotcha — both WebUI runtime pieces
-    if [[ ! -d "$(vu_wineprefix)" ]]; then
-        echo -e "  d3dcompiler:   $mark_no prefix not created yet"
-        echo -e "  vcrun2022:     $mark_no prefix not created yet"
-    else
-        if vu_has_d3dcompiler; then
-            echo -e "  d3dcompiler:   $mark_ok native d3dcompiler_47 present"
-        else
-            echo -e "  d3dcompiler:   $mark_warn MISSING — WebUI will render blank"
-            echo -e "                 ${DIM}powos mods vu d3dcompiler${NC}"
-        fi
-        if vu_has_vcrun; then
-            echo -e "  vcrun2022:     $mark_ok VC++ 2015-2022 runtime present"
-        else
-            echo -e "  vcrun2022:     $mark_warn MISSING — launcher crashes on startup (msvcp140)"
-            echo -e "                 ${DIM}powos mods vu d3dcompiler${NC}"
-        fi
-    fi
+    _vu_status_webui_runtime
 
     # Branch
     local branch; branch="$(vu_conf_get branch 2>/dev/null || true)"

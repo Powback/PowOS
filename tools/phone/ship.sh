@@ -813,14 +813,10 @@ run)
     [ "$(cat "$Q/modules-first-mailed" 2>/dev/null)" = "$T" ] || { echo "$T" > "$Q/modules-first-mailed"
       mail "ship ${T:0:9} ($1) HELD for $who_s: its bindings need a module publish first ($need), which failed rc $mrc: $(tail -1 "$mlog" | cut -c1-200) - log $mlog on the Mac; fix it on origin, then ship.sh request again"; }
     return 1; }
-  # reap_apk_installed A: reap_apk's installed case (rc 0, or the phone reports A installed): the live record,
-  # the window/shell checks, then its requests done. rc 2 = the window check was NOT JUDGED ($Q/apk stays).
-  reap_apk_installed() {
-    local A=$1 live st wg r n sha ht failure='' wb since nt ride=''
-    live=$(cat "$Q/live" 2>/dev/null || true)
-    # Keep the pre-install obligation across NOT JUDGED retries: live below records actual content.
-    [ -f "$Q/apk/shell-want" ] || printf '%s\n' "$live" > "$Q/apk/shell-want"
-    live=$(cat "$Q/apk/shell-want")
+  # apk_shell_after A LIVE: the phone's shell after APK A's install, recorded as $Q/live; behind LIVE (the pre-install
+  # record), a silent request re-applies the newer shell.
+  apk_shell_after() {
+    local A=$1 live=$2 st r
     # The install RESET every override, then re-pushed what origin's tip had differently from the APK: the phone's
     # shell is what ship-apk says it left there ($Q/apk/shell-tip: the tip it re-applied, or the APK's own build
     # when that push failed) - never the older "live" record kept as is (2026-10-30: APK f0b895fa installed, the
@@ -834,6 +830,16 @@ run)
       r=$Q/$(date +%Y%m%d-%H%M%S)-reapply-$$.req
       printf 'sha=%q\nnote=\nsilent=1\nwho=ship-apk-reapply\nat=%s\n' "$live" "$(date +%s)" > "$r.tmp" && mv "$r.tmp" "$r"
     fi
+  }
+  # reap_apk_installed A: reap_apk's installed case (rc 0, or the phone reports A installed): the live record,
+  # the window/shell checks, then its requests done. rc 2 = the window check was NOT JUDGED ($Q/apk stays).
+  reap_apk_installed() {
+    local A=$1 live st wg r n sha ht failure='' wb since nt ride=''
+    live=$(cat "$Q/live" 2>/dev/null || true)
+    # Keep the pre-install obligation across NOT JUDGED retries: live below records actual content.
+    [ -f "$Q/apk/shell-want" ] || printf '%s\n' "$live" > "$Q/apk/shell-want"
+    live=$(cat "$Q/apk/shell-want")
+    apk_shell_after "$A" "$live"; st=$(cat "$Q/live")
     # The device window check BEFORE its requests are done (the build it replaced: ship-apk's snapshot of the
     # previous install, ship-guard.sh snapshot DIR/commit): WINDOWS BROKEN keeps them and marks the APK failed.
     # The base is read once (the snapshot is the NEXT APK's once one starts) and kept with the wait.

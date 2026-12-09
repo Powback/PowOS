@@ -66,9 +66,14 @@ class InstallerOwnership(unittest.TestCase):
                 self.assertIn('restart voice-agent.service voice-web.service', commands)
                 self.assertTrue((lease_dir / 'gpu0-wake-room.lock').is_file())
                 self.assertIn('start voice-stt.service voice-tts.service voice-llm.service stt-batch.service voice-llm-gateway.service', commands)
-                self.assertIn('voice-agent.json', commands)
+                # Registration comes from the private fleet manifests (powos-fleet, linked at <PowOS>/units);
+                # without them install.sh says it skips and deploys anyway.
+                if (ROOT / 'units/gpu-195').is_dir():
+                    self.assertIn('voice-agent.json', commands)
+                else:
+                    self.assertIn('skipping registration', result.stdout)
                 builds = [line for line in commands.splitlines() if line.startswith('podman build')]
-                self.assertEqual(len(builds), 0 if no_build else 4)
+                self.assertEqual(len(builds), 0 if no_build else 8)  # stt-fast, backend, gateway, web, velvet, vibevoice, granite, stt-nb
                 for line in builds:
                     self.assertIn('localhost/voice', line)
             self.assertNotIn('llm-pool', commands)

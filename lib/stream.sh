@@ -366,32 +366,56 @@ stream_cable() {
             *) perr "Unknown: powos stream cable $1"; return 1 ;;
         esac
     done
-    if [[ "$sub" == "stop" ]]; then
-        sudo systemctl stop "$CABLE_UNIT" 2>/dev/null; pok "Cable stream stopped."; return 0
-    fi
-    local found ifn kind net
-    if ! found=$(_cable_iface); then
-        [[ "$sub" == "status" ]] && { echo "  phone link: none"; return 0; }
-        perr "No phone on a USB cable: on the phone, Remote input → Screen → 'cable link on' (root), or turn on USB tethering"
-        return 1
-    fi
+    case "$sub" in
+        stop)   sudo systemctl stop "$CABLE_UNIT" 2>/dev/null; pok "Cable stream stopped." ;;
+        status) _cable_status ;;
+        *)      _cable_start "${allow[@]}" ;;
+    esac
+}
+
+# The phone link's "<iface> <kind>", or the error saying how to get one.
+_cable_found() {
+    _cable_iface && return 0
+    perr "No phone on a USB cable: on the phone, Remote input → Screen → 'cable link on' (root), or turn on USB tethering"
+    return 1
+}
+
+_cable_status() {
+    local found ifn kind
+    found=$(_cable_iface) || { echo "  phone link: none"; return 0; }
     read -r ifn kind <<<"$found"
-    if [[ "$sub" == "status" ]]; then
-        echo "  phone link: $ifn ($kind) $(ip -4 -o addr show dev "$ifn" | awk '{print $4}')"
-        echo "  sender:     $(systemctl is-active "$CABLE_UNIT" 2>/dev/null) ($CABLE_UNIT, :$CABLE_PORT)"
-        return 0
-    fi
+    echo "  phone link: $ifn ($kind) $(ip -4 -o addr show dev "$ifn" | awk '{print $4}')"
+    echo "  sender:     $(systemctl is-active "$CABLE_UNIT" 2>/dev/null) ($CABLE_UNIT, :$CABLE_PORT)"
+}
+
+# The subnet the sender lets in: our own /30 on the phone's NCM link (addressed first), else the tethering subnet.
+_cable_net() {
+    local ifn="$1" kind="$2" net
     if [[ "$kind" == "pow" ]]; then
         _cable_address "$ifn" || { perr "Could not address $ifn"; return 1; }
-        net="10.77.0.0/30"
-    else
-        net=$(ip -4 -o addr show dev "$ifn" | awk '{print $4; exit}')
-        [[ -n "$net" ]] || { perr "$ifn (USB tethering) has no address yet"; return 1; }
+        echo "10.77.0.0/30"; return 0
     fi
+    net=$(ip -4 -o addr show dev "$ifn" | awk '{print $4; exit}')
+    [[ -n "$net" ]] || { perr "$ifn (USB tethering) has no address yet"; return 1; }
+    echo "$net"
+}
+
+# PowStream's WebRTC server binary (the overlay's, else PATH).
+_cable_bin() {
     local bin="${POWSTREAM_BIN:-/usr/lib/powstream/bin/powstream-webrtc-server}"
     [[ -x "$bin" ]] || bin=$(command -v powstream-webrtc-server) \
         || { perr "PowStream is not installed: powos overlay build powstream && powos overlay enable powstream"; return 1; }
-    local root; root=$(dirname "$(dirname "$bin")")
+    echo "$bin"
+}
+
+# Start the cable sender; $@ = extra --allow CIDRs.
+_cable_start() {
+    local allow=("$@") found ifn kind net bin root
+    found=$(_cable_found) || return 1
+    read -r ifn kind <<<"$found"
+    net=$(_cable_net "$ifn" "$kind") || return 1
+    bin=$(_cable_bin) || return 1
+    root=$(dirname "$(dirname "$bin")")
     sudo systemctl stop "$CABLE_UNIT" 2>/dev/null; sudo systemctl reset-failed "$CABLE_UNIT" 2>/dev/null
     # A system unit (IP filtering needs one; a user manager can't attach it) running as this user in this session:
     # the portal, PipeWire and the display are the session's.
@@ -456,13 +480,21 @@ cmd_stream() {
         logs|log)      stream_logs "${1:-100}" ;;
         setup)         stream_setup ;;
         cable|usb)     stream_cable "$@" ;;
+        help|-h|--help) stream_usage ;;
+        *)             stream_capture_cmd "$sub" "$@" ;;
+    esac
+}
+
+# The per-game depth/camera capture (ATW) subcommands of `powos stream`.
+stream_capture_cmd() {
+    local sub="$1"; shift
+    case "$sub" in
         launch|run)    stream_launch "$@" ;;
         steam-option|steam) stream_steam_option ;;
         games)         stream_games ;;
         enable|on)     stream_enable "${1:-}" ;;
         disable|off)   stream_disable "${1:-}" ;;
         safe-env)      stream_safe_env; echo ;;
-        help|-h|--help) stream_usage ;;
         *) perr "Unknown: powos stream $sub"; stream_usage; return 1 ;;
     esac
 }

@@ -129,6 +129,7 @@ awk '/^  window_gate\(\) \{/,/^  \}/' "$src/tools/phone/ship.sh" | grep -A4 'if 
   # Source only production function definitions (not the runner's dispatch).
   . "$src/tools/phone/apk-inputs.sh"
   eval "$(sed -n '/^  shell_check() {/,/^  own_apk() /p' "$src/tools/phone/ship.sh")"
+  eval "$(sed -n '/^  apk_shell_after() {/,/^  }/p' "$src/tools/phone/ship.sh")"
   eval "$(sed -n '/^  reap_apk_installed() {/,/^  }/p' "$src/tools/phone/ship.sh")"
   eval "$(sed -n '/^  done_req() {/,/^  owed_window() {/p' "$src/tools/phone/ship.sh" | sed '$d')"
   served_shell() { echo "$A"; }
@@ -186,6 +187,7 @@ awk '/^  window_gate\(\) \{/,/^  \}/' "$src/tools/phone/ship.sh" | grep -A4 'if 
   Q="$T/reap2"; mkdir -p "$Q/apk" "$Q/done"
   . "$src/tools/phone/apk-inputs.sh"
   eval "$(sed -n '/^  shell_check() {/,/^  own_apk() /p' "$src/tools/phone/ship.sh")"
+  eval "$(sed -n '/^  apk_shell_after() {/,/^  }/p' "$src/tools/phone/ship.sh")"
   eval "$(sed -n '/^  reap_apk_installed() {/,/^  }/p' "$src/tools/phone/ship.sh")"
   eval "$(sed -n '/^  done_req() {/,/^  owed_window() {/p' "$src/tools/phone/ship.sh" | sed '$d')"
   eval "$(sed -n '/^  window_wait() {/,/^  }/p' "$src/tools/phone/ship.sh")"
