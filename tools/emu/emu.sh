@@ -358,6 +358,31 @@ home_ready() { local i bar1 bar2
     fi
     sleep 2; done
   say "home's page didn't answer within 120 s"; return 1; }
+# past_setup: PowOS past its first-run step ("set up PowOS - How will you use this device?", screens.tsx JoinScreen,
+# opened over home while PowStation.kt's choice is "choose"), chosen the user's way: "Use PowOS on its own" tapped, then
+# "done" (PowStation.act standalone writes files/devices/powstation-choice). The snapshot predates the choice, so every
+# start/reset/install showed it over home - lock-media's 12-09 trial shot the setup step + an ANR dialog where the lock
+# face should have been. Every emu check starts from a set-up PowOS, never per check. A device joined or already
+# chosen (enrollment.json / powstation-choice): nothing to do. Up to 20 s for the step to show.
+JOIN_JS='(()=>{const s=document.querySelector("[data-join-choice=standalone]");if(!s)return "none";if(!s.classList.contains("on")){s.click();return "chosen"}const d=[...document.querySelectorAll(".scr-join .scr-act")].find(b=>b.textContent.trim()==="done");if(d){d.click();return "closed"}return "chosen"})()'
+past_setup() { local i r=""
+  a shell 'ls /data/data/com.powos.app/files/devices/powstation-choice /data/data/com.powos.app/files/devices/enrollment.json' 2>/dev/null | grep -q '^/data' && return 0
+  for i in $(seq 20); do
+    r=$(POWOS_DEVICE=emu CDP_TIMEOUT_S=5 "$ROOT/tools/phone/cdp.sh" eval home "$JOIN_JS" 2>/dev/null | tr -d '"\r' | tail -1)
+    [ "$r" = closed ] && { say "first-run setup: 'Use PowOS on its own' chosen"; return 0; }
+    sleep 1; done
+  say "first-run setup not passed (last: '${r:-no answer}') - checks will see it over home"; }
+# anr_check: an "isn't responding" dialog up on the emulator (a PowOS or other app's ANR) is never left for the next
+# check to read as its screen. Its traces (/data/anr, gone with the next snapshot load) are kept under
+# $STATE/anr-<time>/ and named, then the dialog is closed with Back (= "Wait": the app keeps running, nothing killed).
+anr_check() { local w d
+  w=$(a shell 'dumpsys window windows' 2>/dev/null | tr -d '\r' | grep -m1 -oE 'Application Not Responding: [^ }]*')
+  [ -n "$w" ] || return 0
+  d=$STATE/anr-$(date +%Y%m%d-%H%M%S); mkdir -p "$d"   # powos-units: ~/.cache/powos-emu/anr-*
+  a shell 'dumpsys activity processes' 2>/dev/null | tr -d '\r' | grep -iE 'notResponding|anr' > "$d/processes.txt"
+  a pull /data/anr "$d" >/dev/null 2>&1
+  say "ANR dialog up ($w) - traces kept in $d; closed with Back"
+  a shell input keyevent KEYCODE_BACK >/dev/null 2>&1; }
 # shell_layer BASE WANT: WANT's shell on an APK built from BASE, the way the phone gets a shell ship (shell/push.sh):
 # the shell payload BASE..WANT (apk-inputs.sh delta) as overrides in the app's files/shell, between .pushing written
 # and removed (HotReload reloads once), and files/shell-layer.txt "<commit time> <commit>" of WANT (ShellHost.kt
@@ -440,6 +465,7 @@ start)
   up_to_date; grants_like_phone; stay_awake
   if ! home_ready; then say "starting again from $SNAP"; halt; boot -snapshot "$SNAP" -no-snapshot-save; root_up; selinux_permissive
     up_to_date; grants_like_phone; stay_awake; home_ready || die "home's page doesn't come up on the emulator ($STATE/emulator.log)"; fi
+  past_setup; anr_check
   say "up on $SERIAL (POWOS_DEVICE=emu)"
   ;;
 stop)
@@ -457,17 +483,17 @@ reset)
   emu_lock_acquire "reset"
   trap 'emu_lock_release' EXIT
   running || exec "$0" start
-  a emu avd snapshot load "$SNAP" | tr -d '\r' | grep -v '^OK$'; wait_dev; wait_boot 120; root_up; selinux_permissive; up_to_date; grants_like_phone; stay_awake; home_ready
+  a emu avd snapshot load "$SNAP" | tr -d '\r' | grep -v '^OK$'; wait_dev; wait_boot 120; root_up; selinux_permissive; up_to_date; grants_like_phone; stay_awake; home_ready; past_setup; anr_check
   say "reset to $SNAP"
   ;;
 install)
   emu_lock_acquire "install"
   trap 'emu_lock_release' EXIT
-  running || die "not running: emu.sh start" 2; root_up; install "${2:-}"; grants_like_phone; stay_awake; home_ready ;;
+  running || die "not running: emu.sh start" 2; root_up; install "${2:-}"; grants_like_phone; stay_awake; home_ready; past_setup; anr_check ;;
 update)
   emu_lock_acquire "update"
   trap 'emu_lock_release' EXIT
-  running || die "not running: emu.sh start" 2; root_up; [ -n "${2:-}" ] && EMU_COMMIT=$2; up_to_date; grants_like_phone; stay_awake; home_ready ;;
+  running || die "not running: emu.sh start" 2; root_up; [ -n "${2:-}" ] && EMU_COMMIT=$2; up_to_date; grants_like_phone; stay_awake; home_ready; past_setup; anr_check ;;
 wake) running || die "not running: emu.sh start" 2; stay_awake ;;
 clean-recents) running || die "not running: emu.sh start" 2; ADB=$ADB SERIAL=$SERIAL "$here/clean-recents.sh" ;;
 remove)

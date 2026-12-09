@@ -46,10 +46,12 @@ focus() { resumed_activities; }
 locked() { "$A" shell "dumpsys window policy" </dev/null 2>/dev/null | tr -d '\r' | grep -m1 -E 'isKeyguardShowing|showing='; }
 # The lock page's state (read-only CDP): the card, its play button's centre and the corners', in device px.
 face() {
-  tools/phone/cdp.sh eval lock 'JSON.stringify((()=>{const d=devicePixelRatio,c=(e)=>{if(!e)return null;const b=e.getBoundingClientRect();return [Math.round((b.left+b.width/2)*d),Math.round((b.top+b.height/2)*d)]};const card=document.querySelector(".lock-media-slide .cc-media");return {card:!!card,title:card?.querySelector(".cc-label")?.textContent??null,play:card?.querySelector(".cc-play")?.getAttribute("aria-label")??null,playAt:c(card?.querySelector(".cc-play")),torchAt:c(document.querySelector(".lock-shortcut[data-shortcut=torch]")),torchOn:document.querySelector(".lock-shortcut[data-shortcut=torch]")?.classList.contains("on")??null,cameraAt:c(document.querySelector(".lock-shortcut[data-shortcut=camera]"))}})())' 2>/dev/null | tail -1 |
+  tools/phone/cdp.sh eval lock 'JSON.stringify((()=>{const d=devicePixelRatio,c=(e)=>{if(!e)return null;const b=e.getBoundingClientRect();return [Math.round((b.left+b.width/2)*d),Math.round((b.top+b.height/2)*d)]};const card=document.querySelector(".lock-media-slide .cc-media"),root=document.querySelector(".lock");return {root:!!root&&root.getBoundingClientRect().height>0&&document.visibilityState==="visible",card:!!card,title:card?.querySelector(".cc-label")?.textContent??null,play:card?.querySelector(".cc-play")?.getAttribute("aria-label")??null,playAt:c(card?.querySelector(".cc-play")),torchAt:c(document.querySelector(".lock-shortcut[data-shortcut=torch]")),torchOn:document.querySelector(".lock-shortcut[data-shortcut=torch]")?.classList.contains("on")??null,cameraAt:c(document.querySelector(".lock-shortcut[data-shortcut=camera]"))}})())' 2>/dev/null | tail -1 |
     python3 -c 'import json,sys; s=sys.stdin.read().strip(); v=json.loads(s) if s else {}; v=json.loads(v) if isinstance(v,str) else v; print(json.dumps(v))' 2>/dev/null
 }
 field() { python3 -c 'import json,sys; v=json.loads(sys.argv[1]).get(sys.argv[2]); print(" ".join(map(str,v)) if isinstance(v,list) else v)' "$1" "$2" 2>/dev/null; }
+# anr: an "isn't responding" dialog's window, if one is up (it covers whatever the check reads).
+anr() { "$A" shell 'dumpsys window windows' </dev/null 2>/dev/null | tr -d '\r' | grep -m1 -oE 'Application Not Responding: [^ }]*'; }
 shot() { "$A" shell "screencap -p /data/local/tmp/lm.png" </dev/null && "$A" pull /data/local/tmp/lm.png "$OUT/$1.png" >/dev/null 2>&1; }
 hold() { "$A" shell "echo \$(( \$(date +%s) + 3 )) > /data/local/tmp/powos-selfinput; input swipe $1 $2 $1 $2 750" </dev/null; sleep 1.2; }
 tap() { "$A" shell "echo \$(( \$(date +%s) + 3 )) > /data/local/tmp/powos-selfinput; input tap $1 $2" </dev/null; sleep 1.5; }
@@ -69,6 +71,15 @@ cleanup() {
   case "$(focus)" in *PowosLock*) "$A" shell "input swipe $((W / 2)) $((H * 85 / 100)) $((W / 2)) $((H * 25 / 100)) 250" </dev/null; sleep 1.5 ;; esac
 }
 trap cleanup EXIT
+
+# The emulator lane runs with its keyguard off (emu.sh settings_like_phone: locksettings set-disabled true), and a face
+# over an unlocked screen goes by itself (PowosLockActivity.onResume) - the 12-09 trial read a face that was never up.
+# For this run a swipe keyguard, as on the phone (no PIN); off again at the end.
+if [ "${POWOS_DEVICE:-phone}" = emu ]; then
+  "$A" shell 'locksettings set-disabled false' </dev/null >/dev/null 2>&1
+  emu_cleanup() { "$A" shell 'locksettings set-disabled true; wm dismiss-keyguard' </dev/null >/dev/null 2>&1; }
+  trap 'cleanup; emu_cleanup' EXIT
+fi
 
 # 2. The check's own player (tools/emu/testwin/build.sh player): installed, notifications granted (its MediaStyle
 # notification), its foreground media service started from the shell.
@@ -95,8 +106,20 @@ if [ -z "$up" ]; then
     *) echo "SKIP: the screen off and on didn't lock the phone (a lock delay / no lock screen) - the face can't come up ($(locked))"; exit 0 ;;
   esac
 fi
-f=$(face); echo "face: $f"
+# Only a face that is really up is judged: the keyguard locked under it, its page drawn and visible, nothing (an ANR
+# dialog, a setup step) over it. Otherwise "not judged" (rc 5), never a FAIL read off an empty page (12-09 emu trial).
+lk=$(locked)
+case "$lk" in *true*) ;; *) echo "SKIP: not judged: the face resumed but the keyguard isn't showing under it ($lk; front: $(focus))"; exit 5 ;; esac
+# Up to 8 s for the page: its root drawn, then the media card (the session reaches the page a moment after the face).
+f=""; for _ in $(seq 8); do
+  f=$(face); [ "$(field "$f" root)" = True ] && [ "$(field "$f" card)" = True ] && break; sleep 1; done
+echo "face: $f"
 shot face-playing
+if [ "$(field "$f" root)" != True ] || [ -n "$(anr)" ]; then
+  w=$(anr)
+  echo "SKIP: not judged: lock face not up (front: $(focus)${w:+; $w over it}; page: ${f:-no answer}) - shot $OUT/face-playing.png"
+  exit 5
+fi
 [ "$(field "$f" card)" = True ] || fails+=("no media card on the lock face while $player plays")
 [ "$(field "$f" play)" = pause ] || fails+=("the card's button says '$(field "$f" play)', not pause, while it plays")
 
