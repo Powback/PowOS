@@ -43,12 +43,16 @@ function placement() {
   return above > below + 24 ? "bottom" : below > above + 24 ? "top" : "fills";
 }
 
-/** The search results for [typed], top to bottom on screen (the rows' ids). */
+/**
+ * The search results for [typed] as read from the bar (the rows' ids): bottom row first, each row left to right - the app
+ * tiles fill from the foot, best match bottom-left (the user, 12-09), so their DOM order follows the screen's columns.
+ */
 async function searched(S, typed) {
   S.query.value = typed;
   await sleep(1200);
-  const rows = [...document.querySelectorAll(".drawer .drawer-list.results [data-search-result]")];
-  const read = rows.sort((a, b) => a.getBoundingClientRect().top - b.getBoundingClientRect().top).map((el) => el.dataset.searchResult);
+  const rows = [...document.querySelectorAll(".drawer .drawer-list.results [data-search-result]")].map((el) => ({ el, r: el.getBoundingClientRect() }));
+  const h = Math.max(1, Math.min(...rows.map((c) => c.r.height))) / 2;
+  const read = rows.sort((a, b) => (Math.abs(a.r.top - b.r.top) > h ? b.r.top - a.r.top : a.r.left - b.r.left)).map((c) => c.el.dataset.searchResult);
   S.query.value = "";
   await sleep(300);
   return [{ name: `search "${typed}"`, dom: read, read }];

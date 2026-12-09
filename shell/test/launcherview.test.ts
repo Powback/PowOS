@@ -140,3 +140,25 @@ test("Pow view: opened shows its groups; emptied goes back to the sections; open
   assert.equal(nextLetter(sorted.first, POW, { type: "clear" }), null);
   assert.equal(nextLetter(sorted.first, POW, { type: "open" }), null);
 });
+
+test("app search: exact > prefix > word prefix > substring > fuzzy, ties by recent use", async () => {
+  const { appMatchRank, rankApps } = await import("../ui/launcherview.ts");
+  assert.equal(appMatchRank("wallet", "Wallet"), 0);
+  assert.equal(appMatchRank("wal", "Wallet"), 1);
+  assert.equal(appMatchRank("wal", "Google Wallet"), 2);
+  assert.equal(appMatchRank("wal", "Kowalski"), 3);
+  assert.equal(appMatchRank("wlt", "Wallet"), 4);
+  assert.equal(appMatchRank("wl", "Wallet"), -1); // fuzzy needs 3 letters
+  assert.equal(appMatchRank("xyz", "Wallet"), -1);
+  const cmp = new Intl.Collator(undefined, { sensitivity: "base" }).compare;
+  const list = ["Kowalski", "Google Wallet", "Wallet", "Walkie", "Waldo"].map(app);
+  assert.deepEqual(labels(rankApps("wal", list, [], cmp)), ["Waldo", "Walkie", "Wallet", "Google Wallet", "Kowalski"]);
+  assert.deepEqual(labels(rankApps("wal", list, ["a:wallet"], cmp)), ["Wallet", "Waldo", "Walkie", "Google Wallet", "Kowalski"]);
+});
+
+test("bottom-up rows: the best bottom-left, the next to its right, rows going up", async () => {
+  const { bottomUpRows } = await import("../ui/launcherview.ts");
+  assert.deepEqual(bottomUpRows([1, 2, 3, 4, 5, 6], 4), [5, 6, 1, 2, 3, 4]);
+  assert.deepEqual(bottomUpRows([1, 2, 3], 4), [1, 2, 3]);
+  assert.deepEqual(bottomUpRows([1, 2, 3, 4, 5, 6, 7, 8, 9], 3), [7, 8, 9, 4, 5, 6, 1, 2, 3]);
+});

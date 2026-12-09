@@ -350,7 +350,7 @@ const SHORTCUTS_PENDING = 2;
 
 function startShortcut(key: string, id: string) {
   menu.value = null;
-  void powos.apps.startShortcut?.(key, id).then(() => closeDrawer(true));
+  void powos.apps.startShortcut?.(key, id).then(() => closeDrawer());
 }
 
 /** Reads the open menu's app's shortcuts each time it opens; how many rows they take (placeholders until answered). */

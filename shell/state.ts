@@ -617,13 +617,50 @@ document.addEventListener("visibilitychange", async () => {
 });
 
 /**
- * Closes the drawer: the keyboard down, the search cleared - [clear]: by default, except the launcher overlay's
- * dismissal, whose bar is home's too (SI1, barsync.ts): the search widget keeps its text, and the next open shows it.
- * A launch or an opened result from it (launch, search.ts openSearchResult) does clear it, in both.
+ * How long a closed launcher keeps its search (the user, 12-09: "if I close the launcher we should keep the results until
+ * a timeout or something cause sometimes I click the wrong app ... when i open launcher again i have to type that shit
+ * again"): opened again within it - after a dismissal, a launch, an opened result - it shows the same query and results,
+ * the text selected so typing replaces it; after it, it opens empty.
  */
-export function closeDrawer(clear = !pullPage) {
+export const KEEP_SEARCH_MS = 60_000;
+let parkedAt = 0;
+let parkTimer: ReturnType<typeof setTimeout> | undefined;
+/** Set as the launcher opens with a kept search: the bar selects its text when focused (bar.tsx), then it's reset. */
+export const keptSearch = { select: false };
+/** The search kept as the launcher closes: cleared after [KEEP_SEARCH_MS] unless it opens again first. */
+function parkSearch() {
+  clearTimeout(parkTimer);
+  keptSearch.select = false;
+  if (!query.peek().trim()) return void (parkedAt = 0);
+  parkedAt = Date.now();
+  parkTimer = setTimeout(() => {
+    parkedAt = 0;
+    if (drawer.peek() === 0) query.value = "";
+  }, KEEP_SEARCH_MS);
+}
+/** The launcher opening: a kept search comes back (selected), one kept too long is cleared (a page asleep missed its timer). */
+function resumeSearch() {
+  if (!parkedAt) return;
+  clearTimeout(parkTimer);
+  const expired = Date.now() - parkedAt > KEEP_SEARCH_MS;
+  parkedAt = 0;
+  if (expired) query.value = "";
+  else keptSearch.select = !!query.peek().trim();
+}
+queueMicrotask(() => effect(() => void (drawer.value > 0 && resumeSearch())));
+
+/**
+ * Closes the drawer: the keyboard down, the search kept for [KEEP_SEARCH_MS] (parkSearch). [clear]: cleared at once
+ * instead (checks that start the next case from an empty bar). The launcher overlay's bar is home's too (SI1,
+ * barsync.ts): the search widget shows the kept text meanwhile.
+ */
+export function closeDrawer(clear = false) {
   drawer.value = 0;
-  if (clear) query.value = "";
+  if (clear) {
+    clearTimeout(parkTimer);
+    parkedAt = 0;
+    query.value = "";
+  } else parkSearch();
   chatting.value = false;
   (document.activeElement as HTMLElement | null)?.blur();
   powos.keyboard.hide();
@@ -804,29 +841,29 @@ export async function launch(key: string, { fullScreen }: { fullScreen?: boolean
   forgetPairOf(key);
   // The Pow folder on the dock or home (the launcher opens it in place, drawer.tsx): it opens as a folder does.
   if (key === POW_FOLDER) {
-    closeDrawer(true);
+    closeDrawer();
     folder.value = key;
     return;
   }
   // HDMI in: its screen (ui/hdmiin.tsx), not a page of an installed app.
   if (key === HDMI_KEY) {
     openHdmiIn();
-    closeDrawer(true);
+    closeDrawer();
     return;
   }
   // A PowOS app: its page, full screen in this one (ui/appscreen.tsx).
   if (key.startsWith(PREFIX)) {
     openApp(key.slice(PREFIX.length));
-    closeDrawer(true);
+    closeDrawer();
     return;
   }
   // Unfolded with web windows on (Settings.Global powos_web_windows): the app opens as an element of this page.
   if (!fullScreen && (await openAsWebWindow(key))) {
-    closeDrawer(true);
+    closeDrawer();
     return;
   }
   await powos.apps.launch(key, fullScreen ? { fullScreen } : undefined);
-  closeDrawer(true);
+  closeDrawer();
   await fetchRecent();
 }
 

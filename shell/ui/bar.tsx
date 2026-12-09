@@ -14,7 +14,7 @@ import { GrowField } from "./grow.tsx";
 import { Icon } from "./icons.tsx";
 import { searchResults, searchPending, openSearchResult } from "../search.ts";
 import { followOpenness, pageDragging } from "./gesture.ts";
-import { chatting, drawer, homePage, launcherIsOverlay, openPanel, page, pullKind, pullPage, query, sharesBar } from "../state.ts";
+import { chatting, drawer, homePage, keptSearch, launcherIsOverlay, openPanel, page, pullKind, pullPage, query, sharesBar } from "../state.ts";
 import { powos } from "../bridge.ts";
 import { tick } from "./haptics.ts";
 import { answering, askQueued, pillTarget, sending, stopAnswer, takeOver } from "./assistant.ts";
@@ -396,6 +396,13 @@ const barMic: MicTarget = {
 export const dictateBar = () => dictate(barMic);
 
 /** The launcher's bar field focused, the keyboard up (ShellBridge.overlayKeyboard makes the overlay the IME's target). */
+/** The launcher reopened with its kept search (state.ts KEEP_SEARCH_MS): its text selected, so typing replaces it. */
+function selectKept(field: HTMLTextAreaElement | null) {
+  if (!keptSearch.select) return;
+  keptSearch.select = false;
+  requestAnimationFrame(() => field?.select());
+}
+
 export function focusBar(tries = 10) {
   requestAnimationFrame(() => {
     // Home's bar in dock-button mode mounts with the launcher's open (home.tsx HomeSearch): a few frames for it.
@@ -656,7 +663,7 @@ export function Bar({ proxy = false }: { proxy?: boolean }) {
       // (an APK without the overlay forward: state.ts openPanel) is open by the time its pill is focused.
       if (launcherIsOverlay && drawer.peek() === 0 && barRole.peek() !== "ai") return void (e.target as HTMLElement | null)?.blur();
       takeOver();
-      setFocused(true);
+      setFocused(true), selectKept(e.target as HTMLTextAreaElement | null);
     },
     onBlur: (e: FocusEvent) => (logBlur(e, input.current), setFocused(false)),
   }).current;

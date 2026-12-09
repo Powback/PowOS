@@ -1,6 +1,7 @@
 /** Launcher providers return destinations, never execute capabilities while searching. */
 import { computed, effect, signal } from "@preact/signals";
-import { apps, chatting, closeDrawer, launch, openPanel, query } from "./state.ts";
+import { apps, chatting, closeDrawer, launch, openPanel, query, recent } from "./state.ts";
+import { rankApps } from "./ui/launcherview.ts";
 import { openScreen, type ScreenName } from "./screens.ts";
 import { installedApps, openApp } from "./apps/pages.ts";
 import { powos } from "./bridge.ts";
@@ -8,6 +9,8 @@ import { openQuickPage, returnAfterQuick } from "./ui/quickpage.tsx";
 import type { NativeSetting } from "./types.ts";
 import { net } from "./apps/net.ts";
 import { mathResult, personalProviders, sourcesRevision, webResult } from "./searchsources.ts";
+
+const collator = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
 
 export interface SearchResult {
   id: string;
@@ -194,12 +197,15 @@ const searched = computed(() => {
 export const searchResults = computed(() => {
   const q = searched.value;
   if (!q) return [];
-  const entries: SearchResult[] = apps.value.map((a) => ({ id: `app:${a.key}`, label: a.label, source: "Apps", icon: a.icon, open: () => { void launch(a.key); } }));
-  // Apps and settings pages come first; App API capabilities (hundreds of "open <url>" actions) are a capped tail so they cannot bury them.
-  // The apps themselves before everything else: they're the grid at the top (the user, 2026-10-30).
+  // The apps themselves before everything else (the user, 2026-10-30), ranked on their own (launcherview.ts rankApps:
+  // exact > prefix > word prefix > substring > fuzzy, ties by recent use): a synchronous filter over the loaded list, so
+  // they're there in the keystroke's own render - the providers below (debounced, async) never hold or move them.
+  const entries: SearchResult[] = rankApps(q, apps.value, recent.value, collator.compare)
+    .map((a) => ({ id: `app:${a.key}`, label: a.label, source: "Apps", icon: a.icon, open: () => { void launch(a.key); } }));
+  // Then settings pages; App API capabilities (hundreds of "open <url>" actions) are a capped tail so they cannot bury them.
   const tier = (r: SearchResult) => r.id.startsWith("app-api:") ? 2 : r.group ? 1 : 0;
-  const ranked = [...entries, ...extra.value.filter((r) => !r.hint)].map((r) => ({ r, rank: searchRank(q, r.label, r.keywords) }))
-    .filter(({ rank }) => rank >= 0).sort((a, b) => tier(a.r) - tier(b.r) || a.rank - b.rank || a.r.label.localeCompare(b.r.label)).map(({ r }) => r);
+  const ranked = [...entries, ...extra.value.filter((r) => !r.hint).map((r) => ({ r, rank: searchRank(q, r.label, r.keywords) }))
+    .filter(({ rank }) => rank >= 0).sort((a, b) => tier(a.r) - tier(b.r) || a.rank - b.rank || a.r.label.localeCompare(b.r.label)).map(({ r }) => r)];
   // The same thing twice - one setting indexed from two Android sources, an action under two ids - shows once: same
   // app, same name, same place in it.
   const seen = new Set<string>();
@@ -250,7 +256,7 @@ export const searchSections = computed(() => {
 export function openSearchResult(result: SearchResult) {
   const q = query.peek();
   const scroll = document.querySelector<HTMLElement>(".drawer-list.results")?.scrollTop;
-  closeDrawer(true);
+  closeDrawer();
   if (result.open() === true) returnAfterQuick(() => restoreSearch(q, scroll));
 }
 

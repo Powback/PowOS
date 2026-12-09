@@ -16851,6 +16851,15 @@ try {
     })));
 
   }
+  // The user, 12-09: app results there on the keystroke, "wal" -> Wallet bottom-left, prefix > substring; the search
+  // kept across a close for KEEP_SEARCH_MS (search-check.js launcherSearchInstantCheck). Render: /cache/launcher-search-instant.png.
+  runs.push(open(browser, `${ORIGIN}/index.html?mode=pull`, "launcher-search-instant", {width: 404, height: 900}).then(r => whenReady(r, async () => {
+    const failures = await r.page.evaluate(async () => (await importShim('./dev/search-check.js')).launcherSearchInstantCheck());
+    await r.page.evaluate(async () => { const s = await importShim('./state.ts'); s.drawer.value = 1; s.query.value = 'wal'; });
+    await new Promise((res) => setTimeout(res, 300));
+    await r.page.screenshot({path: `/cache/launcher-search-instant.png`});
+    return failures;
+  })));
   // LW3 (the user, 2026-10-30: "they shoulf have a splash screen"): a Linux launch on the unfolded home with web
   // windows on shows its placeholder window at once; KWin's offer with its key takes it (the same element); a slow
   // launch stays "Starting - N s"; one that fails (the host: its tree ended) shows "couldn't start" with a close. Renders: /cache/lw3-*.png.

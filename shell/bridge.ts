@@ -574,6 +574,7 @@ function mock(): Bridge {
     "System Settings",
     "Telegram",
     "Terminal",
+    "Wallet",
     "WhatsApp",
     "YouTube",
     "Zoom",

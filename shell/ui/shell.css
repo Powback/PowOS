@@ -4026,6 +4026,10 @@ html[data-sideways] .home.dock-right:not(.wide) > .bar { margin-right: var(--sid
 
 /* Search results as a grid of tiles (an icon letter, the name, its source), like the app grid. */
 .launcher-search-results { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--cell), 1fr)); gap: var(--gap); width: 100%; align-content: end; }
+/* The apps' tiles: their own grid, the list's columns (drawer.tsx useCols reads its count). Bottom-up (the default), the
+   best match is the bottom-left cell (drawer.tsx bottomUpRows), so the rows fill from the foot; the top one is partial. */
+.launcher-search-results .scr-apps { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--cell), 1fr)); gap: var(--gap); min-width: 0; }
+.launcher-search-results .scr-apps > [data-row-start] { grid-column-start: 1; }
 .launcher-search-results .scr-row { display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; min-width: 0; }
 .launcher-search-results .scr-row-text { display: block; max-width: 100%; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .launcher-search-results .scr-ico { display: grid; place-items: center; width: var(--icon, 52px); height: var(--icon, 52px); border-radius: 50%; background: var(--soft-fill); font-weight: 600; }

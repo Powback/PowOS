@@ -318,3 +318,107 @@ function orderFails(want, kate) {
   if (list.scrollTop + list.clientHeight < list.scrollHeight - 2) fails.push('E2E194 bottom: the results did not open scrolled to their foot (the bar)');
   return fails;
 }
+
+/**
+ * launcher-search-instant (the user, 12-09: "the launch search result for apps are really slow to show up ... if I
+ * search wal then wallet should be the first bottom left ... all should show instantly"; then: "if I close the launcher
+ * we should keep the results until a timeout"):
+ *  - each keystroke's app tiles are in the DOM, visible (no arrival fade), by the end of the same task as the input
+ *    event (timed: before any timer or frame callback), never behind the providers' debounce;
+ *  - "wal": Wallet is the bottom-left tile (lowest row, leftmost cell), the next best to its right;
+ *  - prefix beats word prefix beats substring (the mock's "te": Telegram, Terminal before Kate; "set": Settings first);
+ *  - closed (a dismissal, a launch) and opened again within KEEP_SEARCH_MS: the same "wal" and tiles; past it: empty.
+ */
+export async function launcherSearchInstantCheck() {
+  const s = await importShim('./state.ts');
+  const search = await importShim('./search.ts');
+  const align = await importShim('./ui/align.ts');
+  const old = { query: s.query.value, drawer: s.drawer.value, align: align.alignTry.value };
+  const wallet = s.apps.value.find((a) => a.label === 'Wallet');
+  if (!wallet) return ['launcher-search-instant: the mock apps lack Wallet (bridge.ts mock names)'];
+  const fails = [];
+  try {
+    align.alignTry.value = { ...old.align, launcher: 'bottom' };
+    s.closeDrawer(true);
+    s.drawer.value = 1;
+    await new Promise((r) => setTimeout(r, 100));
+    const field = document.querySelector('.bar textarea');
+    if (!field) return ['launcher-search-instant: no bar field in the launcher'];
+    for (const typed of ['w', 'wa', 'wal']) fails.push(...await typedInstantly(field, typed, search));
+    fails.push(...walletBottomLeft(wallet));
+    fails.push(...await prefixFirst(s));
+    fails.push(...await keptOnReopen(s, wallet));
+  } catch (e) { fails.push(`launcher-search-instant: ${e}`); }
+  finally { align.alignTry.value = old.align; s.closeDrawer(true); s.query.value = old.query; s.drawer.value = old.drawer; }
+  return fails;
+}
+
+const instantTiles = () => [...document.querySelectorAll('.drawer-list.results .scr-apps [data-search-result^="app:"]')];
+const tileLabel = (el) => el?.querySelector('.scr-row-text')?.firstChild?.textContent;
+const frame = () => new Promise((r) => requestAnimationFrame(() => r()));
+
+/** [typed] into the overlay's own field, as a key does: every app tile there by the end of this task, none fading in. */
+async function typedInstantly(field, typed, search) {
+  const t0 = performance.now();
+  field.value = typed;
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+  // Preact flushes its render in a microtask: no timer, no frame in between.
+  await Promise.resolve();
+  await Promise.resolve();
+  const ms = performance.now() - t0;
+  const found = instantTiles();
+  const want = search.searchSections.value.apps.length;
+  const fails = [];
+  if (!want || found.length !== want) fails.push(`launcher-search-instant: "${typed}" had ${found.length}/${want} app tiles right after the input event (${ms.toFixed(1)} ms; must render in the same task)`);
+  const fading = found.filter((el) => el.getAnimations().some((a) => a.playState !== 'finished'));
+  if (fading.length) fails.push(`launcher-search-instant: "${typed}": ${fading.length} app tiles animate in (they must show at once)`);
+  return fails;
+}
+
+/** The tiles as read from the bar: bottom row first, each left to right ("label@x,y"). */
+function readFromBar() {
+  return instantTiles().map((el) => ({ el, r: el.getBoundingClientRect() }))
+    .sort((a, b) => (Math.abs(a.r.top - b.r.top) > a.r.height / 2 ? b.r.top - a.r.top : a.r.left - b.r.left))
+    .map((x) => `${tileLabel(x.el)}@${Math.round(x.r.left)},${Math.round(x.r.top)}`);
+}
+
+/** "wal": Wallet the first tile read from the bar - the bottom-left cell. */
+function walletBottomLeft(wallet) {
+  const read = readFromBar();
+  return read[0]?.startsWith(`${wallet.label}@`) ? [] : [`launcher-search-instant: "wal" has ${read[0] ?? 'nothing'} bottom-left, not Wallet (${read.join(' ')})`];
+}
+
+/** The mock's "te": Telegram, Terminal (prefix) before Kate (substring); "set": Settings before System Settings (word prefix). */
+async function prefixFirst(s) {
+  const fails = [];
+  for (const [typed, want] of [['te', ['Telegram', 'Terminal', 'Kate']], ['set', ['Settings', 'System Settings']]]) {
+    s.query.value = typed;
+    await frame();
+    const got = readFromBar();
+    const at = want.map((l) => got.findIndex((g) => g.startsWith(`${l}@`)));
+    if (at.some((i, k) => i < 0 || (k && i < at[k - 1]))) fails.push(`launcher-search-instant: "${typed}" reads ${got.join(', ')} - want ${want.join(' before ')} (prefix > word prefix > substring)`);
+  }
+  s.query.value = 'wal';
+  await frame();
+  return fails;
+}
+
+/** Closed and opened again within KEEP_SEARCH_MS: the same "wal" and Wallet; past it (the clock moved on): empty. */
+async function keptOnReopen(s, wallet) {
+  const fails = [];
+  s.closeDrawer();
+  await new Promise((r) => setTimeout(r, 50));
+  s.drawer.value = 1;
+  await frame();
+  if (s.query.value !== 'wal') fails.push(`launcher-search-instant: reopened at once, the query is "${s.query.value}", not "wal"`);
+  if (!instantTiles().some((el) => el.dataset.searchResult === `app:${wallet.key}`)) fails.push('launcher-search-instant: reopened at once, Wallet is not in the results');
+  s.closeDrawer();
+  const now = Date.now;
+  Date.now = () => now() + s.KEEP_SEARCH_MS + 1000;
+  try {
+    s.drawer.value = 1;
+    await Promise.resolve();
+  } finally { Date.now = now; }
+  if (s.query.value !== '') fails.push(`launcher-search-instant: reopened after KEEP_SEARCH_MS, the query is "${s.query.value}", not empty`);
+  return fails;
+}

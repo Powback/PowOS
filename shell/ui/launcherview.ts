@@ -167,3 +167,58 @@ function listView<T extends Named>(s: ViewState<T>): LauncherView<T> {
   if (!recent.length && !suggested.length) return all(false);
   return { kind: "sections", recent, suggested };
 }
+
+/**
+ * How well [label] matches what's typed (the launcher's app search; the user, 12-09: "if I search wal then wallet
+ * should be the first"): 0 the exact name, 1 the name starts with it, 2 a word in it does, 3 it's anywhere in the name,
+ * 4 fuzzy - its letters in order from a word's start (3+ letters typed, so one or two keys never match half the list);
+ * -1 no match. Lower is better.
+ */
+export function appMatchRank(typed: string, label: string): number {
+  const q = typed.trim().toLocaleLowerCase();
+  if (!q) return -1;
+  const l = label.toLocaleLowerCase();
+  if (l === q) return 0;
+  if (l.startsWith(q)) return 1;
+  const words = l.split(/[\s\-_.:/]+/).filter(Boolean);
+  if (words.some((w) => w.startsWith(q))) return 2;
+  if (l.includes(q)) return 3;
+  if (q.length < 3 || q.includes(" ")) return -1;
+  return words.some((_, i) => inOrder(q, words.slice(i).join(" "))) ? 4 : -1;
+}
+/** [q]'s letters appear in [s] in order, the first one at [s]'s start. */
+function inOrder(q: string, s: string) {
+  if (s[0] !== q[0]) return false;
+  let at = 1;
+  for (let i = 1; i < q.length; i++) {
+    at = s.indexOf(q[i], at) + 1;
+    if (!at) return false;
+  }
+  return true;
+}
+
+/**
+ * The apps matching [typed], best first ([appMatchRank]); ties: the one used latest first ([recent]: keys, newest
+ * first), then A to Z by [compare].
+ */
+export function rankApps<T extends Named>(typed: string, apps: readonly T[], recent: readonly string[], compare: (a: string, b: string) => number): T[] {
+  const used = new Map(recent.map((k, i) => [k, i]));
+  const use = (a: T) => used.get(a.key) ?? Infinity;
+  return apps
+    .map((a) => ({ a, r: appMatchRank(typed, a.label) }))
+    .filter(({ r }) => r >= 0)
+    .sort((x, y) => x.r - y.r || use(x.a) - use(y.a) || compare(x.a.label, y.a.label))
+    .map(({ a }) => a);
+}
+
+/**
+ * [items] (best first) in reading order for a grid of [cols] columns that fills from its FOOT: the best at the bottom-left
+ * cell, the next to its right, then the row above (the user, 12-09: "I want the most relevant result on the bottom ...
+ * wallet should be the first bottom left"). The top row is the partial one, from the left.
+ */
+export function bottomUpRows<T>(items: readonly T[], cols: number): T[] {
+  const c = Math.max(1, Math.floor(cols) || 1);
+  const rows: T[][] = [];
+  for (let i = 0; i < items.length; i += c) rows.push(items.slice(i, i + c));
+  return rows.reverse().flat();
+}
