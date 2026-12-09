@@ -1,5 +1,5 @@
 #!/bin/bash
-# lanes: phone
+# lanes: phone emu
 # focus-modes.sh [OUT] (Mac side; board focus-modes-and-a-notification-digest): the control center's focus tile turns a
 # focus mode + Do not disturb on; a notification posted then (the shell user's, com.android.shell) is held on the digest
 # card, not listed as a card; the tile again ends it, Do not disturb off, the digest stays and its Show lists it.
