@@ -48,14 +48,21 @@ cdp_warm_ensure() {
   done <<<"$out"
   [ -n "$want" ] || return 1
   [ "$have" = "$want|true" ] && return 0
+  # The right namespace, not running: another caller's start that is created-not-yet-started (CI 12-09: removing it
+  # here started a second container) - use it once it runs; only one that never does is replaced.
+  [ "$have" = "$want|false" ] && cdp_warm_await "$want" && return 0
   # Stale (other namespace) or stopped: replace it.
   [ -n "$have" ] && "$CDP_DOCKER" rm -f "$CDP_WARM_NAME" >/dev/null 2>&1
   "$CDP_DOCKER" run -d --rm --name "$CDP_WARM_NAME" --label powos.unit=cdp-warm-mac --label "powos.cdp.netns=$want" \
     --memory 1g --cpus 2 --network "container:$CDP_NETNS" -e "IDLE=$CDP_WARM_IDLE_S" -v "$CDP_WARM_DIR:/s" \
     oven/bun:1 sh -c "$cdp_warm_loop" >/dev/null 2>&1 && return 0
-  # Lost a start race to another caller: use theirs once it runs (created-not-yet-started for a moment), if it is the
-  # right one.
-  local i
+  # Lost a start race to another caller: use theirs once it runs, if it is the right one.
+  cdp_warm_await "$want"
+}
+
+# cdp_warm_await <netns>: the warm container (just started by another caller) runs in <netns> within ~5 s.
+cdp_warm_await() {
+  local want=$1 have i
   for i in 1 2 3 4 5 6 7 8 9 10; do
     have=$("$CDP_DOCKER" inspect --format '{{index .Config.Labels "powos.cdp.netns"}}|{{.State.Running}}' "$CDP_WARM_NAME" 2>/dev/null)
     [ "$have" = "$want|true" ] && return 0

@@ -27,16 +27,21 @@ case "$1" in
     for n in "$@"; do
       pre=; [ "${fmt#\{\{.Name\}\}}" != "$fmt" ] && pre="/$n|"
       if [ "$n" = powos-vadb ] && [ -s "$FAKE_D/vadb-id" ]; then echo "$pre|true|$(cat "$FAKE_D/vadb-id")"
-      elif [ "$n" != powos-vadb ] && [ -d "$FAKE_D/c" ]; then echo "$pre$(cat "$FAKE_D/c/netns")|true${pre:+|cid}"
+      elif [ "$n" != powos-vadb ] && [ -d "$FAKE_D/c" ]; then
+        r=false; [ -e "$FAKE_D/c/running" ] && r=true; echo "$pre$(cat "$FAKE_D/c/netns")|$r${pre:+|cid}"
       else echo "Error: No such object: $n" >&2; rc=1; fi
     done; exit $rc ;;
   run)
     if [ "$2" = -d ]; then
       [ -n "${FAKE_RUN_FAIL:-}" ] && exit 125
-      mkdir "$FAKE_D/c" 2>/dev/null || { echo "Conflict" >&2; exit 125; }
-      for a in "$@"; do case "$a" in powos.cdp.netns=*) echo "${a#*=}" >"$FAKE_D/c/netns" ;; esac; done
+      # Like docker: the name is taken and the labels set at once (created, the dir appears whole), running a moment
+      # later - callers that inspect in between see the right label, not running yet.
+      mkdir "$FAKE_D/c.$$"
+      for a in "$@"; do case "$a" in powos.cdp.netns=*) echo "${a#*=}" >"$FAKE_D/c.$$/netns" ;; esac; done
+      ln -sn "c.$$" "$FAKE_D/c" 2>/dev/null || { rm -rf "$FAKE_D/c.$$"; echo "Conflict" >&2; exit 125; }
       echo created >>"$FAKE_D/starts"
       sleep 0.2  # losers of a start race inspect the winner's container meanwhile
+      touch "$FAKE_D/c/running"
       echo newid; exit 0
     fi
     shift; while [ "$1" != oven/bun:1 ]; do shift; done; shift
@@ -49,7 +54,7 @@ case "$1" in
     touch "$CDP_WARM_DIR/$mark"
     [ -s "$CDP_WARM_DIR/$script" ] || { echo "no script $script"; exit 9; }
     echo "warm: bun /s/$script $*" | sed "s/cdp-[A-Za-z0-9_]*\\.ts/cdp.ts/"; exit "${FAKE_RC:-0}" ;;
-  rm) rm -rf "$FAKE_D/c"; exit 0 ;;
+  rm) rm -rf "$FAKE_D"/c "$FAKE_D"/c.*; exit 0 ;;
 esac
 exit 0
 EOF
@@ -93,6 +98,16 @@ reset
 for i in 1 2 3 4 5 6; do run >"$T/par.$i" 2>&1 & done; wait
 n=$(cat "$T"/par.* | grep -c '^warm: bun /s/cdp.ts eval home 1+1$')
 [ "$n" = 6 ] && [ "$(starts)" = 1 ] && ok "6 concurrent first callers share one container" || { bad "concurrent: $n warm, starts=$(starts)"; cat "$T"/par.*; }
+
+# CI 12-09: a caller that finds the right container created but not running yet (another caller's start, a moment
+# before it runs) waits for it - it used to remove it and start a second one.
+reset
+mkdir "$T/d/c.other"; echo vadb1 >"$T/d/c.other/netns"; ln -sn c.other "$T/d/c"
+(sleep 1; touch "$T/d/c/running") &
+out=$(run 2>&1); wait
+grep -q '^warm: bun /s/cdp.ts eval home 1+1$' <<<"$out" && [ "$(starts)" = 0 ] && ! grep -q '^rm' "$T/d/log" \
+  && ok "a created-not-yet-running container is waited for, not replaced" \
+  || bad "created-not-running: starts=$(starts) $(grep -c '^rm' "$T/d/log") rm: $out"
 
 reset
 out=$(run FAKE_PID= 2>&1) rc=$?
