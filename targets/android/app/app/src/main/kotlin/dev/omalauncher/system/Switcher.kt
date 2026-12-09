@@ -553,6 +553,19 @@ object Switcher {
         gesture: Boolean,
     ): Boolean = !gesture && homeVisible && (pageLayer ?: hostOpen)
 
+    /**
+     * Whether a Home press delivered to home's activity (onNewIntent) shows the switcher: only Home ON home - in front
+     * since its last stop ([stoppedSinceResume] false), on its main page, the layer down. A stopped home is started
+     * again before onNewIntent, so [homeVisible] alone read a Home over a full-screen app as Home on home (emu
+     * e2e-desktop 1209-0757: one Home over Chrome brought the switcher up instead of home).
+     */
+    internal fun homeKeyShows(
+        stoppedSinceResume: Boolean,
+        homeVisible: Boolean,
+        homeMainPage: Boolean,
+        open: Boolean,
+    ): Boolean = !stoppedSinceResume && homeVisible && homeMainPage && !open
+
     /** Home over the open switcher (the home swipe): the layer collapses into home with its own spring. */
     fun close() {
         if (gesture || !open) return

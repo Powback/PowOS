@@ -208,6 +208,7 @@ class ShellActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        stoppedSinceResume = false
         if (leaveStaleHome()) return
         dockLog("resumed")
         // An app that turned display 0 and stayed full screen there (no web window for it) left: home's rotation back.
@@ -416,12 +417,22 @@ class ShellActivity : Activity() {
         host.whenReady { host.bridge.emit("home.panel", ev) }
     }
 
+    /**
+     * Out of sight since it was last in front (onStop .. onResume). Home pressed over a full-screen app brings a stopped
+     * home back as onRestart, onStart, onNewIntent, onResume: by onNewIntent it is started again, so [Switcher.homeVisible]
+     * already says "home shows" - this says it didn't when Home was pressed.
+     */
+    private var stoppedSinceResume = false
+
     /** SystemUI can deliver Home directly instead of going through our navigation consumer. */
     private fun homePressed() {
         // A full-screen Linux web window leaves full screen on Home (FL3), then Home goes on as ever.
         host.bridge.leaveFullScreen("home")
         val switcher = dev.omalauncher.system.Switcher
-        if (switcher.homeVisible && switcher.homeMainPage && !switcher.open) {
+        // Home pressed ON home (it was in front, main page): the switcher. Over an app (home was stopped - it is only
+        // started again for this very intent): home, never the switcher (emu e2e-desktop 1209-0757 04-home-again: one
+        // Home over full-screen Chrome -> "switcher up" 2.4 s later, home's search under div.recents).
+        if (switcher.homeKeyShows(stoppedSinceResume, switcher.homeVisible, switcher.homeMainPage, switcher.open)) {
             switcher.show(this, null)
         } else {
             host.bridge.emit("system.home", null)
@@ -453,6 +464,7 @@ class ShellActivity : Activity() {
 
     override fun onStop() {
         super.onStop()
+        stoppedSinceResume = true
         dockLog("stopped (dock hidden)")
         // Out of sight: the switcher layer goes (an app was opened from it, or came up over it).
         if (::host.isInitialized) dev.omalauncher.system.Switcher.homeStopped(host.bridge)

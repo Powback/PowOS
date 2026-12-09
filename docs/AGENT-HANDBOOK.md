@@ -555,6 +555,20 @@ widened first; out of scope here. `tools/emu/emu.sh` otherwise needed no change 
   content delay below), `panel-lift.sh` (its PanelLift logcat line was read from a long-cleared buffer the emulator's
   noisier logcat - far more Choreographer/Skia lines under software rendering - could roll past before the read; now
   read from a time-mark instead), and `window-max.sh`'s post-restore content retry budget (doubled for the emulator).
+- **"PowOS isn't responding" on the emulator is CPU starvation of its software GPU, not a PowOS hang** (12-09: ANRs at
+  02:10, 02:33, 03:03, 07:27, 07:40, 07:45; traces in `~/.cache/powos-emu/anr-*`, `dumpsys dropbox --print
+  system_app_anr`). Every HomeShell trace has the same chain: main in `syncAndDrawFrame` / `setStopped` /
+  `loadSystemProperties` waiting on the RenderThread, the RenderThread inside the WebView's draw functor
+  (`WebViewFunctor::drawGl` -> Chromium's GPU thread) waiting on `eglClientWaitSyncKHR` over the qemu pipe - i.e. the
+  host's SwiftShader (`hw.gpu.mode=swiftshader_indirect`) rendering a 2268x2440 frame on the CPU. The dropbox's CPU
+  lines show it: 4 vCPUs at 73-95 % with 24-48 % of it irq and the app's time mostly kernel (RenderThread stm 55-69 s
+  vs utm ~2 s); system_server and SystemUI ANR in the same minutes (watchdog "Blocked in handler ... 15s"). PowOS
+  idle draws nothing (gfxinfo: 1 frame in 5 s on home), so the ANRs come only while a check drives windows. Nothing to
+  fix in PowOS; anr_check (emu.sh) keeps the traces and closes the dialog. `com.swipekeyboard` (77 % in the 07:27
+  window, ~1 % in the others) is OURS - PowOS's own keyboard (DefaultKeyboard.kt installs it and makes it the IME,
+  android-app-dev `projects/swipe-keyboard`), shown by the search/keyboard checks; it stays on the emulator because
+  those checks judge it ("keyboard True"), and its one burst isn't the common cause. Its CPU while shown is a
+  keyboard-side follow-up, not an emulator setting.
 
 | Check | Lane | Why |
 |---|---|---|

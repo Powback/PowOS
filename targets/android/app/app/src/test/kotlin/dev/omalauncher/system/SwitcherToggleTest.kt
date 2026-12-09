@@ -38,4 +38,17 @@ class SwitcherToggleTest {
         assertFalse(Switcher.pageToggles(pageLayer = true, hostOpen = true, homeVisible = true, gesture = true))
         assertFalse(Switcher.pageToggles(pageLayer = true, hostOpen = true, homeVisible = false, gesture = false))
     }
+
+    @Test
+    fun homeOverAnAppGoesHomeNotSwitcher() {
+        // emu e2e-desktop 1209-0757: home stopped under full-screen Chrome is started again before onNewIntent.
+        assertFalse(Switcher.homeKeyShows(stoppedSinceResume = true, homeVisible = true, homeMainPage = true, open = false))
+    }
+
+    @Test
+    fun homeOnHomeShowsSwitcher() {
+        assertTrue(Switcher.homeKeyShows(stoppedSinceResume = false, homeVisible = true, homeMainPage = true, open = false))
+        assertFalse(Switcher.homeKeyShows(stoppedSinceResume = false, homeVisible = true, homeMainPage = false, open = false))
+        assertFalse(Switcher.homeKeyShows(stoppedSinceResume = false, homeVisible = true, homeMainPage = true, open = true))
+    }
 }
