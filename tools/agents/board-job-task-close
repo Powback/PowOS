@@ -45,7 +45,7 @@ case "$st" in gone|"done") rm -f "$tf"; exit 0 ;; esac
 [ "$kind" = job ] || exit 0                          # a user task that shares the worktree's name: not ours to close
 if [ "$parent" != - ] && res=$("$cli" task merge "$tid" --into "$parent" --note "agent job, landed $sha" 2>&1); then
   rm -f "$tf"; echo "board: job task $tid merged into $parent (landed $sha)"
-elif res=$("$cli" task done "$tid" --commit "$sha" --note "agent job: landed $sha" \
+elif res=$("$cli" task "done" "$tid" --commit "$sha" --note "agent job: landed $sha" \
              --no-check "agent job task (worktree.sh new's old default); its work landed in $sha" 2>&1); then
   rm -f "$tf"; echo "board: job task $tid closed (landed $sha)"
 else
