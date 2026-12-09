@@ -650,6 +650,7 @@ function designLintRuns(browser) {
       return [
         ...out.popins.map((p) => `pop-in (DESIGN-LANGUAGE.md §6): ${p} appeared in a single frame`),
         ...(out.popouts ?? []).map((p) => `pop-out (DESIGN-LANGUAGE.md §6): ${p} left in a single frame`),
+        ...(out.jumps ?? []).map((p) => `jump (DESIGN-LANGUAGE.md §6): instant content moved after its first frame: ${p}`),
         ...(out.mono.count ? [`monospace UI text (§4): ${out.mono.count} - ${JSON.stringify(out.mono.where)}`] : []),
       ];
     };

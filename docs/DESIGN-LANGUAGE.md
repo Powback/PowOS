@@ -135,6 +135,10 @@ Checks:
   "+N more" grows). A fold or a menu uses `ui/reveal.tsx`: `Reveal` grows a fold's body in and out, `usePresence`
   keeps a menu mounted while it leaves. Do not use a local `cubic-bezier()` or ms value.
   - Loops (a pulse, a sweep, a blink) are not motion between states. They keep their own period on `--ambient`.
+  - Instant answers to typing are not pop-ins. The launcher search's app tiles are there in the keystroke's own frame
+    (the user, 12-09: results "should show instantly"), as the typed text is. Mark such content `data-instant`; it
+    must then be in its final place in that first frame - no move, resize or scroll after it (gate design-lint: a
+    "jump"). Surfaces, cards and groups around it still arrive on the spring.
 - **Finger-tied.** During a swipe only `--p`, transforms and opacity move, and the spring runs on release. There are
   no reloads, flashes, blank frames or keyboard jumps.
 - **Reduced motion.** Under `prefers-reduced-motion`, everything jumps to its end state. Same code path, no special

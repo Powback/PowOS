@@ -665,7 +665,9 @@ function AppTiles({ apps: found, bottomUp }: { apps: SearchResult[]; bottomUp: b
   const partial = bottomUp ? found.length % cols : 0;
   const rowStart = (i: number) => i >= partial && (i - partial) % cols === 0;
   return (
-    <div class="scr-apps" ref={colsRef} data-cols={cols}>
+    // data-instant: content that answers the keystroke in its own frame (dev/design-lint.js: exempt from §6's pop-in, but
+    // it must be in its final place in that frame - no layout jump after).
+    <div class="scr-apps" ref={colsRef} data-cols={cols} data-instant>
       {shown.map((result, i) => <AppResultRow key={result.id} result={result} rowStart={rowStart(i)} />)}
     </div>
   );

@@ -7,6 +7,11 @@
  *   while it opens is read on its first frame - drawn (a box, visible, not transparent) with no animation running on
  *   it or an ancestor and no ancestor mid-fade is an element that appeared in a single frame, unless it paints nothing
  *   itself and all that's drawn in it comes in moving (comesIn).
+ * - instant content ([data-instant]: the launcher search's app tiles, drawer.tsx AppTiles - the user, 12-09: results
+ *   "should show instantly"): the direct answer to a keystroke, like the typed text itself, is there in that frame by
+ *   design, so it is not a pop-in. What it must not do instead is jump: each of its children is read on its first frame
+ *   and again once the surface is at rest; one that moved or resized meanwhile (a late column count, a scroll put right a
+ *   frame later, a reflow under it) is a jump (DESIGN-LANGUAGE.md §6, "no ... flashes, blank frames").
  * - monospace: once the surface is at rest, every visible text whose font's first family is a monospace one, outside
  *   code (pre, code, kbd, samp, a terminal, a textarea), faded-out text and OWL widgets (unseen) - UI text is --font-ui.
  *
@@ -15,7 +20,7 @@
  *   gone from the page, or drawn at full opacity with nothing moving it, on the frame after is a surface that left in
  *   a single frame (§6 "every appear, disappear ... animates").
  *
- * Returns { popins: [label...], popouts: [label...], mono: { count, where: [[label, n]...] } }.
+ * Returns { popins: [label...], jumps: [label...], instant: n (instant children read), popouts: [label...], mono: { count, where: [[label, n]...] } }.
  */
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -183,9 +188,30 @@ function paints(el) {
  * own and everything drawn in it comes in moving (a bar whose glass and content are each animated: launchmorph.ts).
  */
 function comesIn(el, anims) {
-  if (moving(el, anims)) return true;
+  if (el.matches(INSTANT) || moving(el, anims)) return true;
   if (paints(el)) return false;
   return [...el.children].filter(drawn).every((c) => comesIn(c, anims));
+}
+
+/** Content that answers a keystroke in its own frame (see the top): not a pop-in, but held to its first frame's place. */
+const INSTANT = "[data-instant]";
+const near = (a, b) => Math.abs(a.left - b.left) < 1 && Math.abs(a.top - b.top) < 1 && Math.abs(a.width - b.width) < 1 && Math.abs(a.height - b.height) < 1;
+
+/** [el]'s instant children as drawn now: [element, rect] (read again at rest: jumps). */
+const firstPlaces = (el) => (el.matches(INSTANT) ? [el] : [...el.querySelectorAll(INSTANT)]).flatMap((box) => [...box.children].filter(drawn).map((c) => [c, c.getBoundingClientRect()]));
+const box = (r) => `${Math.round(r.left)},${Math.round(r.top)} ${Math.round(r.width)}x${Math.round(r.height)}`;
+/** The places that changed since: "label first -> now". */
+const jumpsOf = (placed) => placed.filter(([c, r]) => c.isConnected && !near(r, c.getBoundingClientRect())).map(([c, r]) => `${label(c)} ${box(r)} -> ${box(c.getBoundingClientRect())}`);
+
+/** One frame's new roots (only the root of what was added: its descendants appear with it), read on that frame. */
+function readAdded(fresh, seen, found, placed) {
+  const anims = document.getAnimations();
+  for (const el of fresh) {
+    if (seen.has(el) || [...seen].some((s) => s.contains(el))) continue;
+    seen.add(el);
+    if (drawn(el) && !comesIn(el, anims)) found.push(label(el));
+    placed.push(...firstPlaces(el));
+  }
 }
 
 async function popins(open, S) {
@@ -197,18 +223,14 @@ async function popins(open, S) {
   await open(S);
   const seen = new Set();
   const found = [];
+  // Instant content's children as first drawn - compared once the surface is at rest (jumps).
+  const placed = [];
   for (let f = 0; f < 40; f++) {
     await frame();
-    const anims = document.getAnimations();
-    for (const el of added.splice(0)) {
-      // Only the root of what was added: its descendants appear with it.
-      if (seen.has(el) || [...seen].some((s) => s.contains(el))) continue;
-      seen.add(el);
-      if (drawn(el) && !comesIn(el, anims)) found.push(label(el));
-    }
+    readAdded(added.splice(0), seen, found, placed);
   }
   mo.disconnect();
-  return [...new Set(found)];
+  return { found: [...new Set(found)], jumps: jumpsOf(placed), instant: placed.length };
 }
 
 /**
@@ -243,5 +265,5 @@ export async function designLint(surface) {
   const p = await popins(OPEN[surface] ?? OPEN.home, S);
   await sleep(600);
   const m = mono();
-  return { popins: p, popouts: await popouts(surface, S), mono: m };
+  return { popins: p.found, jumps: p.jumps, instant: p.instant, popouts: await popouts(surface, S), mono: m };
 }

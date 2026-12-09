@@ -57,9 +57,15 @@ bare=$(q "(()=>{const pg=$PG;if(!pg)return '';const r=pg.getBoundingClientRect()
 set -- $bare; sh_ "input swipe $1 $2 $1 $2 900"; sleep 1.5; chk edit
 [ "$(q '!!document.querySelector(".home.editing")')" = true ] || { fail "no edit mode"; exit 1; }
 pill=$(at ".home > .bar")
-# An empty row of the visible page (every probe across it hits the page itself): where the widget is let go.
-row=$(q "(()=>{const pg=$PG;if(!pg)return '';const r=pg.getBoundingClientRect(),d=devicePixelRatio,bare=(x,y)=>{const e=document.elementFromPoint(x,y);return !!e&&e.matches('.page, .page-track, .pages')};for(let y=r.top+60;y<r.bottom-60;y+=10){let ok=true;for(let k=0;k<=8&&ok;k++)for(const dy of [-25,0,25])ok=ok&&bare(r.left+12+(r.width-24)*k/8,y+dy);if(ok)return Math.round(y*d)+''}return ''})()")
-[ -n "$pill" ] && [ -n "$row" ] || { fail "edit mode: no foot pill ($pill) or no empty row on the page ($row)"; exit 1; }
+# A free row of the visible page, from home's own model (grid.tsx aimOn: the row a carry lands on is
+# round((clientY - top - grab.y - pad) / cellH), grab.y = the pill's half height pressed in its middle, a
+# round button's: the carried row's half, docksearch.tsx grabSearch): the
+# topmost row no tile takes, whose finger point is clear of the foot (footAimAt would take a drop there). "Y row" in
+# device px; on none, what the grid holds. (A probe by elementFromPoint found no empty row in edit mode, 12-09 emulator.)
+row=$(q '(async()=>{const S=await importShim("./state.ts"),G=await importShim("./ui/grid.tsx"),K=await importShim("./ui/stacks.tsx");const n=S.pages.value[S.page.value];if(n==null)return "no home page in view (page "+S.page.value+")";const g=G.geometry.value,d=devicePixelRatio,pill=document.querySelector(".home > .bar").getBoundingClientRect();const foot=Math.min(...[".home > .dock:not(.dock-tray)",".home > .edit-sheet",".home > .bar"].map(s=>document.querySelector(s)).filter(Boolean).map(e=>e.getBoundingClientRect().top).filter(t=>t>0));const gy=pill.width>2*pill.height?pill.height/2:g.cellH/2;const taken=K.homeView.value.filter(i=>i.page===n&&i.cell&&i.key!=="panel:search").map(i=>i.resizable?i.cell:{...i.cell,w:1,h:1});for(let r=0;r<g.rows;r++){if(taken.some(c=>c.y<=r&&r<c.y+c.h))continue;const y=g.top+g.pad+r*g.cellH+gy;if(y<foot-40)return Math.round(y*d)+" "+r}return "none free: rows "+g.rows+" top "+Math.round(g.top)+" cellH "+Math.round(g.cellH)+" foot "+Math.round(foot)+" taken "+JSON.stringify(taken)})()')
+case "$row" in [0-9]*) ;; *) fail "edit mode: no free row on the page: $row"; exit 1 ;; esac
+[ -n "$pill" ] || { fail "edit mode: no foot pill (.home > .bar)"; exit 1; }
+echo "drop row: ${row#* } at y ${row%% *}" | tee -a "$OUT/log.txt"; row=${row%% *}
 "$T/shot.sh" "$OUT/edit.png" 2>&1 | tee -a "$OUT/log.txt"
 
 # Errors from here on: the boot guard's count, console.error, and the window's error events (a ResizeObserver loop
