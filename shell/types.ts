@@ -754,7 +754,8 @@ export interface HostWebWindow {
 }
 
 /** A KWin window offered to the page and not opened yet (plan 2.2; "webwindows.adopt"). */
-export interface HostLinuxOffer { kwin: number; key: string; label: string; ownFrame?: boolean; alts?: string[] }
+/** [parent]: the web window it belongs with (kwin 0044 "parent": a dialog, a second window of the app; §3.2 transients). */
+export interface HostLinuxOffer { kwin: number; key: string; label: string; ownFrame?: boolean; alts?: string[]; parent?: number }
 
 /** The host snapshot, "webwindows.list" true (docs/WEB_WINDOWS.md "The host snapshot: the contract"). */
 export interface HostWebWindowsSnapshot {

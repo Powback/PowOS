@@ -1370,6 +1370,18 @@ With the APK installed, unfolded, `powos_web_windows` = 1 and the user idle: ope
   crop). Until then Dolphin's menus stay inside its window.
 - **Transient toplevels** (File > Properties) already arrive as their own KWin windows, so they open as their own web
   windows; grouping them in z above their parent is not done.
+  - **T1 (2026-12-09, done):** a window KWin ties to a web window ("parent <id> <parent>", kwin 0044: same process,
+    no transient-for - Steam's "Steam Dialog", an app's second window) reaches the page with its parent's web window
+    id (`WebWindowSource.parentOf` -> `LinuxOffer.parentKwin/parent` -> "webwindows.adopt" / the snapshot's
+    `pendingLinux[].parent`). The page opens it as that window's **child** (`WebWin.parent`): on the parent's page,
+    centred over it (`transientPlace`, at most 80% of it), never a launch's placeholder; `raise` brings a window up
+    with its children just above it; `forget` closes its children. Gate scene `ww-transient`, JVM
+    `WebWindowsTransientTest`.
+  - **T2 (next, KWin):** a real transient-for dialog (Dolphin's Properties, a file picker, a confirm box) is still drawn
+    INTO its parent's buffer (0013/0018: `added->transientFor() && watching(...)`; `maybeExport` skips
+    `transientFor()`). For a web window (0063's mode on) it must be exported as its own window with "parent" before its
+    "open" (not drawn into the parent, not confined), so T1's page side takes it. Then: modal input (a tap on the
+    parent while its modal dialog is up raises the dialog), the dialog's own size from KWin as the frame's size.
 - **Tiles:** a Linux web window is in the page's model like any window, so the tile menu, dividers and snap use it
   unchanged (a divider's live cover scale uses its body size); not yet tried on the phone.
 - **Switcher card:** a Linux web window has no Android task, so no card; it needs a card from the host

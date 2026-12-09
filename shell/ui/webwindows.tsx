@@ -111,6 +111,12 @@ export interface WebWin {
   ownFrame?: boolean;
   /** A quick page (ui/quickpage.tsx): one settings page as a compact card - no tiles, dock or recents; [QuickEl]. */
   quick?: QuickInfo;
+  /**
+   * The web window it belongs with (docs/WEB_WINDOWS.md §3.2 transients: KWin's "parent", kwin 0044 - a dialog such as
+   * Dolphin's Properties or Steam's "Steam Dialog", a second window of the app): opened centred over it on its page
+   * ([transientPlace]), kept just above it in z ([raise]), closed with it ([forget]).
+   */
+  parent?: number;
 }
 
 /** An app's icon URL by its key (state.ts sets it: this file can't import that one), or undefined. */
@@ -596,6 +602,22 @@ function adoptPlace(body: WebWindowRect | undefined, bar: number): { vx: number;
 }
 
 /**
+ * §3.2 transients: where a child window opens - centred over its [parent]'s frame (viewport px: the page frame plus
+ * [o]), at most the default size and a little smaller than the parent so its edges show around it, clamped into the
+ * work area as any adopted window.
+ */
+function transientPlace(parent: WebWin, o: { x: number; y: number }): { vx: number; vy: number; w: number; h: number } {
+  const a = workArea();
+  const w = Math.max(Math.min(Math.round(parent.w * 0.8), Math.round(innerWidth * 0.5), a.right - a.left), 200);
+  const h = Math.max(Math.min(Math.round(parent.h * 0.8), Math.round(innerHeight * 0.6), a.bottom - a.top), 160);
+  const cx = parent.x + o.x + parent.w / 2;
+  const cy = parent.y + o.y + parent.h / 2;
+  const vx = Math.round(Math.min(Math.max(cx - w / 2, a.left), a.right - w));
+  const vy = Math.round(Math.min(Math.max(cy - h / 2, a.top), a.bottom - h));
+  return { vx, vy, w, h };
+}
+
+/**
  * An app's running task made a window here (the host's "webwindows.adopt": the switcher's "PowOS desktop window", the
  * system window menu's "Desktop window" - ShellBridge.toWebWindow is the one path): a new window on [page] holding THAT
  * task (moved onto the window's display, not launched again), at [body] (viewport CSS px: where the app floated, or its
@@ -606,7 +628,7 @@ function adoptPlace(body: WebWindowRect | undefined, bar: number): { vx: number;
 const ANDROID_STAND_IN = "l:android-";
 
 export async function adoptWebWindow(
-  m: { task?: number; kwin?: number; key: string; label: string; body?: WebWindowRect; ownFrame?: boolean; alts?: string[] },
+  m: { task?: number; kwin?: number; key: string; label: string; body?: WebWindowRect; ownFrame?: boolean; alts?: string[]; parent?: number },
   page: number,
 ): Promise<boolean> {
   // Plan 2.4: one adoption per offer at a time - the event's and a snapshot's (its pendingLinux) are the same one. Once
@@ -622,8 +644,26 @@ export async function adoptWebWindow(
   }
 }
 
+/**
+ * §3.2 transients: the web window offer [m] belongs with (KWin's "parent": a dialog, a second window of the app), shown
+ * here - the new window is its child: on its page, centred over it, above it, never a launch's placeholder.
+ */
+function transientParent(m: { kwin?: number; parent?: number }): WebWin | undefined {
+  if (m.kwin == null || m.parent == null) return undefined;
+  return webWins.value.find((w) => w.id === m.parent && !w.pending && !w.minimised && !w.full);
+}
+
+/**
+ * A Linux launch's placeholder waiting for offer [m]'s app (LW3; by its key - the host matched app_id to the .desktop -
+ * or the key of an entry starting the same command, [alts]: System Settings' two .desktop files), if any.
+ */
+function launchPlaceholder(m: { kwin?: number; key: string; alts?: string[] }): WebWin | undefined {
+  if (m.kwin == null) return undefined;
+  return webWins.value.find((w) => w.pending && (w.key === m.key || !!m.alts?.includes(w.key)));
+}
+
 async function adoptNow(
-  m: { task?: number; kwin?: number; key: string; label: string; body?: WebWindowRect; ownFrame?: boolean; alts?: string[] },
+  m: { task?: number; kwin?: number; key: string; label: string; body?: WebWindowRect; ownFrame?: boolean; alts?: string[]; parent?: number },
   page: number,
 ): Promise<boolean> {
   // KWin's stand-in for an Android app ("l:android-<package>", the Linux session's powos-android-tasks / scrcpy
@@ -633,28 +673,52 @@ async function adoptNow(
   const bar = m.ownFrame ? 0 : TITLE;
   const ww = powos.webwindows;
   if (!ww) return false;
-  // A Linux launch's placeholder waiting for this app (LW3; by its key - the host matched app_id to the .desktop - or
-  // the key of an entry starting the same command, [alts]: System Settings' two .desktop files): taken.
-  const ph = m.kwin != null ? webWins.value.find((w) => w.pending && (w.key === m.key || !!m.alts?.includes(w.key))) : undefined;
+  const parent = transientParent(m);
+  const ph = parent ? undefined : launchPlaceholder(m);
   if (ph) return takePlaceholder(ph, m.kwin!, m.ownFrame);
-  const o = pageOrigin();
-  const { vx, vy, w, h } = adoptPlace(m.body, bar);
-  const id = await ww.open(m.key, { left: vx, top: vy + bar, width: w, height: h - bar }, m.task, m.kwin).catch(() => -1);
+  const at = adoptAt(m.body, bar, page, parent);
+  const id = await ww.open(m.key, at.body, m.task, m.kwin).catch(() => -1);
   if (id < 0) return false;
+  adopted(id, m, at.win);
+  return true;
+}
+
+/**
+ * Where [adoptNow]'s window goes: over its [parent] (§3.2 transients: on its page, centred over it) or at [body] /
+ * the default on [page]; the host's body rect (viewport px, below a [bar]) and the page's record (page px).
+ */
+function adoptAt(body: WebWindowRect | undefined, bar: number, page: number, parent: WebWin | undefined) {
+  const o = pageOrigin();
+  const { vx, vy, w, h } = parent ? transientPlace(parent, o) : adoptPlace(body, bar);
+  return {
+    body: { left: vx, top: vy + bar, width: w, height: h - bar },
+    win: { page: parent ? parent.page : page, x: vx - o.x, y: vy - o.y, w, h, parent: parent?.id },
+  };
+}
+
+/**
+ * [adoptNow]'s window [id] the host gave for offer [m]: on [at]'s page at its frame (page px), the child of its
+ * [parent] window if it has one (§3.2 transients).
+ */
+function adopted(
+  id: number,
+  m: { task?: number; kwin?: number; key: string; label: string; ownFrame?: boolean },
+  at: { page: number; x: number; y: number; w: number; h: number; parent?: number },
+) {
+  const { page } = at;
   // The host gave the app's existing window (one display per app task): it comes to [page], no second entry.
   if (webWins.value.some((v) => v.id === id)) {
     cameHere(id, page);
     toPage(page);
-    return true;
+    return;
   }
   hostGave(id);
-  webWins.value = [...webWins.value, { id, key: m.key, label: m.label, page, x: vx - o.x, y: vy - o.y, w, h, task: m.task, ownFrame: m.ownFrame || undefined }];
+  webWins.value = [...webWins.value, { id, key: m.key, label: m.label, ...at, task: m.task, ownFrame: m.ownFrame || undefined }];
   if (m.kwin != null) watchStart(id);
   // As any window opened on the page: a tiling there with an empty tile takes it (its floating frame kept for a float
   // out); otherwise it floats at that frame on top.
   fillEmptyTile(page, id);
   toPage(page);
-  return true;
 }
 
 /**
@@ -926,10 +990,25 @@ function minimisedChanged(id: number, on: boolean) {
 
 export function raise(id: number) {
   const list = webWins.value;
-  if (list[list.length - 1]?.id === id) return;
   const win = list.find((w) => w.id === id);
   if (!win) return;
-  webWins.value = [...list.filter((w) => w.id !== id), win];
+  // §3.2 transients: a window comes up with its children (dialogs) just above it, in their order - a parent raised
+  // never covers its dialog. Already the top of the list in that order: nothing changes.
+  const group = [win, ...childrenOf(id, list)];
+  const ids = new Set(group.map((w) => w.id));
+  if (list.slice(-group.length).every((w, i) => w.id === group[i].id)) return;
+  webWins.value = [...list.filter((w) => !ids.has(w.id)), ...group];
+}
+
+/** §3.2 transients: window [id]'s children and theirs (a dialog's dialog), in [list] (z) order. */
+export function childrenOf(id: number, list = webWins.value): WebWin[] {
+  const out: WebWin[] = [];
+  const seen = new Set([id]);
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const w of list) if (w.parent != null && seen.has(w.parent) && !seen.has(w.id)) (seen.add(w.id), out.push(w), (grew = true));
+  }
+  return list.filter((w) => out.includes(w));
 }
 
 /**
@@ -950,6 +1029,9 @@ export function orphaned(id: number): boolean {
   return id >= 0 && ids != null && !ids.has(id);
 }
 function forget(id: number) {
+  // §3.2 transients: its dialogs close with it (KWin closes a transient-for dialog itself; a window KWin only ties to it
+  // by its process - Steam's dialogs - would stay as an orphan over nothing).
+  for (const c of childrenOf(id)) if (c.parent === id) void powos.webwindows?.close(c.id).catch(() => false);
   // A quick page's card closed: back to the search it was opened from (ui/quickpage.tsx returnAfterQuick).
   const token = webWins.value.find((w) => w.id === id)?.quick?.token;
   if (token) quickGone(token, "closed");

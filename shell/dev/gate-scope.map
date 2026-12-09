@@ -20,6 +20,7 @@ ui/remote.*             none
 ui/glasses.*            none
 ui/rich.*               none
 dev/join-check.js       ^join-.*$
+dev/ww-transient-check.js  ^ww-transient$
 dev/drawer-order-check.js  ^drawer-order$
 dev/updates-check.js    ^updates-.*$
 dev/glass-method-check.js  ^glass-method$

@@ -16841,6 +16841,10 @@ try {
     fails.push(...(await step("lw3End")));
     return fails;
   })));
+  // §3.2 transients (docs/WEB_WINDOWS.md): a Linux dialog KWin ties to a web window opens as its child - its page,
+  // centred over it, above it, raised with it, closed with it (dev/ww-transient-check.js).
+  runs.push(open(browser, `${ORIGIN}/index.html`, "ww-transient", { width: 821, height: 883 }).then((r) => whenReady(r, async () =>
+    r.page.evaluate(async () => (await importShim("./dev/ww-transient-check.js")).wwTransientCheck()))));
   // The launcher's chat while typing (the user, 2026-10-28: "launcher chat refreshes every keypress"): no search, no
   // re-render of the chat or its messages, the scroll where it was (dev/search-check.js launcherChatTypingCheck).
   // In the launcher: the overlay's page (index.html?mode=pull).

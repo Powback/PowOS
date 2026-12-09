@@ -162,6 +162,16 @@ public final class WebWindowSource {
         return WindowTasks.drawsOwnFrame(id);
     }
 
+    /**
+     * Window [id]'s parent when that is a web window: KWin's "parent <id> <parent>" (kwin 0044, told before its "open"),
+     * another toplevel of its application - a dialog, a second window - that the page opens over its parent as a child
+     * window (docs/WEB_WINDOWS.md §3.2 transients); -1 = none, or the parent is no web window.
+     */
+    public static int parentOf(int id) {
+        Integer p = WindowTasks.parents.get(id);
+        return p != null && p != id && ids.contains(p) ? p : -1;
+    }
+
     /** KWin's "open" for window [id]: true = the host took it (no task). Control channel's thread. */
     static boolean offer(int id, String appId, String title) {
         Host h = host;

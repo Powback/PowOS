@@ -932,8 +932,18 @@ class WebWindows(
         /** The keys of the entries that start the same command ([RunningApps.linuxSameCommand]): a launch's placeholder under any of them takes it. */
         val alts: List<String> = emptyList(),
     ) {
+        /** The KWin window it belongs with (kwin 0044 "parent", a web window: [andro.marchy.WebWindowSource.parentOf]), -1 none. */
+        var parentKwin = -1
+
         /** Its app's drawer key ("l:<desktop id>", [linuxOpened]): the app menu's close and its switcher card find it. */
         var key = ""
+
+        /**
+         * Its parent's web window id ([linuxOpened], from [parentKwin]), -1 none: a dialog or second window of an app
+         * whose window is a web window - the page opens it as that window's child, centred over it, stacked above it and
+         * closed with it (docs/WEB_WINDOWS.md §3.2 transients).
+         */
+        var parent = -1
     }
 
     /** KWin windows on their way to a web window: offered to the page ("webwindows.adopt"), not opened yet (main thread). */
@@ -1409,11 +1419,7 @@ class WebWindows(
         offer.key = key
         pendingLinux[kwin] = offer
         changed()
-        WindowLog.i(TAG, "KWin window $kwin (${offer.appId}, \"${offer.title}\"): offered to the page as $key")
-        // "ownFrame": it draws its own complete frame (Brave, Steam, GTK CSD; kwin 0046) - the page shows no bar over it.
-        // Never a game's ([pageOwnFrame]): its borderless window has no bar of its own.
-        val own = pageOwnFrame(andro.marchy.WebWindowSource.ownFrame(kwin), offer.game)
-        emit("webwindows.adopt", JSONObject().put("kwin", kwin).put("key", key).put("label", offer.label).put("ownFrame", own).put("alts", org.json.JSONArray(offer.alts)))
+        offerToPage(kwin, offer)
         main.postDelayed({
             pendingLinux.remove(kwin)?.let { p ->
                 changed()
@@ -1421,6 +1427,22 @@ class WebWindows(
                 andro.marchy.WebWindowSource.fallback(context, kwin, p.appId, p.title)
             }
         }, LINUX_ADOPT_MS)
+    }
+
+    /** [linuxOpened]'s offer of KWin window [kwin] to the page ("webwindows.adopt"), with its parent web window if any (§3.2). */
+    private fun offerToPage(
+        kwin: Int,
+        offer: LinuxOffer,
+    ) {
+        offer.parent = parentWindow(wins.values.map { it.id to (it.linux?.kwin ?: -1) }, offer.parentKwin)
+        val child = if (offer.parent >= 0) ", a child of web window ${offer.parent} (KWin window ${offer.parentKwin})" else ""
+        WindowLog.i(TAG, "KWin window $kwin (${offer.appId}, \"${offer.title}\"): offered to the page as ${offer.key}$child")
+        // "ownFrame": it draws its own complete frame (Brave, Steam, GTK CSD; kwin 0046) - the page shows no bar over it.
+        // Never a game's ([pageOwnFrame]): its borderless window has no bar of its own.
+        val own = pageOwnFrame(andro.marchy.WebWindowSource.ownFrame(kwin), offer.game)
+        val m = JSONObject().put("kwin", kwin).put("key", offer.key).put("label", offer.label).put("ownFrame", own).put("alts", org.json.JSONArray(offer.alts))
+        if (offer.parent >= 0) m.put("parent", offer.parent)
+        emit("webwindows.adopt", m)
     }
 
     /**
@@ -4964,11 +4986,21 @@ class WebWindows(
             pending.forEach { (kwin, o) ->
                 offers.put(
                     JSONObject().put("kwin", kwin).put("key", o.key).put("label", o.label)
-                        .put("ownFrame", ownFrame(kwin, o.game)).put("alts", JSONArray(o.alts)),
+                        .put("ownFrame", ownFrame(kwin, o.game)).put("alts", JSONArray(o.alts))
+                        .also { if (o.parent >= 0) it.put("parent", o.parent) },
                 )
             }
             return JSONObject().put("generation", generation).put("windows", windows).put("pendingLinux", offers)
         }
+
+        /**
+         * The web window (its id) of KWin window [parentKwin] among [windows] (web window id to its KWin id, -1 an
+         * Android one's), or -1: a new Linux window's parent (§3.2 transients; [LinuxOffer.parent]).
+         */
+        internal fun parentWindow(
+            windows: List<Pair<Int, Int>>,
+            parentKwin: Int,
+        ): Int = if (parentKwin < 0) -1 else windows.firstOrNull { it.second == parentKwin }?.first ?: -1
 
         /** Plan 2.3: [snapshot] with the page's layout records - each window's `layout` (if it has one) and `pages`. */
         internal fun withLayouts(
