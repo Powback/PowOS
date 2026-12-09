@@ -1409,8 +1409,11 @@ With the APK installed, unfolded, `powos_web_windows` = 1 and the user idle: ope
     (`pressToModal` in `Controls`/`TitleBar`/tab close). **Picked:** a drag of the parent's bar moves the dialog with
     it by the same step (KWin's/GNOME's attached modals; `moveGroup`) - no tile drop, tab join or full screen during
     it, and a tiled/maximised parent doesn't move. The modal closed: the scrim goes (`modalPairs` computed) and the
-    parent gets the host focus back (`forget` -> `focusWin(parent, true)`). Gate `ww-dialogs` part (4). Left: a pinch
-    on the parent while modal still zooms it; KWin may still act on the parent's own keys/focus until 0078's focus hand-off.
+    parent gets the host focus back (`forget` -> `focusWin(parent, true)`). Every other gesture on the parent's frame
+    (a pinch, two-finger scroll/zoom, a tab press, a long press's menu, a double tap) goes through `modalGate`, the
+    frame's capture-phase entry (usePinch's down): stopped, it raises the dialog; only the bar's first finger goes on
+    (the group drag). Gate `ww-dialogs` part (4), pinch included. Left: KWin may still act on the parent's own
+    keys/focus until 0078's focus hand-off.
 - **Tiles:** a Linux web window is in the page's model like any window, so the tile menu, dividers and snap use it
   unchanged (a divider's live cover scale uses its body size); not yet tried on the phone.
 - **Switcher card:** a Linux web window has no Android task, so no card; it needs a card from the host

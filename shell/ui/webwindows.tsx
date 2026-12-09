@@ -3583,6 +3583,21 @@ function zoomAt(s0: number, spread0: number, d: number) {
  * scales the app's CONTENT ([WebWin.zoom]): the tile stays where it is, in the tiling; the body previews it (a CSS
  * scale of the app's layer, [zoomPreview]) and the host's display takes the new density on release ([setZoom]).
  */
+/**
+ * T2b modal parent: the frame's capture-phase gate for a window waiting on its modal dialog - every finger on it (a
+ * pinch, a two-finger scroll or zoom, a tab press, a body press, a long press's menu, a double tap) is stopped here and
+ * raises and focuses the dialog. Only the first finger on the bar itself (not a tab) goes on: [TitleBar]'s drag moves
+ * the window and its dialogs as one ([moveGroup]). Buttons' clicks raise it in [Controls]. True: the gate took [e].
+ */
+function modalGate(id: number, e: PointerEvent): boolean {
+  if (!modalOver(id)) return false;
+  const at = e.target as Element | null;
+  if (e.isPrimary && at?.closest?.(".webwindow-title") && !at.closest(".ww-tab")) return false;
+  e.stopPropagation();
+  pressToModal(id);
+  return true;
+}
+
 function usePinch(win: WebWin) {
   const fingers = useRef(new Map<number, { x: number; y: number }>());
   const pinch = useRef<{ spread0: number; s0: number; px: number; py: number; tiled: boolean; k: number } | null>(null);
@@ -3602,6 +3617,8 @@ function usePinch(win: WebWin) {
     return onBody.current;
   };
   const down = (e: PointerEvent) => {
+    // T2b modal parent: every gesture on a window waiting on its modal dialog raises the dialog instead ([modalGate]).
+    if (modalGate(win.id, e)) return void (fingers.current.clear(), (pinch.current = null));
     // The first finger of a new touch starts clean: an earlier finger's up that landed outside this frame was never
     // seen here, and a stale entry made the next one-finger drag a pinch (10-30: "dragging with one finger rescales").
     if (e.isPrimary) (fingers.current.clear(), (pinch.current = null));

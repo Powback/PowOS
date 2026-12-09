@@ -7,7 +7,7 @@
  * (3) chain - a dialog of the dialog is placed over its DIRECT parent (the dialog), the whole chain rises together
  *     in order, a press on the root reaches the innermost modal, and closing the root closes every descendant;
  * (4) modal parent - while its modal dialog is up the parent is dimmed (.ww-modal-scrim over its frame, none on the
- *     dialog), has no resize edges, its close button raises the dialog instead of closing, a drag of its bar moves
+ *     dialog), has no resize edges, its close button and a pinch raise the dialog instead, a drag of its bar moves
  *     the dialog with it by the same step (desktop convention); the modal gone (non-modal, or closed) the scrim goes
  *     and a closed modal's parent gets the focus back.
  */
@@ -143,8 +143,38 @@ async function dragTogetherFails(W, top) {
   ];
 }
 
+/**
+ * (4) a two-finger pinch on the parent's bar (the chrome pinch that scales a window) while its modal is up: the parent
+ * keeps its scale, the dialog comes up on top and focused, the parent's app gets nothing.
+ */
+async function pinchFails(W, log, top) {
+  const bar = frameOf(ROOT)?.querySelector(".webwindow-title");
+  if (!bar) return ["the parent has no title bar"];
+  W.raise(889);
+  log.focus.length = 0;
+  log.input.length = 0;
+  const s0 = W.webWins.value.find((w) => w.id === ROOT).scale ?? 1;
+  const r = bar.getBoundingClientRect();
+  const y = r.top + r.height / 2;
+  const ev = (type, id, x, primary) => bar.dispatchEvent(new PointerEvent(type, { clientX: x, clientY: y, pointerId: id, isPrimary: primary, bubbles: true }));
+  ev("pointerdown", 21, r.left + 80, true);
+  ev("pointerdown", 22, r.left + 140, false);
+  for (let i = 1; i <= 4; i++) (ev("pointermove", 21, r.left + 80 - i * 15, true), ev("pointermove", 22, r.left + 140 + i * 15, false));
+  ev("pointerup", 22, r.left + 200, false);
+  ev("pointerup", 21, r.left + 20, true);
+  await settle();
+  const s1 = W.webWins.value.find((w) => w.id === ROOT).scale ?? 1;
+  const z = W.webWins.value.map((w) => w.id);
+  return [
+    s1 !== s0 && `a pinch on the parent scaled it (${s0} -> ${s1}) while its modal dialog is up`,
+    z.slice(-1)[0] !== top && `a pinch on the parent did not raise its modal dialog: z ${z}`,
+    log.focus.slice(-1)[0] !== top && `a pinch on the parent did not focus its modal dialog (focus calls ${log.focus})`,
+    log.input.some((i) => i.startsWith(`${ROOT}:`)) && `the parent's app got a pinch's fingers while its modal dialog is up: ${log.input}`,
+  ];
+}
+
 async function modalParentFails(W, log, top) {
-  return [...scrimFails(top), ...(await closeRaisesFails(W, log, top)), ...(await dragTogetherFails(W, top))];
+  return [...scrimFails(top), ...(await closeRaisesFails(W, log, top)), ...(await dragTogetherFails(W, top)), ...(await pinchFails(W, log, top))];
 }
 
 /** Without a modal (the dialog made non-modal), a press on the root is its app's. */
