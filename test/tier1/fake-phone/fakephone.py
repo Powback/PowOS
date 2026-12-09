@@ -4,7 +4,7 @@
 FakePhone(tmp) writes into tmp:
   adb.sh     `adb.sh shell <string>` runs <string> in a real sh (the phone's), PATH = the fake binaries below, as the
              shell uid (FAKE_UID=2000); `su -c <s>` runs <s> as root (FAKE_UID=0). Every call is logged (calls.log).
-  bin/       su, cmd (notification post / dreams), dumpsys (dreams, battery, notification, power, media_session), settings, input, am,
+  bin/       su, id (FAKE_UID, never the host's), cmd (notification post / dreams), dumpsys (dreams, battery, notification, power, media_session), settings, input, am,
              logcat, wm - all reading/writing state.json, with the phone's real rules where checks tripped on them:
              `cmd dreams start-dreaming` is root-only and the verb is start-dreaming; a notification posted as root is
              listed under no package; Somnambulator does nothing unless state["somnambulator"] is true.
@@ -76,9 +76,16 @@ def stamp(): t = time.time(); return time.strftime("%m-%d %H:%M:%S", time.localt
 uid = int(os.environ.get("FAKE_UID", "2000"))
 out = []
 if me == "su":
-    if a[:1] != ["-c"]: sys.exit(64)
-    os.environ["FAKE_UID"] = "0"
+    # `su -c <s>` = root; `su <uid> -c <s>` = that uid (powcheck's notif_post on a root adb shell: su 2000 -c).
+    to = "0"
+    if a[:1] and a[0] != "-c": to, a = a[0], a[1:]
+    if a[:1] != ["-c"] or not to.isdigit(): sys.exit(64)
+    os.environ["FAKE_UID"] = to
     os.execvp("sh", ["sh", "-c", a[1]])
+elif me == "id":
+    # The phone's uid, never the host's: the real `id` answered the test runner's own uid (0 in the .58 tier1
+    # container), so powcheck took its root path there and the tests failed only off the Mac (12-09).
+    print(uid if a[:1] == ["-u"] else f"uid={uid}")
 elif me == "cmd" and a[:2] == ["notification", "post"]:
     r = a[2:]; title = ""
     if r[:1] == ["-t"]: title, r = r[1], r[2:]
@@ -325,7 +332,7 @@ class FakePhone:
         os.makedirs(os.path.join(tmp, "bin"), exist_ok=True)
         self.state_path = os.path.join(tmp, "state.json")
         self.set(**{**json.loads(json.dumps(STATE0)), **state})
-        for name in ("su", "cmd", "dumpsys", "settings", "input", "am", "logcat", "wm", "pm", "content"):
+        for name in ("su", "id", "cmd", "dumpsys", "settings", "input", "am", "logcat", "wm", "pm", "content"):
             self._w(os.path.join("bin", name), BIN)
         self._w("adb.sh", ADB)
         self._w("cdp-page.js", CDP)
