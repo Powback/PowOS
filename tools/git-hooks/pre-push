@@ -7,19 +7,40 @@
 set -uo pipefail
 root=$(git rev-parse --show-toplevel)
 zero=0000000000000000000000000000000000000000
-changed=()
+changed=() pushed=
 while read -r _lref lsha _rref rsha; do
   [ "$lsha" = "$zero" ] && continue
+  pushed=$lsha
   base=$rsha
-  [ "$rsha" = "$zero" ] && base=$(git merge-base "$lsha" origin/main 2>/dev/null || echo "$lsha")
+  # A remote tip this clone hasn't fetched (someone landed meanwhile - the push is about to be rejected) can't be
+  # diffed against: lint against the merge-base instead of linting nothing, so the pass is recorded for the retry.
+  { [ "$rsha" = "$zero" ] || ! git cat-file -e "$rsha^{commit}" 2>/dev/null; } &&
+    base=$(git merge-base "$lsha" origin/main 2>/dev/null || echo "$lsha")
   export LINT_BASE=$base   # changed-lints.sh: line lints block only on what this range adds or changes
   while IFS= read -r f; do changed+=("$f"); done < <(git diff --name-only --diff-filter=AM "$base" "$lsha" 2>/dev/null)
 done
 # The lints themselves (complexity: shell TS + apps UIs + Kotlin; tsc; the shellcheck ratchet; the hack registry) live in
 # tools/lint/changed-lints.sh, which the agent's scoped gate (shell/dev/gate.sh) also runs - same verdict, one gate round
 # earlier.
+# Already passed: a push retried after a race (tools/agents/land.sh rebases onto the new tip and pushes again) whose
+# rebase left every pushed file byte-identical - same blobs, same lint scripts and baselines - skips the lints it
+# passed minutes ago; one an incoming commit touched re-runs them all (12-09: racing landings re-linted each try).
+# The record (powos-prepush-ok, this worktree's git dir) is written only on a pass and trusted for 30 min.
+okf=$(git rev-parse --path-format=absolute --git-path powos-prepush-ok 2>/dev/null) || okf=
+key=
+if [ -n "$okf" ] && [ ${#changed[@]} -gt 0 ]; then
+  key=$({ for f in "${changed[@]}"; do echo "$f $(git rev-parse -q --verify "$pushed:$f" 2>/dev/null)"; done
+          for t in tools/lint tools/git-hooks build/complexity-budget.txt shell/dev/lint-complexity.sh shell/eslint.config.mjs \
+                   shell/dev/complexity-baseline.json shell/dev/complexity-baseline-apps.json; do
+            echo "$t $(git rev-parse -q --verify "$pushed:$t" 2>/dev/null)"; done; } | LC_ALL=C sort | shasum -a 256 | cut -c1-40)
+  if [ -n "$(find "$okf" -mmin -30 2>/dev/null)" ] && [ "$(cat "$okf" 2>/dev/null)" = "$key" ]; then
+    echo "pre-push: lints already passed on these exact ${#changed[@]} file(s) - not re-run"
+    exit 0
+  fi
+fi
 s=0
 bash "$root/tools/lint/changed-lints.sh" ${changed[@]+"${changed[@]}"} || s=1
 [ $s = 1 ] && echo "pre-push: refused - the lint / tsc fails on what you push (above)." >&2
 [ $s = 1 ] && exit 1
+[ -z "$key" ] || echo "$key" > "$okf"
 exit 0

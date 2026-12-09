@@ -76,6 +76,23 @@ case $rc in
     *) bad "a function with 5 params and depth 4 passed the lint" ;;
 esac
 
+echo "== a new offender in a file with baselined debt names only itself =="
+# 12-09: the baseline is a count per file and rule, so one new function listed the file's old violations too.
+# A copy of shell/ui/reorder.ts (5 baselined complexity/cognitive violations) plus one new branchy function, linted
+# as a --dir shell (keys and base version = this tree's ui/reorder.ts).
+pd=$(mktemp -d); mkdir -p "$pd/ui"; cp "$ROOT/shell/ui/reorder.ts" "$pd/ui/reorder.ts"
+printf '\nexport function probeNew(a: number, b: number): number {\n  let r = 0;\n  if (a === 1) r += 1; if (a === 2) r += 2; if (a === 3) r += 3; if (a === 4) r += 4;\n  if (b === 1) r += 1; if (b === 2) r += 2; if (b === 3) r += 3; if (b === 4) r += 4;\n  if (a === b) r += 9; if (a > b) r -= 1; if (a < 0) r = 0;\n  return r;\n}\n' >> "$pd/ui/reorder.ts"
+out=$(LINT_BASE=HEAD bash "$ROOT/shell/dev/lint-complexity.sh" --dir "$pd" ui/reorder.ts 2>&1); rc=$?
+rm -rf "$pd"
+n=$(echo "$out" | grep -c "  error  ")
+case $rc in
+    1) echo "$out" | grep -q "probeNew" && [ "$n" -le 2 ] && echo "$out" | grep -q "already over the limit" \
+         && ok "only the new function is named ($n line(s)), the old ones summed up" \
+         || { bad "the report lists more than the new offender"; echo "$out" | head -20 | sed 's/^/       /'; } ;;
+    2) echo "  skip - GATE_LINT=0" ;;
+    *) bad "a new over-limit function in a baselined file passed the lint" ;;
+esac
+
 echo "== fail closed: a lint whose tool can't be had FAILS, never skips =="
 # An empty cache, an empty npm cache and an unreachable registry / Maven mirror: nothing to install from.
 neg=$(mktemp -d "${XDG_CACHE_HOME:-$HOME/.cache}/cxneg.XXXXXX")

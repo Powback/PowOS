@@ -107,7 +107,22 @@ fail=0 out=""
 o=$(lint "$dir" "$base" ${targets[@]+"${targets[@]}"} 2>&1) || { fail=1; out+="$o"$'\n'; }
 if [ -n "$apps" ]; then o=$(lint "$ROOT" "$abase" ${apptargets[@]+"${apptargets[@]}"} 2>&1) || { fail=1; out+="$o"$'\n'; }; fi
 if [ $fail = 0 ]; then echo "ok   complexity lint"; exit 0; fi
-echo "$out" | grep -vE '^\s*$|problems? \(' | head -40 | sed 's/^/FAIL complexity: /'
+# The baseline is a count per file and rule, so ESLint lists every violation of an exceeded rule in the file, old ones
+# included: complexity-new.py names only the new offender(s) (matched against the base version of the file). Same
+# verdict - this only trims what is printed; anything it can't sort out prints ESLint's own list as before.
+named=""
+if command -v python3 >/dev/null; then
+  jt=$(mktemp -d)
+  lint "$dir" "$base" ${targets[@]+"${targets[@]}"} -- -f json > "$jt/s.json" 2>/dev/null
+  echo '[]' > "$jt/a.json"
+  [ -z "$apps" ] || lint "$ROOT" "$abase" ${apptargets[@]+"${apptargets[@]}"} -- -f json > "$jt/a.json" 2>/dev/null
+  rev=${LINT_BASE:-$(git -C "$ROOT" merge-base HEAD origin/main 2>/dev/null || echo HEAD)}
+  python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))+json.load(open(sys.argv[2]))))' "$jt/s.json" "$jt/a.json" > "$jt/all.json" 2>/dev/null &&
+    named=$(python3 "$here/complexity-new.py" "$jt/all.json" "$dir" "$ROOT" "$rev" "$eslint" "$cfg" 2>/dev/null) || named=""
+  rm -rf "$jt"
+fi
+if [ -n "$named" ]; then echo "$named" | head -40 | sed 's/^/FAIL complexity: /'
+else echo "$out" | grep -vE '^\s*$|problems? \(' | head -40 | sed 's/^/FAIL complexity: /'; fi
 echo "FAIL complexity: limits per function - cyclomatic 10, cognitive 10, depth 3, 60 lines, 4 params (shell/eslint.config.mjs)."
 echo "FAIL complexity: split the function. Paid off old debt? shell/dev/lint-complexity.sh --prune and commit the baseline."
 exit 1

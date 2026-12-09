@@ -135,6 +135,11 @@ new)
   PMP=$POWOS_RUN_ROOT/powos-multiplatform
   [ -d "$PMP/shell/node_modules" ] || [ ! -d "$WT/powos-multiplatform/shell/node_modules" ] || PMP=$WT/powos-multiplatform
   [ -d "$PMP/shell/node_modules" ] && ln -s "$PMP/shell/node_modules" "$d/shell/node_modules"
+  # The setup steps below are independent of each other, and each is mostly waiting (cache hits, the board's ~10 s
+  # answer): they run side by side, each writing its lines to its own file, printed in this order once all are done.
+  # One after another they took 75-150 s on a loaded Mac (12-09: three agents reported `new` >120 s; measured fetch 5,
+  # worktree add 7, build-inputs gets 4, owl-jar 5, prep-app 45-64, board task + context pack ~10-20 each).
+  gd=$(git -C "$d" rev-parse --absolute-git-dir); out=$gd/powos-new; rm -rf "$out"; mkdir -p "$out"; t0=$SECONDS
   # Android package build inputs git ignores (out/powos-rootfs.tar.gz, pkgs/steam/sysvipc-emu.tar.gz): a fresh
   # worktree had neither, and agents hard-linked them by hand from another worktree (friction f76, f87). The
   # shared Mac-side cache (tools/agents/build-inputs-cache.sh, content-addressed, never pruned) has them once;
@@ -143,54 +148,57 @@ new)
   bic=$REPO/tools/agents/build-inputs-cache.sh
   if [ -x "$bic" ]; then
     mkdir -p "$d/targets/android/out" "$d/targets/android/pkgs/steam"
-    { "$bic" get powos-rootfs.tar.gz "$d/targets/android/out/powos-rootfs.tar.gz" &&
-      "$bic" get powos-rootfs.tar.gz.sha256 "$d/targets/android/out/powos-rootfs.tar.gz.sha256"; } >/dev/null 2>&1 || true
-    "$bic" get steam-sysvipc-emu.tar.gz "$d/targets/android/pkgs/steam/sysvipc-emu.tar.gz" >/dev/null 2>&1 || true
-    "$bic" get steam-proton-arm64-kernelbase.dll "$d/targets/android/pkgs/steam/proton-arm64-kernelbase.dll" >/dev/null 2>&1 || true
+    { { "$bic" get powos-rootfs.tar.gz "$d/targets/android/out/powos-rootfs.tar.gz" &&
+        "$bic" get powos-rootfs.tar.gz.sha256 "$d/targets/android/out/powos-rootfs.tar.gz.sha256"; } >/dev/null 2>&1 || true; } &
+    { "$bic" get steam-sysvipc-emu.tar.gz "$d/targets/android/pkgs/steam/sysvipc-emu.tar.gz" >/dev/null 2>&1 || true; } &
+    { "$bic" get steam-proton-arm64-kernelbase.dll "$d/targets/android/pkgs/steam/proton-arm64-kernelbase.dll" >/dev/null 2>&1 || true; } &
   fi
   # The OWL CLI (targets/android/app/owl/build/cli/owl.jar, gitignored): the widget sweep (shell/dev/preview.sh)
   # needs it and a fresh worktree's offline gradle can't build it (friction f402). owl-jar.sh puts in the one built
   # from these exact sources - from the shared cache, or seeded from powos-multiplatform's when its sources match.
-  [ ! -x "$d/shell/dev/owl-jar.sh" ] || OWL_JAR_FROM=$PMP "$d/shell/dev/owl-jar.sh" "$d" >/dev/null 2>&1 || true
+  [ ! -x "$d/shell/dev/owl-jar.sh" ] || { OWL_JAR_FROM=$PMP "$d/shell/dev/owl-jar.sh" "$d" >/dev/null 2>&1 || true; } &
   # The APK's gitignored inputs (targets/android/prep-app.sh: the pinned PowStream natives, the bundled apps, the shell
   # stamp), so jvm-offload.sh, compile-check.sh and the gate run at once: 11-25 four agents hand-copied the natives
   # from other worktrees first. Both come from the build-inputs cache when this source was built before (seconds); a
   # miss builds them (minutes) and fills it. POWOS_WT_PREP=0 skips it; a failure never fails `new` (log kept).
-  plog=$(git -C "$d" rev-parse --absolute-git-dir)/powos-prep.log
+  plog=$gd/powos-prep.log
   if [ "${POWOS_WT_PREP:-1}" != 0 ] && [ -f "$d/targets/android/prep-app.sh" ]; then
-    t0=$SECONDS
-    bash "$d/targets/android/prep-app.sh" "$d" > "$plog" 2>&1 || echo "worktree.sh: prep-app.sh failed ($plog) - jvm-offload/compile-check need it: bash targets/android/prep-app.sh" >&2
-    echo "worktree.sh: prep-app.sh in $((SECONDS - t0)) s" >&2
+    { s=$SECONDS
+      bash "$d/targets/android/prep-app.sh" "$d" > "$plog" 2>&1 || echo "worktree.sh: prep-app.sh failed ($plog) - jvm-offload/compile-check need it: bash targets/android/prep-app.sh"
+      echo "worktree.sh: prep-app.sh in $((SECONDS - s)) s"; } > "$out/1-prep" 2>&1 &
   fi
-  ready_line "$d" >&2
   # The board task (12-01: every agent hit queue.sh's "no board task" and bypassed it by hand, so land's ship/queue
   # steps were skipped): attach the given/same-named one, or create it (board-task-ensure: status working, title
   # from the id). Recorded in the worktree's git dir (powos-task) - land.sh --queue uses it when no task is named.
-  # Never fails `new`; POWOS_WT_TASK=0 skips it.
-  if [ "${POWOS_WT_TASK:-1}" != 0 ] && [ -x "$d/tools/agents/board-task-ensure" ]; then
-    if tid=$("$d/tools/agents/board-task-ensure" "$wtask" --note "created by worktree.sh new $n") && [ -n "$tid" ]; then
-      echo "$tid" > "$(git -C "$d" rev-parse --absolute-git-dir)/powos-task"
-      echo "board task: $tid (land.sh --task $tid --step ...; --queue uses it by default)" >&2
-      wtask=$tid
-    else
-      echo "board task: none attached (board-task-ensure above) - pass --task <id> to land.sh / queue.sh" >&2
-    fi
-  fi
-  # The hint goes to stderr: stdout stays just the path, for callers that capture it (d=$(worktree.sh new x)).
-  echo "committed work auto-lands after 8 min — commit only working steps (tools/agents/land-watch runs land.sh --committed; land.sh it yourself first)" >&2
-  echo "find code fast: cd $d && tools/agents/where \"<what>\" (top files + line + why; --files <path> = its tests), never a wide grep" >&2
-  # The context pack (tools/agents/context, docs/research/agent-context-gathering.md: agents spent a median 18 calls /
-  # 19k tok / 155 s before their first edit): when <name> is a board task, its pack is written now; else the hint.
-  # Kept out of git status by the shared info/exclude. POWOS_WT_CONTEXT=0 skips it; it never fails `new`.
-  # ($wtask, not $n: ready_line reuses n.)
+  # Never fails `new`; POWOS_WT_TASK=0 skips it. Then the context pack (tools/agents/context,
+  # docs/research/agent-context-gathering.md: agents spent a median 18 calls / 19k tok / 155 s before their first
+  # edit): when the task is a board task, its pack is written now; else the hint. It needs the task id, so it
+  # follows the task in the same job. Kept out of git status by the shared info/exclude. POWOS_WT_CONTEXT=0 skips it;
+  # it never fails `new`.
   ex="$(git -C "$d" rev-parse --path-format=absolute --git-common-dir)/info/exclude"
   grep -qx '.powos-context.md' "$ex" 2>/dev/null || { mkdir -p "$(dirname "$ex")"; echo '.powos-context.md' >> "$ex"; }
-  if [ "${POWOS_WT_CONTEXT:-1}" != 0 ] && [ -x "$d/tools/agents/context" ] &&
-     (cd "$d" && tools/agents/context --task "$wtask" --out "$d/.powos-context.md" >/dev/null 2>&1) && [ -s "$d/.powos-context.md" ]; then
-    echo "context pack: $d/.powos-context.md ($(( $(wc -c < "$d/.powos-context.md") / 4 )) tok) - Read it first: files+lines, tests, skill recipe, history, rules" >&2
-  else
-    echo "context pack: cd $d && tools/agents/context \"<your brief>\" (one call instead of ~18 reads: files+lines, tests, skill recipe, history, rules)" >&2
-  fi
+  { if [ "${POWOS_WT_TASK:-1}" != 0 ] && [ -x "$d/tools/agents/board-task-ensure" ]; then
+      if tid=$("$d/tools/agents/board-task-ensure" "$wtask" --note "created by worktree.sh new $n") && [ -n "$tid" ]; then
+        echo "$tid" > "$gd/powos-task"
+        echo "board task: $tid (land.sh --task $tid --step ...; --queue uses it by default)"
+        wtask=$tid
+      else
+        echo "board task: none attached (board-task-ensure above) - pass --task <id> to land.sh / queue.sh"
+      fi
+    fi
+    if [ "${POWOS_WT_CONTEXT:-1}" != 0 ] && [ -x "$d/tools/agents/context" ] &&
+       (cd "$d" && tools/agents/context --task "$wtask" --out "$d/.powos-context.md" >/dev/null 2>&1) && [ -s "$d/.powos-context.md" ]; then
+      echo "context pack: $d/.powos-context.md ($(( $(wc -c < "$d/.powos-context.md") / 4 )) tok) - Read it first: files+lines, tests, skill recipe, history, rules"
+    else
+      echo "context pack: cd $d && tools/agents/context \"<your brief>\" (one call instead of ~18 reads: files+lines, tests, skill recipe, history, rules)"
+    fi; } > "$out/2-task" 2>&1 &
+  wait
+  # The hint goes to stderr: stdout stays just the path, for callers that capture it (d=$(worktree.sh new x)).
+  { cat "$out"/* 2>/dev/null || true; rm -rf "$out"
+    ready_line "$d"
+    echo "setup in $((SECONDS - t0)) s (side by side)"
+    echo "committed work auto-lands after 8 min — commit only working steps (tools/agents/land-watch runs land.sh --committed; land.sh it yourself first)"
+    echo "find code fast: cd $d && tools/agents/where \"<what>\" (top files + line + why; --files <path> = its tests), never a wide grep"; } >&2
   echo "$d" ;;
 ready)
   # worktree.sh ready [name]: the self-check line `new` prints (this worktree when no name).

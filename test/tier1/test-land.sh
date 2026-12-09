@@ -182,7 +182,7 @@ chmod +x "$RACE_BIN/git"
 
 out=$(cd "$W4" && PATH="$RACE_BIN:$PATH" "$LAND" "mine, after the rival" -- mine.txt 2>&1); rc=$?
 [ $rc -eq 0 ] && ok "a push race is retried once and succeeds" || bad "a push race is retried once and succeeds" "rc=$rc: $out"
-grep -q "after one retry" <<<"$out" && ok "reports the retry" || bad "reports the retry" "$out"
+grep -q "after 1 retry" <<<"$out" && ok "reports the retry" || bad "reports the retry" "$out"
 log=$(git -C "$BARE" log "$LAND_BASE" --oneline)
 grep -q "rival landed first" <<<"$log" && grep -q "mine, after the rival" <<<"$log" \
   && ok "both the rival's and this agent's commits are on $LAND_BASE" \

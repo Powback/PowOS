@@ -68,12 +68,39 @@ stage_app() {
     rm -rf "$t"
   fi
 }
+# all_key: one key for the WHOLE staged set (every bundled.list line's sources + the shared inputs), "" when any of
+# them is dirty. A fresh worktree (tools/agents/worktree.sh new) staged the ~10 apps one cache hit at a time: ~12
+# processes each (status, ls-files, shasum, get, tar...), 45-150 s on a loaded Mac where an agent's niced shell waits
+# ~0.3 s per process (12-09, f: worktree.sh new >120 s). The set's tar is one get + one tar instead.
+all_key() {
+  [ -z "${PREP_APPS_NO_CACHE:-}" ] && [ -x "$BIC" ] || return 0
+  local a d in=() ext=()
+  for a in $APPS; do
+    d=$(app_dir "$a")
+    case $d in "$ROOT"/*) in+=("${d#"$ROOT"/}") ;; *) ext+=("$d") ;; esac
+  done
+  for d in ${ext[@]+"${ext[@]}"}; do
+    git -C "$d" rev-parse --git-dir >/dev/null 2>&1 && [ -z "$(git -C "$d" status --porcelain -- . 2>/dev/null)" ] || return 0
+  done
+  [ -z "$(git -C "$ROOT" status --porcelain -- ${in[@]+"${in[@]}"} "${SHARED_INPUTS[@]}" 2>/dev/null)" ] || return 0
+  { echo "$APPS"; git -C "$ROOT" ls-files -s -- ${in[@]+"${in[@]}"} "${SHARED_INPUTS[@]}"
+    for d in ${ext[@]+"${ext[@]}"}; do echo "$d"; git -C "$d" ls-files -s -- .; done; } | shasum -a 256 | cut -c1-32
+}
 if [ "${POWOS_SKIP_APPS:-}" != 1 ]; then
   rm -rf "$STAGE" && mkdir -p "$STAGE/apps"
   cp "$ROOT/lib/apps/powos-noroot-services" "$ROOT/lib/apps/powos-account-sync" "$STAGE/"
-  for a in $(sed 's/#.*//' "$ROOT/apps/bundled.list"); do
-    stage_app "$a" || { echo "prep-app: refusing - apps/build.sh $a failed (above): the APK would ship without it" >&2; exit 6; }
-  done
+  APPS=$(sed 's/#.*//' "$ROOT/apps/bundled.list" | tr -s ' \t\n' ' ' | sed 's/^ //; s/ $//')
+  akey=$(all_key); t=$(mktemp -d)
+  if [ -n "$akey" ] && "$BIC" get "bundled-apps/all/$akey.tar" "$t/a.tar" >/dev/null 2>&1 && tar -xf "$t/a.tar" -C "$STAGE/apps"; then
+    echo "prep-app: every bundled app from the build-inputs cache (bundled-apps/all/$akey)"
+  else
+    rm -rf "$STAGE/apps" && mkdir -p "$STAGE/apps"
+    for a in $APPS; do
+      stage_app "$a" || { echo "prep-app: refusing - apps/build.sh $a failed (above): the APK would ship without it" >&2; exit 6; }
+    done
+    [ -z "$akey" ] || { COPYFILE_DISABLE=1 tar -cf "$t/a.tar" -C "$STAGE/apps" . && "$BIC" put "$t/a.tar" "bundled-apps/all/$akey.tar" >/dev/null; } || true
+  fi
+  rm -rf "$t"
 fi
 # The APK's shell stamp (assets/shell/shell-build.txt via build.gradle.kts copyShell): "<commit time> <commit>", which
 # the app compares with the shipped layer's (shell/push.sh: files/shell-layer.txt) to serve the NEWER shell (ShellSource).

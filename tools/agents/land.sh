@@ -15,8 +15,9 @@
 #      of what's already there (friction f111: two agents landed pkgs/kwin/0025-*.patch and pkgrel 3.29 at the
 #      same time - different filenames, no git conflict, so it merged silently), then rebases ONCE, right
 #      before the push - tools/agents/pkg-claim.sh reserves a free one ahead of time so this never fires;
-#   4. pushes to origin/main (never --force); on a push race (someone
-#      landed meanwhile) it fetches + rebases + pushes ONE more time, then gives up rather than loop;
+#   4. pushes to origin/main (never --force); on a push race (someone landed meanwhile, or a "cannot lock ref" on the
+#      shared .git) it fetches + rebases + pushes again, up to LAND_PUSH_TRIES (5) times, then gives up; the pre-push
+#      lints re-run on a retry only when the rebase changed one of the landed files;
 #   5. sets the board task's step (python3 lib/ai/agents/powos-agents-cli task set), creating the task first when
 #      it isn't on the board (tools/agents/board-task-ensure), skipped with a note if the board isn't reachable -
 #      never fails the landing over that;
@@ -346,10 +347,21 @@ check_pkg_dupes() {
   return 0
 }
 
-# 3+4. fetch, check for a package number/pkgrel collision, rebase once, push - one retry on a race (someone else
+# 3+4. fetch, check for a package number/pkgrel collision, rebase, push - retried on a race (someone else
 # landed between fetch and push).
+# fetch_base: fetch $REMOTE/$BASE, retried on a lock race - every worktree shares one .git, so two agents' fetches
+# (or a fetch and a push updating the tracking ref) collide on refs/remotes/$REMOTE/$BASE ("cannot lock ref", 12-09).
+fetch_base() {
+  local i err
+  for i in 1 2 3 4; do
+    err=$(git fetch -q "$REMOTE" "$BASE" 2>&1) && return 0
+    case "$err" in *"cannot lock ref"*|*"unable to update local ref"*|*"Unable to create"*".lock"*) sleep $((i + RANDOM % 3)) ;; *) break ;; esac
+  done
+  printf '%s\n' "$err" | sed 's/^/  git: /' | tail -3 >&2
+  return 1
+}
 try_land() {
-  git fetch -q "$REMOTE" "$BASE" || { echo "land.sh: fetch failed" >&2; return 1; }
+  fetch_base || { echo "land.sh: fetch failed" >&2; return 1; }
   check_pkg_dupes || return 3
   local mb
   mb=$(git merge-base HEAD "$REMOTE/$BASE" 2>/dev/null)
@@ -369,7 +381,16 @@ try_land() {
     bash -n "$f" 2>/dev/null || { bad=1; echo "land.sh: $f was union-merged with $REMOTE/$BASE and no longer parses (bash -n) - fix: git rebase $REMOTE/$BASE, edit $f so both sides' cases are whole, commit, land again" >&2; }
   done
   [ -z "$bad" ] || return 2   # nothing pushed: the rebased commit stays local for the fix
-  git push -q "$REMOTE" "HEAD:$BASE"
+  # The pre-push hook (tools/git-hooks/pre-push) lints this landing's files. On a retry it skips them by itself when
+  # the rebase left every one of them byte-identical to what it already passed (its powos-prepush-ok record), and
+  # re-runs them when an incoming commit touched one. A lint refusal is final (return 4): a retry can't fix it.
+  local err
+  err=$(git push -q "$REMOTE" "HEAD:$BASE" 2>&1) && { [ -z "$err" ] || printf '%s\n' "$err" >&2; return 0; }
+  printf '%s\n' "$err" >&2
+  case "$err" in *"pre-push: refused"*) return 4 ;; esac
+  # The push may have landed and only the local tracking ref's update lost a lock race: then origin has HEAD.
+  fetch_base && git merge-base --is-ancestor HEAD "$REMOTE/$BASE" 2>/dev/null && return 0
+  return 1
 }
 # report_conflict <merge-base>: during a stopped rebase - each conflicted file, the origin commits that changed it, the
 # first conflict hunk and the one-line resolution (12-01: agents had only git's raw "could not apply" to go on).
@@ -387,20 +408,22 @@ report_conflict() {
   echo "land.sh: resolve: cd $top && git fetch $REMOTE && git rebase $REMOTE/$BASE, edit $(echo $files) (keep both sides' intent), git add $(echo $files) && git rebase --continue, then tools/agents/land.sh --committed" >&2
   echo "land.sh: an append-only doc or test case list that keeps conflicting belongs in .gitattributes as merge=union" >&2
 }
-if try_land; then
-  echo "land: rebased onto $REMOTE/$BASE and pushed to $BASE"
-else
-  rc=$?
-  [ $rc -eq 2 ] && exit 3
-  [ $rc -eq 3 ] && exit 3   # a real duplicate (check_pkg_dupes) - not a push race, retrying won't help
-  echo "land: push raced - fetching and rebasing once more"
-  if try_land; then
-    echo "land: rebased onto $REMOTE/$BASE and pushed to $BASE (after one retry)"
-  else
-    echo "land.sh: push failed twice - not retrying again (commit is still local: $sha)" >&2
-    exit 3
-  fi
-fi
+# A push race (main moved between the fetch and the push: "non-fast-forward", "cannot lock ref" - agents land
+# concurrently) is retried: fetch, rebase onto the fresh tip, push again, up to LAND_PUSH_TRIES (5) times with a short
+# growing, jittered pause so racing agents don't collide in lockstep. Never --force. A conflict (2), a duplicate
+# package number (3) or a lint refusal (4) is final.
+tries=${LAND_PUSH_TRIES:-5}; n=1
+while :; do
+  try_land; rc=$?
+  [ $rc -eq 0 ] && break
+  [ $rc -eq 2 ] || [ $rc -eq 3 ] && exit 3
+  [ $rc -eq 4 ] && { echo "land.sh: refused by the pre-push lint (above) - fix it, commit, then tools/agents/land.sh --committed (commit is still local: $sha)" >&2; exit 3; }
+  [ $n -ge "$tries" ] && { echo "land.sh: push failed $n times - not retrying again (commit is still local: $sha)" >&2; exit 3; }
+  echo "land: push raced (try $n/$tries) - fetching and rebasing onto the new $REMOTE/$BASE"
+  n=$((n + 1)); [ "${LAND_RETRY_PAUSE:-1}" = 0 ] || sleep $((n - 1 + RANDOM % 3))
+done
+if [ $n -eq 1 ]; then echo "land: rebased onto $REMOTE/$BASE and pushed to $BASE"
+else echo "land: rebased onto $REMOTE/$BASE and pushed to $BASE (after $((n - 1)) retr$([ $n -eq 2 ] && echo y || echo ies))"; fi
 
 # After the push succeeds, capture and print the final SHA (after rebase) and subject
 final_sha=$(git rev-parse --short HEAD)
