@@ -1567,6 +1567,9 @@ class WebWindows(
         // Its popups as surfaces of their own (kwin 0063/0064): shown as layers of their own over home (mode 2,
         // WebWindowPopups); a KWin without "popup-area" keeps them in the window and the host only records them (1).
         andro.marchy.WebWindowSource.webPopups(kwin, andro.marchy.WebWindowSource.popupMode())
+        // Its dialogs as windows of their own (kwin 0078): each opens as this window's child web window (the "parent"
+        // the page already takes, T1), not drawn into this window's buffers.
+        andro.marchy.WebWindowSource.webDialogs(kwin)
         // A game's touches and KWin's always-on ask for it never raise the keyboard (TapKeyboard.setGame, 11-06 Broforce).
         andro.marchy.WebWindowSource.gameKeyboard(handle, src.offer.game)
         andro.marchy.WebWindowSource.crop(handle, win.w, win.h)

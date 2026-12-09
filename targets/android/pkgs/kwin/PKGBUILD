@@ -155,6 +155,12 @@
 #               X11Commit and powos-ime-bridge commits it through IBus (XIM/IM modules). KWin's no-text-input fallback
 #               typed keycodes of its own (US) layout: @ came out as " in BF3 (US Shift+2, read with a GB layout) and
 #               æøå (absent from the layout) never arrived (board typing-and-in-linux-apps, 12-05).
+#   0078        ours (3.85): a web window's transient-for dialogs are windows of their own - "web-dialogs <id> 1" (cap
+#               "web-dialogs") from the app: each managed transient-for window of it (Dolphin's Properties, a file picker,
+#               a confirm box; dialog type or a normal window with a parent - never a popup/menu, those are 0063's) opens
+#               as its own window task with "parent <dialog> <id>" before its "open" (0044's message) and is no longer
+#               drawn into the parent's task (0013/0018's attach); ones already drawn move out when the app says it. A
+#               focus on the parent brings its modal dialog's task to the front ("open"). Tasks that never said it: as before.
 # HACK: same pkgname as Arch's kwin with pkgrel 3.1 (makepkg allows only integer[.integer]; ".1" = ours), so every Plasma package's
 # "depends=(kwin)" is satisfied by ours and pacman sees it as newer than 6.7.5-3. The real fix is
 # getting the Anland backend upstream into KWin; until then each Plasma update means rebasing
@@ -163,7 +169,7 @@
 pkgname=kwin
 pkgver=6.7.5
 _dirver=$(echo $pkgver | cut -d. -f1-3)
-pkgrel=3.84
+pkgrel=3.85
 pkgdesc='An easy to use, but flexible, Wayland compositor (PowOS: Anland backend for Android)'
 arch=(aarch64)
 url='https://kde.org/plasma-desktop/'
@@ -254,11 +260,12 @@ _patches=(0001-Add-support-for-Anland-display-daemon-kwin-6.7.patch
           0074-backends-anland-a-full-screen-task-s-window-takes-a-new-screen-with-the-root.patch
           0075-backends-anland-a-window-that-doesn-t-take-a-full-screen-game-s-focus-is-held-off-screen.patch
           0076-backends-anland-a-game-s-own-full-screen-task-takes-a-new-screen-with-the-root.patch
-          0077-backends-anland-the-Android-keyboard-s-text-reaches-X11-text-fields-as-text-through-IBus.patch)
+          0077-backends-anland-the-Android-keyboard-s-text-reaches-X11-text-fields-as-text-through-IBus.patch
+          0078-backends-anland-a-web-window-s-transient-for-dialogs-are-windows-of-their-own.patch)
 source=(https://download.kde.org/stable/plasma/$_dirver/$pkgname-$pkgver.tar.xz
         "${_patches[@]}")
 sha256sums=('6baa910b732d93c48c90f9c1cc685cc93d0b8de0cdf138c24192c045bc3a48e2'
-            SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP)
+            SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP)
 
 prepare() {
   cd $pkgname-$pkgver

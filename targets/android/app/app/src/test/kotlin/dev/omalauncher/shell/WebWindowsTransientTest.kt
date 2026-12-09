@@ -52,4 +52,13 @@ class WebWindowsTransientTest {
         val engine = File("../engine/src/main/java/andro/marchy/WebWindowSource.java").readText()
         assertTrue("parentOf no longer reads kwin 0044's parents", engine.contains("WindowTasks.parents.get(id)"))
     }
+
+    /** T2: a Linux web window asks KWin (0078) for its transient-for dialogs as windows of their own, once its consumer is up. */
+    @Test
+    fun linuxWebWindowAsksForItsDialogsAsWindows() {
+        val start = src.substringAfter("andro.marchy.WebWindowSource.ownKeyboard(kwin, handle)").substringBefore("liveWhenDrawn(win)")
+        assertTrue("the consumer start no longer asks for web-dialogs", start.contains("andro.marchy.WebWindowSource.webDialogs(kwin)"))
+        val engine = File("../engine/src/main/java/andro/marchy/WebWindowSource.java").readText()
+        assertTrue("webDialogs is no longer gated on KWin's cap", engine.contains("if (WindowTasks.kwinCan(\"web-dialogs\"))"))
+    }
 }

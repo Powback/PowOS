@@ -139,7 +139,9 @@ for p in "${pkgs[@]}"; do
       mkdir -p "$cache" && chown builder "$cache"
       echo "builder ALL=(ALL) NOPASSWD: ALL" > /etc/sudoers.d/builder
       case $SRC in
-        local)    cp -r /pkg/. /build/ ;;
+        # Not out/: pkgs/kwin/out/src-tree (src-tree.sh, gitignored) is a git tree of KWin - copied file by file over
+        # virtiofs it held the build at "cp" for 30+ min (12-09); makepkg needs only the PKGBUILD and its patches.
+        local)    tar -C /pkg --exclude=./out -cf - . | tar -C /build -xf - ;;
         official) git clone -q --depth 1 "https://gitlab.archlinux.org/archlinux/packaging/packages/$PKG.git" /build/r && cp -r /build/r/. /build/ ;;
         aur)      git clone -q --depth 1 "https://aur.archlinux.org/$PKG.git" /build/r && cp -r /build/r/. /build/ ;;
       esac

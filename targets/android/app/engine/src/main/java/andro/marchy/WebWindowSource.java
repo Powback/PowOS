@@ -127,6 +127,17 @@ public final class WebWindowSource {
     }
 
     /**
+     * kwin 0078 ("web-dialogs" cap): window [id] is a web window whose page opens a "parent"-tied window as its child
+     * (docs/WEB_WINDOWS.md §3.2 T1) - KWin exports its transient-for dialogs (Dolphin's Properties, a file picker, a
+     * confirm box) as windows of their own, "parent <dialog> <id>" before their "open", instead of drawing them into
+     * this window's buffers. An older KWin: nothing (its dialogs stay inside the window).
+     */
+    public static void webDialogs(int id) {
+        if (WindowTasks.kwinCan("web-dialogs"))
+            WindowTasks.sendLine("web-dialogs\t" + id + "\t1");
+    }
+
+    /**
      * kwin 0064 ("popup-area" cap): KWin takes a web window's popup area and "dismiss", so the host shows its popups
      * as layers of their own (mode 2, WebWindowPopups); without it they stay inside the window (mode 1, recorded only).
      */

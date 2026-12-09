@@ -1377,11 +1377,21 @@ With the APK installed, unfolded, `powos_web_windows` = 1 and the user idle: ope
     centred over it (`transientPlace`, at most 80% of it), never a launch's placeholder; `raise` brings a window up
     with its children just above it; `forget` closes its children. Gate scene `ww-transient`, JVM
     `WebWindowsTransientTest`.
-  - **T2 (next, KWin):** a real transient-for dialog (Dolphin's Properties, a file picker, a confirm box) is still drawn
-    INTO its parent's buffer (0013/0018: `added->transientFor() && watching(...)`; `maybeExport` skips
-    `transientFor()`). For a web window (0063's mode on) it must be exported as its own window with "parent" before its
-    "open" (not drawn into the parent, not confined), so T1's page side takes it. Then: modal input (a tap on the
-    parent while its modal dialog is up raises the dialog), the dialog's own size from KWin as the frame's size.
+  - **T2a (2026-12-09, landed, kwin 0078 / pkgrel 3.85, not on the phone yet):** a web window's real transient-for
+    dialogs (Dolphin's Properties, a file picker, a confirm box) are windows of their own. The app says "web-dialogs
+    <id> 1" (cap `web-dialogs`, `WebWindowSource.webDialogs`, sent at the consumer's start next to "web"); KWin then
+    exports each managed transient-for window of that task (dialog type, or a normal window with a parent - never a
+    popup/menu, those stay 0063's) as its own window task with "parent <dialog> <id>" before its "open"
+    (`AnlandWindowTasks::exportDialog`/`dialogOwner`, ahead of 0044's same-process guess) and no longer draws it into
+    the parent (`ownsDialog` checked first in goLive's windowAdded and `attach`; ones already drawn move out when the
+    app says it, `setWebDialogs` -> `unwatch`). An Xwayland dialog waits for its surface. A focus on the parent brings
+    its modal dialog's task to the front (`focus()`: `findModal()` -> "open"). Tasks that never said it: unchanged.
+    Tests: `pkgs/kwin/test/web-dialogs-source-test.py` (in `test/run.sh`), JVM `WebWindowsTransientTest`.
+  - **T2b (next):** the dialog's own size from KWin as its frame's size (today the page sizes it, `transientPlace`); the
+    page side of modal (a tap on the parent while a modal child is up raises the child at once, without waiting for
+    KWin's "open"); a dialog of a dialog (its task must also get "web-dialogs" - it does, every Linux web window
+    sends it). Phone check: Dolphin > File > Properties opens as a child web window centred over Dolphin, Dolphin's
+    buffer shows no dialog, KWin log "its dialog ... opens as a window of its own" + "is a dialog of window task".
 - **Tiles:** a Linux web window is in the page's model like any window, so the tile menu, dividers and snap use it
   unchanged (a divider's live cover scale uses its body size); not yet tried on the phone.
 - **Switcher card:** a Linux web window has no Android task, so no card; it needs a card from the host

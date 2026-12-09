@@ -1,0 +1,262 @@
+diff --git a/src/backends/anland/anland_window_task.cpp b/src/backends/anland/anland_window_task.cpp
+index 25f29bf..43e76ef 100644
+--- a/src/backends/anland/anland_window_task.cpp
++++ b/src/backends/anland/anland_window_task.cpp
+@@ -238,6 +238,43 @@ void AnlandWindowTask::setWebPopups(int mode)
+     scheduleRender();
+ }
+ 
++void AnlandWindowTask::setWebDialogs(bool on)
++{
++    if (m_isPopup || on == m_webDialogs) {
++        return;
++    }
++    qCInfo(KWIN_ANLAND) << "window task" << m_id << ": dialogs as windows of their own" << on;
++    m_webDialogs = on;
++    if (!on) {
++        return; // dialogs already exported stay windows of their own until they close; new ones are drawn in again
++    }
++    // Dialogs it already draws (opened before the app said it - "web-dialogs" comes after "open"): out of this task's
++    // buffers, each its own window now.
++    const auto watched = m_watched;
++    for (const Watched &w : watched) {
++        if (w.window && ownsDialog(w.window)) {
++            unwatch(w.window);
++            m_tasks->exportDialog(w.window, this);
++        }
++    }
++    markStale();
++    scheduleRender();
++}
++
++bool AnlandWindowTask::ownsDialog(const Window *window) const
++{
++    if (!m_webDialogs || m_isPopup || !m_window || !window || window == m_window || exportablePopup(window)
++        || !m_tasks->exportableDialog(window)) {
++        return false;
++    }
++    for (const Window *w = window->transientFor(); w; w = w->transientFor()) {
++        if (w == m_window) {
++            return true;
++        }
++    }
++    return false;
++}
++
+ void AnlandWindowTask::exportPopup(Window *popup)
+ {
+     if (m_webPopups == 0 || m_state != State::Live || m_popupSurfaces.contains(popup) || !exportablePopup(popup)) {
+@@ -664,6 +701,17 @@ void AnlandWindowTask::focus()
+             qCInfo(KWIN_ANLAND) << "window task" << m_id << ": its window made active (it takes the focus through WM_TAKE_FOCUS only)";
+         }
+ #endif
++        // PowOS (0078): a modal dialog of this window that is a window of its own (web-dialogs) comes to the front with
++        // it, as KWin itself does on the desktop (Workspace::activateWindow takes the modal): a tap on the parent
++        // raises its modal dialog ("open" of that task: the app brings it to the front over the parent).
++        if (Window *modal = m_window->findModal(); modal && modal != m_window && ownsDialog(modal)) {
++            QMetaObject::invokeMethod(this, [this, m = QPointer<Window>(modal)]() {
++                if (m && !m->isDeleted() && ownsDialog(m)) {
++                    qCInfo(KWIN_ANLAND) << "window task" << m_id << ": its modal dialog" << describe(m) << "to the front";
++                    m_tasks->show(m);
++                }
++            }, Qt::QueuedConnection);
++        }
+     }
+ }
+ 
+@@ -770,7 +818,10 @@ void AnlandWindowTask::goLive()
+     // Menus, popups and dialogs it opens from now on are drawn into the task too (dialogs over it, where KWin placed
+     // them - centred on it), and moved with it: they live with it on the tasks desktop.
+     m_popupAdded = connect(workspace(), &Workspace::windowAdded, this, [this](Window *added) {
+-        if (added->transientFor() && watching(added->transientFor())) {
++        if (added->transientFor() && watching(added->transientFor()) && ownsDialog(added)) {
++            // PowOS (0078): a web window's dialog - a window of its own, tied to this one (not drawn into it).
++            m_tasks->exportDialog(added, this);
++        } else if (added->transientFor() && watching(added->transientFor())) {
+             qCInfo(KWIN_ANLAND) << "window task" << m_id << "also draws" << describe(added);
+             watchWindow(added);
+             attach(added);
+@@ -850,7 +901,9 @@ void AnlandWindowTask::attach(Window *window)
+ {
+     // [window]'s transients (popups, menus, dialogs, theirs in turn), already open: drawn into the task with it.
+     for (Window *child : window->transients()) {
+-        if (!child->isDeleted() && !watching(child)) {
++        if (!child->isDeleted() && !watching(child) && ownsDialog(child)) {
++            m_tasks->exportDialog(child, this); // PowOS (0078): its own window (and its own transients with it)
++        } else if (!child->isDeleted() && !watching(child)) {
+             qCInfo(KWIN_ANLAND) << "window task" << m_id << "also draws" << describe(child);
+             watchWindow(child);
+             attach(child);
+@@ -858,6 +911,29 @@ void AnlandWindowTask::attach(Window *window)
+     }
+ }
+ 
++void AnlandWindowTask::unwatch(Window *window)
++{
++    for (qsizetype i = 0; i < m_watched.size(); i++) {
++        if (m_watched[i].window == window) {
++            disconnect(m_watched[i].damaged);
++            disconnect(m_watched[i].closed);
++            window->unrefOffscreenRendering();
++            if (!m_isPopup) {
++                setShownByTask(window, false);
++            }
++            m_watched.removeAt(i);
++            break;
++        }
++    }
++    dropPopup(window, "no longer drawn by its task");
++    // Its own transients (a menu of the dialog) go with it: the dialog's task draws them from now on.
++    for (Window *child : window->transients()) {
++        if (watching(child)) {
++            unwatch(child);
++        }
++    }
++}
++
+ void AnlandWindowTask::unwatchAll()
+ {
+     disconnect(m_popupAdded);
+@@ -1914,7 +1990,7 @@ void AnlandWindowTasks::announce()
+     // task's size as before).
+     // keyboard-live (kwin 0054): a keyboard asked for before a task went live moves to its consumer, so the app may
+     // hold an ask no touch came before (TapKeyboard) - an older KWin never re-sends it and a tap would raise nothing.
+-    send({QStringLiteral("caps"), QStringLiteral("size export-new fullscreen session desktop decor move maximize minimize nodecor quit window-ime fullscreen-request parent moveresize ownframe keyboard-live screen web popup-area")});
++    send({QStringLiteral("caps"), QStringLiteral("size export-new fullscreen session desktop decor move maximize minimize nodecor quit window-ime fullscreen-request parent moveresize ownframe keyboard-live screen web popup-area web-dialogs")});
+     // Which KWin this is and the tasks it shows now (window ids restart at 1 with each KWin): the app finishes every
+     // window task of an earlier KWin, or one this KWin no longer has, instead of showing a new window in it (after a
+     // session restart, Kate's launcher tap raised the old session's dead Kate task).
+@@ -2058,6 +2134,9 @@ void AnlandWindowTasks::handleLine(const QString &line)
+     } else if (f[0] == QLatin1String("dismiss")) {
+         // PowOS (0064): a tap on home outside the window and its popups.
+         task->dismissPopups();
++    } else if (f[0] == QLatin1String("web-dialogs") && f.size() >= 3) {
++        // PowOS (0078): "web-dialogs <id> 1|0" - this web window's transient-for dialogs are windows of their own.
++        task->setWebDialogs(f[2] == QLatin1String("1"));
+     } else if (f[0] == QLatin1String("web") && f.size() >= 3) {
+         // PowOS (0063): "web <id> <mode>" - this task is a web window of home; its popups as surfaces of their own.
+         task->setWebPopups(f[2].toInt());
+@@ -2553,7 +2632,11 @@ bool AnlandWindowTasks::show(Window *window, bool fullScreen)
+         qCWarning(KWIN_ANLAND) << "no window tasks: the PowOS app isn't connected";
+         return false;
+     }
+-    if (!exportable(window)) {
++    AnlandWindowTask *dialogOf = dialogOwner(window); // PowOS (0078): a web window's dialog, a window of its own
++    if (dialogOf && !dialogOf->ownsDialog(window)) {
++        dialogOf = nullptr;
++    }
++    if (!exportable(window) && !dialogOf) {
+         return false;
+     }
+     if (AnlandWindowTask *task = taskFor(window)) {
+@@ -2596,7 +2679,13 @@ bool AnlandWindowTasks::show(Window *window, bool fullScreen)
+     // A new toplevel of an application that has a task already (a dialog without transient-for: Steam's, an X11 app's
+     // second window): told before "open", so the app shows it where its parent is and in front of it - a web window
+     // over a web window, a task over a task. Before, Steam's dialog became a web window of home under Steam's task.
+-    if (AnlandWindowTask *parent = relatedTask(window)) {
++    if (dialogOf) {
++        // PowOS (0078): a transient-for dialog of a web window (Dolphin's Properties, a file picker): its own window,
++        // the app opens it as that web window's child (docs/WEB_WINDOWS.md §3.2) - centred over it, raised with it.
++        qCInfo(KWIN_ANLAND) << "window task" << id << "is a dialog of window task" << dialogOf->id() << "(" << window->caption()
++                            << "of" << (dialogOf->window() ? dialogOf->window()->caption() : QString()) << ")";
++        send({QStringLiteral("parent"), QString::number(id), QString::number(dialogOf->id())});
++    } else if (AnlandWindowTask *parent = relatedTask(window)) {
+         qCInfo(KWIN_ANLAND) << "window task" << id << "belongs with window task" << parent->id() << "(" << window->caption()
+                             << "of" << (parent->window() ? parent->window()->caption() : QString()) << ")";
+         send({QStringLiteral("parent"), QString::number(id), QString::number(parent->id())});
+@@ -2689,6 +2778,43 @@ bool AnlandWindowTasks::activeIsOver(const AnlandWindowTask *cover) const
+     return cover && active && m_overFull.value(active->id()) == cover->id();
+ }
+ 
++bool AnlandWindowTasks::exportableDialog(const Window *window) const
++{
++    // A managed window KWin ties to another (WM_TRANSIENT_FOR, xdg_toplevel.set_parent): a dialog, or a normal window
++    // with a parent (GTK's file chooser, a Qt QDialog without the dialog type). Never a popup, menu, tooltip or special
++    // window (those stay drawn into the task / exported as popups, 0063). Skip-taskbar is fine: most dialogs are.
++    return m_controlFd >= 0 && window && window->isClient() && !window->isDeleted() && window->transientFor()
++        && (window->isDialog() || window->isNormalWindow()) && !window->isPopupWindow() && !window->isSpecialWindow();
++}
++
++AnlandWindowTask *AnlandWindowTasks::dialogOwner(const Window *window) const
++{
++    for (const Window *w = window ? window->transientFor() : nullptr; w; w = w->transientFor()) {
++        if (AnlandWindowTask *task = taskFor(w); task && !task->isPopupSurface()) {
++            return task;
++        }
++    }
++    return nullptr;
++}
++
++void AnlandWindowTasks::exportDialog(Window *dialog, AnlandWindowTask *owner)
++{
++    if (!dialog || dialog->isDeleted() || taskFor(dialog) || !owner || !owner->ownsDialog(dialog)) {
++        return;
++    }
++    if (!dialog->surface()) {
++        // An Xwayland dialog is added before it has its wl_surface: once it has (the same wait as exportNew's).
++        connect(dialog, &Window::surfaceChanged, this, [this, d = QPointer<Window>(dialog), o = QPointer<AnlandWindowTask>(owner)]() {
++            if (d && d->surface() && o) {
++                exportDialog(d, o);
++            }
++        }, Qt::SingleShotConnection);
++        return;
++    }
++    qCInfo(KWIN_ANLAND) << "window task" << owner->id() << ": its dialog" << dialog->caption() << "opens as a window of its own";
++    show(dialog);
++}
++
+ AnlandWindowTask *AnlandWindowTasks::relatedTask(const Window *window) const
+ {
+     if (!window || window->pid() <= 0) {
+diff --git a/src/backends/anland/anland_window_task.h b/src/backends/anland/anland_window_task.h
+index 1e42d9e..f4e597b 100644
+--- a/src/backends/anland/anland_window_task.h
++++ b/src/backends/anland/anland_window_task.h
+@@ -159,6 +159,15 @@ public:
+      * no longer drawn into this task (the app shows them itself: N3b); 0: none (as before).
+      */
+     void setWebPopups(int mode);
++    /**
++     * PowOS (0078): "web-dialogs <id> 1" from the app (a web window of home whose page opens a "parent"-tied window as
++     * its child, docs/WEB_WINDOWS.md §3.2 T2) - this window's transient-for dialogs (Dolphin's Properties, a file
++     * picker, a confirm box) are exported as windows of their own ("parent <dialog> <id>" before their "open"),
++     * no longer drawn into this task. 0 (and every task that never said it): drawn into the task, as before.
++     */
++    void setWebDialogs(bool on);
++    /** PowOS (0078): [window] is a dialog this task exports as its own window (setWebDialogs), not one it draws. */
++    bool ownsDialog(const Window *window) const;
+     bool isPopupSurface() const
+     {
+         return m_isPopup;
+@@ -201,6 +210,7 @@ private:
+     void watchWindow(Window *window);
+     bool watching(const Window *window) const;
+     void attach(Window *window);
++    void unwatch(Window *window); // PowOS (0078): one window, no longer drawn by this task
+     void unwatchAll();
+     QList<Window *> paintedWindows() const;
+     QPointF mapToGlobal(const QPointF &taskPoint) const;
+@@ -353,6 +363,7 @@ private:
+     QPointer<AnlandWindowTask> m_popupOf;
+     QRect m_popupTold; // the last "popup" geometry said (sent again only when it changes)
+     int m_webPopups = 0; // the app's "web <id> <mode>"
++    bool m_webDialogs = false; // PowOS (0078): the app's "web-dialogs <id> 1"
+     QRect m_popupArea; // PowOS (0064): the app's "popup-area" (task buffer px), empty until it says one
+     QHash<Window *, AnlandWindowTask *> m_popupSurfaces;
+ };
+@@ -392,6 +403,15 @@ public:
+     VirtualDesktop *tasksDesktop();
+     /** PowOS: the task an X11 override-redirect popup (no transient-for: Steam's menus) is drawn into, or null. */
+     AnlandWindowTask *popupOwner(const Window *popup) const;
++    /**
++     * PowOS (0078): [dialog], a transient-for window of [owner]'s (a web window that said "web-dialogs"), opened as a
++     * window task of its own tied to the task it is a dialog of - once it has its surface (an Xwayland one later).
++     */
++    void exportDialog(Window *dialog, AnlandWindowTask *owner);
++    /** PowOS (0078): the task [window] is a transient-for dialog of (its nearest transient-for parent's), or null. */
++    AnlandWindowTask *dialogOwner(const Window *window) const;
++    /** PowOS (0078): a managed dialog-like window that can be a task of its own (no popup, menu or special window). */
++    bool exportableDialog(const Window *window) const;
+     /** A task is done (the app closed it, or its window closed): forget it. */
+     void remove(AnlandWindowTask *task);
+     /** PowOS (0063): a new surface id for a popup's own surface (the same id space as the tasks'). */
