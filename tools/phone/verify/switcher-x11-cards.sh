@@ -10,6 +10,7 @@
 # body a picture or that icon - never the blank placeholder; the console's must be its picture (ThumbCache's blank check
 # no longer averages dark text away). Shot: $OUT/switcher.png. Never Steam, Wine or a game. Exit 0 PASS, 1 FAIL, 3 not now.
 set -uo pipefail
+# shellcheck disable=SC2034 # NAME is wwc-lib.sh's (its OUT dir)
 NAME=switcher-x11-cards; . "$(dirname "$0")/wwc-lib.sh"
 CON='Z:\home\powos\Games\VeniceUnleashed\client\vu.com'
 ACT='Activation'
