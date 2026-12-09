@@ -569,6 +569,11 @@ function withKept(list: App[]): App[] {
 }
 
 export async function load() {
+  // The registry's PowOS apps (installedApps -> powosApps -> apps) live on every page that loads the app list: home,
+  // the desktop and its panel, the pull launcher over an app. Started here, once, not by one page's component (the
+  // pull launcher had no subscriber, 12-09: no App API / Lights in its search). Imported late: registry.ts imports
+  // this module (apps/onscreen.ts).
+  void import("./apps/registry.ts").then((r) => r.watchRegistry());
   const [list, keys, , pins, h, c, scr] = await Promise.all([
     powos.apps.list(),
     powos.usage.recent(RECENT_FETCH),

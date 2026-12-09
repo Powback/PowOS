@@ -12,7 +12,6 @@
 import { Component, type ComponentType } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { appRev, appView, closeApp, installedApps, manifestOf, moduleUrl, openApp, retryDelay, retryUrl } from "../apps/pages.ts";
-import { watchRegistry } from "../apps/registry.ts";
 import { host } from "../apps/stdb.ts";
 import { addIsland } from "./apppicker.tsx";
 import { spring } from "./spring.ts";
@@ -72,8 +71,6 @@ function Fault({ name, error }: { name: string; error: string }) {
 }
 
 export function AppScreen() {
-  // Mounted with home: the registry's apps live from here on (the drawer's PowOS apps).
-  useEffect(watchRegistry, []);
   const v = appView.value;
   const box = useRef<HTMLDivElement>(null);
   const app = v ? installedApps.value.find((a) => a.id === v.id) : undefined;

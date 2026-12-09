@@ -93,7 +93,7 @@ export function useRegistry() {
   return { status: db.status, error: db.error, apps, widgets, local: localApps.value };
 }
 
-/** The registry's apps into apps/pages.ts installedApps (the drawer, search, recents), live while home shows. */
+/** The registry's apps into apps/pages.ts installedApps (the drawer, search, recents): started by state.ts load() (every page with the app list) and PetOver. */
 let watching = false;
 export function watchRegistry() {
   if (watching) return;

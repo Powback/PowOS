@@ -451,3 +451,33 @@ async function keptOnReopen(s, wallet) {
   if (s.query.value !== '') fails.push(`launcher-search-instant: reopened after KEEP_SEARCH_MS, the query is "${s.query.value}", not empty`);
   return fails;
 }
+
+/**
+ * The registry is live on this page (12-09: the pull launcher, index.html?mode=pull, never subscribed - only AppScreen
+ * and PetOver started apps/registry.ts watchRegistry, so its installedApps stayed empty and PowOS apps were missing
+ * from its search and drawer). Unlike powosPagesFound, nothing is written into installedApps: the host's own apps
+ * (apps.local, no root) change, and App API / Lights must reach the results through the page's subscription alone.
+ */
+export async function powosRegistryLiveCheck() {
+  const s = await importShim('./state.ts');
+  const L = await importShim('./apps/localapps.ts');
+  const page = JSON.stringify({ page: { entry: 'pages/main.js' } });
+  const row = (id, name) => ({ id, name, version: '0.1.0', database: '', tier: 0, manifest: page });
+  const old = { local: L.localApps.value, query: s.query.value, drawer: s.drawer.value };
+  const fails = [];
+  try {
+    s.drawer.value = 1;
+    L.localApps.value = { rooted: false, stdb: 'up', mb: null, apps: [row('local.app-api', 'App API'), row('local.lights', 'Lights')] };
+    for (const [typed, id, label] of [['app api', 'local.app-api', 'App API'], ['lights', 'local.lights', 'Lights']]) {
+      s.query.value = typed;
+      let el = null;
+      for (let i = 0; i < 20 && !el; i++) {
+        await frame();
+        el = document.querySelector(`.drawer-list.results [data-search-result="app:p:${id}"]`);
+      }
+      if (!el) fails.push(`powos-registry-live: "${typed}": no ${label} (p:${id}) in the results - this page never subscribed to the app registry (apps/registry.ts watchRegistry)`);
+    }
+  } catch (e) { fails.push(`powos-registry-live: ${e}`); }
+  finally { L.localApps.value = old.local; s.query.value = old.query; s.drawer.value = old.drawer; }
+  return fails;
+}

@@ -16977,7 +16977,7 @@ try {
     runs.push(open(browser, `${ORIGIN}/index.html?mode=${mode}`, `launcher-search-${mode}`, {width, height}).then(r => whenReady(r, async () => {
       const failures = await r.page.evaluate(async () => {
         const check = await importShim('./dev/search-check.js');
-        return [...await check.launcherSearchCheck(), ...await check.launcherSearchOrderCheck()];
+        return [...await check.launcherSearchCheck(), ...await check.launcherSearchOrderCheck(), ...await check.powosRegistryLiveCheck()];
       });
       await r.page.evaluate(async () => { const s = await importShim('./state.ts'); s.drawer.value = 1; s.query.value = 'dock position'; });
       await r.page.waitForSelector('[data-search-result^="settings:style:"]');
