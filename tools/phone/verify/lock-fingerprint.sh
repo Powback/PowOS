@@ -17,11 +17,28 @@
 #      shows "broadcast USER_PRESENT" then "face gone" and no "dismiss requested" (nothing went through the face's swipe).
 # PASS / FAIL; SKIP when the face never came up (a PIN-less phone with the lock screen off), and on a PIN phone whose
 # steps 1-3 passed (the unlock itself needs a real finger).
+# The EMULATOR lane (POWOS_DEVICE=emu): the AVD's lock screen is off (emu.sh: locksettings set-disabled true, so no
+# other check meets a keyguard), so for this run only it is turned on - a swipe keyguard, no PIN, as a PIN-less phone -
+# and turned off again at exit (dismissed, screen left on). The AVD has no PIN, so all four steps are judged there; its
+# fingerprint sensor is a side/rear one (no in-display spot), and the finger itself is not judged on the emulator either
+# (no enrolled finger: enrolling needs a PIN, which every other check would then meet) - step 4's outside dismiss is the
+# path a fingerprint unlock's end takes, the same on both lanes.
 set -u
 cd "$(dirname "$0")/../../.." || exit 1
 A=tools/phone/adb.sh
 . tools/phone/verify/window-lock.sh
 window_lock lock-fingerprint 60 || exit 3
+if [ "${POWOS_DEVICE:-phone}" = emu ]; then
+  [ "$("$A" shell 'locksettings get-disabled' </dev/null 2>/dev/null | tr -d '\r')" = true ] && EMU_KG_OFF=1 || EMU_KG_OFF=
+  # Back as the lane keeps it: the lock screen off again, no keyguard left up, the screen on.
+  emu_restore() { [ -n "$EMU_KG_OFF" ] && "$A" shell "locksettings set-disabled true" </dev/null >/dev/null 2>&1
+    "$A" shell "input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard" </dev/null >/dev/null 2>&1; return 0; }
+  trap 'emu_restore; wl_release' EXIT
+  "$A" shell "locksettings set-disabled false" </dev/null >/dev/null 2>&1
+  [ "$("$A" shell 'locksettings get-disabled' </dev/null 2>/dev/null | tr -d '\r')" = false ] ||
+    { echo "FAIL: ENV: the emulator's lock screen couldn't be turned on (locksettings set-disabled false)"; exit 1; }
+  echo "emulator: lock screen on for this run (a swipe keyguard, no PIN); off again at exit"
+fi
 # focus: the resumed activities on every display (window-lock.sh resumed_activities; mCurrentFocus named a second
 # display's ConnectedPcPresentation 12-01 - a SKIP every run).
 focus() { resumed_activities; }
