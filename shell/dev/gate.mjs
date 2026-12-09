@@ -941,6 +941,64 @@ async function termTakeoverSameClientCheck() {
   ]);
 }
 
+/**
+ * In the page (index.html?termfeed: the mock has PowTerm's view, bridge.ts mockTermViews): a read-only tmux control
+ * session drawn by the native view - the pane's history and output fed to it (term.feed), never the client's lines;
+ * its size (term.size) not sent while read-only; take over on the same client (switch-client -r, refresh-client -C at
+ * the view's size, no second term.open); the view's keys (term.input) as send-keys -H; a new view fed everything again
+ * after a reset.
+ */
+async function termFeedCheck() {
+  const G = window.__gw;
+  const T = await G.mod("./ui/terminal.tsx");
+  if (!(await G.until(() => T.nativeFeeds(), 3000))) return ["nativeFeeds() never true with the mock's term.feed"];
+  const rec = window.__mockTermFeed;
+  const id = "tmux-feed-gate";
+  const t = await window.__tmuxFake(G, {
+    id,
+    command: "powos terms attach 'mac' 'gate' --control",
+    screen: (term) => ["hist one", ...Array(term.rows).fill("")],
+  });
+  const fed = () => (rec.feeds[id] ?? []).map((f) => f.data).join("");
+  await G.until(() => fed().includes("hist one"), 2000);
+  await t.emit("%output %5 \\015\\012live\n");
+  await t.wait(100);
+  window.__mockEvents.emit("term.size", { id, cols: 50, rows: 20 });
+  await t.wait(100);
+  const sizedReadOnly = t.cmds.some((x) => x.startsWith("refresh-client -C"));
+  t.cmds.length = 0;
+  t.opens = 0;
+  t.T.takeOverTerminal(id);
+  await t.wait(300);
+  const took = t.cmds.slice();
+  t.cmds.length = 0;
+  window.__mockEvents.emit("term.input", { id, data: btoa(String.fromCharCode(0x68, 0xc3, 0xa9, 0x0d)) });
+  await t.wait(100);
+  const typed = t.cmds.slice();
+  const first = fed();
+  // A new view (the slot gone, made again): everything the page keeps, after a reset.
+  delete rec.views[id];
+  const n = rec.feeds[id].length;
+  document.querySelector("div[style*='z-index:99999'], div[style*='z-index: 99999']").style.width = "380px";
+  await G.until(() => rec.feeds[id].length > n, 2000);
+  await t.wait(100);
+  const again = rec.feeds[id].slice(n);
+  const placed = (rec.views[id] ?? []).at(-1);
+  t.restore();
+  t.unmount();
+  t.T.closeTerminal(id);
+  return tmuxDiff([
+    ["the view placed as fed", placed?.fed, true],
+    ["control lines fed to the view", /%(output|begin|end|session)/.test(first), false],
+    ["the history and the live output fed", [first.includes("hist one"), first.includes("\r\nlive")], [true, true]],
+    ["a read-only client sized the window", sizedReadOnly, false],
+    ["take over's commands", took, ["display-message -p '#{client_readonly}'", "switch-client -r", "refresh-client -C 50,20"]],
+    ["term.open calls through the take over", t.opens, 0],
+    ["the view's keys", typed, ["send-keys -t '%5' -H 68 c3 a9 0d"]],
+    ["a new view fed again: reset first, then all kept", [again[0]?.reset, again.map((f) => f.data).join("").includes("hist one"), again.map((f) => f.data).join("").includes("live")], [true, true, true]],
+  ]);
+}
+
 /** In the page: a tmux session's 10000 lines of history all in the terminal's scrollback (SCROLLBACK, the seed). */
 async function termScrollbackCheck() {
   const G = window.__gw;
@@ -17330,6 +17388,16 @@ try {
           if (listed.length) return listed;
           await r.page.screenshot({ path: "/cache/term-picker.png" }).catch(() => {});
           return r.page.evaluate(termPickerCheck);
+        }),
+      ),
+    );
+  // A tmux control session drawn by PowTerm's native view through term.feed (ui/terminal.tsx Session.fed).
+  if (process.env.SHELL_PAGES !== "0")
+    runs.push(
+      open(browser, `${ORIGIN}/index.html?termfeed=1`, "term-feed", { width: 404, height: 900 }).then((r) =>
+        whenReady(r, async () => {
+          await r.page.evaluate(`window.__tmuxFake = ${tmuxFake}; window.tmuxDiff = ${tmuxDiff}`);
+          return r.page.evaluate(termFeedCheck);
         }),
       ),
     );

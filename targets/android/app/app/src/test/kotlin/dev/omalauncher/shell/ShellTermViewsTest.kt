@@ -48,4 +48,20 @@ class ShellTermViewsTest {
         assertNull(ShellTermViews.parseColor("rgb(1, 2, 3)"))
         assertNull(ShellTermViews.parseColor(null))
     }
+
+    @Test fun aFedViewsKeysWithoutTheEmulatorsReplies() {
+        // A fed view's input queue: typed keys, then a feed whose emulator answered DA and the cursor position
+        // between the markers (split over reads, a marker cut in two), then more keys. Only the keys reach the page.
+        val f = ShellTermViews.FedInput()
+        val enc = { s: String -> s.toByteArray(Charsets.UTF_8) }
+        val stream = enc("hé") + ShellTermViews.FedInput.REPLIES_FROM + enc("\u001b[?64;1;2c\u001b[5;1R") + ShellTermViews.FedInput.REPLIES_TO + enc("x\r")
+        val got = java.io.ByteArrayOutputStream()
+        for (cut in listOf(4, 1, 6, stream.size)) {
+            got.reset()
+            val g = ShellTermViews.FedInput()
+            stream.toList().chunked(cut).forEach { got.write(g.keys(it.toByteArray())) }
+            assertEquals("cut $cut", "héx\r", got.toString("UTF-8"))
+        }
+        assertEquals("", String(f.keys(ShellTermViews.FedInput.REPLIES_FROM + enc("\u001b[1;1R"))))
+    }
 }

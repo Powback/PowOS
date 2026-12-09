@@ -8,7 +8,7 @@
  */
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { closeSession, sessionView, takeOver } from "../state.ts";
-import { closeTerminal, takeOverTerminal, TerminalView, xtermDraws } from "./terminal.tsx";
+import { closeTerminal, nativeFeeds, takeOverTerminal, TerminalView, xtermDraws } from "./terminal.tsx";
 import { spring } from "./spring.ts";
 
 /** The grow and the shrink back (ms), as the drawer's settle. */
@@ -109,11 +109,12 @@ const id = (s: Opened) => `at-work:${s.host ?? "local"}:${s.plain ? "#shell" : s
  * read-write (takeOverTerminal) - its command never changes, so nothing reattaches. The pane's history is seeded into
  * this terminal's own scrollback, which a drag scrolls (TerminalView scroll) with nothing sent to the session.
  *
- * PowTerm's view (the phone's native terminal) draws a pty's bytes itself, not %output lines, so there: view-only is
- * `powos terms attach`'s redrawn view (no tmux client at all; this host's read-only client, `tmux attach -r`, dropped
- * every mouse report: a drag scrolled nothing), taken over this host's tmux directly, another's over its link.
+ * PowTerm's view (the phone's native terminal) is a control client too where the launcher takes term.feed: the page
+ * parses the lines and feeds the pane's bytes to the view (terminal.tsx TmuxSource, docs/research/term-feed-native-view.md).
+ * A launcher without it draws a pty's bytes itself, not %output lines, so there: view-only is `powos terms attach`'s
+ * redrawn view (no tmux client at all), taken over this host's tmux directly, another's over its link.
  */
-const control = xtermDraws;
+const control = () => xtermDraws() || nativeFeeds();
 
 const command = (s: Opened) => {
   const host = s.local || !s.host ? "local" : s.host;

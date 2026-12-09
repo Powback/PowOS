@@ -54,6 +54,7 @@ import type {
   AppLinks,
   AppWindow,
   QuickState,
+  TermPlace,
   TermState,
   ThemeChoice,
   GlassSource,
@@ -103,6 +104,7 @@ function termViews(call: <T = unknown>(method: string, ...args: unknown[]) => Pr
   if (host != null && host !== "android") return {};
   return {
     view: (id, place) => call<boolean>("term.view", id, place),
+    feed: (id, data, reset) => call("term.feed", id, data, reset),
     focus: (id, on) => call("term.focus", id, on),
     mods: (ctrl, alt) => call("term.mods", ctrl, alt),
     key: (id, name) => call("term.key", id, name),
@@ -1997,6 +1999,29 @@ function mockTerm(events: Events): Bridge["term"] {
       font: false,
       own: false,
     }),
+    ...(new URLSearchParams(location.search).has("termfeed") ? mockTermViews() : {}),
+  };
+}
+
+/**
+ * The gate's stand-in for PowTerm's native view (index.html?termfeed): term.view and term.feed recorded in
+ * window.__mockTermFeed ({ views: id -> places, feeds: id -> [{ data (bytes as text), reset }] }); view answers true
+ * the first time for an id (a new, empty view). The view's keys and size are the scene's to emit (term.input, term.size).
+ */
+function mockTermViews(): Partial<Bridge["term"]> {
+  const rec = { views: {} as Record<string, TermPlace[]>, feeds: {} as Record<string, { data: string; reset: boolean }[]> };
+  (window as unknown as { __mockTermFeed?: typeof rec }).__mockTermFeed = rec;
+  return {
+    view: async (id, place) => {
+      const fresh = !rec.views[id];
+      (rec.views[id] ??= []).push(place);
+      return fresh;
+    },
+    feed: async (id, data, reset) => {
+      (rec.feeds[id] ??= []).push({ data: new TextDecoder().decode(Uint8Array.from(atob(data), (c) => c.charCodeAt(0))), reset });
+    },
+    focus: async () => {},
+    mods: async () => {},
   };
 }
 

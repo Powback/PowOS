@@ -1,6 +1,8 @@
 # term.feed: tmux control mode for PowTerm's native terminal view
 
-Status: notes, not built (2026-12-09, after slice 4 of board task native-terminals-rebuilt-on-powterm-s-code-fit-w).
+Status: built (2026-12-09, slice 5 of board task native-terminals-rebuilt-on-powterm-s-code-fit-w): items 1-8 below
+except the phone check, which waits for the user's go to deploy. The notes are kept as the design; "Decided" at the end
+says what the open questions became.
 
 ## Where it stands
 
@@ -46,3 +48,26 @@ Status: notes, not built (2026-12-09, after slice 4 of board task native-termina
   already answers its programs.
 - OSC 52 and mouse reports: control mode carries no mouse. The view's own transcript scroll must stay local, as it
   does now for view-only sessions.
+
+## Decided (slice 5)
+
+- **Emulator replies are dropped, exactly.** A fed view's keys and its emulator's replies share Termux's input queue, so
+  `Slot.appendFed` writes a marker (`FF FE FD`) before each feed's `append` and another (`FF FE FC`) after it, and the
+  drain's `FedInput` drops what lies between. The replies are written synchronously inside `append` on the main thread,
+  and keys, IME text and paste are written on that same thread, so nothing typed can land between the markers. No key
+  writes those bytes (never valid UTF-8, and a legacy mouse report ends before a third byte). Dropping is right because
+  tmux is the terminal its programs talk to: it already answered their DA/cursor queries, and an answer sent through
+  `send-keys -H` would reach the program as typed text. A pattern filter on the page could not tell a cursor-position
+  reply from Shift+F3 (`ESC[1;2R`).
+- **Capability, not the bridge method.** The page and the APK ship apart, so `bridge.ts` having `feed` says nothing.
+  terminal.tsx asks `term.feed("", "", false)` once. An older launcher answers "no such call" and keeps the old commands.
+  session.tsx uses `control = xtermDraws() || nativeFeeds()`.
+- **Re-show.** `term.view` answers true when it made the slot anew. A fed session's page then feeds everything it keeps
+  (4 MiB, `FEED_KEEP`) after a reset. Feeds are batched once per animation frame in parts of 256 KiB.
+- **Size.** A fed session's tmux client is not sized until the view sends `term.size`, so the xterm's default 80x24 is
+  never sent.
+- **Left:** mouse tracking. When a pane program turns on mouse reporting, Termux sends a wheel as mouse reports, and
+  those go out as `send-keys -H`. So scrolling with the view's own transcript works only when the program does not track
+  the mouse. Phone check (later, through the verify queue): open an agent session view-only, scroll it, take over, type,
+  and confirm that the Mac's tmux shows the keys and the view shows no `%output` text.
+

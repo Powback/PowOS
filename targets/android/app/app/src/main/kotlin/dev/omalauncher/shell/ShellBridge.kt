@@ -1014,6 +1014,7 @@ class ShellBridge(
             // PowTerm's terminal over the page's element (ShellTermViews): place/look/touch mode, focus, the extra keys.
             "term.view" -> termViews.view(a.getString(0), a.getJSONObject(1))
             "term.unview" -> termViews.unview(a.getString(0))
+            "term.feed" -> termViews.feed(a.getString(0), a.getString(1), a.optBoolean(2))
             "term.focus" -> termViews.focus(a.getString(0), a.getBoolean(1))
             "term.mods" -> termViews.mods(a.getInt(0), a.getInt(1))
             "term.paste" -> termViews.paste(a.getString(0))

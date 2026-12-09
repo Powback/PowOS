@@ -40,6 +40,11 @@ import org.json.JSONObject
  * is appended to the emulator here ([output]); what the view sends (keys, IME text, mouse wheel, the emulator's
  * replies) leaves the session's input queue for the pty ([drain]). The pty follows the view's columns and rows.
  *
+ * Fed (a tmux control session's view, TermPlace.fed; docs/research/term-feed-native-view.md): the pty carries tmux's
+ * control lines, which the page parses - so the slot never gets the pty's bytes. The page feeds the pane's bytes
+ * ([feed]); the view's keys go to the page as "term.input" (which sends them as send-keys -H) and its size as
+ * "term.size" (refresh-client -C), with the emulator's own replies to terminal queries dropped ([FedInput]).
+ *
  * Where: the page places each slot over its terminal element (shell/ui/terminal.tsx `nativeView`): a view in the
  * page's parent, above the page. A slot in "page" mode hands every touch to the page as it was (a home tile's swipes,
  * its tap to focus); in "native" mode (focused, or a view-only session that scrolls) the touches are the terminal's.
@@ -67,26 +72,40 @@ class ShellTermViews(
     private var focused: String? = null
 
     init {
-        terminals.onOutput = { id, bytes -> slots[id]?.append(bytes) }
-        terminals.onRun = { id -> slots[id]?.restart() }
+        terminals.onOutput = { id, bytes -> slots[id]?.takeIf { !it.fed }?.append(bytes) }
+        terminals.onRun = { id -> slots[id]?.takeIf { !it.fed }?.restart() }
     }
 
     /**
      * Places terminal [id]'s view as the page's TermPlace [p] (shell/types.ts): the element's rect x,y,w,h (CSS px at
      * dpr), its text textPx CSS px, mode 0 hidden, 1 the page's touches, 2 the terminal's; bg the page's terminal
-     * background (#rrggbbaa); pinch: a pinch sizes the text.
+     * background (#rrggbbaa); pinch: a pinch sizes the text; fed: its bytes come from [feed] only. True: the view is
+     * new (empty), so a fed one's page feeds it all it keeps again.
      */
     fun view(
         id: String,
         p: JSONObject,
     ): Boolean {
         val dpr = p.getDouble("dpr").toFloat()
-        val slot = slots.getOrPut(id) { Slot(id) }
+        var made = false
+        val slot = slots.getOrPut(id) { Slot(id, p.optBoolean("fed")).also { made = true } }
         val px = { k: String -> (p.getDouble(k) * dpr).toFloat() }
         slot.place(px("x"), px("y"), px("w"), px("h"))
         slot.look(px("textPx"), p.optString("bg"), p.optBoolean("pinch", true))
         slot.mode(p.getInt("mode"))
-        return true
+        return made
+    }
+
+    /** A fed view's bytes ([base64]: the pane's, decoded by the page), after a clean screen when [reset]. */
+    fun feed(
+        id: String,
+        base64: String,
+        reset: Boolean,
+    ) {
+        val slot = slots[id]?.takeIf { it.fed } ?: return
+        if (reset) slot.restart()
+        val bytes = android.util.Base64.decode(base64, android.util.Base64.DEFAULT)
+        if (bytes.isNotEmpty()) slot.appendFed(bytes)
     }
 
     fun unview(id: String) {
@@ -191,6 +210,8 @@ class ShellTermViews(
     /** One terminal id's view and its emulator. Main thread. */
     private inner class Slot(
         val id: String,
+        /** A tmux control session's: bytes from the page ([feed]) only, keys and size to the page. */
+        val fed: Boolean,
     ) {
         private val sessionClient = SessionClient(this)
         val session =
@@ -216,7 +237,8 @@ class ShellTermViews(
             val parent = web.parent as? ViewGroup
             parent?.addView(frame, parent.indexOfChild(web) + 1, FrameLayout.LayoutParams(1, 1)) ?: Log.w(TAG, "$id: the page has no parent to put a terminal in")
             term.attachSession(session)
-            terminals.history(id)?.let(::append)
+            // A fed slot's history is the page's to feed: the pty's are control lines.
+            if (!fed) terminals.history(id)?.let(::append)
             colors()
             term.addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> main.post(::syncSize) }
             Thread(::drain, "powos-term-in[$id]").apply { isDaemon = true }.start()
@@ -273,6 +295,19 @@ class ShellTermViews(
             if (!removed) RemoteSessionBridge.append(session, bytes, bytes.size)
         }
 
+        /**
+         * The page's bytes, between [FedInput]'s markers in the input queue: what the emulator writes while it takes
+         * them is its replies to the program's queries (DA, cursor position, colours), which tmux already answered -
+         * sent as send-keys they'd reach the program as typed text. Keys can't land in between: they're written on this
+         * same (main) thread.
+         */
+        fun appendFed(bytes: ByteArray) {
+            if (removed) return
+            session.write(FedInput.REPLIES_FROM, 0, FedInput.REPLIES_FROM.size)
+            append(bytes)
+            session.write(FedInput.REPLIES_TO, 0, FedInput.REPLIES_TO.size)
+        }
+
         /** A new run of the shell (restarted): a clean screen, then its output. */
         fun restart() {
             session.emulator?.reset()
@@ -292,7 +327,13 @@ class ShellTermViews(
             main.postDelayed(resize, RESIZE_SETTLE_MS)
         }
 
-        private val resize = Runnable { session.emulator?.let { terminals.resize(id, it.mColumns, it.mRows) } }
+        private val resize =
+            Runnable {
+                val e = session.emulator ?: return@Runnable
+                // A fed slot's pty is the tmux client's: the page sizes it (refresh-client -C) once taken over.
+                if (fed) emit("term.size", JSONObject().put("id", id).put("cols", e.mColumns).put("rows", e.mRows))
+                else terminals.resize(id, e.mColumns, e.mRows)
+            }
 
         /** The theme's colours (PtyTerminal's), the background the page's. */
         fun colors() {
@@ -311,15 +352,26 @@ class ShellTermViews(
             return PtyTerminal.typeface(context, family) { term.setTypeface(typeface()) }
         }
 
-        /** The view's input (keys, IME text, wheel, the emulator's replies) to the pty, as PowTerm's Tab.drain. */
+        /**
+         * The view's input (keys, IME text, wheel, the emulator's replies) to the pty, as PowTerm's Tab.drain; a fed
+         * slot's to the page ("term.input", one per batch read), its replies dropped.
+         */
         private fun drain() {
             val buf = ByteArray(4096)
+            val replies = FedInput()
             while (true) {
                 val n = RemoteSessionBridge.readInput(session, buf)
                 if (n < 0) return
-                val bytes = buf.copyOf(n)
-                main.post { if (!removed) terminals.writeBytes(id, bytes) }
+                if (fed) toPage(replies.keys(buf.copyOf(n))) else toPty(buf.copyOf(n))
             }
+        }
+
+        private fun toPty(bytes: ByteArray) = main.post { if (!removed) terminals.writeBytes(id, bytes) }
+
+        private fun toPage(bytes: ByteArray) {
+            if (bytes.isEmpty()) return
+            val data = android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+            main.post { if (!removed) emit("term.input", JSONObject().put("id", id).put("data", data)) }
         }
 
         /** Termux's selection (its long press): the text between its handles, else null. */
@@ -638,6 +690,64 @@ class ShellTermViews(
             e: Exception,
         ) {
             Log.e(tag, "", e)
+        }
+    }
+
+    /**
+     * A fed slot's input queue, keys kept and the emulator's replies dropped: the replies are what lies between
+     * [REPLIES_FROM] and [REPLIES_TO] ([Slot.appendFed] writes them around each feed). The markers are bytes no key,
+     * IME text or paste writes (never in UTF-8, nor after a legacy mouse report's last byte); one split over two reads
+     * is held for the next. One per drain thread.
+     */
+    class FedInput {
+        private var inReplies = false
+        private var held = ByteArray(0)
+
+        fun keys(chunk: ByteArray): ByteArray {
+            val data = held + chunk
+            held = ByteArray(0)
+            val out = java.io.ByteArrayOutputStream(data.size)
+            var i = 0
+            while (i < data.size) {
+                when (val m = marker(data, i)) {
+                    NONE -> {
+                        if (!inReplies) out.write(data[i].toInt())
+                        i++
+                    }
+                    PARTIAL -> {
+                        held = data.copyOfRange(i, data.size)
+                        break
+                    }
+                    else -> {
+                        inReplies = m == FROM.toInt()
+                        i += MARK
+                    }
+                }
+            }
+            return out.toByteArray()
+        }
+
+        /** At [i] of [d]: no marker, a marker's start cut by the end of the read, or a marker (its last byte). */
+        private fun marker(
+            d: ByteArray,
+            i: Int,
+        ): Int {
+            val left = d.size - i
+            if (d[i] != M0 || (left >= 2 && d[i + 1] != M1)) return NONE
+            if (left < MARK) return PARTIAL
+            return if (d[i + 2] == FROM || d[i + 2] == TO) d[i + 2].toInt() else NONE
+        }
+
+        companion object {
+            private const val MARK = 3
+            private const val NONE = Int.MIN_VALUE
+            private const val PARTIAL = Int.MIN_VALUE + 1
+            private const val M0 = 0xFF.toByte()
+            private const val M1 = 0xFE.toByte()
+            private const val FROM = 0xFD.toByte()
+            private const val TO = 0xFC.toByte()
+            val REPLIES_FROM = byteArrayOf(M0, M1, FROM)
+            val REPLIES_TO = byteArrayOf(M0, M1, TO)
         }
     }
 

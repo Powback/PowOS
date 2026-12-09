@@ -1105,6 +1105,13 @@ export interface Bridge {
      * elsewhere: the page draws with xterm.js.
      */
     view?(id: string, place: TermPlace): Promise<boolean>;
+    /**
+     * A fed view's bytes ([place].fed): [data] (base64, the pane's decoded output) drawn after a [reset] when asked. Its
+     * keys come back as "term.input" {id, data} (base64; the emulator's own replies to terminal queries dropped: tmux
+     * answers its programs), its columns and rows as "term.size" {id, cols, rows}. view answers true when it made the
+     * view anew (empty: the page feeds all it keeps again). Absent from a launcher older than it.
+     */
+    feed?(id: string, data: string, reset: boolean): Promise<void>;
     /** The view's keys (the soft keyboard) on or off. */
     focus?(id: string, on: boolean): Promise<void>;
     /** The extra keys' sticky modifiers (0 off, 1 latched, 2 locked). */
@@ -1829,6 +1836,11 @@ export interface TermPlace {
   bg: string;
   /** A pinch sizes the text (no size of its own). */
   pinch: boolean;
+  /**
+   * A tmux control session's view: its bytes come only from term.feed (never the pty's, which are %output lines), its
+   * keys go out as "term.input" and its size as "term.size", both to the page (docs/research/term-feed-native-view.md).
+   */
+  fed?: boolean;
 }
 
 export interface TermStyle {

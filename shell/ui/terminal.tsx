@@ -39,6 +39,10 @@ import { TmuxControl, quote, sendKeysCommands } from "./tmux-control.ts";
  * holds as much as tmux's own default history-limit, 2000, five times over.
  */
 const SCROLLBACK = 10000;
+/** What a fed view's page keeps of the pane's bytes to feed a new view again (the seed's history and the output after). */
+const FEED_KEEP = 4 << 20;
+/** A feed's bytes per bridge message. */
+const FEED_PART = 256 << 10;
 /** A tap: shorter than a home tile's long press (which lifts it), and about still. */
 const TAP_MS = 400;
 const SLOP = 10;
@@ -53,10 +57,23 @@ const b64 = (bytes: Uint8Array) => {
   for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
   return btoa(s);
 };
+const concat = (parts: Uint8Array[]) => {
+  if (parts.length === 1) return parts[0];
+  const all = new Uint8Array(parts.reduce((a, p) => a + p.length, 0));
+  parts.reduce((at, p) => (all.set(p, at), at + p.length), 0);
+  return all;
+};
 const unb64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 
 /** PowTerm's terminal draws the terminals (the phone's host has term.view); false: xterm.js here. */
 let nativeTerms = !!powos.term?.view;
+/**
+ * PowTerm's view takes fed bytes (term.feed): asked once, as an APK older than this shell answers "no such call" (the
+ * page and the APK ship apart, so the bridge having the method says nothing). Until it answers: not.
+ */
+let feeds = false;
+if (nativeTerms && powos.term.feed) powos.term.feed("", "", false).then(() => (feeds = true), () => {});
+export const nativeFeeds = () => feeds;
 /** How often (frames) a shown native terminal checks that nothing of the page covers it. */
 const COVER_EVERY = 6;
 
@@ -255,7 +272,7 @@ class Session {
       return;
     }
     if (st.run !== this.run) {
-      this.term.reset();
+      this.clear();
       this.run = st.run;
       this.seen = 0;
     }
@@ -279,10 +296,10 @@ class Session {
   /**
    * What the host wrote lately, shown. A tmux control client's lines so far are replies and output of before: the
    * pane's history is asked for anew instead ([TmuxSource.seed]). PowTerm's view (the phone) draws the pty's bytes
-   * itself, so it has no tmux source yet.
+   * itself, unless it's [fed]: then the page parses the lines and feeds the view the pane's bytes.
    */
   private opened(st: TermState) {
-    this.tmux = isTmuxControl(this.command) && !nativeTerms ? new TmuxSource(this, /--write\b/.test(this.command ?? "")) : null;
+    this.tmux = isTmuxControl(this.command) && (!nativeTerms || this.fed) ? new TmuxSource(this, /--write\b/.test(this.command ?? "")) : null;
     if (this.tmux) this.seen = Math.max(this.seen, st.end);
     if (this.tmux && this.takenOver) void this.tmux.takeOver();
     else this.output(unb64(st.history), st.end);
@@ -292,16 +309,89 @@ class Session {
   private output(bytes: Uint8Array, end: number) {
     if (end <= this.seen) return;
     const start = end - bytes.length;
-    // PowTerm's view has the bytes from the host itself (ShellTerminals.onOutput).
-    if (nativeTerms) return void (this.seen = end);
+    // PowTerm's view has the bytes from the host itself (ShellTerminals.onOutput), a fed one from the tmux source.
+    if (nativeTerms && !this.tmux) return void (this.seen = end);
     const fresh = start < this.seen ? bytes.subarray(this.seen - start) : bytes;
     this.seen = end;
     if (this.tmux) return this.tmux.control.feed(fresh);
     this.draw(fresh);
   }
 
+  /**
+   * PowTerm's view draws this tmux control session from what the page feeds it (term.feed): the pane's bytes only,
+   * never the client's lines. The launcher's view must have feed (an older one draws the pty's bytes, %output text).
+   */
+  get fed() {
+    return nativeFeeds() && isTmuxControl(this.command);
+  }
+
+  /** A fed view's bytes: all of them since the last [clear] (capped), fed again to a new view ([refeed]). */
+  private fedLog: Uint8Array[] = [];
+  private fedBytes = 0;
+  /** Not fed yet (the next frame's), and whether the view is reset first. */
+  private fedPending: Uint8Array[] = [];
+  private fedReset = false;
+  private fedFrame = 0;
+  /** PowTerm's view has said its columns and rows (term.size): a fed session's size isn't the xterm's guess. */
+  nativeSized = false;
+
+  /** A clean screen (a new run, a seed from the history): xterm's, and a fed view's with its log. */
+  clear() {
+    this.term.reset();
+    if (!this.fed) return;
+    this.fedLog = [];
+    this.fedBytes = 0;
+    this.fedPending = [];
+    this.fedReset = true;
+    this.flushSoon();
+  }
+
+  /** Bytes to a fed view, kept for a new one; sent once a frame. */
+  private feedOut(bytes: Uint8Array) {
+    this.fedLog.push(bytes);
+    this.fedBytes += bytes.length;
+    while (this.fedBytes > FEED_KEEP && this.fedLog.length > 1) this.fedBytes -= this.fedLog.shift()!.length;
+    this.fedPending.push(bytes);
+    this.flushSoon();
+  }
+
+  /** The view is new (empty: term.view answered true): everything kept, after a reset. */
+  private refeed() {
+    this.fedPending = this.fedLog.slice();
+    this.fedReset = true;
+    this.flushSoon();
+  }
+
+  private flushSoon() {
+    if (this.fedFrame) return;
+    this.fedFrame = requestAnimationFrame(() => {
+      this.fedFrame = 0;
+      const all = concat(this.fedPending);
+      const reset = this.fedReset;
+      this.fedPending = [];
+      this.fedReset = false;
+      if (!all.length && !reset) return;
+      // In parts, a big history's base64 kept to a bridge message of its own each.
+      for (let i = 0; i === 0 || i < all.length; i += FEED_PART)
+        powos.term.feed!(this.id, b64(all.subarray(i, i + FEED_PART)), reset && i === 0).catch((e) => console.warn("term.feed", this.id, e));
+    });
+  }
+
+  /** A fed view's size (term.size): the tmux client takes it once taken over ([TmuxSource.resize]). */
+  nativeSize(cols: number, rows: number) {
+    this.nativeSized = true;
+    if (cols !== this.term.cols || rows !== this.term.rows) this.term.resize(cols, rows);
+    this.tmux?.resize(cols, rows);
+  }
+
+  /** A fed view's keys (term.input): as typed here, send-keys -H on the tmux client. */
+  nativeInput(bytes: Uint8Array) {
+    this.sendBytes(bytes);
+  }
+
   /** Bytes for the screen, the view held where a drag left it. */
   draw(bytes: Uint8Array | string) {
+    if (this.fed) return this.feedOut(typeof bytes === "string" ? utf8.encode(bytes) : bytes);
     this.term.write(bytes, () => {
       const b = this.term.buffer.active;
       if (this.held != null && b.viewportY !== Math.min(this.held, b.baseY)) this.term.scrollToLine(Math.min(this.held, b.baseY));
@@ -424,12 +514,14 @@ class Session {
     if (!nativeTerms) return false;
     const v = this.views[this.views.length - 1];
     const r = this.holder.getBoundingClientRect();
-    const place: TermPlace = { x: r.left, y: r.top, w: r.width, h: r.height, dpr: window.devicePixelRatio || 1, ...this.look, mode: this.nativeMode(v, r) };
+    const fed = this.fed;
+    const place: TermPlace = { x: r.left, y: r.top, w: r.width, h: r.height, dpr: window.devicePixelRatio || 1, ...this.look, mode: this.nativeMode(v, r), ...(fed && { fed }) };
     // Hidden, where it is doesn't matter (a tile under a sheet moving with the page isn't sent every frame).
     const next = JSON.stringify(place.mode === 0 && this.sent ? { ...place, x: 0, y: 0 } : place);
     if (next !== this.sent) {
       this.sent = next;
-      powos.term.view!(this.id, place).catch((e) => toXterm(e));
+      // A fed view made anew (true) is empty: it gets what the page keeps.
+      powos.term.view!(this.id, place).then((fresh) => fed && fresh && this.refeed(), (e) => toXterm(e));
     }
     return !!v;
   }
@@ -523,7 +615,7 @@ export class TmuxSource {
       const at = this.control.command("display-message -p '#{pane_id} #{cursor_x} #{cursor_y} #{pane_height}'");
       const [c, d] = await Promise.all([cap, at]);
       this.pane = d.ok ? (d.lines[0] ?? "").split(" ")[0] : null;
-      t.reset();
+      this.s.clear();
       if (c.ok) this.drawCapture(c.raw, d.lines[0] ?? "");
       const held = this.held ?? [];
       this.held = null;
@@ -572,6 +664,8 @@ export class TmuxSource {
 
   /** This client's size (tmux sizes the window to it: window-size latest). */
   resize(cols: number, rows: number, force = false) {
+    // A fed view's size is its own (term.size): never the xterm's default before it said.
+    if (this.s.fed && !this.s.nativeSized) return;
     if (!this.write || (!force && this.size === `${cols},${rows}`)) return;
     this.size = `${cols},${rows}`;
     void this.control.command(`refresh-client -C ${cols},${rows}`);
@@ -707,6 +801,9 @@ powos.on("term.data", (e: { id: string; run: number; data: string; end: number }
   // claude in this terminal asking for a login ("run /login"): the tile's native sign-in (claudesignin.tsx).
   watchTerminal(e.id, watchDecoder.decode(unb64(e.data)));
 });
+// A fed view's keys and size (ShellTermViews.kt, term.feed): to its tmux client.
+powos.on("term.input", (e: { id: string; data: string }) => sessions.get(e.id)?.nativeInput(unb64(e.data)));
+powos.on("term.size", (e: { id: string; cols: number; rows: number }) => sessions.get(e.id)?.nativeSize(e.cols, e.rows));
 powos.on("term.exit", (e: { id: string; run: number; code: number }) => sessions.get(e.id)?.exit(e));
 // Another theme: its colors are on the page's tokens a moment later (app.tsx), then in every terminal.
 powos.on("theme.changed", () => setTimeout(() => sessions.forEach((s) => s.restyle()), 50));
