@@ -4275,6 +4275,26 @@ html[data-sideways] .home.dock-right:not(.wide) > .bar { margin-right: var(--sid
    repainted `.page-under` and the AI panel at each snap (gate RS6 FAIL, 5x a drag). */
 .ww-shadow.sliced.ww-snapped .ww-s9-in { outline-color: var(--color-accent); }
 .webwindow.ww-resizing :is(.ww-grip, .ww-outline-size) { will-change: transform; }
+/* TB3 (webwindows.tsx barHold): through a resize drag the bar's surface is its ::before at one fixed width (the widest
+   the frame can reach), clipped by the bar's own overflow clip as the bar follows the frame; the bar paints nothing
+   itself, its label and controls are layers of their own (the controls follow the frame's edge by offset) - a move
+   repaints none of it. The surface is the lifted bar's (solid: LH1 above); a bar not lifted keeps its own. */
+.webwindow[data-lifted] > .webwindow-title.tile.ww-bar-held {
+  position: relative; background: none; border-color: transparent; box-shadow: none; overflow: clip; overflow-clip-margin: var(--frame);
+}
+.webwindow[data-lifted] > .webwindow-title.tile.ww-bar-held::before {
+  content: ""; position: absolute; z-index: -1; top: calc(-1 * var(--frame)); left: calc(-1 * var(--frame)); bottom: 0;
+  width: var(--ww-bar-w); box-sizing: border-box; pointer-events: none; will-change: transform;
+  background: var(--color-surface); border: var(--frame) solid var(--line); border-bottom-width: 0;
+  border-radius: var(--radius) var(--radius) 0 0; box-shadow: var(--lift);
+}
+.webwindow[data-lifted] > .webwindow-title.ww-bar-held > :is(.ww-title-label, .ww-controls-glass) { will-change: transform; }
+/* TB3: the size label's number changes repaint only its own small layer: a fixed box (tabular digits, room for
+   "9999 × 9999"), size/layout/paint contained, so a new number reflows and repaints nothing else. */
+.ww-outline-size {
+  contain: strict; box-sizing: content-box; width: 11ch; height: 20px; line-height: 20px; text-align: center;
+  white-space: nowrap; font-variant-numeric: tabular-nums;
+}
 .ww-tile-menu {
   position: absolute; top: 40px; right: 8px; z-index: 2; display: flex; flex-direction: column; min-width: 160px;
   padding: 6px; border-radius: var(--radius); box-shadow: var(--lift);

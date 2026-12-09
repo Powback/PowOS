@@ -9334,12 +9334,25 @@ function rs6Fails(by, vw, passes) {
   // RS8 (12-02: 120x at 31% of the page before): the dragged frame (the top one, `.focused`) draws no ring or edge of
   // its own while its shadow is a 9-slice (shell.css RS8): its content layer paints at the drag's edges only.
   const frame = [...by].filter(([k, v]) => !v.mask && /^div\.webwindow\b.*\.focused\b/.test(k) && v.n > LH1_EDGE * passes);
+  // TB3 (12-09: the bar 113x and its size label 122x over 120 moves): the title bar - its surface (the held `::before`),
+  // label and controls - paints at the drag's edges only (webwindows.tsx barHold: compositor-only through the drag);
+  // the size label repaints its own small layer only, at most once a move.
+  const bar = [...by].filter(([k, v]) => TB3_BAR(k) && v.n > TB3_EDGE * passes);
+  const label = [...by].filter(([k, v]) => /\bww-outline-size\b/.test(k) && (v.n > (RS5_MOVES + LH1_EDGE) * passes || v.max > vw * TB3_LABEL_MAX));
   return [
+    ...(bar.length ? [`TB3: the title bar repainted on resize moves: ${say(bar)} (want <= ${TB3_EDGE} a drag) - through a resize drag its surface is held at one width and clipped, its label and controls layers of their own (webwindows.tsx barHold, shell.css TB3)`] : []),
+    ...(label.length ? [`TB3: the size label painted more than its own small layer once a move: ${say(label)} (want <= ${RS5_MOVES + LH1_EDGE} a drag, <= ${TB3_LABEL_MAX * 100}% of the page: shell.css .ww-outline-size, contain: strict)`] : []),
     ...(frame.length ? [`RS8: the dragged frame repainted on resize moves: ${say(frame)} - its ring and edge belong to its shadow's 9-slice pieces (shell.css RS8), its grips and label to their own layers`] : []),
     ...(bad.length ? [`RS6: a resize move repainted page-wide content: ${say(bad)} - a move may repaint only the window's own layers and masks`] : []),
     ...(hole.length ? [`LH1: a resize move repainted page layers for the dragged window's hole: ${say(hole)} - lifted over home for the drag, its hole leaves the masks once (webwindows.tsx liftStart) and nothing under it repaints per move`] : []),
   ];
 }
+/** TB3: the title bar's layers (the bar, its held surface - a `::before`, the only one through a drag -, label, controls,
+ *  its tabs) and how often each may paint a drag (the hold, the lift's switch, the end: 7 over 2 passes on 12-09). */
+const TB3_BAR = (k) => /\b(webwindow-title|ww-title-label|ww-controls-glass|ww-controls|ww-tabs?)\b/.test(k) || k === "::before";
+const TB3_EDGE = 6;
+/** TB3: the size label's layer, at most this share of the page (1% on 12-09). */
+const TB3_LABEL_MAX = 0.02;
 /**
  * LH1 (11-11: the phone's traces after RS6 - each lower window's frame repainted its own content every move, 360x at
  * 16% of the page, and `.page-under`'s mask layer every move): the layers a hole that follows the dragged window

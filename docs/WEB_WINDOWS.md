@@ -373,6 +373,14 @@ frame of drag latency; measure it before turning it on for drags (animations fir
   and the reshape timer and the scroller top-crossing report go through it. Gate: forced 2-3 a drag -> 0. The size
   label's text is written only when its number changes. Left: the title bar's repaint a move (its width changes: compositor-only needs a bar sized once for
   the drag, clipped, controls translated) and the label's one repaint a move its number changes.
+  TB3 (12-09): the title bar is compositor-only through a resize drag. At the drag's start (webwindows.tsx `barHold`)
+  the bar's surface moves to its `::before` at one fixed width (the work area's, `--ww-bar-w`) under the bar's own
+  overflow clip; the bar paints nothing itself, its label keeps its start width, label and controls are layers of their
+  own (the controls follow the frame's edge by layer offset). A `clip-path` on the bar was tried first and measured: a
+  clip-path change repaints its element every move (113x), an ancestor's overflow clip does not. Lifted bars only (the
+  solid surface; LH1), which is every resize of the top window. The size label is a fixed box (`contain: strict`,
+  tabular digits): its own 1% layer, once a move its number changes. Gate `ww-resize-cost` asserts both (TB3: bar layers
+  <= 6 paints a drag - 113 -> 7 over two drags; label <= moves + edges and <= 2% of the page).
   Page side, 11-08 (RS5, gate `ww-resize-cost`, four windows, the top one's corner dragged; `GATE_PROFILE=1` prints the
   trace's self ms and style invalidations a move): renders read no layout per window (79 -> 11 reads a move); the
   windows under the dragged one no longer re-render for their masks (WebWindowsOn's `cutAll` writes them after the

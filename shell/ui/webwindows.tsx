@@ -2740,6 +2740,7 @@ function resizeStart(id: number) {
   unslice(id, webWins.peek().find((v) => v.id === id)); // SH1: never a slice left from an earlier drag
   if (!resizing.has(id)) holdLayout(true);
   resizing.set(id, { cw: -1, ch: -1, frame: 0, last: -Infinity, lastAt: -Infinity, steps: 0, reqs: 0 });
+  barHold(id);
   liftStart(id);
   glassDrags.add(id);
   glassDrag(true);
@@ -2756,6 +2757,7 @@ function resizeEnd(id: number) {
   if (!r) return;
   resizing.delete(id);
   holdLayout(false);
+  barFree(id);
   if (glassDrags.delete(id) && !glassDrags.size) glassDrag(false);
   unslice(id, webWins.peek().find((v) => v.id === id));
   // RS5c: the live frame committed (a new WebWin: the window's one render with it).
@@ -3708,6 +3710,7 @@ function resizeBy(id: number, s: Grab & { side: string; k: number }, e: PointerE
   if (pacing) pacing.steps++;
   showSnap(id, r, k, a);
   const next = { x: Math.round(r.x), y: Math.round(r.y), w: Math.round(r.w), h: Math.round(r.h) };
+  barFollow(id, next.w);
   if (resizeLive(id, next)) return;
   update(id, { ...next, restore: undefined });
   // SH1: a move that renders still moves a sliced shadow's pieces (its render keeps the slice's box: [WindowShadow]).
@@ -3823,6 +3826,48 @@ function unslice(id: number, w: WebWin | undefined) {
 function shadowBox(w: WebWin): Box {
   const b = frameBox(w);
   return { x: b.x - SHADOW_PAD, y: b.y - SHADOW_PAD, w: b.w + 2 * SHADOW_PAD, h: b.h + 2 * SHADOW_PAD };
+}
+
+/**
+ * TB3 (gate ww-resize-cost 12-09, RS6 line: the title bar repainted 113x over 120 resize moves - its width followed the
+ * frame's, so its background and edge were re-rastered every move): through a resize drag the bar is compositor-only.
+ * [barHold], once at the drag's start: the bar's surface (fill, edge, lift) is drawn by its `::before` at a fixed
+ * width, the widest the frame can reach (the work area's width, unscaled: `--ww-bar-w`), clipped by the bar's own
+ * overflow clip as the bar follows the frame; the bar itself paints nothing then, its label keeps the width it had (no
+ * ellipsis laid out again) and the label and controls are layers of their own - the controls follow the frame's right
+ * edge by their layer's offset, not a repaint (shell.css TB3). No style write per move ([barFollow] widens the held
+ * width only past it: a work area that grew); Preact's render never writes these properties, so a render mid-drag keeps
+ * them. [barFree] drops them at the drag's end (one repaint, with the commit render's).
+ */
+const barsHeld = new Map<number, { bar: HTMLElement; w: number }>();
+function barHold(id: number) {
+  const w = webWins.peek().find((v) => v.id === id);
+  const bar = document.querySelector<HTMLElement>(`.webwindow[data-wwid="${id}"] > .webwindow-title`);
+  if (!w || !bar || w.restore || barsHeld.has(id)) return;
+  const a = renderLayout().area;
+  const held = Math.max(fitted(w).w, Math.ceil((a.right - a.left) / (w.scale ?? 1)));
+  // The label keeps its width (read once, at the drag's start): its ellipsis isn't laid out again per move.
+  const label = bar.querySelector<HTMLElement>(":scope > .ww-title-label");
+  if (label) label.style.maxWidth = `${label.offsetWidth}px`;
+  bar.style.setProperty("--ww-bar-w", `${held}px`);
+  bar.classList.add("ww-bar-held");
+  barsHeld.set(id, { bar, w: held });
+}
+/** Window [id]'s held bar at frame width [fw] (frame px): wider than it was held for, held wider (one repaint). */
+function barFollow(id: number, fw: number) {
+  const h = barsHeld.get(id);
+  if (!h || fw <= h.w) return;
+  h.w = Math.ceil(fw);
+  h.bar.style.setProperty("--ww-bar-w", `${h.w}px`);
+}
+/** The drag's end: window [id]'s bar paints its own surface again. */
+function barFree(id: number) {
+  const h = barsHeld.get(id);
+  if (!h) return;
+  barsHeld.delete(id);
+  h.bar.style.removeProperty("--ww-bar-w");
+  h.bar.classList.remove("ww-bar-held");
+  h.bar.querySelector<HTMLElement>(":scope > .ww-title-label")?.style.removeProperty("max-width");
 }
 
 /** Windows resized live ([resizeLive]) since their drag began: [resizeEnd] commits them. */
