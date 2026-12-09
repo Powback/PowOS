@@ -61,12 +61,6 @@ internal class FrameSync(
      */
     val pageLag = LongArray(4)
 
-    /**
-     * N2 (docs/WEB_WINDOWS.md "Native-glued windows"): [ahead]'s applies by window draws between the PREDICTED page frame
-     * (the frame the geometry is for, one after the one that sent it) and the apply - 0 = on the draw that shows it.
-     */
-    val aheadLag = LongArray(4)
-
     /** Sum of (receipt - page frame) ms over [pageLag]'s applies: how long the message took to reach the host. */
     var receiptMs = 0.0
 
@@ -126,127 +120,6 @@ internal class FrameSync(
         val n = minOf(draws, RING.toLong()).toInt()
         while (since < n && drawAt[((draws - 1 - since) % RING).toInt()] > page) since++
         return since
-    }
-
-    /**
-     * N2, on the port's thread: geometry the page measured for its NEXT frame (a main-thread transition sampled one
-     * frame ahead, ui/webwindows.tsx ahead) - [id] sent from page frame k, for frame k+1 at [pageEpochMs]. The
-     * visual-state request is posted now, while frame k is still being committed, so it rides commit k+1 - the one
-     * that shows this geometry - and its callback runs right before the draw that shows it: [apply] lands on exactly
-     * that draw whatever the raster/activation time (where [next] guesses "the first draw after receipt"). Newest wins
-     * with [next]'s ids; never waits longer than [MAX_WAIT_MS] (applied then, as [bind]).
-     */
-    fun ahead(
-        id: Long,
-        cookie: Int,
-        pageEpochMs: Double,
-        apply: () -> Unit,
-    ) {
-        val page = pageEpochMs - (System.currentTimeMillis() - System.nanoTime() / 1e6)
-        val p = Pending(id, cookie, apply)
-        synchronized(this) { pending = p }
-        ui.post {
-            // How long before its frame's vsync the request went to the renderer: under ~0 it can't ride that commit.
-            if (!page.isNaN()) {
-                leadMs += page - System.nanoTime() / 1e6
-                leads++
-            }
-            val fire = { applyAhead(p, page) }
-            web.postVisualStateCallback(
-                id,
-                object : WebView.VisualStateCallback() {
-                    override fun onComplete(requestId: Long) = fire()
-                },
-            )
-            web.postDelayed({ fire() }, MAX_WAIT_MS)
-        }
-    }
-
-    /**
-     * N2, on the port's thread: the page's own measure of the frame it predicted with [ahead], which came out different
-     * (the page's frame ran late - the prediction assumed one period, 11-07 on the phone: dt 16.7 / 33 / 50 ms at 120 Hz
-     * against 8.3 - or a sub-pixel miss). That frame's commit is the one the pending [ahead]'s visual-state request
-     * rides, so this geometry takes the prediction's place on the same draw. Before, it went to [next] as a newer id:
-     * applied at once (on whatever draw came next) and the pending prediction dropped as older - of 341 predictions
-     * sent on the phone 4 were applied. When the prediction's draw already went: [next], as before.
-     */
-    fun correct(
-        id: Long,
-        cookie: Int,
-        pageEpochMs: Double,
-        apply: () -> Unit,
-    ) {
-        synchronized(this) {
-            val p = pending
-            if (p != null && !p.fired && p.id < id) {
-                Trace.endAsyncSection("$name f${p.id}", p.cookie)
-                p.id = id
-                p.cookie = cookie
-                p.apply = apply
-                corrected++
-                return
-            }
-        }
-        correctedLate++
-        next(id, cookie, pageEpochMs, apply)
-    }
-
-    /** An [ahead] waiting for its draw: its id, cookie and apply ([correct] replaces them until it fires). */
-    private class Pending(
-        var id: Long,
-        var cookie: Int,
-        var apply: () -> Unit,
-    ) {
-        var fired = false
-    }
-
-    /** The newest [ahead] (port thread writes, [correct] reads; guarded by this). */
-    private var pending: Pending? = null
-
-    /** [correct]s that took a pending prediction's place / that came after its draw (went to [next]). */
-    var corrected = 0L
-        private set
-    var correctedLate = 0L
-        private set
-
-    /** [ahead]s dropped because a newer frame was applied first (a [next] of a frame the page didn't predict). */
-    var aheadLost = 0L
-        private set
-
-    /**
-     * Sums over [ahead]: ms from posting its visual-state request to its frame's vsync ([leadMs], over [leads]), and
-     * from that vsync to the callback ([fireMs], over [aheadLag]'s count) - which commit the request rode, in ms.
-     */
-    var leadMs = 0.0
-        private set
-    var leads = 0L
-        private set
-    var fireMs = 0.0
-        private set
-
-    /** Main: [ahead]'s apply, once, unless a newer frame went first; counted into [aheadLag] from its frame [page]. */
-    private fun applyAhead(
-        p: Pending,
-        page: Double,
-    ) {
-        val (id, cookie, apply) =
-            synchronized(this) {
-                if (p.fired) return
-                p.fired = true
-                if (pending === p) pending = null
-                Triple(p.id, p.cookie, p.apply)
-            }
-        Trace.endAsyncSection("$name f$id", cookie)
-        if (id <= applied) {
-            aheadLost++
-            return
-        }
-        applied = id
-        if (!page.isNaN()) {
-            aheadLag[drawsSince(page).coerceAtMost(3)]++
-            fireMs += System.nanoTime() / 1e6 - page
-        }
-        apply()
     }
 
     /** On the port's thread: [id] arrived. The cookie for [bind]. */
@@ -313,7 +186,6 @@ internal class FrameSync(
         received = -1L
         applied = -1L
         staleSaid = false
-        synchronized(this) { pending = null }
     }
 
     /** [next] dropped page frame [id] as older than the last applied: said once per page (a missed [reset] shows). */

@@ -227,6 +227,9 @@ Done when: every window check gives a verdict (PASS or a named FAIL) within its 
   - Landed 11-10 (off): the host sends `w.ahead 1` only with `debug.powos.ww_ahead=1`; `ww-glue.sh` takes
     `WW_AHEAD=on|off` (the page's `__ww.aheadOn`, now readable) and reports home's rAF dt p50/p95 and missed vsyncs.
     JVM: `WebWindowsAheadTest.aheadIsOffByDefault`. The A/B (on vs off) is queued; the deletion waits for it.
+  - A/B 11-10: off is better (missed vsyncs 502 off vs 1554 on; 0.6 % of predictions hit their draw). Deleted 12-09:
+    the page's prediction, `FrameSync.ahead`/`correct`, the `w.ahead` offer and `debug.powos.ww_ahead`, gate
+    `webWindowAheadCheck`, `WebWindowsAheadTest`, `ww-glue.sh WW_AHEAD`; N2 ticked as removed in `docs/WEB_WINDOWS.md`.
 - [x] 1.4 **One writer for full-screen layers.** `apply()` (`WebWindows.kt:1688`) restates every full-screen window's
   layer (`fullLayer`, idempotent) at the end of each geometry transaction, so the last write on every draw is right.
   Then remove the 250/1,000/3,000 ms restate timers (`restateFull`, `FULL_RESTATE_MS`).

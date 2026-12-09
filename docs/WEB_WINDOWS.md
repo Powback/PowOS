@@ -184,7 +184,8 @@ counters on the phone at f1567 (`PowosWebWindows: w.f ... lag= pf= rx=`):
 | E. the app's buffer inside the WebView's compositor | a video/SurfaceTexture-style import | rejected: no WebView API to import a foreign buffer; a GPU copy and a frame of content latency per window; no direct scanout |
 | F. the layer under home's surface (today) | `powos-webwindows` at layer -1 under home's buffer, positioned by transactions merged into home's draw (`applyTransactionOnDraw`) | kept: the right structure; only WHEN each transaction lands is the question |
 
-**Chosen: A with N1 now, then C (N2).** The race on page switching is not the bridge: it is that the page switch runs on
+**Chosen: A with N1 now, then C (N2).** (12-09: C was built, measured worse on the phone, and removed - A with N1
+is what runs; see N2 below.) The race on page switching is not the bridge: it is that the page switch runs on
 the compositor thread while the window's geometry is measured on the main thread. N1 puts every motion that carries a
 window on the main thread, so the measured frame IS the committed frame and the existing next-draw binding holds for
 page switches too. N2 then removes the remaining activation-timing misses (pf 1-3: 13.8 %) by construction.
@@ -237,6 +238,13 @@ frame of drag latency; measure it before turning it on for drags (animations fir
     corrections; JVM `WebWindowsAheadTest`.
   Finger-driven motion still binds with `next` (pf0 86 %): N2b = finger frames one frame ahead (the touch's own
   prediction) once a0 is proven on the phone.
+  - [x] **N2 removed, 12-09 (`docs/WINDOWS_FIX_PLAN.md` 1.3)**: the 11-10 A/B on the phone (`ww-glue.sh` on vs off)
+    showed prediction OFF is better - missed vsyncs 502 off vs 1554 on, and 0.6 % of predictions hit their draw. Deleted:
+    `sendAhead`/`sampleAhead`/`scoreAhead` and `__ww.ahead`/`__ww.aheadOn` (page), `geometryChannel.ahead` and the
+    `w.ahead 1` offer (`apps/port.ts`, ShellNative), `FrameSync.ahead`/`correct`/`aheadLag` and the third `w.f` stamp
+    (`WebWindows.aheadKind`, `debug.powos.ww_ahead`), the host log's `ahead=`/`aheadfix=` fields, gate
+    `webWindowAheadCheck`, JVM `WebWindowsAheadTest`, `ww-glue.sh`'s `WW_AHEAD` A/B and `ahead` verdict. The glued path
+    is exactly the prediction-off path: every `w.f` goes to `FrameSync.next`. N2b is dropped with it.
 - [ ] **N3 - Linux popups as their own surfaces (S7)**: popups and override-redirect windows of a web window exported
   as their own surface ids, layers under the window's container (not its crop) with a positive layer, placed against
   the screen: a Steam menu longer than the window is no longer cut.

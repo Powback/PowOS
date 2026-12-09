@@ -11064,8 +11064,8 @@ async function lockFingerprintScene(r, label) {
  */
 /**
  * Fix plan 1.5 (docs/WINDOWS_FIX_PLAN.md): a frame's measure reads the root's tokens once (one getComputedStyle of
- * <html> per geometry(), not one per window) and walks document.getAnimations() once per send (N1's glue check and N2's
- * ahead shared), with three windows open and N2 on. Before: 3 root style reads a measure, 2 animation walks a send.
+ * <html> per geometry(), not one per window) and walks document.getAnimations() at most once per send (N1's glue
+ * check), with three windows open. Before: 3 root style reads a measure, 2 animation walks a send.
  * Put on the page as window.__wwMeasureOnce by ww-idle-tick's runner (page.evaluate sends one function's source).
  */
 async function measureOncePerFrame(el) {
@@ -11082,11 +11082,9 @@ async function measureOncePerFrame(el) {
     walks++;
     return ga.call(document);
   };
-  const ahead = window.__ww.aheadOn;
   try {
     window.__ww.geometry();
     if (roots > 1) fails.push(`1.5: ${roots} getComputedStyle(<html>) in one measure of 3 windows (want 1)`);
-    window.__ww.aheadOn = true;
     const sent = window.__ww.sent.length;
     walks = 0;
     el.style.translate = "12px 0px";
@@ -11097,7 +11095,6 @@ async function measureOncePerFrame(el) {
   } finally {
     window.getComputedStyle = gcs;
     document.getAnimations = ga;
-    window.__ww.aheadOn = ahead;
     el.style.translate = "";
   }
   return fails;
@@ -15875,52 +15872,6 @@ async function webWindowGlueAiCheck() {
   }
 }
 
-/**
- * N2: frame-ahead geometry. With the host's "w.ahead 1" (here the knob), each frame of a glued page switch also
- * measures the NEXT frame (the running transitions sampled one frame on) - the host binds it to the commit that shows
- * it. The prediction must be what the next frame then measures: over the switch and back, at least 10 predictions,
- * their median miss (largest number apart, px) under a quarter of the median frame-to-frame step and under 1 px.
- */
-async function webWindowAheadCheck() {
-  const S = await window.__gw.mod("./state.ts");
-  const W = await window.__gw.mod("./ui/webwindows.tsx");
-  const { glide, frame, fails, expect, track, pages, from } = window.__glue.setup(S);
-  const median = (v) => (v.length ? [...v].sort((a, b) => a - b)[Math.floor(v.length / 2)] : NaN);
-  const inline = track.style.transition;
-  track.style.removeProperty("transition");
-  try {
-    W.webWins.value = [{ id: 923, key: "a:gate.ahead", label: "Ahead", page: pages[from], x: 220, y: 160, w: 320, h: 260, live: true }];
-    await frame();
-    await frame();
-    window.__ww.aheadOn = true;
-    const a = window.__ww.ahead;
-    const [sent0, n0, fix0] = [a.sent, a.errors.length, a.corrections];
-    await glide(923);
-    // A frame that came off the period the prediction assumed (the gate's own load) moved further than a prediction of
-    // one period could know: that share (step x |dt - period| / dt) is taken off its miss; on the phone vsync is the period.
-    const k = a.errors.length - n0;
-    const rows = a.errors.map((e, i) => [e, a.steps[i], a.jitter[i], a.dts[i]]).slice(-k).filter(([e, st, , dt]) => Number.isFinite(e) && st > 0.5 && dt > 0);
-    const err = median(rows.map(([e, st, j, dt]) => Math.max(0, e - (st * j) / dt)));
-    const step = median(rows.map((v) => v[1]));
-    expect(rows.length >= 5, `ahead: ${rows.length} predicted frames to judge (want >= 5)`);
-    expect(a.sent - sent0 >= 10, `ahead: ${a.sent - sent0} frame-ahead geometries over a page switch and back (want >= 10)`);
-    // A predicted frame whose own measure differs goes as the prediction's correction (third stamp "2", FrameSync.correct
-    // puts it on the prediction's draw); as a plain newer frame it dropped the waiting prediction (phone 11-07: 4 of 341).
-    const missed = a.errors.slice(-k).filter((e) => e !== 0).length;
-    const fixes = a.corrections - fix0;
-    const stamped = window.__ww.sent.filter((l) => l.endsWith(" 2")).length;
-    expect(fixes >= missed && fixes <= k, `ahead: ${fixes} corrections for ${missed} of ${k} predicted frames that measured different (want each one)`);
-    expect(!fixes || stamped > 0, `ahead: ${fixes} corrections counted, none of the last "w.f" lines carries the stamp`);
-    expect(err < 1 && err <= step / 4, `ahead: predictions missed the next frame by ${err?.toFixed(2)} px (median, less the frame's own lateness), the frames step ${step?.toFixed(2)} px - want < 1 and <= a quarter`);
-    return fails;
-  } finally {
-    window.__ww.aheadOn = false;
-    W.webWins.value = [];
-    S.page.value = from;
-    track.style.transition = inline;
-  }
-}
-
 /** [webWindowGlueCheck]'s setup: the pages to switch between, and the switch itself, frame by frame. */
 function glueSetup(S) {
   const fails = [];
@@ -16948,7 +16899,7 @@ try {
             await r.page.reload().catch(() => {});
             await r.page.waitForFunction(() => window.__powosAlive === true, { timeout: READY_MS, polling: 50 }).catch(() => {});
           }
-          for (const step of [desktopReleaseCheck, desktopsCheck, desktopsEdge, dockTapCheck, appMenuCheck, webAppGrantsCheck, windowTouchCheck, webWindowCheck, PINCH_HELPERS, webWindowPinchCheck, TILE_HELPERS, webWindowTileInputCheck, webWindowTileLayoutCheck, DOCK_HELPERS, webWindowTileDockCheck, webWindowParkCheck, webWindowSnapGhostCheck, TAB_HELPERS, TAB_JUDGES, webWindowTabsCheck, webWindowResizeCheck, webWindowZoneKeepsHome, webWindowRegionsTiled, webWindowRegionsResized, webWindowClearAll, webWindowReloadCheck, webWindowStallCheck, webWindowGhostCheck, SY_HELPERS, SY_STEPS, webWindowSnapshotSync, GRAB_HELPERS, webWindowGrabCheck, dtHelpers, webDockToggleOne, webDockToggleHost, webDockTogglePage, webDockToggleMany, webDockToggleCell, webDockLaunchFull, webDrawerTapFull, ONE_HELPERS, webWindowOneInstance, webWindowBoundLate, webWindowOneLauncher, SF_HELPERS, webWindowSnapFill, webWindowRelaunch, webDockGroupCheck, WW_HELPERS, webWindowMaskCheck, GLUE_HELPERS, webWindowGlueCheck, webWindowGlueAiCheck, webWindowAheadCheck]) {
+          for (const step of [desktopReleaseCheck, desktopsCheck, desktopsEdge, dockTapCheck, appMenuCheck, webAppGrantsCheck, windowTouchCheck, webWindowCheck, PINCH_HELPERS, webWindowPinchCheck, TILE_HELPERS, webWindowTileInputCheck, webWindowTileLayoutCheck, DOCK_HELPERS, webWindowTileDockCheck, webWindowParkCheck, webWindowSnapGhostCheck, TAB_HELPERS, TAB_JUDGES, webWindowTabsCheck, webWindowResizeCheck, webWindowZoneKeepsHome, webWindowRegionsTiled, webWindowRegionsResized, webWindowClearAll, webWindowReloadCheck, webWindowStallCheck, webWindowGhostCheck, SY_HELPERS, SY_STEPS, webWindowSnapshotSync, GRAB_HELPERS, webWindowGrabCheck, dtHelpers, webDockToggleOne, webDockToggleHost, webDockTogglePage, webDockToggleMany, webDockToggleCell, webDockLaunchFull, webDrawerTapFull, ONE_HELPERS, webWindowOneInstance, webWindowBoundLate, webWindowOneLauncher, SF_HELPERS, webWindowSnapFill, webWindowRelaunch, webDockGroupCheck, WW_HELPERS, webWindowMaskCheck, GLUE_HELPERS, webWindowGlueCheck, webWindowGlueAiCheck]) {
             const problems = await r.page.evaluate(step).catch((e) => { throw new Error(`${step.name}: ${e.message}`); });
             if (problems.length) return problems;
           }

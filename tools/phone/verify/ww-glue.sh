@@ -19,16 +19,10 @@
 #          such frame = the app's layer a frame's travel behind its page)
 #   host   FrameSync's page-frame lag over the swipes ("pf=a/b/c/d" in the host's "w.f" log, the difference before ->
 #          after): reported as the share applied on the draw that shows its page frame (pf0); informative
-#   ahead  N2's frame-ahead applies over the run ("ahead=a/b/c/d", FrameSync.ahead): >= 99 % on the draw that shows
-#          their frame (a0), when 20+ of them ran (an APK without N2 has none: reported, not failed)
 #   resize gfxinfo over the edge drag: janky frames <= 5 % (Android's own frame stats for home's window)
 # Steam (informative): KWin's "also draws override-redirect" lines (0062) - its menus drawn into its window.
 # raf    (informative) home's rAF frame times over the swipes: p50/p95/max dt and missed vsyncs (dt > 1.5 periods).
-# A/B of N2 (docs/WINDOWS_FIX_PLAN.md 1.3): WW_AHEAD=on|off sets the page's frame-ahead (`__ww.aheadOn`) for the run and
-# puts it back after; unset leaves it as the host offered it (off unless debug.powos.ww_ahead=1). Compare pf0, raf and
-# the resize's janky % of an "on" and an "off" run:
-#   queue.sh add ww-glue-ahead-on  env WW_AHEAD=on  tools/phone/verify/ww-glue.sh
-#   queue.sh add ww-glue-ahead-off env WW_AHEAD=off tools/phone/verify/ww-glue.sh
+# N2 (frame-ahead prediction) was removed 12-09 after this check's 11-10 A/B (docs/WEB_WINDOWS.md N2): no knob left.
 set -uo pipefail
 T=$(cd "$(dirname "$0")/.." && pwd)
 . "$T/verify/ww-lib.sh"
@@ -42,10 +36,9 @@ fail=0
 say() { echo "$*"; }
 bad() { echo "FAIL $*"; fail=1; }
 
-pf() { "$adb" shell 'logcat -d -s PowosWebWindows:I' | grep -oE "${1:-pf}=[0-9]+/[0-9]+/[0-9]+/[0-9]+" | tail -1 | cut -d= -f2; }
+pf() { "$adb" shell 'logcat -d -s PowosWebWindows:I' | grep -oE "pf=[0-9]+/[0-9]+/[0-9]+/[0-9]+" | tail -1 | cut -d= -f2; }
 since=$("$adb" shell 'date +%m-%d\ %H:%M:%S.000' | tr -d '\r')
 pf0=$(pf)
-ah0=$(pf ahead)
 
 # setup_window: a web window on home's page - the one shown, else one this opens (OPENED, closed on exit).
 OPENED="" OPENED_PROC=""   # only an app that wasn't running is ever opened (ww_running), so its process is ours
@@ -53,10 +46,7 @@ closeup() { [ -n "$OPENED" ] || return 0
   ww_close "$OPENED"; sleep 1.5
   ww_us "pkill -x '$OPENED_PROC'; true" >/dev/null   # the app this started: its process too
   say "closed $OPENED ($OPENED_PROC): this check opened it"; OPENED=""; }
-AH_WAS=""
-# The N2 knob put back as it was before the run (WW_AHEAD), then the window this check opened closed.
-restore_ahead() { [ -n "$AH_WAS" ] || return 0; ev "(window.__ww.aheadOn=$([ "$AH_WAS" = true ] && echo true || echo false),'ok')" >/dev/null; AH_WAS=""; }
-trap 'restore_ahead; closeup' EXIT
+trap closeup EXIT
 setup_window() { local a key why
   rects=$(ev "$WWRECTS")
   [ -n "$rects" ] && [ "$rects" != null ] && { say "a web window on home's page already: $rects"; return 0; }
@@ -88,14 +78,7 @@ if [ "${1:-}" != --read ]; then
   [ -n "$at" ] || { echo "SKIP no empty spot on home's page to swipe from"; exit 3; }
   read -r x y <<<"$at"
   say "swipe from $x,$y (windows at $rects)"
-  case "${WW_AHEAD:-}" in
-    on|off) AH_WAS=$(ev "String(window.__ww.aheadOn)")
-      ev "(window.__ww.aheadOn=$([ "$WW_AHEAD" = on ] && echo true || echo false),String(window.__ww.aheadOn))" >/dev/null
-      say "N2 frame-ahead: $WW_AHEAD for this run (A/B)" ;;
-    "") say "N2 frame-ahead: as the host offered it (WW_AHEAD unset)" ;;
-    *) echo "FAIL WW_AHEAD=$WW_AHEAD (on|off)"; exit 1 ;;
-  esac
-  # Home's rAF times over the swipes (informative): the page's own frame pacing, ahead on or off.
+  # Home's rAF times over the swipes (informative): the page's own frame pacing.
   ev "(()=>{const s=window.__wwDt=[];let l=0;window.__wwDtStop=false;const f=t=>{if(l)s.push(t-l);l=t;if(!window.__wwDtStop&&s.length<4000)requestAnimationFrame(f)};requestAnimationFrame(f);return 'ok'})()" >/dev/null
   "$adb" shell "input swipe $x $y $((x - 900)) $y 220"
   sleep 1.5
@@ -107,7 +90,7 @@ if [ "${1:-}" != --read ]; then
   "$adb" shell "input swipe $x $y $((x - 900)) $y 220"
   sleep 1.5
   raf=$(ev "(()=>{window.__wwDtStop=true;const s=[...(window.__wwDt||[])].sort((a,b)=>a-b);if(s.length<10)return 'too few frames ('+s.length+')';const q=p=>s[Math.min(s.length-1,Math.floor(p*s.length))].toFixed(1),per=Math.min(...s.filter(v=>v>4))||16.7,miss=s.filter(v=>v>1.5*per).length;return 'n='+s.length+' dt p50 '+q(0.5)+' p95 '+q(0.95)+' max '+s.at(-1).toFixed(1)+' ms, missed vsyncs '+miss+' (period ~'+per.toFixed(1)+' ms)'})()")
-  say "raf: ${raf:-none} (N2 ${WW_AHEAD:-as offered})"
+  say "raf: ${raf:-none}"
   # The resize: the top window's bottom-right grab, 300 px out and back, 1.2 s each, with home's frame stats reset.
   read -r l t r b <<<"$(echo "${rects##*,}")"
   "$adb" shell "dumpsys gfxinfo $PKG reset" >/dev/null
@@ -132,20 +115,6 @@ if [ "${1:-}" != --read ]; then
     bad "page: a motion moved the window off the main thread, or none was 10+ frames: $(echo "$lines" | tr '\n' ';')"
 fi
 pf1=$(pf)
-ah1=$(pf ahead)
-if [ -n "$ah1" ]; then
-  verdict=$(python3 -c "
-a=[int(v) for v in ('${ah0:-0/0/0/0}').split('/')]; b=[int(v) for v in '$ah1'.split('/')]; d=[y-x for x,y in zip(a,b)]; n=sum(d)
-print('%d %s %.1f' % (n, '/'.join(map(str,d)), 100.0*d[0]/n if n else 0))")
-  read -r an ad apct <<<"$verdict"
-  say "ahead: $an frame-ahead applies, a0..3 = $ad ($apct% on the draw that shows their frame)"
-  # N2's timing (FrameSync): corrections on the prediction's draw / after it, predictions lost to a newer frame, ms from
-  # the request to its frame's vsync (lead: under ~0 it can't ride that commit) and from that vsync to the callback.
-  say "ahead timing: $("$adb" shell 'logcat -d -s PowosWebWindows:I' | grep -oE 'aheadfix=[0-9/]+ aheadlost=[0-9]+ aheadlead=[-0-9.]+ms aheadfire=[-0-9.]+ms' | tail -1) (totals since the app started)"
-  [ "${1:-}" != --read ] && [ "$an" -ge 20 ] && awk -v p="$apct" 'BEGIN{exit !(p < 99)}' && bad "ahead: $apct% on their frame's draw (want >= 99)"
-else
-  say "ahead: no ahead= counters (an APK without N2)"
-fi
 if [ -n "$pf0" ] && [ -n "$pf1" ]; then
   python3 -c "
 a=[int(v) for v in '$pf0'.split('/')]; b=[int(v) for v in '$pf1'.split('/')]; d=[y-x for x,y in zip(a,b)]; n=sum(d)

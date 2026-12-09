@@ -2781,8 +2781,8 @@ let lastResize: { id: number; steps: number; reqs: number } | null = null;
 
 /**
  * Page frames each lift switch overlaps (the hole kept after the lift, the lift kept after the hole is back).
- * HACK: a frame count, not a confirmation - FrameSync applies a "w.f" on the draw of its page frame, but N2's
- * predicted frames and a late page can put it a frame or two off. Real fix: the host acks the page frame its lift
+ * HACK: a frame count, not a confirmation - FrameSync applies a "w.f" on the draw of its page frame, but a late
+ * page can put it a frame or two off. Real fix: the host acks the page frame its lift
  * landed on ("webwindows.lifted <id> <frame>"), and the hole switches on that.
  */
 const LIFT_FRAMES = 3;
@@ -2969,17 +2969,6 @@ const sent: string[] = [];
   get lastResize() {
     return lastResize;
   },
-  /** N2: frame-ahead lines sent, and per frame how far the next frame's own measure was from the prediction (px). */
-  get ahead() {
-    return aheadStats;
-  },
-  /** N2 without a host (the gate), or an A/B run (ww-glue.sh WW_AHEAD): compute and keep the frame-ahead geometry. */
-  get aheadOn() {
-    return geometryChannel.ahead;
-  },
-  set aheadOn(on: boolean) {
-    geometryChannel.ahead = on;
-  },
   /** N1: the motions measured so far (frames sent, and those a compositor-run animation moved a window in). */
   get glue() {
     return { ...glue, last: lastGlue };
@@ -3162,8 +3151,8 @@ for (const type of ["resize", "scroll", "pointerup", "pointercancel"] as const) 
 visualViewport?.addEventListener("resize", markDirty);
 
 /**
- * Fix plan 1.5: document.getAnimations() once per [send] - [glueFrame] (N1's off-thread check) and [sendAhead] (N2)
- * both walk it; null outside a send (read fresh).
+ * Fix plan 1.5: document.getAnimations() at most once per [send] ([glueFrame], N1's off-thread check); null outside a
+ * send (read fresh).
  */
 let animsSeen: Animation[] | null = null;
 function frameAnimations(): Animation[] {
@@ -3180,7 +3169,7 @@ function send(ts: number) {
   }
 }
 
-/** [send]'s body: measure, send when changed, then N2's frame ahead. */
+/** [send]'s body: measure, send when changed. */
 function sendFrame(ts: number) {
   const g = geometry();
   if (g !== lastGeometry) {
@@ -3190,13 +3179,7 @@ function sendFrame(ts: number) {
     const now = Date.now();
     // Two stamps (wall-clock ms): the rAF's frame time, and now - the send - so the host splits its "rx=" into the page's
     // own share (vsync to this send: rAF scheduling and measuring) and the hop to the host.
-    // N2: a frame the last one predicted (sendAhead), measured different from the prediction (its frame came late, a
-    // sub-pixel miss), is that prediction's CORRECTION (third stamp "2"): the host puts it on the draw the prediction
-    // waits for (FrameSync.correct), as this frame's commit is the one that request rides. Sent as a plain newer frame it
-    // was applied at once and the waiting prediction dropped (phone 11-07: 341 predictions sent, 4 applied).
-    const fix = predicted != null && geometryChannel.ahead ? " 2" : "";
-    if (fix) aheadStats.corrections++;
-    const line = `w.f ${id} ${g} ${(now - (performance.now() - ts)).toFixed(2)} ${now}${fix}`;
+    const line = `w.f ${id} ${g} ${(now - (performance.now() - ts)).toFixed(2)} ${now}`;
     sent.push(line);
     if (sent.length > 120) sent.shift();
     glueFrame();
@@ -3205,107 +3188,6 @@ function sendFrame(ts: number) {
       sendGeometry(line);
     }
   }
-  sendAhead(ts, g);
-}
-
-// ---- N2: geometry one frame ahead, bound to the commit that shows it --------------------------------------------
-// docs/WEB_WINDOWS.md "Native-glued windows" N2. FrameSync.next applies a "w.f" on the first window draw after it
-// arrives - right only when the page's commit is ready by then (pf0 86 % on the phone, 11-07). A visual-state
-// request names the draw exactly, but it reaches the renderer after the commit that sent it: it rides the NEXT one.
-// So while only main-thread transitions move windows (N1's glued slides; no finger, no resize drag - their next frame
-// isn't known yet) the page also sends the geometry of its NEXT frame - each running transition sampled one frame
-// on (currentTime + the frame's period, then put back) - with a third stamp "1": the host posts its visual-state
-// request now, it rides that next commit, and the layer moves on exactly the draw that shows it. The next frame's own
-// measure, when it matches, sends nothing more; when it doesn't (a finger came), it goes out as a normal "w.f" and,
-// being newer, wins.
-
-/** Pointers down anywhere on the page: a finger drives the next frame, it can't be sampled ahead. */
-const downs = new Set<number>();
-addEventListener("pointerdown", (e) => downs.add(e.pointerId), true);
-for (const type of ["pointerup", "pointercancel"] as const) addEventListener(type, (e) => downs.delete(e.pointerId), true);
-/** The page's frame period (ms), from its rAF times. */
-let period = 1000 / 60;
-let lastTs = 0;
-/** The last frame-ahead geometry, and how the next frame's own measure matched it (gate: `__ww.ahead`). */
-let predicted: string | null = null;
-const aheadStats = { sent: 0, corrections: 0, errors: [] as number[], steps: [] as number[], jitter: [] as number[], dts: [] as number[] };
-let previous: string | null = null;
-
-/** The largest difference between two geometry strings' numbers (their words in the same order), or Infinity. */
-function geometryDiff(a: string, b: string): number {
-  const x = a.split(" ");
-  const y = b.split(" ");
-  if (x.length !== y.length) return Infinity;
-  let d = 0;
-  for (let i = 0; i < x.length; i++) {
-    const u = Number(x[i]);
-    const v = Number(y[i]);
-    if (Number.isFinite(u) && Number.isFinite(v)) d = Math.max(d, Math.abs(u - v));
-    else if (x[i] !== y[i]) return Infinity;
-  }
-  return d;
-}
-
-/** The running transitions that carry a window, when ALL of them run on the main thread (registered properties). */
-function aheadAnimations(): CSSTransition[] | null {
-  const out: CSSTransition[] = [];
-  for (const a of frameAnimations()) {
-    if (a.playState !== "running") continue;
-    const t = (a.effect as KeyframeEffect | null)?.target;
-    if (!t || !carriesWindow(t)) continue;
-    if (!(a instanceof CSSTransition) || !a.transitionProperty.startsWith("--")) return null;
-    out.push(a);
-  }
-  return out.length ? out : null;
-}
-
-/** [send]'s second half: this frame's measure [g] checked against the last prediction, then the next frame's sent. */
-function sendAhead(ts: number, g: string) {
-  scoreAhead(ts, g);
-  const anims = geometryChannel.ahead && !downs.size && !resizing.size ? aheadAnimations() : null;
-  if (!anims) return;
-  const next = sampleAhead(anims);
-  predicted = next;
-  // The next frame's own measure compares against this; equal, it isn't sent again.
-  lastGeometry = next;
-  aheadStats.sent++;
-  const now = Date.now();
-  const line = `w.f ${nextFrameId()} ${next} ${(now - (performance.now() - ts) + period).toFixed(2)} ${now} 1`;
-  if (native.value) sendGeometry(line);
-}
-
-/** This frame (rAF time [ts], measured [g]) against the last prediction: its miss, its step, how late the frame came. */
-function scoreAhead(ts: number, g: string) {
-  const dt = lastTs ? ts - lastTs : period;
-  if (predicted != null) {
-    aheadStats.errors.push(geometryDiff(predicted, g));
-    aheadStats.steps.push(previous != null ? geometryDiff(previous, g) : NaN);
-    // The frame came this far off the period the prediction assumed (a page's own jank: the miss is that, not N2's).
-    aheadStats.jitter.push(Math.abs(dt - period));
-    aheadStats.dts.push(dt);
-  }
-  if (aheadStats.errors.length > 240) trimAhead();
-  if (lastTs) period = Math.min(34, Math.max(4, 0.8 * period + 0.2 * dt));
-  lastTs = ts;
-  previous = g;
-  predicted = null;
-}
-
-/** The oldest of [aheadStats]' rows dropped (each list one row per predicted frame). */
-function trimAhead() {
-  for (const v of [aheadStats.errors, aheadStats.steps, aheadStats.jitter, aheadStats.dts]) v.shift();
-}
-
-/** The geometry one frame on: each of [anims] moved on by the period, measured, put back. */
-function sampleAhead(anims: CSSTransition[]): string {
-  const at = anims.map((a) => Number(a.currentTime));
-  anims.forEach((a, i) => {
-    const end = Number(a.effect?.getComputedTiming().endTime ?? 0);
-    a.currentTime = Math.min(at[i] + period, end - 0.01);
-  });
-  const next = geometry();
-  anims.forEach((a, i) => (a.currentTime = at[i]));
-  return next;
 }
 
 function kick() {
