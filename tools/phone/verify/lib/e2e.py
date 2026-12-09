@@ -616,6 +616,10 @@ class Journey:
         c.log(f"started from: {top.strip() or '?'}")
         kg = lambda: "true" in p.shell("dumpsys window policy | grep -m1 -E mIsShowing=").out  # noqa: E731
         if kg():
+            # A PIN phone (the OnePlus since 12-03): the dismiss would raise the PIN pad over the lock face and leave it
+            # there (LockFace "face covered"); the PIN is the user's - nothing touched, not judged.
+            if p.pin_locked():
+                c.env("not judged: the phone is locked with a PIN (never entered) - the journey needs it unlocked by the user")
             p.shell("wm dismiss-keyguard")
             if not self.until(lambda: not kg(), lambda v: v, 4)[0]:
                 c.env("the keyguard didn't go (a PIN?) - stopping")

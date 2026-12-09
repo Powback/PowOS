@@ -253,6 +253,18 @@ release_pkgs() {
 #   resumed on the phone's screen, is never seen. The whole dump is read on the Mac (no grep -m1 closing adb's pipe).
 # wait_lockface [s=8]: up to s seconds for PowosLockActivity among them (without root the face comes as a full-screen
 #   intent a moment after the screen-off start is refused, LockFace.kt FSI_AFTER_MS); rc 1 when it never came.
+# pin_locked: rc 0 when the keyguard is up AND secure - a PIN/pattern/password (the OnePlus has a PIN since 12-03): the
+#   current user's deviceLocked=1 in `dumpsys trust` (Android sets it only for a secure keyguard that shows), or the
+#   policy's keyguard state "secure=true" with "showing=true". Nothing a check may dismiss: `wm dismiss-keyguard` only
+#   raises the PIN pad (it covers the lock face and stays up), and the PIN is the user's - never entered, never asked.
+#   Both dumps are read whole on the Mac (no grep -m1 closing adb's pipe: "Failed to write while dumping").
+pin_locked() {
+  local t w
+  t=$("${A:-tools/phone/adb.sh}" shell "dumpsys trust" </dev/null 2>/dev/null | tr -d '\r')
+  grep -qE '\(current\).*deviceLocked=1' <<<"$t" && return 0
+  w=$("${A:-tools/phone/adb.sh}" shell "dumpsys window policy" </dev/null 2>/dev/null | tr -d '\r')
+  grep -qE '^ *showing=true' <<<"$w" && grep -qE '^ *secure=true' <<<"$w"
+}
 resumed_activities() { "${A:-tools/phone/adb.sh}" shell "dumpsys activity activities" </dev/null 2>/dev/null | tr -d '\r' | grep -E 'ResumedActivity' | sed 's/^ *//' | sort -u | tr '\n' ' '; }
 wait_lockface() {
   local i

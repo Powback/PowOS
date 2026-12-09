@@ -358,6 +358,15 @@ class Phone:
         w, h = self.size()
         return {(2268, 2440): "inner", (2440, 2268): "inner", (1116, 2484): "cover", (2484, 1116): "cover"}.get((w, h), "")
 
+    def pin_locked(self):
+        """The keyguard up AND secure - a PIN/pattern/password (window-lock.sh pin_locked: the current user's
+        deviceLocked=1 in `dumpsys trust`, or the policy's keyguard "showing=true" + "secure=true"). `wm dismiss-keyguard`
+        then only raises the PIN pad over the lock face and leaves it up; the PIN is the user's, never entered."""
+        if re.search(r"\(current\).*deviceLocked=1", self.shell("dumpsys trust").out):
+            return True
+        w = self.shell("dumpsys window policy").out
+        return bool(re.search(r"(?m)^ *showing=true", w) and re.search(r"(?m)^ *secure=true", w))
+
     def front(self):
         """The resumed activity's component ("pkg/.Activity"), or ''."""
         m = re.search(r"(?:mResumedActivity|topResumedActivity)[:=].*? (\S+/\S+)", self.shell("dumpsys activity activities").out)
@@ -385,6 +394,9 @@ class Phone:
                     return False, f"needs the {screen} screen (on '{self.screen()}' after cmd device_state)"
         if page == "home":
             if not self.front().startswith(self.HOME):
+                # A PIN phone's keyguard isn't dismissed (it would leave the PIN pad up): home can't be reached.
+                if self.pin_locked():
+                    return False, "the phone is locked with a PIN (never entered) - home can't be reached"
                 self.shell("cmd statusbar collapse; wm dismiss-keyguard; am start -a android.intent.action.MAIN "
                            "-c android.intent.category.HOME -p com.powos.app")
             if not self.wait(lambda: self.front().startswith(self.HOME), timeout):

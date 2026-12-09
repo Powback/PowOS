@@ -105,6 +105,12 @@ elif me == "dumpsys":
     elif w == "battery": out.append(f"  AC powered: {'true' if st['charging'] else 'false'}\n  USB powered: false")
     elif w == "media_session": out.append(f"    state=PlaybackState {{state={3 if st.get('playing') else 2}, position=0}}")
     elif w == "power": out.append(f"  mWakefulness={st['power']}")
+    # The keyguard (st "keyguard": none | swipe | pin): Android's trust dump (deviceLocked=1 only for a secure one that
+    # shows) and the policy's keyguard state.
+    elif w == "trust": out.append(f" User \"Owner\" (id=0, flags=0xc13) (current): trusted=0, trustManaged=0, deviceLocked={int(st.get('keyguard') == 'pin')}, strongAuthRequired=0x0")
+    elif w == "window" and a[1:2] == ["policy"]:
+        kg = st.get("keyguard", "none")
+        out.append(f"  KeyguardServiceDelegate\n    showing={'true' if kg != 'none' else 'false'}\n    secure={'true' if kg == 'pin' else 'false'}")
     elif w == "activity": out.append(f"  mResumedActivity: ActivityRecord{{1 u0 {st['front']} t1}}" if st.get("front") else "")
     elif w == "input_method": out.append(f"  mInputShown={'true' if st.get('ime_shown') else 'false'}")
     elif w == "notification":
@@ -152,6 +158,11 @@ elif me == "logcat":
     if "-T" in a: m = a[a.index("-T") + 1]; lines = [l for l in lines if l[:18] >= m]
     if "-s" in a: tags = a[a.index("-s") + 1:]; lines = [l for l in lines if any(f" {t}:" in l for t in tags)]
     out += lines
+elif me == "wm" and a[:1] == ["dismiss-keyguard"]:  # a swipe keyguard goes; a PIN one raises its pad (recorded)
+    st.setdefault("input", []).append("wm dismiss-keyguard")
+    if st.get("keyguard") == "swipe": st["keyguard"] = "none"
+    elif st.get("keyguard") == "pin": st["pin_pad"] = True
+    save()
 elif me == "wm" and a[:1] == ["size"]:
     out.append(f"Physical size: {st['size']}")
 elif me == "cmd" and a[:1] == ["device_state"]:

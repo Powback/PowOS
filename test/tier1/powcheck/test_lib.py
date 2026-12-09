@@ -229,6 +229,21 @@ class Where(Base):
         self.assertFalse(ok)
         self.assertIn("com.other/.Main", why)
 
+    def test_pin_phone_home_not_dismissed(self):
+        """A PIN phone: home isn't reached by `wm dismiss-keyguard` (it would leave the PIN pad up over the lock face)."""
+        self.f.set(front="com.powos.app/dev.omalauncher.shell.PowosLockActivity", keyguard="pin")
+        self.assertTrue(self.p.pin_locked())
+        ok, why = self.p.be_on(page="home", timeout=1)
+        self.assertFalse(ok)
+        self.assertIn("PIN", why)
+        self.assertNotIn("wm dismiss-keyguard", self.f.state().get("input", []))
+        self.assertFalse(self.f.state().get("pin_pad"))
+
+    def test_swipe_keyguard_not_pin(self):
+        for kg in ("swipe", "none"):
+            self.f.set(keyguard=kg)
+            self.assertFalse(self.p.pin_locked(), kg)
+
     def test_app_front(self):
         self.p.task_open("com.oneplus.calculator/.Main")
         self.assertTrue(self.p.be_on(app="com.oneplus.calculator", timeout=1)[0])
