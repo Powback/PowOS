@@ -614,6 +614,7 @@ widened first; out of scope here. `tools/emu/emu.sh` otherwise needed no change 
 | `side-dock-width.sh` | emu + phone | launcher/AI width with a side dock, both device_state 0 and 3 (**proven 12-02 PASS, 20261202-045121-96595**) |
 | `side-dock-align.sh` | emu + phone | the side dock's alignment, both states, both sides (**proven 12-02 PASS, 20261202-045140-97923**) |
 | `find-my.sh` | emu + phone | ring / ring_stop / locate (refused: no fix on the AVD, as a fix-less phone) (**proven 12-02 PASS, 20261202-045218-99584**) |
+| `aod.sh` | emu + phone | the screen-off display (PowosDozeService held upright) on the charger, its now-playing line and the fingerprint spot only for an in-display sensor - no root, the AVD's charger; nothing plays there, so the now-playing branch is judged only where something plays (**proven 12-09 PASS, 20261209-072635-34585**) |
 | *(runs on the emulator only for an Android-only invocation - `--android-only` or, for window-max.sh, its STAGE)* |  |  |
 | `e2e-desktop.sh` | emu? + phone | `--android-only` skips part 1's Kate-from-search and Dolphin/Gwenview steps (a NOTE, not a FAIL); parts 2 (Calculator) and 3 (Chrome + drawer) need no Linux at all even without the flag - **proven: `--part 1 --android-only` and `--part 2`** |
 | `resize-probe.sh` | emu? + phone | its own `--apps` picks the app; `--apps calc` (or the new `--android-only`, same as `--apps "calc chrome"`) stays Android-only; default includes Kate (phone only) - **proven: `--apps calc`** |
@@ -630,6 +631,9 @@ widened first; out of scope here. `tools/emu/emu.sh` otherwise needed no change 
 | `float-windows.sh` | phone only | opens Dolphin/Kate as part of its run |
 | `fold-launch.sh` | phone only | a Steam game launched folded/unfolded - hardware fold + Steam |
 | `fold.sh` | phone only | the hinge's CLOSED state = the physical cover screen, a second display the emulator doesn't have |
+| `widgets-nonroot.sh` | phone only | the UNROOTED widget path, and the emulator lane is rooted (emu.sh: persist.powos.root=1 + su.c) - its home's tiles run the rooted way (the system tile reads `root@sdk_gphone64_arm64`, RootedGuest terminals, Perf.kt's gpuNeedsRoot off), so a PASS there says nothing about a non-rooted phone. Needs a non-root emulator profile (persist.powos.root=0 + its own Linux image, ~1 GB) |
+| `home-workflows-apply.sh` | phone only | not a check: it rearranges the USER's own home (their apps: OnePlus gallery/camera, Discord, ...) for their workflows - on the AVD it would only change the AVD's home |
+| `switcher-canvas-dock.sh` | phone only | OxygenOS's Open Canvas (com.oplus.pscanvas) - the AVD has none, so it SKIPs there by design (3130efe7) |
 | `journey.sh` | phone only | runs gest.sh - cover-screen gesture journeys, a second physical display the emulator doesn't have |
 | `keyboard.sh` | phone only | the keyboard over a Linux (Wayland) text field - needs the session |
 | `kwin-install.sh` | phone only | installs/restarts KWin alone - needs the session (queue it first, same task, so a check after it in the same window doesn't pay for the install inside its own budget - friction f121) |

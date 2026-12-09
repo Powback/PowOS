@@ -1,5 +1,5 @@
 #!/bin/bash
-# lanes: phone
+# lanes: phone emu
 # aod.sh [OUT] (Mac side, board always-on-display-shows-now-playing-and-the-fing): the screen-off display
 # (shell/ui/aod.tsx) shown the no-root way - PowOS's "when charging" screensaver held upright - with its now-playing
 # line exactly when the phone plays and the fingerprint spot only for an in-display sensor. Not charging = SKIP.
