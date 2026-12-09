@@ -209,15 +209,19 @@ fail=0
 # 0. Scope (dev/gate-scope.map): the scenes the changed files can affect, not all ~60. Agent gates only: --all, the
 # ship's gate (GATE_PRIORITY=ship: the full run, off the agent's critical path), --app, --tree/--dir/--installed
 # bases and a push with no files or an unmapped file all run every scene. The page boots always run.
-chg=(${files[@]+"${files[@]}"}) scope_re="" scope_note="all scenes" skip_tsc=""
-if [ -z "$GATE_ALL" ] && [ "${GATE_PRIORITY:-}" != ship ] && [ -z "$app" ] && [ -z "${GATE_ONLY:-}" ] && [ "$base" = head ]; then
-  if [ ${#chg[@]} -eq 0 ]; then   # no files named: what this branch changed in shell/ since the merge base, plus uncommitted
-    top=$(git -C "$SHELL_DIR" rev-parse --show-toplevel 2>/dev/null) || top=""
-    mb=$(git -C "$SHELL_DIR" merge-base HEAD origin/main 2>/dev/null) || mb=""
-    if [ -n "$top" ] && [ -n "$mb" ]; then
-      while IFS= read -r f; do [ -n "$f" ] && chg+=("${f#shell/}"); done < <({ git -C "$top" diff --name-only "$mb" HEAD -- shell; git -C "$top" status --porcelain -- shell | sed 's/^...//'; } | sort -u)
-    fi
+chg=(${files[@]+"${files[@]}"}) scope_re="" scope_note="all scenes" skip_tsc="" caller_only=${GATE_ONLY:-}
+# What this branch changed in shell/ since the merge base, plus uncommitted (staged, unstaged, untracked): into chg.
+branch_changes() {
+  local top mb f
+  top=$(git -C "$SHELL_DIR" rev-parse --show-toplevel 2>/dev/null) || top=""
+  mb=$(git -C "$SHELL_DIR" merge-base HEAD origin/main 2>/dev/null) || mb=""
+  if [ -n "$top" ] && [ -n "$mb" ]; then
+    while IFS= read -r f; do [ -n "$f" ] && chg+=("${f#shell/}"); done < <({ git -C "$top" diff --name-only "$mb" HEAD -- shell; git -C "$top" status --porcelain --untracked-files=all -- shell | sed 's/^...//; s/.* -> //'; } | sort -u)
   fi
+  return 0
+}
+if [ -z "$GATE_ALL" ] && [ "${GATE_PRIORITY:-}" != ship ] && [ -z "$app" ] && [ -z "${GATE_ONLY:-}" ] && [ "$base" = head ]; then
+  [ ${#chg[@]} -gt 0 ] || branch_changes   # no files named
   if [ ${#chg[@]} -gt 0 ]; then
     scope_re="" all=""
     for f in "${chg[@]}"; do
@@ -253,7 +257,21 @@ if [ "${GATE_SCOPE:-}" = boot ] && [ -z "${GATE_ONLY:-}" ]; then
 fi
 export GATE_ONLY
 [ -z "${GATE_ONLY:-}" ] || [ "$scope_note" != "all scenes" ] || scope_note="GATE_ONLY=$GATE_ONLY"
-echo "gate: scope: $scope_note"
+# A scoped agent gate (12-09, gatespeed: a one-scene GATE_ONLY run took 250 s at load ~55 - the complexity lint over
+# the whole shell 154 s, tsc 40 s, the style lint 17 s; the browser 9 s): the style and complexity lints read only the
+# files this branch changed (the files named, else the merge base's diff + uncommitted), and tsc runs incrementally
+# from this worktree's .tsbuildinfo. Only when the scenes are scoped (GATE_ONLY given, or the scope map narrowed them)
+# of an agent's HEAD gate; the full gate (ship's, --all, --app, an unmapped change, --tree/--dir/--installed) still
+# lints the whole tree and type-checks from scratch. GATE_FULL_LINTS=1 forces that here too.
+fast=""
+if [ "$base" = head ] && [ -z "$GATE_ALL" ] && [ "${GATE_PRIORITY:-}" != ship ] && [ -z "$app" ] && [ -z "${GATE_FULL_LINTS:-}" ] &&
+   { [ -n "$caller_only" ] || [ "${scope_note#scoped}" != "$scope_note" ]; }; then
+  fast=1
+  [ ${#chg[@]} -gt 0 ] || branch_changes
+fi
+lint_files=(${files[@]+"${files[@]}"})
+[ -z "$fast" ] || lint_files=(${chg[@]+"${chg[@]}"})
+echo "gate: scope: $scope_note$([ -z "$fast" ] || echo "; lints on ${#lint_files[@]} changed file(s), tsc incremental")"
 # dev/gate-scope-test.sh, dev/gate-tree-test.sh (GATE_COMPOSE_DUMP=DIR: a copy of the composed shell there).
 if [ -n "${GATE_SCOPE_DRY:-}" ]; then
   [ -z "${GATE_COMPOSE_DUMP:-}" ] || { mkdir -p "$GATE_COMPOSE_DUMP" && (cd "$S" && tar --exclude ./node_modules -cf - .) | tar -xf - -C "$GATE_COMPOSE_DUMP"; }
@@ -285,7 +303,7 @@ mkdir -p "$cache_dir" && find "$cache_dir" -type f -mtime +3 -delete 2>/dev/null
 cache_key=$( { (cd "$S" && find . -path ./node_modules -prune -o -type f -print0 | sort -z | xargs -0 shasum 2>/dev/null)
   [ -n "${app:-}" ] && (cd "$app" && find out powos-app.json -type f -print0 2>/dev/null | sort -z | xargs -0 shasum 2>/dev/null)
   shasum "$SHELL_DIR/dev/gate.mjs" "$SHELL_DIR/dev/preview/sheet.tsx" "$SHELL_DIR/dev/preview/preview.mjs" 2>/dev/null
-  echo "$IMAGE|${GATE_ONLY:-}|${widgets:-}|${app:-}|${GATE_SHELL_PAGES:-1}|${IDLE_MS:-}|${GATE_THROTTLE:-}|$skip_tsc"; } | shasum | cut -c1-24)
+  echo "$IMAGE|${GATE_ONLY:-}|${widgets:-}|${app:-}|${GATE_SHELL_PAGES:-1}|${IDLE_MS:-}|${GATE_THROTTLE:-}|$skip_tsc|$fast"; } | shasum | cut -c1-24)
 if [ -z "$shots" ] && [ -z "${GATE_NOCACHE:-}" ] && [ $fail = 0 ] && [ -f "$cache_dir/$cache_key" ]; then
   echo "gate: pass in 0 s (cached: this exact tree already passed, $(cat "$cache_dir/$cache_key")) (slot wait $slot_wait s)"; exit 0
 fi
@@ -298,8 +316,18 @@ if [ "${GATE_SHELL_PAGES:-1}" = 0 ]; then
 elif [ -n "$skip_tsc" ]; then
   echo "     tsc: skipped (CSS/text-only change)"
 elif [ -x "$SHELL_DIR/node_modules/.bin/tsc" ]; then
-  if out=$(cd "$S" && "$SHELL_DIR/node_modules/.bin/tsc" --noEmit -p . 2>&1); then echo "ok   tsc"
+  # Incremental (fast, above): the build info sits at $work/.tsbuildinfo, beside the composed shell, so the paths it
+  # records (relative to it: shell/ui/x.tsx) are the same every run; kept per worktree under the gate cache.
+  tsinc=() tsbi=""
+  if [ -n "$fast" ]; then
+    tsbi="${XDG_CACHE_HOME:-$HOME/.cache}/powos-gate/tsc/$(printf '%s' "$SHELL_DIR" | shasum | cut -c1-16).tsbuildinfo"
+    mkdir -p "$(dirname "$tsbi")"; [ ! -f "$tsbi" ] || cp "$tsbi" "$work/.tsbuildinfo"
+    tsinc=(--incremental --tsBuildInfoFile "$work/.tsbuildinfo")
+  fi
+  if out=$(cd "$S" && "$SHELL_DIR/node_modules/.bin/tsc" --noEmit -p . ${tsinc[@]+"${tsinc[@]}"} 2>&1); then echo "ok   tsc"
   else echo "$out" | { grep -v '^ ' || true; } | head -40 | sed 's/^/FAIL tsc: /'; fail=1; fi
+  # Kept after a failing run too: the build info records its errors, so a rerun re-reports them without re-checking.
+  [ -z "$tsbi" ] || [ ! -f "$work/.tsbuildinfo" ] || { cp "$work/.tsbuildinfo" "$tsbi.$$" && mv -f "$tsbi.$$" "$tsbi"; } || true
 else
   echo "     tsc: skipped (no shell/node_modules - npm ci in shell/)"
 fi
@@ -307,7 +335,8 @@ t_tsc=$(( $(mark) - ts )); ts=$(mark)
 # 1b. The design language's style lint (docs/DESIGN-LANGUAGE.md): no raw colours, lines or shadows outside the tokens.
 # A push: the files it brings (what's already on the phone isn't this push's to answer for); otherwise all of the shell.
 if [ "${GATE_SCOPE:-}" = boot ]; then echo "     style lint: skipped (GATE_SCOPE=boot)"
-elif out=$("$SHELL_DIR/dev/lint-style.sh" "$S" ${files[@]+"${files[@]}"} 2>&1); then echo "$out"; else echo "$out" | head -30; fail=1; fi
+elif [ -n "$fast" ] && [ ${#lint_files[@]} -eq 0 ]; then echo "ok   style lint (no changed shell file)"
+elif out=$("$SHELL_DIR/dev/lint-style.sh" "$S" ${lint_files[@]+"${lint_files[@]}"} 2>&1); then echo "$out"; else echo "$out" | head -30; fail=1; fi
 # 1b-design. The design language's static check (dev/lint-design.sh): monospace, radius, easing and status colours
 # BLOCK (design wave 1); blur only reports.
 if [ "${GATE_SCOPE:-}" != boot ]; then
@@ -319,7 +348,8 @@ fi
 # Fail closed: it installs its own deps if missing; only GATE_LINT=0 skips it.
 # --app: the PowOS apps' UIs too (apps/*/ui, their own baseline).
 cx=0; out=""
-if [ "${GATE_SCOPE:-}" != boot ]; then out=$("$SHELL_DIR/dev/lint-complexity.sh" --dir "$S" ${app:+--apps} ${files[@]+"${files[@]}"} 2>&1) || cx=$?
+if [ -n "$fast" ] && [ ${#lint_files[@]} -eq 0 ]; then out="ok   complexity lint (no changed shell file)"
+elif [ "${GATE_SCOPE:-}" != boot ]; then out=$("$SHELL_DIR/dev/lint-complexity.sh" --dir "$S" ${app:+--apps} ${lint_files[@]+"${lint_files[@]}"} 2>&1) || cx=$?
 fi
 case $cx in 0|2) echo "$out" ;; *) echo "$out" | head -45; fail=1 ;; esac
 # 1b''. The import-cycle lint (dev/lint-cycles.mjs): a module in a cycle can run before its dependency finished, so an

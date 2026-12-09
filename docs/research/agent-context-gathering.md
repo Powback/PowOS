@@ -271,3 +271,29 @@ Two silent misses found this round:
   2b08afb7's queue-a-check recipe (the "after" row above is not measured yet). 5d8199c8: `context` fast-forwards a
   clean main checkout first and re-runs itself.
 - **Pointer briefs hid agents from the audit** (fixed in context-audit.py: it appends the `.prompt` file's text).
+
+### 12-09: gatespeed (a scoped one-scene shell gate)
+
+`GATE_ONLY='^home$' shell/dev/gate.sh` (no files named, one uncommitted .tsx change), Mac at load 55-73 (the swarm):
+the scenes were scoped, but tsc and the style/complexity lints still covered the whole shell from scratch. The
+complexity lint (eslint over every file) took 154 of the 250 s.
+
+| stage | before (load ~55) | after, cold tsc (load ~60) | after, warm (load ~65-73) |
+|---|---|---|---|
+| start (compose, slot, reap) | 7 s | 20 s | 19 s |
+| changed-file lints (0b) | - (clean branch) | 8 s | 9 s |
+| tsc | 40 s | 121 s (writes the build info) | **15 s** (incl. 0b) |
+| style + design + complexity + cycles | 179 s (complexity 154, style 17) | 23 s | 21 s |
+| gate job build on .58 + browser (1 scene) | 22 s | 28 s | 27 s |
+| **wall** | **250 s** | 194 s | **85 s** |
+
+What changed (shell/dev/gate.sh, `fast`): when the scenes are scoped (GATE_ONLY given, or gate-scope.map narrowed them)
+on an agent's HEAD gate, the style and complexity lints get only the branch's changed shell files (merge-base diff +
+uncommitted; or the files named), and tsc runs `--incremental` from a per-worktree `.tsbuildinfo`
+(`~/.cache/powos-gate/tsc/<hash of the shell dir>`, copied next to the composed tree so its relative paths hold every
+run). The full gate - ship's, `--all`, `--app`, an unmapped change, `--tree/--dir/--installed` - is unchanged (whole-tree
+lints, tsc from scratch); `GATE_FULL_LINTS=1` forces that on a scoped run. The pass cache keys on the mode.
+
+Under 60 s needs normal load: at load ~65 the rest is fixed costs each ~10-20 s (start-up, the changed-file lints'
+eslint/detekt starts, the complexity lint's eslint start for one file, the .58 job image build). Next levers: the
+job build (bake only the changed files into a warm image), and one eslint start shared by 0b and the complexity lint.
