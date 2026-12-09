@@ -513,7 +513,6 @@ object PowStation {
         val id =
             runCatching { JSONObject(File(c.filesDir, "deviced/identity.json").readText()).optString("id") }.getOrNull()
                 ?.takeIf { it.isNotBlank() } ?: ("android-" + (Settings.Secure.getString(c.contentResolver, Settings.Secure.ANDROID_ID) ?: "phone"))
-        val ip = lanAddress()
         return JSONObject()
             .put("id", id)
             .put("name", deviceName(c))
@@ -521,11 +520,31 @@ object PowStation {
             .put("platform", "android ${android.os.Build.VERSION.RELEASE} (${android.os.Build.MODEL})")
             .put("model", android.os.Build.MODEL)
             .put("caps", JSONArray(listOf("status", "screen_on", "ring")))
-            .put("agent", if (ip != null) "https://$ip:${DeviceAgentCore.PORT}" else "")
+            .put("agent", agentUrl())
     }
 
+    /**
+     * Where this phone's device agent (DeviceAgentHost) answers now, "" when it has no address: what it enrolled with,
+     * and the [AGENT_HEADER] its realm calls carry, so the realm's row follows a new IP (DHCP, home LAN vs the VPN)
+     * and a desktop's Devices app finds it over the VPN (powos-enroll moved(); powos-deviced's enroll_request shape).
+     */
+    fun agentUrl(): String = lanAddress()?.let { "https://$it:${DeviceAgentCore.PORT}" } ?: ""
+
+    /** The header a realm call with this device's token carries: [agentUrl], the realm keeps it current. */
+    const val AGENT_HEADER = "X-Powos-Agent"
+
+    /**
+     * The address the default route uses (the VPN's tunnel address when it carries everything, else Wi-Fi's), as
+     * powos-deviced lan_address picks it - not the first site-local one, which can be the Linux guest's bridge or a
+     * stale interface. Connecting a UDP socket sends nothing; it only chooses the route. Else the first site-local IPv4.
+     */
     private fun lanAddress(): String? =
         runCatching {
+            java.net.DatagramSocket().use { s ->
+                s.connect(java.net.InetAddress.getByName("192.0.2.1"), 9)
+                (s.localAddress as? Inet4Address)?.takeIf { !it.isAnyLocalAddress && !it.isLoopbackAddress }?.hostAddress
+            }
+        }.getOrNull() ?: runCatching {
             NetworkInterface.getNetworkInterfaces().toList().filter { it.isUp && !it.isLoopback }
                 .flatMap { it.inetAddresses.toList() }.firstOrNull { it is Inet4Address && it.isSiteLocalAddress }?.hostAddress
         }.getOrNull()
@@ -650,7 +669,10 @@ object PowStation {
         conn.connectTimeout = timeout
         conn.readTimeout = timeout
         conn.setRequestProperty("Content-Type", "application/json")
-        if (token != null) conn.setRequestProperty("Authorization", "Bearer $token")
+        if (token != null) {
+            conn.setRequestProperty("Authorization", "Bearer $token")
+            agentUrl().takeIf { it.isNotEmpty() }?.let { conn.setRequestProperty(AGENT_HEADER, it) }
+        }
         try {
             if (body != null) {
                 conn.doOutput = true

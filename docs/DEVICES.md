@@ -246,6 +246,13 @@ root: DeviceAgentCore serves no `/v1/enroll/*`) reads the same list through its 
 (PowStation.kt `realm("devices")`, any enrolled phone; `registryOf` in apps/devices/ui/lib/devices.ts), its own row
 (`self`) left out. Not joined to a PowStation at all: over the VPN it is the address field.
 
+That address stays current (12-09): every realm call a device makes with its token carries `X-Powos-Agent:
+https://<addr>:<port>` - the address its default route uses now (the VPN tunnel's when the VPN carries everything,
+else Wi-Fi's; powos-deviced `lan_address`, PowStation.kt `agentUrl`) - and the realm's row takes it when it changed
+(powos-enroll `moved()`, a well-formed https origin, the device's own row only). The check-ins that carry it: a phone's
+drop poll (DropInbox via Drops.kt) and every realm call of the app, a Linux device's powos-account-sync round (every
+30 s; the port it enrolled with). No new service.
+
 ### Unlock (a desktop, its owner only)
 
 A locked desktop is unlocked remotely the owner's way: `unlock` is logind's `UnlockSession` on this user's seat0

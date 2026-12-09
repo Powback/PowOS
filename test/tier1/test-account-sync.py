@@ -122,12 +122,14 @@ def lights_db():
 
 class Realm:
     def __init__(self):
-        self.rows, self.seq, self.devices, self.status = {}, 0, {}, {}
+        self.rows, self.seq, self.devices, self.status, self.agents = {}, 0, {}, {}, {}
 
-    def http(self, url, body=None, token=None, method=None, raw=None, timeout=15):
+    def http(self, url, body=None, token=None, method=None, raw=None, timeout=15, headers=None):
         dev = next((d for d, t in self.devices.items() if t == token), None)
         if dev is None:
             return 401, b'{"error":"invalid_token"}'
+        if (headers or {}).get("X-Powos-Agent"):
+            self.agents[dev] = headers["X-Powos-Agent"]  # powos-enroll moved(): the row follows
         path = url.split("realm.test", 1)[1]
         if path.startswith("/v1/account/rows?"):
             q = dict(p.split("=") for p in path.split("?", 1)[1].split("&"))
@@ -265,6 +267,18 @@ check("paired_at" in r["tables"].get("x.ts|bridge", ""), f"a Timestamp column is
 
 # Same apps: the owner's apps this device lacks.
 check("local.lights" in r["missing"] and "dev.powos.keyboard-ai" in r["missing"], f"desk lacks the phones' apps: {r['missing']}")
+
+# The round is the check-in: a device enrolled with an agent tells the realm where it answers now (its port, today's
+# address), so the registry follows an IP change; one enrolled without an agent says nothing.
+d2 = Device("tv", realm, work)
+e2 = json.load(open(os.path.join(d2.dir, "deviced", "enrollment.json")))
+e2["device"]["agent"] = "https://192.168.50.9:3416"
+json.dump(e2, open(os.path.join(d2.dir, "deviced", "enrollment.json"), "w"))
+d2.round()
+now = m.agent_now(e2)
+check(now is None or (realm.agents.get("tv") == now and now.endswith(":3416")), f"its agent now: {realm.agents.get('tv')} ({now})")
+check("desk" not in realm.agents, f"no agent, no header: {realm.agents}")
+check(m.agent_now({"device": {"agent": "https://x:1/p"}}) is None and m.agent_now({}) is None, "only an agent origin is refreshed")
 
 # Revoked: the next round stops and says so; nothing local is touched.
 del realm.devices["s25"]

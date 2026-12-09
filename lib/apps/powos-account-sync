@@ -46,6 +46,8 @@ import glob
 import hashlib
 import json
 import os
+import re
+import socket
 import sys
 import time
 import urllib.error
@@ -107,13 +109,32 @@ class Revoked(Exception):
     pass
 
 
-def http(url, body=None, token=None, method=None, raw=None, timeout=15):
+def agent_now(e):
+    """Where this device's agent answers now (the X-Powos-Agent header of its realm calls, powos-enroll moved()): the
+    port it enrolled with, the address the default route uses today (powos-deviced lan_address), so the realm's row
+    follows a new IP and other devices find it over the VPN. None when it enrolled without an agent or has no route."""
+    m = re.match(r"^https://[^/]+:([0-9]{1,5})$", str((e.get("device") or {}).get("agent") or ""))
+    if not m:
+        return None
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try:
+        s.connect(("192.0.2.1", 9))  # TEST-NET-1: no packet is sent, only the route chosen
+        return f"https://{s.getsockname()[0]}:{m.group(1)}"
+    except OSError:
+        return None
+    finally:
+        s.close()
+
+
+def http(url, body=None, token=None, method=None, raw=None, timeout=15, headers=None):
     data = raw if raw is not None else (json.dumps(body).encode() if body is not None else None)
     req = urllib.request.Request(url, data=data, method=method or ("POST" if data is not None else "GET"))
     if body is not None:
         req.add_header("Content-Type", "application/json")
     if token:
         req.add_header("Authorization", f"Bearer {token}")
+    for k, v in (headers or {}).items():
+        req.add_header(k, v)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return r.status, r.read()
@@ -283,7 +304,9 @@ class Agent:
         return e
 
     def account(self, e, path, body=None):
-        st, b = http(e["realm"].rstrip("/") + path, body=body, token=e["device_token"])
+        agent = agent_now(e)
+        st, b = http(e["realm"].rstrip("/") + path, body=body, token=e["device_token"],
+                     headers={"X-Powos-Agent": agent} if agent else None)
         if st == 401:
             raise Revoked("this device isn't in the account any more (revoked or left): sign in again to sync")
         if st != 200:

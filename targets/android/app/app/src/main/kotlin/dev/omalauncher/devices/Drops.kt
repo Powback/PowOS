@@ -234,6 +234,8 @@ object Drops {
             conn.connectTimeout = 2500
             conn.readTimeout = 20000
             conn.setRequestProperty("Authorization", "Bearer $token")
+            // DropInbox's poll is this phone's check-in: its agent's address now, the realm's row follows an IP change.
+            PowStation.agentUrl().takeIf { it.isNotEmpty() }?.let { conn.setRequestProperty(PowStation.AGENT_HEADER, it) }
             try {
                 if (body != null) {
                     conn.doOutput = true
