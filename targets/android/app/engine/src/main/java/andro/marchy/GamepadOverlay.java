@@ -27,8 +27,10 @@ import java.util.List;
 /**
  * On-screen game controls (targets/android/docs/controller-overlay.md), drawn over the PowOS surface.
  *
- * A layout is a list of modules, each with a zone in fractions of the overlay (one layout fits folded and
- * unfolded). In play mode a touch belongs to the topmost module whose zone it lands in and stays with it until it
+ * A layout is a list of modules, each with a zone in fractions of the overlay. G4: a layout belongs to the screen's
+ * shape ({@link #shape}: portrait or landscape, folded or unfolded) and the pad switches live when the shape changes
+ * (rotate, fold); one saved before shapes existed (or the preset) serves every shape, fitted into a tall screen's
+ * bottom band ({@link #fitTall}) instead of stretched over its whole height. In play mode a touch belongs to the topmost module whose zone it lands in and stays with it until it
  * lifts; a touch outside every module is not consumed and reaches the desktop as usual. The modules write one
  * shared pad state, sent to powos-padd (virtual gamepad in PowOS) by {@link PadSender} whenever it changes.
  *
@@ -805,8 +807,61 @@ public final class GamepadOverlay extends View {
     /** Focused game's window class (steam_app_<id>), "" = the default layout. */
     private String gameKey = "";
 
+    /** The screen shape the loaded layout is for ({@link #shape}), "" before the pad has a size. */
+    private String layoutShape = "";
+
     private String layoutPref() {
-        return gameKey.isEmpty() ? KEY_LAYOUT : KEY_LAYOUT + ":" + gameKey;
+        String base = gameKey.isEmpty() ? KEY_LAYOUT : KEY_LAYOUT + ":" + gameKey;
+        return layoutShape.isEmpty() ? base : base + "@" + layoutShape;
+    }
+
+    /** A screen whose long side is under this many times its short side is "square" (the unfolded inner screen). */
+    static final float SQUARE_RATIO = 1.4f;
+
+    /**
+     * G4: the shape of a w x h screen a layout belongs to - "portrait"/"landscape", "-square" on a near-square screen
+     * (the unfolded inner one; the folded cover is long). "" without a size.
+     */
+    static String shape(int w, int h) {
+        if (w <= 0 || h <= 0) return "";
+        float ratio = (float) Math.max(w, h) / Math.min(w, h);
+        return (w > h ? "landscape" : "portrait") + (ratio < SQUARE_RATIO ? "-square" : "");
+    }
+
+    /**
+     * The preference keys a layout is looked up under, most specific first: the game's for this shape, the game's from
+     * before shapes, the default's for this shape, the default's from before shapes. Odd indexes are unshaped (fitted).
+     */
+    static String[] layoutKeys(String game, String shape) {
+        String base = game.isEmpty() ? KEY_LAYOUT : KEY_LAYOUT + ":" + game;
+        String at = shape.isEmpty() ? "" : "@" + shape;
+        return new String[] {base + at, base, KEY_LAYOUT + at, KEY_LAYOUT};
+    }
+
+    /**
+     * An unshaped layout (the preset, or one saved before G4) on a tall screen (portrait, folded): its zones go into the
+     * bottom band as high as the screen is wide, so the controls keep the proportions they were made with and sit under
+     * the thumbs, not stretched over the whole height (sticks reaching the top, buttons tall ovals). Other shapes: as is.
+     */
+    static void fitTall(float[] frac, int w, int h) {
+        if (w <= 0 || h <= w * SQUARE_RATIO) return;
+        float band = (float) w / h;
+        frac[1] = 1 - (1 - frac[1]) * band;
+        frac[3] = 1 - (1 - frac[3]) * band;
+    }
+
+    /** The layout for the current game and screen shape (G4), live on a rotate or fold. */
+    private void loadForShape() {
+        String[] keys = layoutKeys(gameKey, layoutShape);
+        for (int i = 0; i < keys.length; i++) {
+            if (layoutShape.isEmpty() && i % 2 == 0) continue;
+            String json = prefs.getString(keys[i], null);
+            if (json != null) {
+                load(json, i % 2 == 1);
+                return;
+            }
+        }
+        load(DEFAULT_LAYOUT, true);
     }
 
     /**
@@ -818,8 +873,8 @@ public final class GamepadOverlay extends View {
         if (editing || key.equals(gameKey)) return;
         releaseAll();
         gameKey = key;
-        load(prefs.getString(layoutPref(), prefs.getString(KEY_LAYOUT, DEFAULT_LAYOUT)));
-        Log.i(TAG, "layout for " + (gameKey.isEmpty() ? "the desktop (default)" : gameKey));
+        loadForShape();
+        Log.i(TAG, "layout for " + (gameKey.isEmpty() ? "the desktop (default)" : gameKey) + " (" + layoutShape + ")");
     }
 
     public void setMouse(Mouse m) {
@@ -838,11 +893,12 @@ public final class GamepadOverlay extends View {
         super(ctx);
         prefs = ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
         hub = PadHub.get(ctx);
-        load(prefs.getString(KEY_LAYOUT, DEFAULT_LAYOUT));
+        loadForShape();
         setWillNotDraw(false);
     }
 
-    private void load(String json) {
+    /** [fit]: an unshaped layout, fitted to a tall screen ({@link #fitTall}). */
+    private void load(String json, boolean fit) {
         modules.clear();
         selected = null;
         try {
@@ -855,7 +911,10 @@ public final class GamepadOverlay extends View {
                 throw new IllegalStateException("built-in layout", e2);
             }
         }
-        for (Module m : modules) m.host = this;
+        for (Module m : modules) {
+            m.host = this;
+            if (fit) fitTall(m.frac, getWidth(), getHeight());
+        }
         if (getWidth() > 0) for (Module m : modules) m.layout(getWidth(), getHeight());
         invalidate();
     }
@@ -1015,6 +1074,17 @@ public final class GamepadOverlay extends View {
 
     @Override
     protected void onSizeChanged(int w, int h, int oldw, int oldh) {
+        // G4: another shape (rotated, folded, unfolded) takes its own layout - kept while editing (the user's work is
+        // saved under the shape on screen at Done).
+        String s = shape(w, h);
+        if (!s.equals(layoutShape)) {
+            layoutShape = s;
+            if (!editing) {
+                releaseAll();
+                loadForShape();
+                Log.i(TAG, "layout for " + (gameKey.isEmpty() ? "the desktop (default)" : gameKey) + " (" + s + ")");
+            }
+        }
         for (Module m : modules) m.layout(w, h);
         float u = Math.min(w, h), bw = u * 0.16f, bh = u * 0.055f, gap = u * 0.02f, top = u * 0.02f;
         bw = Math.min(bw, (w - 6 * gap) / 5f);
@@ -1413,7 +1483,7 @@ public final class GamepadOverlay extends View {
     private void confirmReset() {
         showDialog(new AlertDialog.Builder(getContext()).setTitle("Reset controls?")
             .setMessage("Go back to the default gamepad layout.")
-            .setPositiveButton("Reset", (d, w) -> load(DEFAULT_LAYOUT))
+            .setPositiveButton("Reset", (d, w) -> load(DEFAULT_LAYOUT, true))
             .setNegativeButton("Cancel", null));
     }
 

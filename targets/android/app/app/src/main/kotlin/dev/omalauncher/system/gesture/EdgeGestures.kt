@@ -44,7 +44,10 @@ import java.io.File
  *   shade's pull) - nothing changes. Back inside a handle is the handle's own action (straight in, by default).
  * - Not on the lock screen, while a shade (PowOS's or SystemUI's) or Quick Tools are open, with the keyboard up (its
  *   keys run to the edges), nor while the device dozes.
- * - The handles are drawn by a strip window each side (never touchable): a faint line where the gestures are.
+ * - The handles are drawn by a strip window each side (never touchable): a faint line where the gestures are - not
+ *   while the app in front is full screen (SystemUI's NAV_BAR_HIDDEN: a game, a video), as Android's own gesture
+ *   handle hides there; the swipes stay (G3, board games-resize-live-to-their-container-portrait-la: a line down the
+ *   side of a running game).
  *
  * HACK: ISystemUiProxy.onBackEvent(null) is SystemUI's (LauncherProxyService: with no event it sends Back down and up,
  * checking the caller is the bound recents provider). Real fix: none for an app without INJECT_EVENTS - Quickstep's
@@ -59,8 +62,9 @@ class EdgeGestures(
     var systemUiState = 0L
         set(value) {
             val was = locked()
+            val wasFull = handleLinesShown(true, field).not()
             field = value
-            if (locked() != was) handles()
+            if (locked() != was || handleLinesShown(true, value).not() != wasFull) handles()
         }
 
     private val main = Handler(Looper.getMainLooper())
@@ -451,7 +455,7 @@ class EdgeGestures(
     private fun handles() {
         val c = config()
         val screen = screen()
-        val show = c.on && c.handles && !locked()
+        val show = handleLinesShown(c.on && c.handles && !locked(), systemUiState)
         // A tucked split app's tab shows whatever the edge's own settings (the drawer is the split's, not a gesture).
         // No tucked app: no tab, exactly the handles as before the drawer existed.
         leftHandle.update(if (show && c.left.on) span(c.left, screen) else null, screen, drawerTab(0, screen))
@@ -604,3 +608,16 @@ class EdgeGestures(
         const val SYSUI_DEVICE_DOZING = 1L shl 21
     }
 }
+
+/** SystemUI's QuickStepContract.SYSUI_STATE_NAV_BAR_HIDDEN: the app in front hid the navigation bar (full screen). */
+internal const val SYSUI_STATE_NAV_BAR_HIDDEN = 1L shl 1
+
+/**
+ * Whether the edge handles' lines are drawn: [wanted] (on, handles shown, not locked) and the app in front isn't full
+ * screen ([sysuiState] has NAV_BAR_HIDDEN) - over a game or a video they'd be a strip down its side. The gestures
+ * themselves stay.
+ */
+internal fun handleLinesShown(
+    wanted: Boolean,
+    sysuiState: Long,
+): Boolean = wanted && sysuiState and SYSUI_STATE_NAV_BAR_HIDDEN == 0L

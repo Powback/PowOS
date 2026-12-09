@@ -72,6 +72,11 @@ without clutter.
   non-Steam games; `default.json` for anything else.
 - KWin tells the app the focused window's class on every focus change (a small addition to the existing
   KWin→app event stream). Steam games are `steam_app_<appid>` (Besiege: `steam_app_346010`).
+- Per screen shape too (G4, 12-09; `GamepadOverlay.shape`): `portrait`/`landscape`, `-square` on the unfolded inner
+  screen. The app's preference `layout[:<game>]@<shape>` wins; otherwise the unshaped layout (one saved before G4, or
+  the preset), fitted into a tall screen's bottom band (`fitTall`: as high as the screen is wide) instead of stretched.
+  The pad reloads live when a rotate or fold changes the shape (not while editing; Done saves under the shape on
+  screen). JVM: `GamepadOverlayShapeTest`.
 - The overlay hides itself for ordinary desktop windows (layout `none`) and shows a small toggle button to
   bring it back.
 - Built-in presets: `gamepad` (two dynamic sticks, ABXY, d-pad, bumpers, triggers, start/select),
