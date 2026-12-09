@@ -435,6 +435,13 @@ function takeRenders(home: Record<string, unknown> | undefined) {
   return r;
 }
 
+/** The recording's own loop ends unless home isn't reporting; ended by the screen off: no loop until it is back (seenChanged). */
+function afterRecord() {
+  follow();
+  if (unseen()) { stopLoop(); stopGame(); }
+}
+
+/** [ended]: why it ended before its stop (the summary's "ended"; undefined = a stop tap or the 120 s cap - not saved). */
 async function endRecord(ended?: string) {
   rec = false; busy = true; clearTimeout(stopTimer); clearTimeout(settleTimer); po?.disconnect(); po = null;
   const durMs = Math.max(0, performance.now() - settleAt), n = recN;
@@ -450,16 +457,14 @@ async function endRecord(ended?: string) {
   const sum = fromMain ? summarise({ ...mn, evs: events, durMs, mode: `main shell (home), ${mode} bar recorded` })
     : summarise({ t: recT, dt: recDt, n, evs: events, durMs, mode: `${mode} window only, main shell not reporting (${powos.host})` });
   const renders = takeRenders(home), surfaces = takeSurfaces();
-  if (ended) Object.assign(sum, { ended });
-  Object.assign(sum, { settle: SETTLE_MS, warmup: warmLine(warm), home: homeLine(home), native: nativeLine(native), renders: rendersSummary(renders),
+  Object.assign(sum, { ended, settle: SETTLE_MS, warmup: warmLine(warm), home: homeLine(home), native: nativeLine(native), renders: rendersSummary(renders),
     surfaces: surfacesSummary(surfaces) });
   const full = { summary: sum, main: fromMain ? { frameDeltas: Array.from(mn.dt, (x) => Math.round(x * 10) / 10) } : undefined, when: new Date().toISOString(), ua: navigator.userAgent, dpr: devicePixelRatio,
     frameTimes: Array.from(recT.subarray(0, n), (x) => Math.round(x)), frameDeltas: Array.from(recDt.subarray(0, n), (x) => Math.round(x * 10) / 10), events, home, native, renders, surfaces };
   recT = new Float32Array(0); recDt = new Float32Array(0);
   await saveAndSend(full, sum, recSource);
   busy = false;
-  follow(); // the recording's own loop ends unless home isn't reporting
-  if (unseen()) { stopLoop(); stopGame(); } // ended by the screen off: no loop until it is back (seenChanged)
+  afterRecord();
   if (ui) drawText(ui); // clear the SEND label
 }
 
