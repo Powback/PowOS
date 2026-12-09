@@ -5,8 +5,10 @@
 #   emu.sh create          the system image (sdkmanager, in the android-builder image: the Mac has no Java), the AVD,
 #                          a cold boot with a writable /system, PowOS as a privileged system app (priv-app + its
 #                          privapp-permissions allowlist, as the phone's system module), the test window client, the
-#                          settings the phone has (freeform windows), then the snapshot "powos-ready". Re-run = again.
-#   emu.sh start           headless from the "powos-ready" snapshot (seconds), then the APK of origin's tip if the
+#                          settings the phone has (freeform windows), then "powos-ready" (a RAM snapshot, or under the
+#                          default angle GPU mode a disk copy: gpu_mode, fresh_boot). Re-run = again.
+#   emu.sh start           headless from "powos-ready" (snapshot: seconds; angle: its disk copy, a ~2 min cold boot),
+#                          then the APK of origin's tip if the
 #                          emulator runs another commit (install). Nothing saved on stop: every start is the same.
 #   emu.sh stop            the emulator off (the snapshot stays)
 #   emu.sh status          running / booted, the commit its APK is from, the disk it uses
@@ -91,7 +93,10 @@ emu_lock_acquire() { local label=${1:-emu.sh} holder_name waiting
   done
   die "emulator lock not available after 4 min - giving up" 4
 }
-emu_lock_release() { rm -rf "$lock" 2>/dev/null; }
+# Only this process's own lock: under LOCK_HELD=1 acquire took nothing, and the EXIT trap's release removed the
+# holder's lock (12-09: `LOCK_HELD=1 emu.sh stop` dropped a held lock and the queue runner started jobs on an emulator
+# being rebuilt) - queue-emu.sh's release already checks the same.
+emu_lock_release() { [ "$(cat "$lock/pid" 2>/dev/null)" != "$$" ] || rm -rf "$lock" 2>/dev/null; }
 running() { [ "$(a get-state 2>/dev/null)" = device ]; }
 # booted: sys.boot_completed=1 AND the package service actually answers. boot_completed can flip true before
 # PackageManagerService (and friends) finish registering on a snapshot resume - a pm/am/appops call made right then
@@ -132,7 +137,7 @@ hw.initialOrientation=portrait
 hw.keyboard=yes
 hw.mainKeys=no
 hw.gpu.enabled=yes
-hw.gpu.mode=${EMU_GPU:-swiftshader_indirect}
+hw.gpu.mode=$(gpu_cfg)
 hw.audioInput=no
 hw.audioOutput=no
 hw.camera.back=none
@@ -148,24 +153,69 @@ fastboot.forceColdBoot=no
 fastboot.forceFastBoot=yes
 showDeviceFrame=no
 EOF
+  gpu_mode new > "$AVD_HOME/$AVD.avd/powos-gpu"
 }
+# gpu_mode [new]: how the emulator renders. `angle` (the default for a new AVD) = the host GPU through gfxstream's
+# Vulkan (MoltenVK -> Metal on the M4 Max) with ANGLE in the guest (GLES on Vulkan, Skia on Vulkan): works headless
+# (-no-window, no GUI session) and renders PowOS fully. Measured 12-09 against the old swiftshader_indirect (every
+# 2268x2440 frame on the CPU: the lane's ANRs and 15-45 s late broadcasts) - numbers in the handbook's emulator
+# section. Plain `-gpu host` (host GLES over macOS's deprecated OpenGL) is NOT an option: Android 16 needs GLES 3.1 and
+# SurfaceFlinger aborts "EGLContext creation failed" in a loop. An AVD boots in the mode `create` recorded in its
+# powos-gpu (none = an AVD from before 12-09 = swiftshader_indirect); EMU_GPU overrides it (for `create`: the mode to
+# make the AVD with). Under angle the emulator refuses snapshots ("Snapshot save is skipped. Reason:
+# UNSUPPORTED_VK_APP" - every GL user is a Vulkan user through ANGLE), so "powos-ready" is a disk copy there instead:
+# fresh_boot below.
+gpu_mode() { [ -n "${EMU_GPU:-}" ] && { echo "$EMU_GPU"; return; }
+  [ "${1:-}" = new ] && { echo angle; return; }
+  cat "$AVD_HOME/$AVD.avd/powos-gpu" 2>/dev/null || echo swiftshader_indirect; }
+# hwui_gl: under angle, apps draw with Skia on GLES (ANGLE), not on Vulkan - the emulator boots them with
+# androidboot.debug.hwui.renderer=skiavk, and with that home's RenderThread hung for good in gfxstream's
+# vkQueueSubmit -> vkQueueWaitIdle (12-09: e2e-desktop part 1 froze home's page right after the drawer opened, every
+# cdp call timed out; the same run on skiagl PASSed). An init .rc on /system (writable here) that runs after
+# init.ranchu.rc's early-init setprop. SurfaceFlinger stays on its default (skiavkthreaded: never hung).
+hwui_gl() { [ "$(gpu_mode)" = angle ] || return 0
+  a shell 'printf "on post-fs\n    setprop debug.hwui.renderer skiagl\n" > /system/etc/init/powos-emu-hwui.rc && chmod 644 /system/etc/init/powos-emu-hwui.rc && chcon u:object_r:system_file:s0 /system/etc/init/powos-emu-hwui.rc' \
+    || die "can't write /system/etc/init/powos-emu-hwui.rc"; }
+gpu_cfg() { local m; m=$(gpu_mode new); [ "$m" = angle ] && echo host || echo "$m"; }
+gpu_args() { case $(gpu_mode) in angle) echo "-gpu host -feature GuestAngle" ;; *) echo "-gpu $(gpu_mode)" ;; esac; }
 # boot <extra emulator args...>: headless, in the background, logged.
 boot() {
   running && return 0
   say "booting $AVD on $SERIAL"
   "$ADB" start-server >/dev/null 2>&1
   nohup "$EMU" -avd "$AVD" -port "$PORT" -no-window -no-audio -no-boot-anim -writable-system \
-    -gpu "${EMU_GPU:-swiftshader_indirect}" -camera-back none -camera-front none -dns-server "$EMU_DNS" "$@" \
+    $(gpu_args) -camera-back none -camera-front none -dns-server "$EMU_DNS" "$@" \
     > "$STATE/emulator.log" 2>&1 &
   echo $! > "$STATE/emulator.pid"
   local i; for i in $(seq 120); do running && break; kill -0 "$(cat "$STATE/emulator.pid")" 2>/dev/null || die "the emulator exited: $(tail -5 "$STATE/emulator.log")"; sleep 1; done
   wait_boot 400
 }
 # halt: the emulator off, and gone (its files closed) before anything touches the AVD; 30 s, then killed.
+# Gone from adb's list too: adb keeps a killed emulator as "device" for a few seconds, and a `start` right after a
+# halt (create's disk copy, 12-09) took it for running, skipped the boot and died in root_up.
 halt() { local i
   a emu kill >/dev/null 2>&1
-  for i in $(seq 30); do pgrep -f -- "-avd $AVD( |$)" >/dev/null || return 0; sleep 1; done
-  pkill -9 -f -- "-avd $AVD( |$)"; sleep 1; }
+  for i in $(seq 30); do pgrep -f -- "-avd $AVD( |$)" >/dev/null || break; sleep 1; done
+  pgrep -f -- "-avd $AVD( |$)" >/dev/null && { pkill -9 -f -- "-avd $AVD( |$)"; sleep 1; }
+  for i in $(seq 15); do running || return 0; sleep 1; done; }
+# The "powos-ready" state. swiftshader: the emulator's RAM snapshot. angle (no snapshots, see gpu_mode): APFS clones
+# (cp -c: no extra disk until the disks diverge) of the AVD's disks, taken by `create` with the emulator off, put back
+# before every cold boot - so every start is the same here too, a cold boot (~1 min) instead of a resume.
+GOLDEN=$AVD_HOME/$AVD.avd/$SNAP
+DISKS="userdata-qemu.img userdata-qemu.img.qcow2 system.img.qcow2 vendor.img.qcow2 cache.img cache.img.qcow2 encryptionkey.img encryptionkey.img.qcow2"
+uses_snapshot() { [ "$(gpu_mode)" != angle ]; }
+ready_save() { local f
+  if uses_snapshot; then
+    a emu avd snapshot save "$SNAP" | tr -d '\r' | grep -v '^OK$' | grep . && die "snapshot $SNAP not saved (above)"; return 0; fi
+  halt; rm -rf "$GOLDEN"; mkdir -p "$GOLDEN"
+  for f in $DISKS; do [ -f "$AVD_HOME/$AVD.avd/$f" ] && { cp -c "$AVD_HOME/$AVD.avd/$f" "$GOLDEN/$f" || die "can't clone $f"; }; done
+  return 0; }
+# fresh_boot: the emulator up in the "powos-ready" state (it must be off).
+fresh_boot() { local f
+  if uses_snapshot; then boot -snapshot "$SNAP" -no-snapshot-save; return; fi
+  [ -f "$GOLDEN/userdata-qemu.img.qcow2" ] || die "no $GOLDEN (an angle AVD from before the disk copy): emu.sh create" 2
+  for f in "$GOLDEN"/*; do cp -c "$f" "$AVD_HOME/$AVD.avd/$(basename "$f")" || die "can't restore $(basename "$f")"; done
+  boot -no-snapshot-load -no-snapshot-save; }
 # wait_dev [s]: adb sees the emulator as a device (never adb's own unbounded wait-for-device: it held `start` 20 min on
 # a dead emulator, 2026-10-24).
 wait_dev() { local i; for i in $(seq "${1:-120}"); do running && return 0; sleep 1; done; die "the emulator isn't an adb device after ${1:-120} s"; }
@@ -450,15 +500,20 @@ create)
   grep -qi reboot <<<"$(a remount 2>&1)" && { say "remount: rebooting once (verity off)"; a reboot; wait_dev; wait_boot 300; root_up; a remount >/dev/null 2>&1; }
   su_install
   apk=$(build "${2:-}") || exit 1
-  priv "$apk"; recents_overlay; settings_like_phone
+  priv "$apk"; recents_overlay; settings_like_phone; hwui_gl
   say "rebooting with PowOS as a system app"; a reboot; wait_dev; wait_boot 300; root_up
+  # The same APK installed over the system copy, as the phone's updates go: a priv-app's native libs aren't extracted
+  # (no lib/ next to /system/priv-app/PowOS/PowOS.apk), so the system copy alone dies in App.onCreate ("dlopen failed:
+  # library libandromarchy_consumer.so not found", 12-09). Before, only start's install of a newer tip hid that.
+  a install -r -d "$apk" >/dev/null 2>"$STATE/install.err" || die "adb install failed: $(cat "$STATE/install.err")"
   # powos-units: ~/.android/avd/powos-open.avd/*
   a shell "echo $(basename "$apk" .apk) > $COMMIT_FILE; echo $(basename "$apk" .apk) > $APK_FILE"
   selinux_permissive; grants_like_phone; testwin
   a shell 'pm enable com.powos.app/andro.marchy.HomeShell >/dev/null 2>&1; cmd package set-home-activity --user 0 com.powos.app/andro.marchy.HomeShell >/dev/null 2>&1; am start -W -a android.intent.action.MAIN -c android.intent.category.HOME >/dev/null'
+  stay_awake; home_ready || die "home's page doesn't come up on the new AVD - not saving $SNAP"
   sleep 20   # home's first boot (shell unpacked, pages up) into the snapshot
-  a emu avd snapshot save "$SNAP" | tr -d '\r' | grep -v '^OK$'
-  say "created: snapshot $SNAP ($(du -sh "$AVD_HOME/$AVD.avd" | cut -f1)); stop: emu.sh stop"
+  ready_save
+  say "created: $SNAP ($(uses_snapshot && echo snapshot || echo "disk copy, emulator off"); AVD $(du -sh "$AVD_HOME/$AVD.avd" | cut -f1), APFS clones counted twice)"
   ;;
 start)
   [ -f "$AVD_HOME/$AVD.avd/config.ini" ] || die "no AVD: emu.sh create" 2
@@ -467,10 +522,10 @@ start)
   # its package service is asked first, and a dead one is stopped and started again from the snapshot.
   if pgrep -f -- "-avd $AVD( |$)" >/dev/null && { ! running || ! a shell cmd package path com.powos.app >/dev/null 2>&1; }; then
     say "the emulator runs but Android doesn't answer (wedged or offline) - starting again from $SNAP"; halt; fi
-  if ! running; then space_guard "starting"; boot -snapshot "$SNAP" -no-snapshot-save; fi
+  if ! running; then space_guard "starting"; fresh_boot; fi
   root_up; selinux_permissive
   up_to_date; grants_like_phone; stay_awake
-  if ! home_ready; then say "starting again from $SNAP"; halt; boot -snapshot "$SNAP" -no-snapshot-save; root_up; selinux_permissive
+  if ! home_ready; then say "starting again from $SNAP"; halt; fresh_boot; root_up; selinux_permissive
     up_to_date; grants_like_phone; stay_awake; home_ready || die "home's page doesn't come up on the emulator ($STATE/emulator.log)"; fi
   past_setup; anr_check
   say "up on $SERIAL (POWOS_DEVICE=emu)"
@@ -480,7 +535,7 @@ stop)
   trap 'emu_lock_release' EXIT
   if running || pgrep -f -- "-avd $AVD( |$)" >/dev/null; then halt; say "stopped"; else say "not running"; fi ;;
 status)
-  if running; then echo "running on $SERIAL, booted=$(booted && echo yes || echo no), PowOS from $(emu_commit | cut -c1-9)"; else echo "not running"; fi
+  if running; then echo "running on $SERIAL (gpu $(gpu_mode)), booted=$(booted && echo yes || echo no), PowOS from $(emu_commit | cut -c1-9)"; else echo "not running"; fi
   echo "disk: AVD $(du -sh "$AVD_HOME/$AVD.avd" 2>/dev/null | cut -f1), image $(du -sh "$SDK/$IMG_DIR" 2>/dev/null | cut -f1), Mac free $(free_gb) GB"
   ;;
 warm)
@@ -490,7 +545,9 @@ reset)
   emu_lock_acquire "reset"
   trap 'emu_lock_release' EXIT
   running || exec "$0" start
-  a emu avd snapshot load "$SNAP" | tr -d '\r' | grep -v '^OK$'; wait_dev; wait_boot 120; root_up; selinux_permissive; up_to_date; grants_like_phone; stay_awake; home_ready; past_setup; anr_check
+  if uses_snapshot; then a emu avd snapshot load "$SNAP" | tr -d '\r' | grep -v '^OK$'; wait_dev; wait_boot 120
+  else halt; fresh_boot; fi
+  root_up; selinux_permissive; up_to_date; grants_like_phone; stay_awake; home_ready; past_setup; anr_check
   say "reset to $SNAP"
   ;;
 install)

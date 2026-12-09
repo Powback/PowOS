@@ -569,6 +569,35 @@ widened first; out of scope here. `tools/emu/emu.sh` otherwise needed no change 
   android-app-dev `projects/swipe-keyboard`), shown by the search/keyboard checks; it stays on the emulator because
   those checks judge it ("keyboard True"), and its one burst isn't the common cause. Its CPU while shown is a
   keyboard-side follow-up, not an emulator setting.
+- **The emulator renders on the Mac's GPU since 12-09 (`gpu_mode` angle in tools/emu/emu.sh)**: `-gpu host -feature
+  GuestAngle` = gfxstream's host Vulkan (MoltenVK -> Metal, "Apple M4 Max") with ANGLE in the guest; works with
+  `-no-window` and no GUI session. Apps draw with Skia on GLES (`debug.hwui.renderer=skiagl`, set by
+  /system/etc/init/powos-emu-hwui.rc that `create` writes): on the emulator's default skiavk home's RenderThread hung
+  for good in gfxstream's `vkQueueSubmit` -> `vkQueueWaitIdle` right after e2e's drawer opened (every cdp call timed
+  out). Ruled out: plain `-gpu host` (host GLES over macOS's deprecated OpenGL - Android 16 needs GLES 3.1,
+  SurfaceFlinger aborts "EGLContext creation failed" in a loop). Cost: the emulator refuses RAM snapshots under ANGLE
+  (`UNSUPPORTED_VK_APP`), so "powos-ready" is APFS clones of the AVD's disks (`powos-ready/` in the AVD dir, put back
+  before each boot) and `start`/`reset` are a ~2 min cold boot instead of seconds (the queue keeps it warm between
+  jobs). An AVD made before 12-09 (no `powos-gpu` file) still boots swiftshader_indirect from its snapshot; `EMU_GPU`
+  overrides. Display unchanged (2268x2440, 442 dpi) - no check needs another size.
+  Measured 12-09, same AVD shape (PowOS 4fff542f vs 23ae9437; host `ps` %CPU of qemu every 5 s, guest /proc/stat,
+  `dumpsys gfxinfo` of com.powos.app, dropbox ANR count):
+
+  | | swiftshader_indirect | angle (skiagl) |
+  |---|---|---|
+  | e2e-desktop --part 1 --of 3 --android-only | PASS 8/8 in 127 s | PASS 8/8 in 52 s |
+  | ... PowOS frame p50 / p90 / p99 | 1400 / 3900 / 4950 ms (77 frames) | 150 / 900 / 2600 ms (96 frames) |
+  | ... SystemUI frame p50 / p90 | 400 / 950 ms | 44 / 150 ms |
+  | ... guest vCPUs busy (irq share) | 65 % (23 % irq) | 71 % (16 % irq) |
+  | ... host qemu CPU (100 % = 1 core) | 198 % | 167 % |
+  | 5 min idle on home: PowOS frames, p50 | 39 frames, 200 ms | 92 frames, 42 ms |
+  | ... guest busy / host qemu CPU | 6 % / 19 % | 7 % / 20 % |
+  | ANRs (dropbox) in these runs | 0 | 0 |
+
+  Frames are still slow (the 4 vCPUs still run Chromium's raster and the WebView on the CPU side), but the GPU part
+  left the CPU: the e2e run took 41 % of the time and the frame p50 dropped 9x (idle: home still redraws ~0.3 fps at
+  rest - more of those frames now finish, hence the higher count). The 12-09 swiftshader ANRs came from
+  long window-driving checks, so the ANR count over a day of queue runs is the number to watch next.
 
 | Check | Lane | Why |
 |---|---|---|
