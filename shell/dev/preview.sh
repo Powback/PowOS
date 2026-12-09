@@ -189,8 +189,11 @@ browser_job() { # PASS ENVS...
   (cd "$work" && COPYFILE_DISABLE=1 tar -cf - .) | job_docker exec -i -u root "$job_cid" sh -c 'tar -xf - -C /work && chown -R chrome /work' ||
     { job_broke="copying /work in"; return 2; }
   job_docker exec -u chrome -w /usr/src/app "$@" "$job_cid" timeout "${gc_cap[@]}" node preview.mjs < /dev/null || rc=$?
-  { job_docker exec "$job_cid" tar -cf - -C /work . | tar -xf - -C "$work"; } || { job_broke="copying /work back (node rc $rc)"; return 2; }
-  { job_docker exec "$job_cid" tar -cf - -C /out . | tar -xf - -C "$out"; } || { job_broke="copying /out back (node rc $rc)"; return 2; }
+  # -m: no mtimes from the job's image. "." carried /out's (the image layer's, days old) onto $out, and an old empty
+  # folder under ~/.cache/powos-gate is what PowStation's disk-watchdog deletes (12-09: $out gone mid-sweep, every
+  # full gate "broke in the measure pass ... copying /out back").
+  { job_docker exec "$job_cid" tar -cf - -C /work . | tar -mxf - -C "$work"; } || { job_broke="copying /work back (node rc $rc)"; return 2; }
+  { job_docker exec "$job_cid" tar -cf - -C /out . | tar -mxf - -C "$out"; } || { job_broke="copying /out back (node rc $rc)"; return 2; }
   return $rc
 }
 step() { echo "     $1: $(($(date +%s) - t0)) s"; }
