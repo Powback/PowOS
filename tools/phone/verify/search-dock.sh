@@ -77,10 +77,16 @@ set -- $pill; x=$1; y0=$2; y1=$row
 sh_ "input motionevent DOWN $x $y0"; sleep 0.3
 for k in 1 2 3 4 5 6 7 8 9 10; do sh_ "input motionevent MOVE $x $(( y0 + (y1 - y0) * k / 10 ))"; sleep 0.08; done
 sleep 0.4
-carried=$(q '!!document.querySelector(".home.search-carried")')
+# Mid-drag: what home holds (12-09 emulator: no .search-carried read here, a drop spot drawn, then "PowOS isn't
+# responding" - so the carry's key, edit mode and the page's own time are logged too).
+mid=$(q '(async()=>{const S=await importShim("./state.ts");const c=S.carry.value;return (document.querySelector(".home.search-carried")?"carried":"not-carried")+" carry="+(c?(c.item?c.item.key:c.app):"none")+" editing="+S.editing.value+" spot="+!!document.querySelector(".drop-spot")})()')
+"$T/shot.sh" "$OUT/carrying.png" 2>&1 | tee -a "$OUT/log.txt"
 sh_ "input motionevent UP $x $y1"; sleep 2; chk drop
-echo "carried while dragged: $carried" | tee -a "$OUT/log.txt"
-[ "$carried" = true ] || fail "the pill was not picked up as the search widget (no .home.search-carried mid-drag)"
+echo "while dragged: ${mid:-no answer from the page}" | tee -a "$OUT/log.txt"
+case "$mid" in carried*) ;; *) fail "the pill was not picked up as the search widget mid-drag: ${mid:-no answer}" ;; esac
+# The app not answering input (an ANR dialog over home) is the error surface too.
+anr=$(sh_ "logcat -d -t 400 2>/dev/null | grep -E 'ANR in com.powos|Input dispatching timed out' | tail -3; dumpsys window 2>/dev/null | grep -m1 -o 'Application Not Responding: com.powos[^ ]*'")
+[ -z "$anr" ] || fail "the app stopped answering input on the drag: $anr"
 
 errs=$(q '(()=>{const w=window.__sdWrap;if(!w)return "the error hook is gone (page reloaded?)";const b=((window.__powosBoot&&window.__powosBoot.errors)||[]).slice(w.n).map(e=>"reported: "+e.kind+" "+e.message+" ("+e.file+":"+e.line+")");return [...b,...w.errs].join(" | ")})()')
 echo "errors: ${errs:-none}" | tee -a "$OUT/log.txt"
