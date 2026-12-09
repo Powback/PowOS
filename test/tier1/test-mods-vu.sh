@@ -238,6 +238,99 @@ mkdir -p "$VU_INSTANCE_DIR"
 check "server start refuses w/o key"   '! vu_server_start >/dev/null 2>&1'
 
 echo
+echo "-- activate: wine + PTY, VU's text decides the exit status (mocked wine/script) --"
+
+# Mocks: `script -qfec CMD LOG` runs CMD and tees into LOG (the PTY recorder);
+# GE-Proton's wine records its argv + WINEPREFIX and prints $MOCK_VU_OUT like
+# vu.com; pgrep answers "EA app running?" from $MOCK_EA_RUNNING. Fake creds only.
+MOCKBIN="$TMP/mockbin"; mkdir -p "$MOCKBIN"
+cat > "$MOCKBIN/script" <<'M'
+#!/bin/bash
+cmd="${@: -2:1}"; log="${@: -1}"
+echo "$*" > "$MOCK_DIR/script.argv"
+bash -c "$cmd" 2>&1 | tee "$log"; exit "${PIPESTATUS[0]}"
+M
+cat > "$MOCKBIN/pgrep" <<'M'
+#!/bin/bash
+[[ "${MOCK_EA_RUNNING:-0}" == 1 ]]
+M
+_W="$MODLIST_COMPAT_DIR/GE-Proton11-3/files/bin/wine"
+cat > "$_W" <<'M'
+#!/bin/bash
+if [[ "$1" == *EADesktop.exe ]]; then echo "$WINEPREFIX" > "$MOCK_DIR/ea.started"; exit 0; fi
+printf '%s\n' "$@" > "$MOCK_DIR/wine.argv"; echo "$WINEPREFIX" > "$MOCK_DIR/wine.prefix"
+printf '%b\r\n' "${MOCK_VU_OUT:-}"
+M
+chmod +x "$MOCKBIN/script" "$MOCKBIN/pgrep" "$_W"
+export MOCK_DIR="$TMP/mock"; mkdir -p "$MOCK_DIR"
+_OLDPATH="$PATH"; export PATH="$MOCKBIN:$PATH"
+_OLDTMPDIR="${TMPDIR:-}"; export TMPDIR="$TMP/tmpd"; mkdir -p "$TMPDIR"
+export VU_ACTIVATE_LOG="$TMP/vu/logs/activate.log" VU_EA_WAIT=40
+_SPFX="$_SL/compatdata/1238820/pfx"
+_EA="$_SPFX/drive_c/Program Files/Electronic Arts/EA Desktop/13.1.0/EA Desktop/EADesktop.exe"
+mkdir -p "$(dirname "$_EA")"; touch "$_EA"
+rm -f "$VU_CONF"; vu_conf_set gamepath "$_SL/common/Battlefield 3"
+vu_lsx_up() { command sleep 0.1; [[ -f "$MOCK_DIR/ea.started" || "${MOCK_EA_RUNNING:-0}" == 1 ]]; }
+sleep() { :; }
+
+check "zpath is a Windows Z: path"     '[[ "$(vu_zpath "/a/b c/d")" == "Z:\\a\\b c\\d" ]]'
+check "EA app exe found in Steam pfx"  '[[ "$(vu_ea_exe "$_SPFX")" == "$_EA" ]]'
+
+# lsx (default): EA app not running -> started in BF3's Steam prefix, then -activate -lsx -wait there.
+rm -f "$MOCK_DIR"/*
+_out="$(MOCK_EA_RUNNING=0 MOCK_VU_OUT="Game activated successfully." vu_activate_cmd 2>&1)"; _rc=$?
+check "lsx: success text -> rc 0"      '[[ $_rc -eq 0 ]]'
+check "lsx: VU line shown"             'grep -q "Game activated successfully" <<<"$_out"'
+check "lsx: EA app started in Steam pfx" '[[ "$(cat "$MOCK_DIR/ea.started" 2>/dev/null)" == "$_SPFX" ]]'
+check "lsx: vu.com runs in Steam pfx"  '[[ "$(cat "$MOCK_DIR/wine.prefix")" == "$_SPFX" ]]'
+check "lsx: wine runs vu.com"          'grep -q "/vu.com$" "$MOCK_DIR/wine.argv"'
+check "lsx: -activate -lsx -wait"      'grep -qx -- -activate "$MOCK_DIR/wine.argv" && grep -qx -- -lsx "$MOCK_DIR/wine.argv" && grep -qx -- -wait "$MOCK_DIR/wine.argv"'
+check "lsx: Z: gamepath"               'grep -qxF "Z:${_SL//\//\\}\\common\\Battlefield 3" "$MOCK_DIR/wine.argv"'
+check "lsx: through script (PTY), not proton run" 'grep -q -- "-qfec" "$MOCK_DIR/script.argv"'
+check "lsx: output kept in the log"    'grep -q "activated successfully" "$VU_ACTIVATE_LOG"'
+
+# Ownership failure: vu.com exits 0, we must not.
+rm -f "$MOCK_DIR"/*
+_out="$(MOCK_EA_RUNNING=1 MOCK_VU_OUT="Failed to activate game. Ownership of the game could not be verified." vu_activate_cmd 2>&1)"; _rc=$?
+check "failure text -> rc 1 (vu.com said 0)" '[[ $_rc -eq 1 ]]'
+check "failure: VU line shown"         'grep -q "Ownership of the game could not be verified" <<<"$_out"'
+check "running EA app is not restarted" '[[ ! -f "$MOCK_DIR/ea.started" ]]'
+_out="$(MOCK_EA_RUNNING=1 MOCK_VU_OUT="" vu_activate_cmd 2>&1)"
+check "no result text -> rc 1"         '! MOCK_EA_RUNNING=1 MOCK_VU_OUT="" vu_activate_cmd >/dev/null 2>&1'
+
+# EA app up but never answers -> plain "needs a sign-in", vu.com not run.
+rm -f "$MOCK_DIR"/*
+vu_lsx_up() { return 1; }
+_out="$( (perr() { echo "$*"; }; plog() { echo "$*"; }; MOCK_EA_RUNNING=1 vu_activate_cmd) 2>&1)"; _rc=$?
+check "EA app silent -> rc 1"          '[[ $_rc -eq 1 ]]'
+check "EA app silent -> says sign in"  'grep -qi "sign-in" <<<"$_out"'
+check "EA app silent -> vu.com not run" '[[ ! -f "$MOCK_DIR/wine.argv" ]]'
+vu_lsx_up() { command sleep 0.1; [[ -f "$MOCK_DIR/ea.started" || "${MOCK_EA_RUNNING:-0}" == 1 ]]; }
+
+# email: password from stdin reaches vu.com only through the environment.
+rm -f "$MOCK_DIR"/*
+_FAKEPW='fake-Pw 123'
+_out="$(printf '%s\n' "$_FAKEPW" | MOCK_VU_OUT="An internal error occurred. The EA activation service is probably unavailable." vu_activate_cmd --email test@example.invalid --password-stdin 2>&1)"; _rc=$?
+check "email: EA internal error -> rc 1" '[[ $_rc -eq 1 ]]'
+check "email: -o_mail passed"          'grep -qx -- -o_mail "$MOCK_DIR/wine.argv" && grep -qx test@example.invalid "$MOCK_DIR/wine.argv"'
+check "email: -o_pass from stdin"      'grep -qx -- -o_pass "$MOCK_DIR/wine.argv" && grep -qxF "$_FAKEPW" "$MOCK_DIR/wine.argv"'
+check "email: password not in script argv" '! grep -qF "$_FAKEPW" "$MOCK_DIR/script.argv"'
+check "email: password not in the log" '! grep -qF "$_FAKEPW" "$VU_ACTIVATE_LOG"'
+check "email: no launcher left behind" '[[ -z "$(ls -A "$TMPDIR")" ]]'
+check "email: runs in VU's prefix"     '[[ "$(cat "$MOCK_DIR/wine.prefix")" == "$VU_PREFIX/pfx" ]]'
+check "email w/o --password-stdin refused" '! vu_activate_cmd --email test@example.invalid </dev/null >/dev/null 2>&1'
+check "--password argv refused"        '! vu_activate_cmd --email test@example.invalid --password x >/dev/null 2>&1'
+
+rm -f "$MOCK_DIR"/*
+_out="$(MOCK_VU_OUT="Game activated successfully." vu_activate_cmd --token fake-token 2>&1)"; _rc=$?
+check "token: -ea_token, rc 0"         '[[ $_rc -eq 0 ]] && grep -qx -- -ea_token "$MOCK_DIR/wine.argv" && grep -qx fake-token "$MOCK_DIR/wine.argv"'
+check "activate --help documents --password-stdin" 'vu_activate_cmd --help | grep -q -- --password-stdin'
+
+export PATH="$_OLDPATH" TMPDIR="$_OLDTMPDIR"; unset -f vu_lsx_up sleep
+source "$VU_LIB" >/dev/null 2>&1; plog() { :; }; pok() { :; }; pwarn() { :; }; perr() { :; }
+rm -f "$VU_CONF"; vu_conf_set gamepath "$TMP/bf3"
+
+echo
 echo "-- status renders without crashing in every state --"
 
 check "status runs clean (bare)"       'vu_status_cmd >/dev/null 2>&1'

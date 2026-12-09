@@ -574,42 +574,208 @@ EOF
 
 # ── Activate / play ───────────────────────────────────────────────────────────
 
-vu_activate_cmd() {
-    local token=""
+# Activation goes through Proton's own wine under a PTY, never `proton run`:
+#   • `proton run vu.com` starts it with CREATE_NEW_CONSOLE; vu.com's
+#     \Device\ConDrv\Server open fails (c00000cb) and it exits 0 having done
+#     nothing (measured 12-09, GE-Proton 11-14 under FEX). `proton run vu.exe`
+#     hangs with no output.
+#   • Raw wine + `script` (as the dedicated server does) renders vu.com's console
+#     inline, so the user sees VU's real lines ("Failed to activate game. ...").
+#   • vu.com returns 0 whatever happened, so the exit status comes from its text.
+# Routes (docs.veniceunleashed.net/general/args):
+#   -activate -lsx -wait         the running, signed-in EA app (default; works)
+#   -activate -o_mail E -o_pass P   legacy Origin login (EA answers "internal
+#                                   error" since 2025, VU issue #327)
+#   -activate -ea_token T        headless
+VU_LSX_PORT="${VU_LSX_PORT:-3216}"              # the EA app's LSX socket (Origin's port); 0 = don't check
+VU_EA_WAIT="${VU_EA_WAIT:-120}"                 # seconds to wait for the EA app to answer
+VU_ACTIVATE_TIMEOUT="${VU_ACTIVATE_TIMEOUT:-300}"
+VU_ACTIVATE_LOG="${VU_ACTIVATE_LOG:-$VU_ROOT/logs/activate.log}"
+
+# Windows Z: path for a Unix path (VU wants backslashes in -gamepath here).
+vu_zpath() { local p="$1"; printf 'Z:%s' "${p//\//\\}"; }
+
+# The env block that makes GE-Proton's bare wine run in prefix $1.
+_vu_wine_env() {
+    local pfx="$1" pdir; pdir="$(vu_proton_dir)"
+    printf 'export WINEPREFIX=%q\n' "$pfx"
+    printf 'export WINELOADER=%q\n' "$pdir/files/bin/wine"
+    printf 'export WINESERVER=%q\n' "$pdir/files/bin/wineserver"
+    printf 'export LD_LIBRARY_PATH=%q"${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"\n' "$pdir/files/lib64:$pdir/files/lib"
+    printf 'export WINEDEBUG="${WINEDEBUG:--all}"\nexport WINEFSYNC=1\n'
+}
+
+# EADesktop.exe inside prefix $1 ("EA Desktop/<ver>/EA Desktop/EADesktop.exe"), newest version.
+vu_ea_exe() {
+    find "$1/drive_c" -maxdepth 7 -type f -name EADesktop.exe -path '*EA Desktop*' 2>/dev/null | sort -V | tail -1
+}
+vu_ea_running() { pgrep -f 'EADesktop\.exe' >/dev/null 2>&1; }
+vu_lsx_up() {
+    [[ "$VU_LSX_PORT" == 0 ]] && return 0
+    (exec 3<>"/dev/tcp/127.0.0.1/$VU_LSX_PORT") 2>/dev/null
+}
+
+# Start the EA app in prefix $1 unless it already runs, then wait for its LSX socket.
+# Never touches Steam. Returns 1 (with the reason said plainly) when it can't be reached.
+vu_ea_ensure() {
+    local pfx="$1" exe launcher i
+    if ! vu_ea_running; then
+        exe="$(vu_ea_exe "$pfx")"
+        [[ -n "$exe" ]] || {
+            perr "The EA app is not installed in BF3's Steam prefix ($pfx)."
+            plog "  Start Battlefield 3 once from Steam (it installs the EA app), sign in, then re-run."
+            return 1
+        }
+        [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]] || pwarn "No DISPLAY: the EA app needs a desktop session to show its sign-in."
+        launcher="$VU_ROOT/.powos-eaapp-launch.sh"
+        mkdir -p "$VU_ROOT/logs"
+        { echo '#!/bin/bash'; _vu_wine_env "$pfx"; printf 'exec "$WINELOADER" %q\n' "$exe"; } > "$launcher"
+        chmod +x "$launcher"
+        plog "Starting the EA app in BF3's Steam prefix…"
+        if command -v setsid >/dev/null; then setsid "$launcher" >"$VU_ROOT/logs/eaapp.log" 2>&1 < /dev/null &
+        else nohup "$launcher" >"$VU_ROOT/logs/eaapp.log" 2>&1 < /dev/null & fi
+    fi
+    plog "Waiting for the EA app (LSX on 127.0.0.1:$VU_LSX_PORT, up to ${VU_EA_WAIT}s)…"
+    for (( i = 0; i < VU_EA_WAIT; i += 2 )); do
+        vu_lsx_up && { pok "EA app is up."; return 0; }
+        sleep 2
+    done
+    perr "The EA app is not answering after ${VU_EA_WAIT}s - it most likely needs a sign-in."
+    plog "  Open the EA app window, sign in with the account that owns BF3, then re-run: powos mods vu activate"
+    return 1
+}
+
+# Run vu.com $2.. in prefix $1 under wine + a PTY; echo VU's lines live, judge the result from the text.
+# Secrets come in by env (VU_ACT_PASS / VU_ACT_TOKEN) so they never sit in a file, a log or powos's argv.
+vu_activate_run() {
+    local pfx="$1"; shift
+    local wine; wine="$(vu_wine)"
+    [[ -n "$wine" ]] || { perr "No GE-Proton wine. Run: powos mods modlist proton"; return 1; }
+    command -v script >/dev/null || { perr "'script' (util-linux) is required to show VU's output."; return 1; }
+    local launcher rc out
+    launcher="$(mktemp "${TMPDIR:-/tmp}/vu-activate.XXXXXX")" || return 1
+    {
+        echo '#!/bin/bash'
+        _vu_wine_env "$pfx"
+        echo 'unset DISPLAY WAYLAND_DISPLAY     # terminal console backend: renders into the PTY'
+        echo 'stty cols 1000 2>/dev/null || true'
+        printf 'args=('; printf ' %q' "$@"; echo ' )'
+        echo '[[ -n "${VU_ACT_PASS:-}" ]] && args+=( -o_pass "$VU_ACT_PASS" )'
+        echo '[[ -n "${VU_ACT_TOKEN:-}" ]] && args+=( -ea_token "$VU_ACT_TOKEN" )'
+        echo 'unset VU_ACT_PASS VU_ACT_TOKEN'
+        printf 'exec "$WINELOADER" %q "${args[@]}"\n' "$VU_CLIENT_DIR/vu.com"
+    } > "$launcher"
+    chmod 700 "$launcher"
+    mkdir -p "$(dirname "$VU_ACTIVATE_LOG")"
+    local -a to=(); command -v timeout >/dev/null && to=( timeout "$VU_ACTIVATE_TIMEOUT" )
+    SHELL=/bin/bash ${to[@]+"${to[@]}"} script -qfec "$launcher" "$VU_ACTIVATE_LOG"; rc=$?
+    rm -f "$launcher"
+    out="$(tr -d '\r' < "$VU_ACTIVATE_LOG" 2>/dev/null | sed -e "s/"$'\033'"\[[0-9;?]*[A-Za-z]//g")"
+    vu_activate_verdict "$rc" "$out"
+}
+
+# 0 = VU said it activated; 1 = it said it failed (or said nothing / timed out). Explains which.
+vu_activate_verdict() {
+    local rc="$1" out="$2"
+    if [[ "$rc" == 124 ]]; then
+        perr "VU gave no answer within ${VU_ACTIVATE_TIMEOUT}s."
+        [[ "$VU_ACT_MODE" == lsx ]] && plog "  The EA app is probably waiting for a sign-in: sign in there, then re-run."
+        return 1
+    fi
+    if grep -qiE 'fail|error|could not|unable|invalid|unavailable|denied' <<<"$out"; then
+        perr "Activation failed - VU's message is above (log: $VU_ACTIVATE_LOG)."
+        if [[ "$VU_ACT_MODE" == lsx ]] && grep -qiE 'lsx|origin|ea app|ea desktop|sign|log ?in|ownership' <<<"$out"; then
+            plog "  Check the EA app is signed in with the account that owns BF3, then re-run."
+        elif grep -qiE 'internal error|service is probably unavailable' <<<"$out"; then
+            plog "  EA's legacy e-mail login is broken (VU issue #327). Use the EA app: powos mods vu activate --lsx"
+        fi
+        return 1
+    fi
+    if grep -qiE 'activated|success' <<<"$out"; then
+        pok "BF3 is activated for Venice Unleashed."; return 0
+    fi
+    perr "VU printed no activation result (log: $VU_ACTIVATE_LOG)."
+    return 1
+}
+
+_vu_activate_usage() {
+    cat <<EOF
+usage: powos mods vu activate [--lsx | --email E --password-stdin | --token T]
+  --lsx (default)   use the EA app in BF3's Steam prefix: started if not running,
+                    waited for, then vu.com -activate -lsx -wait. Sign in there first.
+  --email E --password-stdin
+                    legacy Origin login; the password is read from stdin, never argv.
+                    (EA currently answers it with "internal error" - VU issue #327.)
+  --token T         headless: -activate -ea_token T
+VU's own output is shown and kept in $VU_ACTIVATE_LOG; the exit status follows it.
+EOF
+}
+
+# Parses activate's options into the caller's locals (mode, email, pwstdin, VU_ACT_TOKEN). 2 = --help shown.
+_vu_activate_parse() {
     while [[ $# -gt 0 ]]; do
         case "$1" in
-            --token) token="${2:-}"; shift 2 ;;
-            -h|--help) vu_help; return 0 ;;
-            *) perr "Unknown option: $1"; return 1 ;;
+            --lsx) mode=lsx; shift ;;
+            --email) email="${2:-}"; mode=email; shift 2 || shift ;;
+            --password-stdin) pwstdin=1; shift ;;
+            --password|--pass) perr "Passwords are never taken as arguments. Pipe it: --password-stdin"; return 1 ;;
+            --token) VU_ACT_TOKEN="${2:-}"; mode=token; shift 2 || shift ;;
+            -h|--help) _vu_activate_usage; return 2 ;;
+            *) perr "Unknown option: $1"; _vu_activate_usage >&2; return 1 ;;
         esac
     done
+}
 
+vu_activate_cmd() {
+    local mode=lsx email="" pwstdin=0 rc
+    local -x VU_ACT_PASS="" VU_ACT_TOKEN="" VU_ACT_MODE=""
+    _vu_activate_parse "$@"; rc=$?
+    [[ $rc -eq 2 ]] && return 0
+    [[ $rc -eq 0 ]] || return 1
+    VU_ACT_MODE="$mode"
     vu_installed || { perr "VU not installed. Run: powos mods vu install"; return 1; }
-    local proton; proton="$(vu_proton || true)"
-    [[ -z "$proton" ]] && { perr "No GE-Proton. Run: powos mods modlist proton"; return 1; }
     local bf3; bf3="$(vu_detect_bf3 || true)"
-    [[ -z "$bf3" ]] && {
-        perr "No BF3 gamepath configured."
-        plog "  powos mods vu install --gamepath /path/to/bf3"
+    [[ -n "$bf3" ]] || { perr "No BF3 gamepath configured."; plog "  powos mods vu install --gamepath /path/to/bf3"; return 1; }
+    local -a args=( -gamepath "$(vu_zpath "$bf3")" -activate )
+    case "$mode" in
+        lsx)   vu_activate_lsx "${args[@]}" ;;
+        email) vu_activate_email "$email" "$pwstdin" "${args[@]}" ;;
+        token) vu_activate_token "${args[@]}" ;;
+    esac
+}
+
+vu_activate_token() {
+    [[ -n "$VU_ACT_TOKEN" ]] || { perr "--token needs a value."; return 1; }
+    vu_apply_prefix_choice
+    plog "Activating BF3 with the supplied EA token…"
+    vu_activate_run "$(vu_wineprefix)" "$@"
+}
+
+vu_activate_lsx() {
+    local sp; sp="$(vu_steam_prefix 2>/dev/null || true)"
+    [[ -n "$sp" && -d "$sp/pfx" ]] || {
+        perr "BF3's Steam prefix was not found${sp:+ ($sp/pfx)}. Start Battlefield 3 once from Steam, then re-run."
         return 1
     }
+    [[ -n "$(vu_wine)" ]] || { perr "No GE-Proton wine. Run: powos mods modlist proton"; return 1; }
+    vu_ea_ensure "$sp/pfx" || return 1
+    plog "Activating BF3 via the EA app (-lsx)…"
+    vu_activate_run "$sp/pfx" "$@" -lsx -wait
+}
 
-    # -lsx talks to a running EA app; -ea_token is the headless path (and the
-    # only one that works on a server with no desktop session).
-    local -a args=( -gamepath "$bf3" -activate )
-    if [[ -n "$token" ]]; then
-        args+=( -ea_token "$token" )
-        plog "Activating BF3 with the supplied EA token…"
+vu_activate_email() {
+    local email="$1" pwstdin="$2"; shift 2
+    [[ -n "$email" ]] || { perr "--email needs a value."; return 1; }
+    [[ "$pwstdin" == 1 ]] || { perr "--email needs --password-stdin (the password is read from stdin)."; return 1; }
+    if [[ -t 0 ]]; then
+        read -rs -p "EA password for $email: " VU_ACT_PASS </dev/tty; echo >&2
     else
-        args+=( -lsx )
-        plog "Activating BF3 via the EA app (must be running and logged in)…"
-        plog "  ${DIM}Headless/server? Use: powos mods vu activate --token <ea_token>${NC}"
+        IFS= read -r VU_ACT_PASS || [[ -n "$VU_ACT_PASS" ]]
     fi
-
-    mkdir -p "$VU_PREFIX"
-    STEAM_COMPAT_DATA_PATH="$VU_PREFIX" \
-    STEAM_COMPAT_CLIENT_INSTALL_PATH="${STEAM_COMPAT_CLIENT_INSTALL_PATH:-$HOME/.steam/steam}" \
-        "$proton" run "$VU_CLIENT_DIR/vu.com" "${args[@]}"
+    [[ -n "$VU_ACT_PASS" ]] || { perr "No password on stdin."; return 1; }
+    vu_apply_prefix_choice
+    plog "Activating BF3 with the EA account ${email}…"
+    vu_activate_run "$(vu_wineprefix)" "$@" -o_mail "$email"
 }
 
 vu_play_cmd() {
@@ -1525,10 +1691,10 @@ Setup:
                                     Proton prefix (already Steam-activated — no
                                     EA sign-in); --own-prefix (default) uses a
                                     dedicated VU prefix.
-  powos mods vu activate [--token EA_TOKEN]
-                                  Activate BF3. Without --token this uses the
-                                    running EA app (-lsx); with it, the
-                                    headless path for servers.
+  powos mods vu activate [--lsx | --email E --password-stdin | --token T]
+                                  Activate BF3, showing VU's own messages.
+                                    Default --lsx: the EA app in BF3's Steam
+                                    prefix (started if needed; sign in there).
   powos mods vu d3dcompiler       (Re)install the WebUI runtime into the prefix
                                     (native d3dcompiler_47 + VC++ 2015-2022).
   powos mods vu branch [prod|dev] Show or set the update branch.

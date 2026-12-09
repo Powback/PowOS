@@ -1048,7 +1048,7 @@ ASI-loader stack for RAGE games (GTA V / RDR2 — off-Nexus loaders + .asi plugi
 Venice Unleashed (Battlefield 3 community client + VEXT modding framework):
   powos mods vu install [--gamepath DIR]  Client + GE-Proton + native
                                             d3dcompiler_47 + launcher
-  powos mods vu activate [--token TOKEN]  Activate BF3 (EA app, or headless)
+  powos mods vu activate [--lsx|--email E]  Activate BF3 (default: EA app)
   powos mods vu play                      Launch the client
   powos mods vu server init|start|status  Dedicated server
   powos mods vu mod install|list|…        Server mods (GitHub/zip/vumm; a
