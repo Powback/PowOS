@@ -102,6 +102,11 @@ try() { local fx=$2 fy=$3 tx ty
 HIT_JS='(()=>{let e=document.elementFromPoint(TX/devicePixelRatio,TY/devicePixelRatio),o=[];for(;e&&o.length<6;e=e.parentElement)o.push(e.tagName.toLowerCase()+(typeof e.className==="string"&&e.className?"."+e.className.trim().split(/ +/).join("."):""));return o.join(" < ")})()'
 why_no_keyboard() { local js=${HIT_JS/TX/$1}; js=${js/TY/$2}
   say "  why: the page's element at $1,$2: $(ev "$js")"
+  # A touch-modal system dialog over home takes the real tap before the page sees it (12-09 emu: a System UI ANR dialog
+  # up 3 h - no 'input: window' forward, the top focus moved to display 0).
+  sh_ "dumpsys window windows" | grep -oE 'Window\{[^}]*(Not Responding|isn.t responding|has stopped)[^}]*\}' | sort -u | sed 's/^/  why: a system dialog is up over home (it takes the tap): /'
+  local lc; lc=$("$A" logcat -d 2>/dev/null)
+  grep -q "PowosWebWindows.*input: window" <<<"$lc" || say "  why: home forwarded no body touch to any window (no 'input: window' line): the tap never reached the page's window body"
   "$A" logcat -d 2>/dev/null | grep -E "PowosTestChat|PowosShade|PowosWebWindows.*(input: window|keyboard)|PowosFocus|SHOW_SOFT_INPUT|HIDE_|showSoftInput|hideSoftInput|ImeTracker|InputDispatcher.*[Ff]ocus" \
     | grep -v "field [0-9]" | tail -40 | sed 's/^/  why: /'
   # What ime_top reads: the IME service's shown state and the IME window's.

@@ -376,15 +376,20 @@ past_setup() { local i r=""
   say "first-run setup not passed (last: '${r:-no answer}') - checks will see it over home"; }
 # anr_check: an "isn't responding" dialog up on the emulator (a PowOS or other app's ANR) is never left for the next
 # check to read as its screen. Its traces (/data/anr, gone with the next snapshot load) are kept under
-# $STATE/anr-<time>/ and named, then the dialog is closed with Back (= "Wait": the app keeps running, nothing killed).
-anr_check() { local w d
-  w=$(a shell 'dumpsys window windows' 2>/dev/null | tr -d '\r' | grep -m1 -oE 'Application Not Responding: [^ }]*')
+# $STATE/anr-<time>/ and named, then the dialog is closed (= "Wait": the app keeps running, nothing killed) and checked
+# gone. Back does NOT close it (12-09: "closed with Back" logged, the System UI ANR dialog stayed up 3 h, touch-modal over
+# all of display 0: it ate ww-keyboard's taps on a web window's field and took the top focus off the app's display -
+# read as "no keyboard"). ACTION_CLOSE_SYSTEM_DIALOGS from the shell uid dismisses it (BaseErrorDialog's receiver).
+anr_up() { local v; v=$(a shell 'dumpsys window windows' 2>/dev/null | tr -d '\r'); grep -m1 -oE 'Application Not Responding: [^ }]*' <<<"$v" || true; }
+anr_check() { local w d i
+  w=$(anr_up)
   [ -n "$w" ] || return 0
   d=$STATE/anr-$(date +%Y%m%d-%H%M%S); mkdir -p "$d"   # powos-units: ~/.cache/powos-emu/anr-*
   a shell 'dumpsys activity processes' 2>/dev/null | tr -d '\r' | grep -iE 'notResponding|anr' > "$d/processes.txt"
   a pull /data/anr "$d" >/dev/null 2>&1
-  say "ANR dialog up ($w) - traces kept in $d; closed with Back"
-  a shell input keyevent KEYCODE_BACK >/dev/null 2>&1; }
+  a shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null 2>&1
+  for i in 1 2 3 4 5; do [ -z "$(anr_up)" ] && { say "ANR dialog up ($w) - traces kept in $d; closed"; return 0; }; sleep 1; done
+  say "ANR dialog up ($w) - traces kept in $d; NOT closed (still on screen): checks will tap into it"; }
 # shell_layer BASE WANT: WANT's shell on an APK built from BASE, the way the phone gets a shell ship (shell/push.sh):
 # the shell payload BASE..WANT (apk-inputs.sh delta) as overrides in the app's files/shell, between .pushing written
 # and removed (HotReload reloads once), and files/shell-layer.txt "<commit time> <commit>" of WANT (ShellHost.kt
