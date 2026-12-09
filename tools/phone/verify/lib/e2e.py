@@ -205,6 +205,9 @@ class Journey:
         self.end = self.p.deadline
         self.phase_end = None
         self.emu = os.environ.get("POWOS_DEVICE", "phone") == "emu"
+        # The emulator lane has no Linux session (no KWin/Kate/Plasma; setup's "linux apps up: none"): its steps are
+        # --android-only there whether or not the queue passed the flag (12-09 --try-emu: "no dock cell for Dolphin").
+        self.a["android_only"] = self.a["android_only"] or self.emu
         self.restored = self.started = False
         self.full0 = []
         self.apid0 = ""
@@ -625,6 +628,7 @@ class Journey:
             if not self.until(lambda: not kg(), lambda v: v, 4)[0]:
                 c.env("the keyguard didn't go (a PIN?) - stopping")
         c.be_on(screen=None if self.emu else "inner", page="home", timeout=20)
+        self.no_sysdialog()
         self.W, self.H = p.size()
         if not self.emu and self.W <= 2000:
             c.env(f"the inner screen didn't come on ({self.W}x{self.H})")
@@ -641,6 +645,32 @@ class Journey:
         self.hemit("system.home")
         self.unfull()
         c.log(f"on: {self.W}x{self.H} @{self.dens} dpi, home page {self.page0}, layout {self.lay0}")
+
+    def sysdialog(self):
+        """An "isn't responding" dialog's window, if one is up ('Application Not Responding: <pkg>'), or ''."""
+        return self.p.shell("dumpsys window windows | grep -m1 -oE 'Application Not Responding: [^ }]*'").out.strip()
+
+    def no_sysdialog(self):
+        """No system dialog over home at the start: it is touch-modal, every swipe and tap of the journey lands on it
+        (12-09 emu round 1209-0729: a PowOS ANR dialog from 07:27, before the journey, covered home - 02-drawer,
+        03-search and 04's dock tap FAILed as if the launcher were broken). The phone: the user's screen, nothing
+        touched, not judged (stays queued; the dialog named). The emulator (the check's own device; its software GPU
+        ANRs home under load - render thread in syncAndDrawFrame): the dialog's Wait, then on."""
+        d = self.sysdialog()
+        if not d:
+            return
+        if not self.emu:
+            self.c.notnow(f"a system dialog is up over home ({d}) - it takes every touch; nothing touched, not judged")
+        x = self.p.shell("timeout 15 uiautomator dump /data/local/tmp/e2e-ui.xml >/dev/null 2>&1; "
+                         "cat /data/local/tmp/e2e-ui.xml; rm -f /data/local/tmp/e2e-ui.xml", timeout=25).out
+        m = re.search(r'<node[^>]*(?:aerr_wait|text="Wait")[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', x)
+        if m:
+            l, t, r, b = (int(v) for v in m.groups())
+            self.p.shell(f"input tap {(l + r) // 2} {(t + b) // 2}")
+        if not m or not self.until(self.sysdialog, lambda v: not v, 6)[0]:
+            self.c.notnow(f"a system dialog is up over home ({d}) and its Wait didn't take it away "
+                          f"({'no Wait button found' if not m else 'still up'}) - not judged")
+        self.c.log(f"emulator: '{d}' was up over home (it takes every touch) - its Wait pressed, gone")
 
     def logcat_start(self):
         """Bounded (timeout 330; a part's budget is 450) and killed with its child at the restore."""

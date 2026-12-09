@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """e2e-desktop.py --round R --part 1|2|3 [--of 3] [--android-only] - the unfolded home used like a user, for the
 manager's review (e2e-desktop.sh is its shim: the free window and the verify lock, then this), on lib/e2e.py + powcheck.
---android-only (the emulator lane, no KWin/Kate/Plasma): Kate-from-search and Dolphin/Gwenview in part 1 are a NOTE.
+--android-only (the emulator lane - implied there, no KWin/Kate/Plasma): Kate-from-search (its search focus still
+judged) and Dolphin/Gwenview in part 1 are a NOTE.
   part 1 apps:    Chrome from the drawer, Kate from search, Calculator (dock if pinned, otherwise app registry) and
                   Dolphin from the dock (each put away in the dock after its look: a floating window covers the drawer),
                   an image from Dolphin (KIO's open, what Dolphin does: Gwenview), Gwenview and Dolphin closed by their
@@ -498,9 +499,6 @@ class Part1(Parts):
     def kate(self):
         """Kate from search: the field focused before anything is typed (never into a terminal)."""
         j = self.j
-        if j.a["android_only"]:
-            j.step("search-kate", "Kate from search (needs the Linux session)")
-            return j.note("skipped: --android-only (no Linux session on this lane)")
         kt = None
         with j.phase("kate", 80):
             f = j.searchpt()
@@ -513,6 +511,14 @@ class Part1(Parts):
                 j.step("search", "home's search tapped")
                 j.fail(f"home's search didn't take the focus - nothing typed (field focused: {j.searched()}, keyboard {j.ime()})")
                 return j.back()
+            if j.a["android_only"]:
+                # The tap -> focus is judged on every lane; only Kate itself needs the Linux session.
+                j.step("search", "home's search tapped: focused")
+                j.pass_("home's search took the focus")
+                j.note("Kate from search skipped: --android-only (no Linux session on this lane)")
+                j.back()  # the keyboard down, then the launcher shut with its query cleared (the drawer stage after)
+                j.ev('importShim("./state.ts").then(m=>(m.closeDrawer(true),"cleared"))')
+                return
             j.inj("input text kate")
             hit, p = j.stable(lambda: j.searchresult("l:org.kde.kate"), 5, ok=lambda v: isinstance(v, tuple))
             j.step("search-kate", '"kate" typed into home\'s search: the results')
