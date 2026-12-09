@@ -461,6 +461,8 @@ status_line() { local now=${1:-$(date +%s)} st n ne old=0 a j r='' who='' why=''
   if [ -e "$Q/paused" ]; then st=paused; elif ! runner_up; then st=idle
   elif [ -s "$Q/running" ]; then st=running; else st=waiting; fi
   [ "$st" = running ] && { read -r rn rt < "$Q/running"; r=" ($rn, $(dur $((now - ${rt:-$now}))))"; }
+  # waiting: window_lock's reason, as the runner log said it (e.g. "phone locked with PIN - waiting for the user to unlock")
+  [ "$st" = waiting ] && [ -s "$Q/waitwhy" ] && r=" ($(head -1 "$Q/waitwhy" | cut -c1-160))"
   [ "$st" = paused ] && { . "$Q/paused" 2>/dev/null; r=" (by ${who:-unknown}${why:+: $why}, $(dur $((now - ${at:-$now}))) so far, until ${until:-?})"; }
   # the checks' false-fail rate over the last day (quality.py: check bugs + environment + flaky / FAILs)
   ff=$(perl -e 'alarm shift; exec @ARGV' 20 python3 -I "${here:-.}/quality.py" --days 1 --queue "$Q" --top 0 2>/dev/null | head -1 \
@@ -1116,7 +1118,8 @@ EOS
     else unset GO_ONLY; export VERIFY_STATE=waiting; fi
     w0=$(date +%s)
     wpp=; [ -n "${GO_ONLY:-}" ] || { wait_pill & wpp=$!; }
-    ( export VERIFY_GO=1 WL_PHONE=$phone
+    rm -f "$Q/waitwhy"   # this wait's reason only (window_lock's wl_say writes it; `status` shows it)
+    ( export VERIFY_GO=1 WL_PHONE=$phone WL_WAITWHY=$Q/waitwhy
       window_lock verify-queue "${QUEUE_IDLE_S:-120}" "$wmax" >/dev/null || exit 3
       wl_hold "$phone"   # the screen stays on for the whole window, woken or not (window-lock.sh)
       [ -n "$wpp" ] && endjob "$wpp"

@@ -32,7 +32,9 @@ check)
   # an idle phone), and put it back to sleep afterwards if this woke it.
   woke=
   if ! "$here/adb.sh" shell 'dumpsys power' 2>/dev/null | awk '/mWakefulness=Awake/{f=1} END{exit !f}'; then
-    "$here/adb.sh" shell 'echo $(( $(date +%s) + 8 )) > /data/local/tmp/powos-selfinput; input keyevent KEYCODE_WAKEUP; sleep 1; wm dismiss-keyguard' >/dev/null 2>&1 && woke=1
+    # The keyguard: window-lock.sh WL_DISMISS_SH - a swipe lock dismissed, a PIN keyguard never (the pages boot behind it).
+    . "$here/verify/window-lock.sh"
+    "$here/adb.sh" shell "$(self_input_for 8)input keyevent KEYCODE_WAKEUP; sleep 1; $WL_DISMISS_SH" >/dev/null 2>&1 && woke=1
     echo "ship-guard: woke the dozing screen for the boot check"   # powos-selfinput: the panels' resume is not a touch (idle.sh)
   fi
   [ -n "$woke" ] && trap '"$here/adb.sh" shell "echo \$(( \$(date +%s) + 8 )) > /data/local/tmp/powos-selfinput; input keyevent KEYCODE_SLEEP" >/dev/null 2>&1' EXIT

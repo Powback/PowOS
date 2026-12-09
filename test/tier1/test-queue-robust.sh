@@ -77,6 +77,10 @@ rm -f "$Q/paused"; echo "20251201-1-x $((now - 125))" > "$Q/running"
 s=$(status_line $now); [[ $s == "queue: running (20251201-1-x, 2m) · 2 waiting · oldest 4d0h" ]] && ok "status: $s" || bad "status line" "$s"
 pause_write "agent-x" "kernel flash" 2h $((now - 600))
 s=$(status_line $now); [[ $s == "queue: paused (by agent-x: kernel flash, 10m so far, until "*") · 2 waiting · oldest 4d0h" ]] && ok "status paused: $s" || bad "status paused" "$s"
+# waiting: window_lock's reason (wl_say -> <queue>/waitwhy) - a PIN keyguard says so (12-09)
+rm -f "$Q/paused" "$Q/running"; echo "phone locked with PIN - waiting for the user to unlock" > "$Q/waitwhy"
+s=$(status_line $now); [[ $s == "queue: waiting (phone locked with PIN - waiting for the user to unlock) · 2 waiting · oldest 4d0h" ]] && ok "status waiting says why: $s" || bad "status waiting why" "$s"
+rm -f "$Q/waitwhy"
 runner_up() { return 1; }; rm -f "$Q/paused" "$Q"/*.job
 expect "status idle, empty" "$(status_line $now)" "queue: idle · 0 waiting · oldest -"
 [ "$(wc -l <<<"$(status_line $now)" | tr -d ' ')" = 1 ] && ok "status is one line" || bad "one line"

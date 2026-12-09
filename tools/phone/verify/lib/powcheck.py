@@ -57,6 +57,10 @@ VERIFY = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TOOLS = os.path.dirname(VERIFY)
 
 
+# What a check and the verify queue say while a PIN keyguard is up (window-lock.sh WL_PIN_WHY - keep them the same).
+PIN_WHY = "phone locked with PIN - waiting for the user to unlock"
+
+
 class CdpError(Exception):
     """No answer from the page (no devtools endpoint, page missing, adb down): the call never ran."""
 
@@ -396,7 +400,7 @@ class Phone:
             if not self.front().startswith(self.HOME):
                 # A PIN phone's keyguard isn't dismissed (it would leave the PIN pad up): home can't be reached.
                 if self.pin_locked():
-                    return False, "the phone is locked with a PIN (never entered) - home can't be reached"
+                    return False, f"{PIN_WHY} (never entered) - home can't be reached"
                 self.shell("cmd statusbar collapse; wm dismiss-keyguard; am start -a android.intent.action.MAIN "
                            "-c android.intent.category.HOME -p com.powos.app")
             if not self.wait(lambda: self.front().startswith(self.HOME), timeout):

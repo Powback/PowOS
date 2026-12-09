@@ -108,6 +108,7 @@ elif me == "dumpsys":
     # The keyguard (st "keyguard": none | swipe | pin): Android's trust dump (deviceLocked=1 only for a secure one that
     # shows) and the policy's keyguard state.
     elif w == "trust": out.append(f" User \"Owner\" (id=0, flags=0xc13) (current): trusted=0, trustManaged=0, deviceLocked={int(st.get('keyguard') == 'pin')}, strongAuthRequired=0x0")
+    elif w == "window" and not a[1:]: out.append(f"  isKeyguardShowing={'true' if st.get('keyguard', 'none') != 'none' else 'false'}")
     elif w == "window" and a[1:2] == ["policy"]:
         kg = st.get("keyguard", "none")
         out.append(f"  KeyguardServiceDelegate\n    showing={'true' if kg != 'none' else 'false'}\n    secure={'true' if kg == 'pin' else 'false'}")

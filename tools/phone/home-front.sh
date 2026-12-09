@@ -2,7 +2,8 @@
 # home-front.sh [--check] [--wait SECS]: home (com.powos.app/andro.marchy.HomeShell) is the top resumed activity and
 # its page answers CDP as visible - the one helper every page-based check uses before it reads or drives home's page.
 #   (no flag)   brings it there: PowOS's lock face (PowosLockActivity) or Android's keyguard over it is dismissed
-#               (`wm dismiss-keyguard`: the swipe lock, no PIN), anything else in front (a leftover
+#               (window-lock.sh WL_DISMISS_SH: the swipe lock only; a PIN keyguard -> exit 3, never dismissed: the
+#               dismiss only raises the PIN pad, and the PIN is the user's), anything else in front (a leftover
 #               PowosWindowActivity, PowTerm, an app) goes behind home (`am start` of the HOME intent, our package)
 #   --check     only says where things are; never changes the phone
 # Never wakes the screen (the queue's wl_wake does, window-lock.sh) and never injects input: `am start`/`wm` only.
@@ -15,6 +16,7 @@
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 ADB=${HOME_ADB:-$here/adb.sh}
+. "$here/verify/window-lock.sh"   # WL_DISMISS_SH, pin_locked, WL_PIN_WHY: the one keyguard rule
 CDP=${HOME_CDP:-$here/cdp.sh}
 check=0 wait=8
 while [ $# -gt 0 ]; do
@@ -44,8 +46,9 @@ else
 fi
 [ "$check" = 1 ] && exit 1
 was=${top:-nothing}
-# The lock face (or Android's keyguard) first: home started under it stays hidden.
-"$ADB" shell "wm dismiss-keyguard; am start -W -a android.intent.action.MAIN -c android.intent.category.HOME -p com.powos.app >/dev/null" >/dev/null 2>&1
+# The lock face (or Android's keyguard) first: home started under it stays hidden. A PIN keyguard: not now (exit 3).
+pin_locked "$ADB" && { echo "home: $WL_PIN_WHY"; exit 3; }
+"$ADB" shell "$WL_DISMISS_SH; am start -W -a android.intent.action.MAIN -c android.intent.category.HOME -p com.powos.app >/dev/null" >/dev/null 2>&1
 t0=$SECONDS
 while :; do
   top=$(top_of "$(state)") v=

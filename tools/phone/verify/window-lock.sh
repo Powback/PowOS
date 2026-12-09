@@ -26,13 +26,25 @@ WL_WOKE=${WL_WOKE:-$HOME/.cache/powos-verify-woke}
 # pad presses of pad-lib.sh: powos-padd's controller is an input device idle.sh counts as a person's; bf-play).
 self_input_for() { printf 'echo $(( $(date +%%s) + %d )) > /data/local/tmp/powos-selfinput; ' "${1:-8}"; }
 SELF_INPUT=$(self_input_for 8)
-# WL_UNLOCK_SH: phone-side sh that brings a woken phone to unlocked (its swipe lock; a PIN/pattern stays up, never
-# entered) and prints "unlocked" or "still locked": waits for mWakefulness=Awake (<= 3 s), then up to ~6 s for
-# isKeyguardShowing=false, `wm dismiss-keyguard` again every 1.5 s. 12-04 19:07-19:22 (APK 0e95c8c1): one dismiss 1 s
+# WL_PIN_SH: phone-side sh, true when the keyguard is up AND secure - a PIN/pattern/password (the OnePlus has a PIN since
+# 12-03): the current user's deviceLocked=1 in `dumpsys trust` (Android sets it only for a secure keyguard that shows),
+# or the policy's keyguard state "secure=true" with "showing=true". The ONE test of it (pin_locked, WL_UNLOCK_SH,
+# WL_DISMISS_SH, keyguard_off, window_lock all use it). Each dump is read whole (grep without -q/-m1: closing the pipe
+# early made dumpsys log "Failed to write while dumping").
+WL_PIN_SH='{ dumpsys trust 2>/dev/null | grep -E "\(current\).*deviceLocked=1" >/dev/null || { kgw=$(dumpsys window policy 2>/dev/null); echo "$kgw" | grep -E "^ *showing=true" >/dev/null && echo "$kgw" | grep -E "^ *secure=true" >/dev/null; }; }'
+# WL_PIN_WHY: what the queue and the checks say while a PIN keyguard is up (queue.sh status shows it).
+WL_PIN_WHY="phone locked with PIN - waiting for the user to unlock"
+# WL_DISMISS_SH: phone-side sh, one `wm dismiss-keyguard` - never on a PIN keyguard (it only raises the PIN pad over the
+# lock face and leaves it up; the PIN is the user's, never entered or asked for).
+# shellcheck disable=SC2034  # used by the files that source this one (home-front.sh, ship-guard.sh, window-render.sh)
+WL_DISMISS_SH="$WL_PIN_SH || wm dismiss-keyguard"
+# WL_UNLOCK_SH: phone-side sh that brings a woken phone to unlocked (its swipe lock) and prints "unlocked", "pin locked"
+# (a PIN keyguard: left alone at once, no dismiss) or "still locked": waits for mWakefulness=Awake (<= 3 s), then up to
+# ~6 s for isKeyguardShowing=false, `wm dismiss-keyguard` again every 1.5 s. 12-04 19:07-19:22 (APK 0e95c8c1): one dismiss 1 s
 # after KEYCODE_WAKEUP, the state read at once - 10 window checks in a row read "locked" (or still "Dozing"): the
 # screen's resume and PowOS's lock face (LockFace.kt, launched on SCREEN_ON over the keyguard) were still in flight, the
 # dismiss was lost or not yet applied; by hand a minute later the same dismiss worked. Waited on state, never slept.
-WL_UNLOCK_SH='n=0; while [ $n -lt 30 ]; do dumpsys power | grep -q mWakefulness=Awake && break; sleep 0.1; n=$((n+1)); done; n=0; r="still locked"; while [ $n -lt 12 ]; do dumpsys window | grep -q isKeyguardShowing=true || { r=unlocked; break; }; [ $((n % 3)) = 0 ] && wm dismiss-keyguard; sleep 0.5; n=$((n+1)); done; echo "$r"'
+WL_UNLOCK_SH='n=0; while [ $n -lt 30 ]; do dumpsys power | grep -q mWakefulness=Awake && break; sleep 0.1; n=$((n+1)); done; n=0; r="still locked"; while [ $n -lt 12 ]; do dumpsys window | grep -q isKeyguardShowing=true || { r=unlocked; break; }; if '"$WL_PIN_SH"'; then r="pin locked"; break; fi; [ $((n % 3)) = 0 ] && wm dismiss-keyguard; sleep 0.5; n=$((n+1)); done; echo "$r"'
 # wl_save <phone dir>: the user's brightness, its mode and the screen-off timeout saved to $WL_WOKE (once: a second
 # call keeps the first save) with at=<now>; rc 1 when they can't be read. HELD=1 marks a hold (wl_hold), not a wake.
 wl_save() { [ -s "$WL_WOKE" ] && return 0
@@ -75,7 +87,7 @@ wl_may_wake() {
   # for nothing - 12-04 21:00-00:30 ~once a minute all night (the OnePlus got a PIN ~12-03). Not woken; the checks wait
   # for the user's own unlock (the screen on + idle path above). One `dumpsys lock_settings` per wake decision.
   case "$("$1/adb.sh" shell 'dumpsys lock_settings 2>/dev/null | grep -m1 CredentialType' 2>/dev/null | tr -d '\r')" in
-    *PIN*|*PASSWORD*|*PATTERN*) WL_WHY="the phone has a PIN/pattern lock - a wake can't unlock it, not woken"; return 1 ;;
+    *PIN*|*PASSWORD*|*PATTERN*) WL_WHY="$WL_PIN_WHY (a wake can't unlock a PIN/pattern lock - not woken)"; return 1 ;;
   esac
   bat=$("$1/adb.sh" shell 'dumpsys battery' 2>/dev/null | tr -d '\r')
   WL_BATT=$(sed -n 's/^ *level: *\([0-9]*\).*/\1/p' <<<"$bat" | head -1)
@@ -113,7 +125,10 @@ wl_wake() {
 # wl_say <line>: a wait's reason on stderr (the runner's log: queue.sh sends window_lock's stdout to /dev/null), only when
 # it differs from the last one said - a silent wait is a bug (11-12 22:07-23:50: the phone dozing at 10% battery, unplugged,
 # wl_wake declined every minute into /dev/null and the runner logged nothing for 1h40 with 9 runnable jobs queued).
-wl_say() { [ -n "$1" ] && [ "$1" != "${WL_SAID:-}" ] || return 0; WL_SAID=$1; echo "$(date +%T) $1" >&2; }
+# WL_WAITWHY (queue.sh: <queue>/waitwhy): the same reason kept in a file for `queue.sh status`; window_lock removes it
+# once the window is taken.
+wl_say() { [ -n "$1" ] && [ "$1" != "${WL_SAID:-}" ] || return 0; WL_SAID=$1; echo "$(date +%T) $1" >&2
+  [ -z "${WL_WAITWHY:-}" ] || printf '%s\n' "${1#* waits for a free window: }" > "$WL_WAITWHY" 2>/dev/null || true; }
 # wl_touched <phone dir>: the phone was woken by wl_wake and a real input came since (idle.sh's input reading).
 wl_touched() { [ -s "$WL_WOKE" ] || return 1
   local at i; at=$(sed -n 's/^at=//p' "$WL_WOKE"); i=$("$1/idle.sh" 2>/dev/null | sed -n 's/.*idle=\([0-9]*\).*/\1/p')
@@ -173,17 +188,29 @@ window_lock() {
     # dark screen, then idle.sh's 120 s Awake streak, before the next check (11-10: ~5 min between windows).
     local chunk=$left; [ "${WAKE_IDLE_S:-600}" -gt 0 ] && [ $chunk -gt "${WL_CHUNK_S:-60}" ] && chunk=${WL_CHUNK_S:-60}
     if [ "${WAKE_IDLE_S:-600}" -gt 0 ]; then wl_wake "$phone"; else WL_WHY="waking the phone is off (WAKE_IDLE_S=0) - waiting for the screen on and untouched"; fi
-    [ -z "${GO_ONLY:-}" ] && wl_say "$name waits for a free window: $WL_WHY"
+    # WL_PINWAIT: the last look found a PIN keyguard - that stays the reason said (not the wake's "the screen is on")
+    # until a look ends otherwise, so the PIN wait is logged once, not once per 15 s look.
+    [ -z "${GO_ONLY:-}" ] && [ -z "${WL_PINWAIT:-}" ] && wl_say "$name waits for a free window: $WL_WHY"
     if ! s=$(AWAKE_ONLY=1 "$phone/idle.sh" --wait "$need" "$chunk"); then
       # The user came back to a phone the queue woke: their settings back at once (it's their phone now).
-      wl_touched "$phone" && wl_restore "$phone"
+      wl_touched "$phone" && wl_restore "$phone"; WL_PINWAIT=
       [ $chunk -lt $left ] || { echo "$name: no free window: $s"; exit 3; }
       continue
     fi
     case "$s" in stop*) WL_GOT=$s; echo "$name: stopped from the phone"; exit 6 ;; esac
-    wl_stale "$name"
+    # Free, but behind a PIN keyguard (the user woke the phone and hasn't unlocked it, or it locked again): no window -
+    # a check would only raise the PIN pad (`wm dismiss-keyguard`) or run behind it. Not even for "test now": waits,
+    # looking every WL_PIN_POLL_S (15) s, until the user unlocks; said once (runner log + queue.sh status).
+    if pin_locked "$phone/adb.sh"; then
+      WL_WHY=$WL_PIN_WHY; WL_PINWAIT=1; wl_say "$name waits for a free window: $WL_WHY"
+      left=$(( end - $(date +%s) )); [ $left -gt 0 ] || { echo "$name: no free window: $WL_PIN_WHY"; exit 3; }
+      sleep $(( left < ${WL_PIN_POLL_S:-15} ? left : ${WL_PIN_POLL_S:-15} ))
+      continue
+    fi
+    WL_PINWAIT=; wl_stale "$name"
     if mkdir "$WL_LOCK" 2>/dev/null; then
       echo "$name $(date +%T) (pid $$)" > "$WL_LOCK/who"; WL_MINE=1
+      [ -z "${WL_WAITWHY:-}" ] || rm -f "$WL_WAITWHY"; WL_SAID=
       trap 'wl_release; '"${WL_TRAP:-:}" EXIT
       WL_GOT=$s
       echo "$s"
@@ -253,17 +280,29 @@ release_pkgs() {
 #   resumed on the phone's screen, is never seen. The whole dump is read on the Mac (no grep -m1 closing adb's pipe).
 # wait_lockface [s=8]: up to s seconds for PowosLockActivity among them (without root the face comes as a full-screen
 #   intent a moment after the screen-off start is refused, LockFace.kt FSI_AFTER_MS); rc 1 when it never came.
-# pin_locked: rc 0 when the keyguard is up AND secure - a PIN/pattern/password (the OnePlus has a PIN since 12-03): the
-#   current user's deviceLocked=1 in `dumpsys trust` (Android sets it only for a secure keyguard that shows), or the
-#   policy's keyguard state "secure=true" with "showing=true". Nothing a check may dismiss: `wm dismiss-keyguard` only
-#   raises the PIN pad (it covers the lock face and stays up), and the PIN is the user's - never entered, never asked.
-#   Both dumps are read whole on the Mac (no grep -m1 closing adb's pipe: "Failed to write while dumping").
+# pin_locked [adb]: rc 0 when the keyguard is up AND secure (WL_PIN_SH, read on the phone). Nothing a check may dismiss:
+#   `wm dismiss-keyguard` only raises the PIN pad (it covers the lock face and stays up), and the PIN is the user's -
+#   never entered, never asked.
 pin_locked() {
-  local t w
-  t=$("${A:-tools/phone/adb.sh}" shell "dumpsys trust" </dev/null 2>/dev/null | tr -d '\r')
-  grep -qE '\(current\).*deviceLocked=1' <<<"$t" && return 0
-  w=$("${A:-tools/phone/adb.sh}" shell "dumpsys window policy" </dev/null 2>/dev/null | tr -d '\r')
-  grep -qE '^ *showing=true' <<<"$w" && grep -qE '^ *secure=true' <<<"$w"
+  case "$("${1:-${A:-tools/phone/adb.sh}}" shell "$WL_PIN_SH && echo PIN-LOCKED" </dev/null 2>/dev/null | tr -d '\r')" in *PIN-LOCKED*) return 0 ;; esac
+  return 1
+}
+# keyguard_off [W H]: a check's ONE way past the keyguard (was ~30 copies of `wm dismiss-keyguard`, which on the PIN
+#   phone raised the PIN pad before every check). No keyguard / a swipe one: WL_UNLOCK_SH (dismissed until gone) -> rc 0.
+#   A PIN keyguard: never dismissed - "$WL_PIN_WHY", exit 3 (not now: the queue keeps the job, and its window_lock waits
+#   for the user's unlock before the next window). Still up after the dismisses: with W H one swipe up (PowOS's lock face
+#   / the keyguard's own swipe) and a second look; rc 1 when it stays (the caller says ENV/stops).
+keyguard_off() {
+  local r; r=$("${A:-tools/phone/adb.sh}" shell "$WL_UNLOCK_SH" </dev/null 2>/dev/null | tr -d '\r' | tail -1)
+  case $r in
+    unlocked) return 0 ;;
+    "pin locked") echo "$WL_PIN_WHY - the check isn't run behind the PIN pad (the PIN is never entered)"; exit 3 ;;
+  esac
+  [ -n "${2:-}" ] || return 1
+  sh_ "input swipe $(( $1 / 2 )) $(( $2 * 9 / 10 )) $(( $1 / 2 )) $(( $2 / 4 )) 300"; sleep 1.5
+  r=$("${A:-tools/phone/adb.sh}" shell "$WL_UNLOCK_SH" </dev/null 2>/dev/null | tr -d '\r' | tail -1)
+  case $r in unlocked) return 0 ;; "pin locked") echo "$WL_PIN_WHY - the check isn't run behind the PIN pad (the PIN is never entered)"; exit 3 ;; esac
+  return 1
 }
 resumed_activities() { "${A:-tools/phone/adb.sh}" shell "dumpsys activity activities" </dev/null 2>/dev/null | tr -d '\r' | grep -E 'ResumedActivity' | sed 's/^ *//' | sort -u | tr '\n' ' '; }
 wait_lockface() {

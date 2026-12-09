@@ -20,7 +20,7 @@ import zlib
 from contextlib import contextmanager
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from powcheck import TOOLS, BridgeError, CdpError, Check, OverBudget, TEST_APP  # noqa: E402
+from powcheck import PIN_WHY, TOOLS, BridgeError, CdpError, Check, OverBudget, TEST_APP  # noqa: E402
 
 E2E_UID = 10359  # the PowOS session user (review-image.sh)
 E2E_APPS = re.compile(re.escape(TEST_APP) + r"|com\.android\.chrome|PowosWindowActivity")
@@ -618,8 +618,9 @@ class Journey:
         if kg():
             # A PIN phone (the OnePlus since 12-03): the dismiss would raise the PIN pad over the lock face and leave it
             # there (LockFace "face covered"); the PIN is the user's - nothing touched, not judged.
+            # Not now (exit 3): the queue keeps the job and waits for the user's unlock (window-lock.sh window_lock).
             if p.pin_locked():
-                c.env("not judged: the phone is locked with a PIN (never entered) - the journey needs it unlocked by the user")
+                c.notnow(f"{PIN_WHY} - not run behind the PIN pad (never entered)")
             p.shell("wm dismiss-keyguard")
             if not self.until(lambda: not kg(), lambda v: v, 4)[0]:
                 c.env("the keyguard didn't go (a PIN?) - stopping")

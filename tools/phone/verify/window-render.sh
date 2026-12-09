@@ -213,7 +213,7 @@ hidden() {
   keep_awake() {
     [ -n "$WOKE" ] || return 0
     [ "$(irq)" = "$WI0" ] || { WOKE=; log "the user touched the phone - it stays on, no more wake keys"; return 0; }
-    "$A" shell 'echo $(( $(date +%s) + 8 )) > /data/local/tmp/powos-selfinput; input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard' </dev/null >/dev/null 2>&1
+    "$A" shell "$(self_input_for 8)input keyevent KEYCODE_WAKEUP; $WL_DISMISS_SH" </dev/null >/dev/null 2>&1   # never on a PIN keyguard
   }
   # A phone this check woke that reads locked gets one more unlock wait before NOT JUDGED (the keyguard came back, or
   # the first dismiss was still being applied).
