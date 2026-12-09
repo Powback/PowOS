@@ -324,13 +324,17 @@ function useWide() {
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
-    const ro = new ResizeObserver(() => {
+    // The layout flips a frame later: setSize re-rendered the page (its columns, so its own
+    // size) inside the observer's loop - "ResizeObserver loop" on home (RO1).
+    let frame = 0;
+    const flip = () => {
       const wide = el.clientWidth >= WIDE_PX;
       const rail = wide && el.clientHeight < RAIL_H;
       setSize((s) => (s.wide === wide && s.rail === rail ? s : { wide, rail }));
-    });
+    };
+    const ro = new ResizeObserver(() => (cancelAnimationFrame(frame), (frame = requestAnimationFrame(flip))));
     ro.observe(el);
-    return () => ro.disconnect();
+    return () => (ro.disconnect(), cancelAnimationFrame(frame));
   }, []);
   return [ref, size.wide, size.rail] as const;
 }
@@ -395,7 +399,10 @@ function useBarClear(ref: { current: HTMLElement | null }) {
     const el = ref.current;
     if (!el) return;
     const run = () => clearOfBar(el);
-    const ro = new ResizeObserver(run);
+    // The padding is written a frame later: clearOfBar in the observer changed the observed thread's own padding in
+    // the same loop - "ResizeObserver loop" on home (RO1).
+    let frame = 0;
+    const ro = new ResizeObserver(() => (cancelAnimationFrame(frame), (frame = requestAnimationFrame(run))));
     ro.observe(el);
     const pill = barPill();
     if (pill) ro.observe(pill);
@@ -405,7 +412,7 @@ function useBarClear(ref: { current: HTMLElement | null }) {
     document.addEventListener("bar-seated", run);
     const off = powos.on("system.insets", () => requestAnimationFrame(run));
     run();
-    return () => (ro.disconnect(), document.removeEventListener("transitionend", ended), document.removeEventListener("bar-seated", run), off());
+    return () => (ro.disconnect(), cancelAnimationFrame(frame), document.removeEventListener("transitionend", ended), document.removeEventListener("bar-seated", run), off());
   }, []);
 }
 

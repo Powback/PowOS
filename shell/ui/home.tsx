@@ -346,15 +346,22 @@ const laidOut = new ResizeObserver(() => {
 });
 /**
  * Runs [fn] in the next frame right after its layout (a ResizeObserver's callback: observing the root again asks for
- * one; the empty rAF makes sure that frame comes). Returns its cancel.
+ * one). The root is observed again from a rAF, never right away: a caller inside another observer's callback (home's
+ * dock observer -> afterLayout) made a new depth-0 observation in the middle of the loop, one it can't deliver -
+ * "ResizeObserver loop completed with undelivered notifications" on every fold/resize (gate RO1, SG1). A rAF runs
+ * before the frame's layout and observers, so that frame delivers it. Returns its cancel.
  */
 function whenLaidOut(fn: () => void): () => void {
   laidDue.add(fn);
-  laidOut.unobserve(document.documentElement);
-  laidOut.observe(document.documentElement);
-  requestAnimationFrame(() => {});
+  if (!laidAsked)
+    laidAsked = requestAnimationFrame(() => {
+      laidAsked = 0;
+      laidOut.unobserve(document.documentElement);
+      laidOut.observe(document.documentElement);
+    });
   return () => void laidDue.delete(fn);
 }
+let laidAsked = 0;
 
 /** The dock's and scrollers' regions from the last full report, reused by the per-frame window-only ones. */
 let staticRegions: PageRect[] = [];

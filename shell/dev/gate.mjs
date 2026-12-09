@@ -18083,8 +18083,8 @@ try {
     runs.push(open(browser, `${ORIGIN}/index.html`, "ro-loop", dockOpensView.unfolded).then((r) => whenReady(r, async () => {
       await r.page.evaluateOnNewDocument(() => {
         const RO = window.ResizeObserver; window.__roLog = []; window.__roErr = [];
-        window.ResizeObserver = class extends RO { constructor(cb) { const where = (new Error().stack || "").split("\n").slice(2, 4).join(" | "); super((es, o) => { window.__roLog.push(performance.now().toFixed(0) + " " + where + " " + es.map((e) => e.target.className && String(e.target.className).slice(0, 30)).join(",")); if (window.__roLog.length > 60) window.__roLog.shift(); return cb(es, o); }); } };
-        addEventListener("error", (e) => { if (/ResizeObserver/.test(e.message)) window.__roErr.push(window.__roLog.slice(-8)); });
+        window.ResizeObserver = class extends RO { constructor(cb) { const where = (new Error().stack || "").split("\n").slice(2, 4).join(" | "); super((es, o) => { window.__roLog.push(performance.now().toFixed(0) + " " + where + " " + es.map((e) => e.target.className && String(e.target.className).slice(0, 30)).join(",")); if (window.__roLog.length > 200) window.__roLog.shift(); return cb(es, o); }); } };
+        addEventListener("error", (e) => { if (/ResizeObserver/.test(e.message)) window.__roErr.push(window.__roLog.slice(-40)); });
       });
       await r.page.reload(); await r.page.waitForFunction(() => window.__powosAlive === true, { timeout: READY_MS });
       const wait = (ms) => new Promise((ok) => setTimeout(ok, ms));

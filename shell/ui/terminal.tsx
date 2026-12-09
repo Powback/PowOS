@@ -1334,10 +1334,20 @@ export function TerminalView({ id, owner = null, command = null, interactive = t
     view.current = v;
     session.views.push(v);
     session.show();
-    const ro = new ResizeObserver(() => session.views[session.views.length - 1] === v && session.refit());
+    // Refits a frame later, and only on a new size: fit() inside the observer resized xterm's screen and canvas in the
+    // same loop, and the WebGL addon's own observer on that canvas then re-fired - "ResizeObserver loop" on home (RO1).
+    let seen = "", frame = 0;
+    const ro = new ResizeObserver(([e]) => {
+      const size = `${e.contentRect.width}x${e.contentRect.height}`;
+      if (size === seen) return;
+      seen = size;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => session.views[session.views.length - 1] === v && session.refit());
+    });
     ro.observe(v.el);
     return () => {
       ro.disconnect();
+      cancelAnimationFrame(frame);
       if (focused.value === v) release();
       session.views.splice(session.views.indexOf(v), 1);
       // The view under it shows the terminal again (a screen closed over its tile).

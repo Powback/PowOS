@@ -484,13 +484,18 @@ function Canvas({ node, ctx, on, style }: { node: OwlNode; ctx: Ctx; on: object;
   const el = useRef<HTMLCanvasElement>(null);
   useLayoutEffect(() => {
     const c = el.current!;
-    const ro = new ResizeObserver(() => {
-      const r = c.getBoundingClientRect();
-      ctx.canvas(node.id, r.width, r.height);
-      paint(c, node.ops, ctx);
+    // Sized from the observed box (contentRect), reported and painted a frame later and only on a new size: the bitmap
+    // and the host's redraw never feed back into the loop that measured it (RO1).
+    let seen = "", frame = 0;
+    const ro = new ResizeObserver(([e]) => {
+      const { width, height } = e.contentRect;
+      if (`${width}x${height}` === seen) return;
+      seen = `${width}x${height}`;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => (ctx.canvas(node.id, width, height), paint(c, node.ops, ctx)));
     });
     ro.observe(c);
-    return () => ro.disconnect();
+    return () => (ro.disconnect(), cancelAnimationFrame(frame));
   }, [node.id]);
   useEffect(() => paint(el.current, node.ops, ctx), [node.ops]);
   // contain: size - the canvas's box comes from its node (a size, a fill, the Box around it), never from its bitmap:
@@ -707,11 +712,15 @@ export const OwlWidget = memo(function OwlWidget({ widget, cells, screen = false
   useLayoutEffect(() => {
     // The tile's size (its cells and dp): a screen drawn full size isn't the tile.
     if (screen) return;
+    // Told a frame later: the host's new tree for the new size re-rendered the tile inside the observer's loop, its
+    // content resized the observed tile again - "ResizeObserver loop" on home (RO1). sizeTile skips an unchanged size.
+    let frame = 0;
     const ro = new ResizeObserver(() => {
-      sizeTile(widget, cells, el.current!.getBoundingClientRect());
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(() => el.current && sizeTile(widget, cells, el.current.getBoundingClientRect()));
     });
     ro.observe(el.current!);
-    return () => ro.disconnect();
+    return () => (ro.disconnect(), cancelAnimationFrame(frame));
   }, [widget, screen, cells?.w, cells?.h]);
   // One ctx per widget: a new one each render changed every Node's props (ctx: 1045 of Node's 1115 renders, render scan).
   const ctx: Ctx = useMemo(
