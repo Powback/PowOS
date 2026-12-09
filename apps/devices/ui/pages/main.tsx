@@ -89,7 +89,7 @@ export default function Main({ host, close }: Props) {
           }}
         />
       ))}
-      <AddDevice net={net} paired={list} realm={realmAgentOf(list, liveS)} added={(d) => update([...list.filter((x) => x.id !== d.id), d])} />
+      <AddDevice net={net} paired={list} realm={realmAgentOf(list, liveS)} td={host.thisDevice} added={(d) => update([...list.filter((x) => x.id !== d.id), d])} />
     </div>
   );
 }

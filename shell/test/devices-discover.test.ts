@@ -2,7 +2,7 @@
 // is what lists the owner's devices over the WireGuard VPN (mDNS is link-local). node --test shell/test/devices-discover.test.ts
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { discover, expected, realmAgentOf, type Device, type Enrolled, type Net, type Status } from "../../apps/devices/ui/lib/devices.ts";
+import { discover, expected, realmAgentOf, registryOf, type Device, type Enrolled, type Net, type Status, type ThisDevice } from "../../apps/devices/ui/lib/devices.ts";
 import { mapsUrl, placeWords } from "../ui/shared/findmy.ts";
 
 const mdnsNet = (rows: { name: string; host: string; port: number; txt: Record<string, string> }[] | Error): Net => ({
@@ -39,6 +39,18 @@ test("mDNS wins for the same device, and a failing source leaves the other", asy
   assert.deepEqual(regDown.map((x) => x.id), ["d58"]);
   const mdnsDown = await discover(mdnsNet(new Error("no multicast")), [], async () => reg);
   assert.deepEqual(mdnsDown.map((x) => x.id), ["d58", "razr", "mine"]);
+});
+
+test("a phone enrolled in the app (no agent paired on itself) reads the registry through its own enrollment", async () => {
+  const asked: string[] = [];
+  const td = (enrolled: boolean): ThisDevice =>
+    ({ realm: async (op: string) => (asked.push(op), op === "state" ? { enrolled } : { devices: [...reg, { id: "me", name: "this phone", agent: "https://10.0.0.2:3416", self: true }] }) }) as unknown as ThisDevice;
+  const f = await discover(mdnsNet([]), paired, registryOf(mdnsNet([]), null, td(true)));
+  assert.deepEqual(f.map((x) => [x.id, x.via]), [["d58", "realm"], ["razr", "realm"]]);
+  assert.deepEqual(asked, ["state", "devices"]);
+  assert.deepEqual(await discover(mdnsNet([]), paired, registryOf(mdnsNet([]), null, td(false))), []);
+  assert.equal(registryOf(mdnsNet([]), null, {} as ThisDevice), undefined);
+  assert.equal(registryOf(mdnsNet([]), null, undefined), undefined);
 });
 
 test("no registry and no mdns: nothing, never a throw", async () => {

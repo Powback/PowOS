@@ -18428,8 +18428,15 @@ async function dvAccount() {
   if (!(await dvWait('[data-account-device="s25"]', 3000))) return [`the account's devices aren't listed: "${root.textContent.slice(0, 200)}"`];
   const ids = [...root.querySelectorAll("[data-account-device]")].map((e) => e.dataset.accountDevice).join();
   const toggle = root.querySelector('[data-account-device="s25"] [data-missing-toggle]');
+  // Over the VPN (mdns answers nothing) Add lists the realm's devices with an agent through this phone's own enrollment
+  // (registryOf: no agent paired here) - never this phone itself or a revoked one (board devices-pairing-doesn-t-discover-over-vpn).
+  await dvWait("[data-found]", 2000);
+  const found = [...root.querySelectorAll("[data-found]")].map((e) => e.dataset.found).join();
+  const pcFound = root.querySelector('[data-found="pc"]')?.textContent ?? "";
   const out = dvFails([
     [ids === "fold,s25,pc", `account cards ${ids}, want fold,s25,pc (revoked left out)`],
+    [found === "pc", `Add over the VPN lists "${found}", want pc only (the realm's devices with an agent, not self/revoked)`],
+    [/in your devices/.test(pcFound), `the Desk's Add row: "${pcFound}", want "in your devices"`],
     [!/No devices yet/.test(root.textContent), "says No devices yet while the account lists three"],
     [toggle?.textContent.trim() === "3 apps missing", `the S25's toggle: "${toggle?.textContent}"`],
   ]);
@@ -18482,10 +18489,10 @@ async function dvAccountMount() {
   try { localStorage.removeItem("powos.devices.v1"); } catch {}
   const now = Math.floor(Date.now() / 1000);
   const list = [
-    { id: "fold", name: "Razr Fold", kind: "phone", self: true, last_seen: now - 5, sync: { at: now - 60, ok: true, missing_n: 0, missing: [] } },
+    { id: "fold", name: "Razr Fold", kind: "phone", self: true, agent: "https://10.13.13.4:3416", last_seen: now - 5, sync: { at: now - 60, ok: true, missing_n: 0, missing: [] } },
     { id: "s25", name: "Galaxy S25", kind: "phone", last_seen: now - 30, sync: { at: now - 30, ok: true, missing_n: 3, missing: ["local.shopping", "dev.powos.agents", "local.oslo-temp"] } },
-    { id: "pc", name: "Desk", kind: "desktop", last_seen: now - 7200 },
-    { id: "gone", name: "Old", kind: "phone", revoked: now - 99 },
+    { id: "pc", name: "Desk", kind: "desktop", agent: "https://192.168.50.58:3416", last_seen: now - 7200 },
+    { id: "gone", name: "Old", kind: "phone", revoked: now - 99, agent: "https://192.168.50.9:3416" },
   ];
   const icon = "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 8 8"><rect width="8" height="8" fill="#4a8"/></svg>');
   const answers = { state: { enrolled: true, approver: false, id: "fold" }, devices: { devices: list } };

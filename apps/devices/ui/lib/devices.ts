@@ -79,7 +79,8 @@ export interface Waiting {
   /** Already paired with the approving device: a paired-only device upgrading to enrolled. */
   paired?: boolean;
 }
-export interface Enrolled { id: string; name: string; kind?: string; agent?: string; revoked?: number | null }
+/** self: the asking device's own row (the realm's GET /v1/devices marks it) - never offered for pairing with itself. */
+export interface Enrolled { id: string; name: string; kind?: string; agent?: string; revoked?: number | null; self?: boolean }
 /** via: how it was found - "mdns" (announced on this network) or "realm" (the realm's registry: works over the VPN). */
 export interface Found { name: string; url: string; id: string; kind: string; via?: "mdns" | "realm" }
 
@@ -218,7 +219,7 @@ export async function discover(net: Net | undefined, paired: Device[], registry?
 
 /** A registry row worth offering: not revoked, an agent origin (https://host:port, nothing after), not listed yet. */
 function pairable(e: Enrolled, seen: Set<string>): boolean {
-  if (e.revoked || !e.id || seen.has(e.id) || !/^https:\/\/[^/]+$/.test(e.agent ?? "")) return false;
+  if (e.revoked || e.self || !e.id || seen.has(e.id) || !/^https:\/\/[^/]+$/.test(e.agent ?? "")) return false;
   seen.add(e.id);
   return true;
 }
@@ -273,6 +274,20 @@ export const realmAgentOf = (list: Device[], live: Record<string, Status | undef
 
 export const enrolledDevices = (net: Net | undefined, by: Device) =>
   call<{ devices: Enrolled[] }>(net, `${by.url}/v1/enroll/devices`, { headers: auth(by.id) }).then((r) => r.devices ?? []);
+
+/**
+ * Where discover() reads the realm's registry (the unicast path that works over the WireGuard VPN): this device's own
+ * enrolled agent when one is paired here ([realm], powos-deviced /v1/enroll/devices), else this phone's own enrollment
+ * in the app ([td].realm "devices", PowStation.kt - any enrolled phone, approver or not; the token stays in the app).
+ * Without the second, a phone that joined its PowStation in the app but has no agent paired on itself (every non-root
+ * phone) listed only what mDNS answered - nothing at all over the VPN. Neither: undefined (mDNS only).
+ */
+export function registryOf(net: Net | undefined, realm: Device | null | undefined, td: ThisDevice | undefined): (() => Promise<Enrolled[]>) | undefined {
+  if (realm) return () => enrolledDevices(net, realm);
+  const ask = td?.realm;
+  if (!ask) return undefined;
+  return async () => ((await ask("state"))?.enrolled ? (((await ask("devices"))?.devices ?? []) as Enrolled[]) : []);
+}
 
 /** [tenant]: the Claude subscription the new device uses through the hub's claude-auth (none: no Claude from the hub). */
 export function decide(net: Net | undefined, by: Device, d: { code: string; decision: "approve" | "deny"; tenant?: string | null }) {

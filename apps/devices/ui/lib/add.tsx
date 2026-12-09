@@ -1,20 +1,21 @@
 /**
  * Adding a device: the PowOS devices this network announces (mDNS _powos._tcp), the realm's enrolled devices (through
- * [realm], this device's enrolled agent: what lists them over the VPN, where mDNS doesn't reach) and an address field;
+ * [realm], this device's enrolled agent, or [td], this phone's own enrollment in the app - lib/devices.ts registryOf:
+ * what lists them over the VPN, where mDNS doesn't reach) and an address field;
  * then the code that device shows on its own screen, typed here. The token it answers with goes into host.net's secret for it.
  */
 import { useEffect, useState } from "preact/hooks";
-import { discover, enrolledDevices, info, pairConfirm, pairStart, urlOf, type Device, type Found, type Net } from "./devices";
+import { discover, info, pairConfirm, pairStart, registryOf, urlOf, type Device, type Found, type Net, type ThisDevice } from "./devices";
 import { KIND, S } from "./ui";
 
 type Step = { url: string; name: string; request: string; id: string };
 
-export function AddDevice({ net, paired, realm, added }: { net?: Net; paired: Device[]; realm?: Device | null; added: (d: Device) => void }) {
+export function AddDevice({ net, paired, realm, td, added }: { net?: Net; paired: Device[]; realm?: Device | null; td?: ThisDevice; added: (d: Device) => void }) {
   const [found, setFound] = useState<Found[]>([]);
   const [step, setStep] = useState<Step | null>(null);
   const [err, setErr] = useState("");
   const [working, setWorking] = useState(false);
-  useEffect(() => void discover(net, paired, realm ? () => enrolledDevices(net, realm) : undefined).then(setFound), [net, paired.length, realm?.id]);
+  useEffect(() => void discover(net, paired, registryOf(net, realm, td)).then(setFound), [net, paired.length, realm?.id, td]);
   const attempt = async (fn: () => Promise<void>) => {
     setErr("");
     setWorking(true);
