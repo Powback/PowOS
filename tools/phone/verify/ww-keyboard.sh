@@ -49,7 +49,7 @@ body_of() { wwbody "$WID"; }
 # is up (APP/WID/bt/bb/h0/disp/top set), 1 = no keyboard (its window closed again, the app ended).
 try() { local fx=$2 fy=$3 tx ty
   APP=$1; PKG=${APP#a:}; PKG=${PKG%%/*}
-  WID=$(ww_open "$APP" 45) || { say "open $APP: $WID - next"; WID=""; return 1; }
+  WID=$(ww_open "$APP" 45) || { say "open $APP: $WID - next"; OPEN_ERR=$WID; WID=""; return 1; }
   MINE_W="$WID"; MINE_PKG=$PKG
   say "opened $APP as $WID"
   r=$(ev "importShim('./ui/webwindows.tsx').then(m=>(m.tile(${WID#w},'right'),'ok')).catch(e=>'ERR '+e)"); say "pinned to the right half: $r"
@@ -82,6 +82,7 @@ try() { local fx=$2 fy=$3 tx ty
   local n
   for n in 1 2; do
     sh_ "echo \$(( \$(date +%s) + 6 )) > /data/local/tmp/powos-selfinput; input tap $tx $ty"
+    TAPPED=1
     say "tapped the field at $tx,$ty (tap $n)"
     # up to 12 s by the clock, not a poll count (24 polls were ~80 s on the emulator): the keyboard took 6 s to show for a
     # window's app on the emulator (12-03 logcat SHOW_SOFT_INPUT -> shown)
@@ -146,7 +147,7 @@ shut=$(ev "$SHUT_JS"); say "page screens open before the run: $shut"
 a:com.google.android.apps.messaging 0.5 0.08
 a:com.android.settings 0.5 0.13"; fi
 }
-up="" busy="" tried=0 SETUP_S=$SECONDS
+up="" busy="" tried=0 TAPPED="" OPEN_ERR="" SETUP_S=$SECONDS
 while read -r k fx fy <&3; do
   [ -n "$k" ] || continue
   p=${k#a:}; p=${p%%/*}
@@ -160,6 +161,19 @@ done 3<<<"$CANDS"
 # and no why): not judged, said as what happened, rc 3 - the queue runs it again, and the chat is installed by then.
 if [ -z "$up" ] && [ "$tried" = 0 ] && [ -z "$busy" ]; then
   say "not judged: setup took $SETUP_S s (test chat: build ${BUILD_S:-?} s, install ${INST_S:-?} s), no tap made - stays queued"
+  wwc_clean; exit 3; fi
+# No tap ever made (every try ended at the open): the stage that failed is the window opening, never the keyboard -
+# 12-09 02:33 the emulator's chat had "no live ... window by the check's deadline (window - none)" and the verdict
+# still said "the keyboard never came up for taps". Not judged, rc 3 (stays queued), with what was in front (an ANR
+# dialog, the first-run setup step, another activity) and a shot of it.
+if [ -z "$up" ] && [ -z "${TAPPED:-}" ] && [ "$tried" -gt 0 ]; then
+  WW_DEADLINE=$((SECONDS + 30))   # the reads below are past the steps' deadline (ev would answer "ERR deadline")
+  front=$(sh_ "dumpsys window" | grep -m1 -E "mCurrentFocus=" | sed -E 's/.*mCurrentFocus=Window\{[^ ]+ [^ ]+ ([^}]*)\}.*/\1/')
+  anr=$(sh_ "dumpsys window windows" | grep -m1 -oE "Application Not Responding: [^ }]*")
+  scr=$(ev "importShim('./screens.ts').then(m=>m.screens.value.join(',')||'none').catch(e=>'ERR '+e)")
+  "$A" shell "screencap -p /data/local/tmp/wwk.png" </dev/null >/dev/null 2>&1 && "$A" pull /data/local/tmp/wwk.png "$OUT/no-window.png" >/dev/null 2>&1
+  what="the test chat's window never opened"; [ -n "${FIXED:-}" ] || what="no tried app's window opened"
+  say "not judged: $what (front: ${front:-?}${anr:+; $anr}; page screens: ${scr:-?}; last: ${OPEN_ERR:-?}) - no tap made; shot $OUT/no-window.png"
   wwc_clean; exit 3; fi
 if [ -z "$up" ]; then
   # The check's own chat opened but no keyboard came for the taps: the tap -> IME path (WebWindows.homeIme, the focus

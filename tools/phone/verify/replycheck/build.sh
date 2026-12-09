@@ -1,7 +1,7 @@
 #!/bin/bash
 # tools/phone/verify/replycheck/build.sh: builds the reply check's test sender (needs-me-reply.sh) (AndroidManifest.xml + src/) with the SDK in
 # the android-builder image (javac, d8, aapt2, apksigner; its own throwaway signing key under ~/.cache/powos-replycheck) and
-# prints the APK's path. Rebuilt only when a source is newer than the APK.
+# prints the APK's path. Rebuilt only when the sources' content changed (sha256, below).
 # Same recipe as tools/emu/testwin/build.sh (keep the two in step).
 # javac MUST stay `-source 8 -target 8 ... -bootclasspath` (android.jar has no module system): `-target 11` or
 # `--release` rejects -bootclasspath, and a lambda (`v -> ...`) in src/ fails ("cannot find symbol ...
@@ -10,7 +10,14 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd -P)
 out=$HOME/.cache/powos-replycheck; apk=$out/replycheck.apk; mkdir -p "$out"
-if [ -f "$apk" ] && [ -z "$(find "$here" -newer "$apk" -type f)" ]; then echo "$apk"; exit 0; fi
+# Rebuilt only when the sources' CONTENT changed: the sha256 over every file here (path + bytes, sorted) is kept next
+# to the APK ($apk.src-sha256) and a match prints the cached APK. Was `find -newer` (mtime): a queue checkout of
+# origin gives every file a fresh mtime, so each check rebuilt unchanged code (12-09 02:33 ww-keyboard: build 98 s of
+# its 230 s on a loaded Mac, the chat's window then out of time).
+src_sha=$(cd "$here" && find . -type f ! -name '.*' -print0 | LC_ALL=C sort -z | xargs -0 shasum -a 256 | shasum -a 256 | cut -d' ' -f1)
+[ "${1:-}" ] && src_sha="$src_sha-$1"
+if [ -f "$apk" ] && [ "$(cat "$apk.src-sha256" 2>/dev/null)" = "$src_sha" ]; then echo "$apk"; exit 0; fi
+rm -f "$apk.src-sha256"
 docker run --rm -v "$here:/src:ro" -v "$out:/out" --entrypoint bash android-app-dev-android-builder:latest -c '
   set -euo pipefail; B=/opt/android-sdk/build-tools/35.0.0; J=/opt/android-sdk/platforms/android-36/android.jar
   rm -rf /tmp/t && mkdir -p /tmp/t/classes /tmp/t/dex
@@ -25,4 +32,5 @@ docker run --rm -v "$here:/src:ro" -v "$out:/out" --entrypoint bash android-app-
   "$B/zipalign" -f 4 /tmp/t/base.apk /tmp/t/aligned.apk
   [ -f /out/key.jks ] || keytool -genkeypair -keystore /out/key.jks -storepass replycheck -keypass replycheck -alias t -keyalg RSA -keysize 2048 -validity 36500 -dname "CN=PowOS reply check" >/dev/null 2>&1
   "$B/apksigner" sign --ks /out/key.jks --ks-pass pass:replycheck --out /out/replycheck.apk /tmp/t/aligned.apk' >&2
+echo "$src_sha" > "$apk.src-sha256"
 echo "$apk"
