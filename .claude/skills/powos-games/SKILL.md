@@ -400,6 +400,14 @@ Access, idle windows and on-device rules: the powos-phone skill (adb/root/idle/c
   /usr/bin/steam now syncs user_settings.py into each Proton on every call (a launch forward too).
 - Borderless is the DEFAULT since 12-09 (G1: a plain launch drew Broforce's own 16:9 fullscreen band / Besiege's stretched
   2560x1600; only WINDOW_MODE=borderless checks passed). Opt out per game: `powos game <appid> window own`.
+- Unreal window mode (12-09, G1/G2 for UE games): the same `powos game <appid> window borderless|own|default`. Borderless
+  (default) writes the newest GameUserSettings.ini (the render scale's file) at EVERY scale: FullscreenMode /
+  LastConfirmed / Preferred = 1 (WindowedFullscreen), ResolutionSize*/LastUserConfirmedResolutionSize*/DesiredScreen* =
+  the container, bUseDesktopResolutionForFullscreen=True (only keys already there; ABZU's class has the Desired* +
+  bUseDesktop keys, Fullscreen=ON left as is), and launches `-ResX -ResY` WITHOUT -windowed (UE's framed Windowed mode
+  would override the ini's mode). own = keys back + the old `-windowed -ResX -ResY`. No ini yet = from the next launch;
+  a check's .powos-gus-bak = untouched. Unproven on device: whether a WindowedFullscreen UE viewport re-renders live on
+  rotate/fold (G2) - check `game-resize.sh 384190` (no pillarbox G3, size per state); if it scales, try FullscreenMode 2.
 - Window override (11-11, owner-approved option a): `powos game <appid> window borderless|default` (unity-screen
   --window; steam-compat.json apps.<id>.window). For a Unity game that forces exclusive full screen itself (Besiege's
   Config.xml beats -screen-fullscreen 0): at each launch at render scale 100, before the game starts, unity-screen sets

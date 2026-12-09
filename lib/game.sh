@@ -299,8 +299,9 @@ Verbs (thin wrappers — each dispatches to the subsystem that owns it):
   aot [status|on|off]     Mono AOT images (legacy-Mono Unity games, off by default): on places the images built off the
                           phone (tools/games/mono-aot.sh) beside the game's assemblies, skipping any whose assembly
                           changed since; off removes exactly those (manifest), never a game file   (from its next launch)
-  window borderless|own|default   A Unity game runs in a borderless window at the screen's size, also one whose own
-                          settings force exclusive full screen (Besiege, Broforce: set at each launch, at scale 100) -
+  window borderless|own|default   A Unity or Unreal game runs in a borderless window at the screen's size, also one
+                          whose own settings force exclusive full screen (Besiege, Broforce: set at each launch, Unity at
+                          scale 100; Unreal: its GameUserSettings.ini WindowedFullscreen at that size, any scale - ABZU) -
                           the default; own keeps the game's own settings (puts them back); default = borderless
                           → ~/.local/share/powos/unity-screen --window
 

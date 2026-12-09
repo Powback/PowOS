@@ -53,14 +53,14 @@ env -u DISPLAY PATH="$T/bin:$PATH" sh "$US" "$T/game" -a > "$T/out" 2>/dev/null
 [ "$(args)" = "-a" ] && ok "no DISPLAY: starts unchanged" || bad "no-display args" "$(args)"
 
 # Unreal: an Engine/Binaries folder beside the exe (ABZU) or the exe under <Project>/Binaries/Win64 -> -windowed
-# -ResX/-ResY.
+# -ResX/-ResY (borderless, the default: no -windowed; own: -windowed).
 mkdir -p "$T/ue/Engine/Binaries" "$T/ue2/Proj/Binaries/Win64" "$T/un/G_Data"
 cp "$T/game" "$T/ue/AbzuGame.exe"; cp "$T/game" "$T/ue2/Proj/Binaries/Win64/Proj-Win64-Shipping.exe"; cp "$T/game" "$T/un/G.exe"
 PATH="$T/bin:$PATH" DISPLAY=:9 sh "$US" "$T/ue/AbzuGame.exe" > "$T/out" 2> "$T/err"
-[ "$(args)" = "-windowed -ResX=2268 -ResY=2440" ] && ok "Unreal (Engine/ at the root): -windowed -ResX/-ResY" || bad "unreal args" "$(args)"
-grep -q "Unreal window 2268x2440" "$T/err" && ok "says Unreal" || bad "unreal stderr" "$(cat "$T/err")"
+[ "$(args)" = "-ResX=2268 -ResY=2440" ] && ok "Unreal (Engine/ at the root): -ResX/-ResY, no -windowed (borderless default)" || bad "unreal args" "$(args)"
+grep -q "Unreal borderless 2268x2440" "$T/err" && ok "says Unreal" || bad "unreal stderr" "$(cat "$T/err")"
 PATH="$T/bin:$PATH" DISPLAY=:9 sh "$US" "$T/ue2/Proj/Binaries/Win64/Proj-Win64-Shipping.exe" > "$T/out" 2>/dev/null
-[ "$(args)" = "-windowed -ResX=2268 -ResY=2440" ] && ok "Unreal (exe under Binaries/Win64)" || bad "unreal2 args" "$(args)"
+[ "$(args)" = "-ResX=2268 -ResY=2440" ] && ok "Unreal (exe under Binaries/Win64)" || bad "unreal2 args" "$(args)"
 PATH="$T/bin:$PATH" DISPLAY=:9 sh "$US" "$T/un/G.exe" > "$T/out" 2>/dev/null
 [ "$(args)" = "-screen-fullscreen 0 -popupwindow -screen-width 2268 -screen-height 2440" ] && ok "a Unity exe: Unity arguments" || bad "unity exe args" "$(args)"
 
@@ -85,7 +85,7 @@ CD="$T/compat/384190"; INI="$CD/pfx/drive_c/users/steamuser/AppData/Local/AbzuGa
 mkdir -p "$(dirname "$INI")"
 printf '[/Script/AbzuGame.AbzuGameUserSettings]\r\nResolutionScale=SCALE_100\r\nVSync=ON\r\n' > "$INI"
 PATH="$T/bin:$PATH" DISPLAY=:9 SteamAppId=384190 STEAM_COMPAT_DATA_PATH="$CD" sh "$US" "$T/ue/AbzuGame.exe" > "$T/out" 2> "$T/err"
-[ "$(args)" = "-windowed -ResX=2268 -ResY=2440" ] && grep -q "^ResolutionScale=SCALE_75" "$INI" && grep -q "^VSync=ON" "$INI" \
+[ "$(args)" = "-ResX=2268 -ResY=2440" ] && grep -q "^ResolutionScale=SCALE_75" "$INI" && grep -q "^VSync=ON" "$INI" \
   && ok "Unreal auto (nothing measured, 5.5 MP): the game's own ResolutionScale=SCALE_75, window still full size" \
   || bad "abzu auto" "$(args) / $(cat "$INI") / $(cat "$T/err")"
 grep -q "auto: Unreal at 5.5 MP" "$T/err" && ok "says why (auto, Unreal, MP)" || bad "abzu why" "$(cat "$T/err")"
@@ -146,7 +146,7 @@ PATH="$T/bin:$PATH" DISPLAY=:9 SteamAppId=9 STEAM_COMPAT_DATA_PATH="$CD2" sh "$U
 grep -q "^sg.ResolutionQuality=100" "$INI2" && ok "100 again: sg.ResolutionQuality back to the engine's 100" || bad "ue sg restore" "$(cat "$INI2")"
 st '{"apps": {"8": {"scale": 70}}}'
 PATH="$T/bin:$PATH" DISPLAY=:9 SteamAppId=8 STEAM_COMPAT_DATA_PATH="$T/compat/8" sh "$US" "$T/ue2/Proj/Binaries/Win64/Proj-Win64-Shipping.exe" > "$T/out" 2> "$T/err"
-[ "$(args)" = "-windowed -ResX=2268 -ResY=2440" ] && grep -q "70% not applied: no GameUserSettings.ini yet" "$T/err" && [ "$(rec 8 applied)" = False ] \
+[ "$(args)" = "-ResX=2268 -ResY=2440" ] && grep -q "70% not applied: no GameUserSettings.ini yet" "$T/err" && [ "$(rec 8 applied)" = False ] \
   && ok "no ini yet: says so, starts at full size" || bad "ue no ini" "$(args) / $(cat "$T/err")"
 
 # Window mode (powos game <x> window borderless|own|default; borderless = the default since 12-09): the game's own
@@ -201,6 +201,49 @@ POWOS_WINDOW_MODE=own bro
 cmp -s "$T/bro/Saves/Options.xml" "$T/bro0" && ok "Broforce: a launch with own puts Options.xml back" || bad "wm bro restore" "$(cat "$T/err")"
 PATH="$T/bin:$PATH" sh "$US" --window 274190 own > /dev/null; PATH="$T/bin:$PATH" sh "$US" --window 274190 default > /dev/null
 [ "$(PATH="$T/bin:$PATH" sh "$US" --window 274190)" = borderless ] && ok "default after own: borderless again" || bad "default resets"
+
+# Unreal window mode (G1/G2 for UE games): ABZU's own GameUserSettings.ini (1280x720 Fullscreen, not the desktop
+# resolution) -> WindowedFullscreen at the container's size at ANY scale, no -windowed; own puts its keys back and
+# launches -windowed; a plain UE ini's standard keys (FullscreenMode, ResolutionSize*) too.
+CDA="$T/compat/384190w"; INIA="$CDA/pfx/drive_c/users/steamuser/AppData/Local/AbzuGame/Saved/Config/WindowsNoEditor/GameUserSettings.ini"
+mkdir -p "$(dirname "$INIA")"
+printf '[/Script/AbzuGame.AbzuGameUserSettings]\r\nResolutionScale=SCALE_100\r\nFullscreen=ON\r\nDesiredScreenWidth=1280\r\nDesiredScreenHeight=720\r\nbUseDesktopResolutionForFullscreen=False\r\nVSync=ON\r\n' > "$INIA"
+cp "$INIA" "$T/abz0"
+abz() { PATH="$T/bin:$PATH" DISPLAY=:9 SteamAppId=384190 STEAM_COMPAT_DATA_PATH="$CDA" sh "$US" "$T/ue/AbzuGame.exe" > "$T/out" 2> "$T/err"; }
+st '{"apps": {"384190": {"scale": 50}}}'; abz
+crs() { tr -cd '\r' < "$1" | wc -c | tr -d ' '; }
+grep -q '^DesiredScreenWidth=2268' "$INIA" && grep -q '^DesiredScreenHeight=2440' "$INIA" && [ "$(crs "$INIA")" = 7 ] \
+  && grep -q '^bUseDesktopResolutionForFullscreen=True' "$INIA" && grep -q '^VSync=ON' "$INIA" && grep -q '^ResolutionScale=SCALE_50' "$INIA" \
+  && ok "ABZU at scale 50: its ini at the container's size + desktop resolution, scale and other keys kept, CRLF kept" || bad "abz wm" "$(cat "$INIA") / $(cat "$T/err")"
+[ "$(args)" = "-ResX=2268 -ResY=2440" ] && grep -q "Unreal borderless 2268x2440" "$T/err" && ok "ABZU borderless: no -windowed" || bad "abz args" "$(args)"
+FAKE_SIZE="2440 2268" abz
+grep -q '^DesiredScreenWidth=2440' "$INIA" && ok "a launch at another size: that size" || bad "abz rotate" "$(cat "$INIA")"
+st '{"apps": {"384190": {"scale": 100}}}'
+# (--window own puts the keys back at once only when the game isn't running - pgrep, which can see other processes
+# here; the launch with it own always does.)
+PATH="$T/bin:$PATH" sh "$US" --window 384190 own > /dev/null 2>&1
+abz
+cmp -s "$INIA" "$T/abz0" && [ ! -e "$T/data/powos/window-mode/384190.json" ] && [ "$(args)" = "-windowed -ResX=2268 -ResY=2440" ] \
+  && ok "own: ABZU's ini byte for byte as before, record gone, the old -windowed launch" || bad "abz own" "$(diff "$T/abz0" "$INIA") / $(args) / $(cat "$T/err")"
+PATH="$T/bin:$PATH" sh "$US" --window 384190 default > /dev/null
+: > "$INIA.powos-gus-bak"; abz
+cmp -s "$INIA" "$T/abz0" && grep -q "window mode: not applied: a check holds" "$T/err" && ok "a check's .powos-gus-bak: window keys left alone" || bad "abz gus hold" "$(cat "$T/err")"
+rm -f "$INIA.powos-gus-bak"
+CD3="$T/compat/7"; INI3="$CD3/pfx/drive_c/users/steamuser/AppData/Local/Proj/Saved/Config/WindowsNoEditor/GameUserSettings.ini"
+mkdir -p "$(dirname "$INI3")"
+printf '[/Script/Engine.GameUserSettings]\nResolutionSizeX=1920\nResolutionSizeY=1080\nLastUserConfirmedResolutionSizeX=1920\nLastUserConfirmedResolutionSizeY=1080\nFullscreenMode=0\nLastConfirmedFullscreenMode=0\nPreferredFullscreenMode=0\nbUseVSync=True\n' > "$INI3"
+cp "$INI3" "$T/ue0"
+st '{"apps": {"7": {"scale": 100}}}'
+ue7() { PATH="$T/bin:$PATH" DISPLAY=:9 SteamAppId=7 STEAM_COMPAT_DATA_PATH="$CD3" sh "$US" "$T/ue2/Proj/Binaries/Win64/Proj-Win64-Shipping.exe" > "$T/out" 2> "$T/err"; }
+ue7
+grep -q '^FullscreenMode=1$' "$INI3" && grep -q '^LastConfirmedFullscreenMode=1$' "$INI3" && grep -q '^PreferredFullscreenMode=1$' "$INI3" \
+  && grep -q '^ResolutionSizeX=2268$' "$INI3" && grep -q '^LastUserConfirmedResolutionSizeY=2440$' "$INI3" && grep -q '^bUseVSync=True$' "$INI3" \
+  && ! grep -q DesiredScreen "$INI3" && ok "plain UE ini: WindowedFullscreen at the container's size (only keys already there)" || bad "ue wm" "$(cat "$INI3")"
+POWOS_WINDOW_MODE=own ue7
+cmp -s "$INI3" "$T/ue0" && [ "$(args)" = "-windowed -ResX=2268 -ResY=2440" ] && ok "POWOS_WINDOW_MODE=own: put back, -windowed" || bad "ue own" "$(diff "$T/ue0" "$INI3")"
+st '{"apps": {"6": {"scale": 100}}}'
+PATH="$T/bin:$PATH" DISPLAY=:9 SteamAppId=6 STEAM_COMPAT_DATA_PATH="$T/compat/6" sh "$US" "$T/ue2/Proj/Binaries/Win64/Proj-Win64-Shipping.exe" > "$T/out" 2> "$T/err"
+[ "$(args)" = "-ResX=2268 -ResY=2440" ] && grep -q "window mode: no GameUserSettings.ini yet" "$T/err" && ok "no ini yet: says so, -ResX/-ResY" || bad "ue no ini wm" "$(args) / $(cat "$T/err")"
 
 # End to end with a real X server: the root's _POWOS_SCREEN_SIZE (kwin 0051) wins over the root size.
 if command -v Xvfb >/dev/null && command -v xprop >/dev/null && command -v python3 >/dev/null; then

@@ -50,6 +50,12 @@
 #   per game (WM_FILES, keep it tiny): the game's own settings file, e.g. Besiege's Config.xml; Broforce's Saves/Options.xml
 #     (resolutionW/H 1920x1080 fullscreen=true: it applies them after start over these arguments, so the unfolded
 #     2268x2440 window drew a 2268x1276 16:9 band, 582 px bars top and bottom, until the first rotate - bf-resize 11-25).
+#   Unreal (at any render scale; board games-right-resolution G1/G2 for UE): the newest GameUserSettings.ini (the one
+#     the render scale edits) says WindowedFullscreen (FullscreenMode keys 1) at the container's size (ResolutionSize*,
+#     LastUserConfirmedResolutionSize*, DesiredScreenWidth/Height, bUseDesktopResolutionForFullscreen=True; only keys
+#     already there), and the launch drops -windowed. ABZU's own class (Fullscreen=ON, DesiredScreen 1280x720,
+#     bUseDesktopResolutionForFullscreen=False) rendered 1280x720 that Proton scaled + pillarboxed. No ini yet (first
+#     launch): from the next launch on; a check's .powos-gus-bak: left alone.
 # The values there before are kept in ~/.local/share/powos/window-mode/<appid>.json and put back by "default" (at once
 # when the game isn't running, else at its next launch), by any launch with it off, and by a launch at scale < 100
 # (that launch is the full-screen one, untouched otherwise). Not at the game's exit: the game and its wineserver write
@@ -57,13 +63,20 @@
 # Never Steam's launch options. POWOS_WINDOW_MODE=borderless|own: that, for this one launch only (tests; Steam
 # passes no environment to a launch option, so game-resize.sh WINDOW_MODE sets and clears the setting instead).
 WM_PY=$(cat <<'PY'
-import json, os, re, sys, time
+import glob, json, os, re, sys, time
 mode, appid = sys.argv[1], sys.argv[2]
-w, h, gamedir = (int(sys.argv[3]), int(sys.argv[4]), sys.argv[5]) if mode == "apply" else (0, 0, "")
+w, h, gamedir, engine = (int(sys.argv[3]), int(sys.argv[4]), sys.argv[5], sys.argv[6]) if mode == "apply" else (0, 0, "", "")
 data = os.environ.get("XDG_DATA_HOME") or os.path.join(os.path.expanduser("~"), ".local/share")
 rec_path = os.path.join(data, "powos/window-mode", appid + ".json")
 WM_FILES = {"346010": [("Besiege_Data/Config.xml", {"WindowedMode": "true", "ScreenWidth": "%W", "ScreenHeight": "%H"})],
             "274190": [("Saves/Options.xml", {"fullscreen": "false", "resolutionW": "%W", "resolutionH": "%H"})]}
+# Unreal: GameUserSettings.ini's standard keys (UGameUserSettings; EWindowMode 1 = WindowedFullscreen, a borderless window
+# covering the monitor) and the desktop-resolution ones a game's own class keeps (ABZU: DesiredScreenWidth/Height,
+# bUseDesktopResolutionForFullscreen). Only keys already in the file.
+GUS = {"FullscreenMode": "1", "LastConfirmedFullscreenMode": "1", "PreferredFullscreenMode": "1",
+       "ResolutionSizeX": "%W", "ResolutionSizeY": "%H", "LastUserConfirmedResolutionSizeX": "%W",
+       "LastUserConfirmedResolutionSizeY": "%H", "DesiredScreenWidth": "%W", "DesiredScreenHeight": "%H",
+       "bUseDesktopResolutionForFullscreen": "True"}
 REG = {"Screenmanager Is Fullscreen mode": 0, "Screenmanager Fullscreen mode": 3,
        "Screenmanager Resolution Width": "%W", "Screenmanager Resolution Height": "%H"}
 def val(v):
@@ -89,6 +102,15 @@ def reg_edit(t, want, orig):  # want: {"<section>|<name>": int} or {prefix: v}; 
                 line = '"%s"=dword:%08x%s' % (m.group(1), int(new), m.group(4))
         out.append(line)
     return "\n".join(out)
+def ini_edit(t, want, orig):  # key=value lines (any section); orig: the first value seen per key
+    def sub(m):
+        if m.group(1) not in want:
+            return m.group(0)
+        orig.setdefault(m.group(1), m.group(2))
+        return m.group(1) + "=" + want[m.group(1)] + m.group(3)
+    return re.sub(r"(?m)^([A-Za-z_][A-Za-z0-9_.]*)=([^\r\n]*?)([ \t\r]*)$", sub, t)
+def edit(kind, t, want, orig):
+    return {"reg": reg_edit, "ini": ini_edit}.get(kind, xml_edit)(t, want, orig)
 def xml_edit(t, want, orig):
     for tag, v in want.items():
         m = re.search(r"<%s>([^<]*)</%s>" % (tag, tag), t)
@@ -106,7 +128,7 @@ if mode == "restore":
     for p, e in files.items():
         try:
             t = rd(p)
-            t = reg_edit(t, e["orig"], {}) if e["kind"] == "reg" else xml_edit(t, e["orig"], {})
+            t = edit(e["kind"], t, e["orig"], {})
             wr(p, t)
             print("window mode: %s put back (%s)" % (p, ", ".join("%s=%s" % (k.split("|")[-1], v) for k, v in e["orig"].items())))
         except (OSError, KeyError) as ex:
@@ -119,7 +141,18 @@ if mode == "restore":
     sys.exit(0)
 targets = []
 pfx = os.environ.get("STEAM_COMPAT_DATA_PATH", "")
-if pfx and os.path.isfile(os.path.join(pfx, "pfx/user.reg")):
+if engine == "unreal":  # the same GameUserSettings.ini the render scale (RS_PY) picks: the newest
+    home = os.path.expanduser("~")
+    pats = [os.path.join(glob.escape(pfx), "pfx/drive_c/users/*/AppData/Local/*/Saved/Config/Windows*/GameUserSettings.ini")] if pfx else []
+    pats.append(os.path.join(glob.escape(home), ".config/Epic/*/Saved/Config/Linux*/GameUserSettings.ini"))
+    inis = sorted({p for pat in pats for p in glob.glob(pat) if "/UnrealEngine/" not in p}, key=os.path.getmtime, reverse=True)
+    if not inis:
+        print("window mode: no GameUserSettings.ini yet (the game writes it when it first exits) - from the next launch on")
+    elif os.path.exists(inis[0] + ".powos-gus-bak"):
+        print("window mode: not applied: a check holds %s (its .powos-gus-bak)" % inis[0])
+    else:
+        targets.append((inis[0], "ini", {k: val(v) for k, v in GUS.items()}))
+elif pfx and os.path.isfile(os.path.join(pfx, "pfx/user.reg")):
     targets.append((os.path.join(pfx, "pfx/user.reg"), "reg", {k: val(v) for k, v in REG.items()}))
 for rel, want in WM_FILES.get(appid, []):
     p = os.path.join(gamedir, rel)
@@ -129,7 +162,7 @@ for p, kind, want in targets:
     e = files.setdefault(p, {"kind": kind, "orig": {}})
     try:
         t = rd(p)
-        n = reg_edit(t, want, e["orig"]) if kind == "reg" else xml_edit(t, want, e["orig"])
+        n = edit(kind, t, want, e["orig"])
         if n != t:
             wr(p, n)
         print("window mode: borderless %dx%d in %s" % (w, h, p))
@@ -288,9 +321,9 @@ PY
 )" 2>/dev/null)
 # The engine, from the game's own executable in the command (Proton: `... proton waitforexitandrun <dir>/<game>.exe`;
 # native: `<dir>/<game>.x86_64`): Unreal (an Engine/ folder at the install root, or the exe under <Project>/Binaries/)
-# takes `-ResX=W -ResY=H -windowed` (ABZU, UE4: its GameUserSettings.ini says 1280x720 Fullscreen and
-# bUseDesktopResolutionForFullscreen=False, so it rendered 1280x720 and Proton's fullscreen hack scaled + pillarboxed
-# it; a windowed UE viewport re-renders at its window's size like windowed Unity). Anything else gets the Unity player
+# takes `-ResX=W -ResY=H` plus its ini's WindowedFullscreen (window mode borderless, the default; `own`: the old
+# `-windowed -ResX/-ResY`) - ABZU, UE4: its GameUserSettings.ini says 1280x720 Fullscreen and
+# bUseDesktopResolutionForFullscreen=False, so it rendered 1280x720 and Proton's fullscreen hack scaled + pillarboxed it. Anything else gets the Unity player
 # arguments (this wrapper's first job; powos-steam-compat apply only sets it for Unity and Unreal games).
 engine=unity gamedir=
 for a in "$@"; do
@@ -417,7 +450,10 @@ if engine == "unreal":
         msgs.append("not applied: a check holds %s (its .powos-gus-bak)" % inis[0])
     else:
         ini = inis[0]
-        t = open(ini, encoding="utf-8", errors="surrogateescape").read()
+        # newline="": the file's own line ends kept (UE writes CRLF on Windows; a text-mode read+write turned ABZU's
+        # whole ini into LF lines - every key changed bytes, not just ours)
+        with open(ini, encoding="utf-8", errors="surrogateescape", newline="") as f:
+            t = f.read()
         orig = dict(prev.get("orig", {})) if prev.get("ini") == ini else {}
         own = re.search(r"(?m)^ResolutionScale=(SCALE_\d+)[ \t\r]*$", t)
         key = "ResolutionScale" if own else "sg.ResolutionQuality"
@@ -439,7 +475,7 @@ if engine == "unreal":
             else:
                 t = t.rstrip("\n") + "\n\n[ScalabilityGroups]\n%s=%s\n" % (key, val)
             try:
-                with open(ini + ".powos-tmp", "w", encoding="utf-8", errors="surrogateescape") as f:
+                with open(ini + ".powos-tmp", "w", encoding="utf-8", errors="surrogateescape", newline="") as f:
                     f.write(t)
                 os.replace(ini + ".powos-tmp", ini)
                 msgs.append("%s=%s (was %s) in %s" % (key, val, cur, ini))
@@ -470,17 +506,29 @@ if [ -n "$py" ] && [ "${POWOS_RENDER_SCALE:-}" != off ]; then
     printf '%s\n' "$rs" | sed 's/^/unity-screen: render scale /' >&2 ;;
   esac
 fi
-# The window mode (WM_PY above): applied for a borderless-window launch (the default), put back for any other.
-if [ -n "$py" ] && [ "$engine" = unity ]; then
+# The window mode (WM_PY above): applied for a borderless-window launch (the default), put back for any other. Unity:
+# only at scale 100 (a lower scale is the full-screen launch). Unreal: at any scale (its render scale is the engine's
+# own screen percentage inside the same container-size window).
+wm=own
+if [ -n "$py" ]; then
   wm_app=${SteamAppId:-${SteamGameId:-0}}
-  if [ "$(wm_setting "$wm_app")" = borderless ] && [ "$scale" -ge 100 ] && [ "${POWOS_UNITY_SCREEN:-window}" != fullscreen ]; then
-    case $size in [1-9]*' '[1-9]*) "$py" -c "$WM_PY" apply "$wm_app" "${size% *}" "${size#* }" "$gamedir" 2>&1 | sed 's/^/unity-screen: /' >&2 ;; esac
+  wm=$(wm_setting "$wm_app")
+  if [ "$engine" = unity ] && { [ "$scale" -lt 100 ] || [ "${POWOS_UNITY_SCREEN:-window}" = fullscreen ]; }; then wm=own; fi
+  if [ "$wm" = borderless ]; then
+    case $size in [1-9]*' '[1-9]*) "$py" -c "$WM_PY" apply "$wm_app" "${size% *}" "${size#* }" "$gamedir" "$engine" 2>&1 | sed 's/^/unity-screen: /' >&2 ;; esac
   elif [ -f "${XDG_DATA_HOME:-$HOME/.local/share}/powos/window-mode/$wm_app.json" ]; then
     "$py" -c "$WM_PY" restore "$wm_app" 2>&1 | sed 's/^/unity-screen: /' >&2
   fi
 fi
 case $size in
   [1-9]*' '[1-9]*)
+    # Unreal, borderless (the default): its GameUserSettings.ini says WindowedFullscreen at the container's size
+    # (WM_PY), so no -windowed - that forces UE's framed Windowed mode over the ini's (a Wine caption = a client area
+    # smaller than the task); -ResX/-ResY still give the size before the ini exists. own: the old -windowed launch.
+    if [ "$engine" = unreal ] && [ "$wm" = borderless ]; then
+      echo "unity-screen: Unreal borderless ${size% *}x${size#* } (WindowedFullscreen, -ResX/-ResY)" >&2
+      exec "$@" "-ResX=${size% *}" "-ResY=${size#* }"
+    fi
     if [ "$engine" = unreal ]; then
       echo "unity-screen: Unreal window ${size% *}x${size#* } (-ResX/-ResY -windowed)" >&2
       exec "$@" -windowed "-ResX=${size% *}" "-ResY=${size#* }"
