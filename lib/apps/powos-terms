@@ -12,6 +12,13 @@
                                        window is never resized for (or by) the viewer, and nothing typed reaches it.
                                        Agents' sessions are live Claude Code sessions; --write (a normal UTF-8 tmux
                                        client) is only for when the user takes one over.
+  powos terms attach <host> <session> --control [--write]
+                                       a tmux control-mode client (tmux -C) instead: its %begin/%end/%output lines pass
+                                       through this terminal unchanged, for the shell's terminal to parse
+                                       (shell/ui/tmux-control.ts) - the pane's bytes into its own xterm, keys back as
+                                       send-keys -H, its size as refresh-client -C. This terminal goes raw first (no
+                                       echo of the commands, no CR added). Without --write the client is read-only and
+                                       never sizes the window (attach -f read-only,ignore-size): it can read, not type.
   powos terms hosts                    the links: host name and how it's reached.
 
 Transport per host: this host's tmux directly; a linked host over the ssh link the host already has (BatchMode, its
@@ -306,11 +313,28 @@ def view(capture):
         out.flush()
 
 
+def control_cmd(name, write):
+    """tmux's control mode attached to [name]: a full client taken over, else read-only and never sizing the window."""
+    return ["tmux", "-u", "-C", "attach"] + ([] if write else ["-f", "read-only,ignore-size"]) + ["-t", name]
+
+
+def raw_stdin():
+    """This terminal passes bytes as they are: no echo of the commands typed to tmux -C, no line editing (a long
+    send-keys -H line would pass the tty's 4096-byte line limit), no CR added to tmux's LFs."""
+    try:
+        import tty
+        if os.isatty(0):
+            tty.setraw(0)
+    except (ImportError, OSError):
+        pass
+
+
 def cmd_attach(args):
     write = "--write" in args
-    rest = [a for a in args if a != "--write"]
+    control = "--control" in args
+    rest = [a for a in args if a not in ("--write", "--control")]
     if len(rest) != 2:
-        die("usage: powos terms attach <host> <session> [--write]")
+        die("usage: powos terms attach <host> <session> [--control] [--write]")
     host, name = rest
     if not NAME.match(name):
         die(f"bad session name: {name}")
@@ -318,6 +342,14 @@ def cmd_attach(args):
     target = None if local else dict(links()).get(host)
     if not local and not target:
         die(f"no link to {host} (powos terms hosts)")
+    if control:
+        tmux = control_cmd(name, write)
+        raw_stdin()
+        if local:
+            os.execvp("tmux", tmux)
+        os.makedirs(CONTROL_DIR, mode=0o700, exist_ok=True)
+        # -T: no tty on the far side either - the lines go through ssh's pipe as tmux wrote them.
+        os.execvp("ssh", SSH[:1] + ["-T"] + SSH[1:] + [target, REMOTE_PATH + "exec " + " ".join(shlex.quote(a) for a in tmux)])
     run = lambda argv: subprocess.run(argv, capture_output=True, text=True, timeout=12, stdin=subprocess.DEVNULL)
     if not write:
         cap = capture_cmd(name)

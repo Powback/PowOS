@@ -32,9 +32,13 @@ import { page, screen } from "../state.ts";
 import type { Clip, TermPlace, TermState, TermStyle } from "../types.ts";
 import { ago } from "./time.ts";
 import { TerminalLogin, watchTerminal } from "./claudesignin.tsx";
+import { TmuxControl, quote, sendKeysCommands } from "./tmux-control.ts";
 
-/** As PtyTerminal's transcript; tmux keeps its own. */
-const SCROLLBACK = 2000;
+/**
+ * PowTerm's scrollback. A tmux session's whole history is seeded into it ([TmuxSource]: capture-pane -S -), so it
+ * holds as much as tmux's own default history-limit, 2000, five times over.
+ */
+const SCROLLBACK = 10000;
 /** A tap: shorter than a home tile's long press (which lifts it), and about still. */
 const TAP_MS = 400;
 const SLOP = 10;
@@ -150,6 +154,7 @@ class Session {
     if (this.status.value !== "running" || this.ptySize === `${cols}x${rows}`) return;
     this.ptySize = `${cols}x${rows}`;
     powos.term.resize(this.id, cols, rows);
+    this.tmux?.resize(cols, rows);
   }
   /** xterm's element's parent: moved into the view that shows it. */
   readonly holder = document.createElement("div");
@@ -168,6 +173,8 @@ class Session {
    * view back at the bottom under the finger.
    */
   held: number | null = null;
+  /** A tmux control-mode client's session (`powos terms attach --control`): its lines parsed, not drawn. */
+  tmux: TmuxSource | null = null;
   /** "webgl" (PowTerm's canvas drawing: glyphs to a texture atlas, cells on the GPU) or "dom" (no WebGL, or it lost). */
   renderer: "webgl" | "dom" | "native" = "dom";
   /** Its WebGL context was lost (WebGL is there): a full-screen view showing it again asks for a new one ([show]). */
@@ -223,7 +230,9 @@ class Session {
   private sendBytes(bytes: Uint8Array) {
     // Typing goes to the bottom (xterm scrolls there on input), and stays there with the output.
     this.held = null;
-    if (this.status.value === "running" && bytes.length) powos.term.write(this.id, b64(bytes));
+    if (this.status.value !== "running" || !bytes.length) return;
+    if (this.tmux) this.tmux.keys(bytes);
+    else powos.term.write(this.id, b64(bytes));
   }
 
   /** Opens the host's terminal (a [restart] if it ended): it starts from what it wrote lately. */
@@ -248,7 +257,7 @@ class Session {
       this.run = st.run;
       this.seen = 0;
     }
-    this.output(unb64(st.history), st.end);
+    this.opened(st);
     const queued = this.queue;
     this.queue = null;
     this.opening = false;
@@ -257,6 +266,23 @@ class Session {
     // The pty takes the size it's shown at, which may have changed while it opened.
     this.ptySize = "";
     this.sizePty(this.term.cols, this.term.rows);
+    this.seedTmux();
+  }
+
+  /** A running tmux source's pane history into the scrollback ([TmuxSource.seed]). */
+  private seedTmux() {
+    if (this.tmux && this.status.value === "running") void this.tmux.seed();
+  }
+
+  /**
+   * What the host wrote lately, shown. A tmux control client's lines so far are replies and output of before: the
+   * pane's history is asked for anew instead ([TmuxSource.seed]). PowTerm's view (the phone) draws the pty's bytes
+   * itself, so it has no tmux source yet.
+   */
+  private opened(st: TermState) {
+    this.tmux = isTmuxControl(this.command) && !nativeTerms ? new TmuxSource(this, /--write\b/.test(this.command ?? "")) : null;
+    if (this.tmux) this.seen = Math.max(this.seen, st.end);
+    else this.output(unb64(st.history), st.end);
   }
 
   /** Bytes ending at offset [end] of the run's output: what's been shown already is skipped. */
@@ -265,11 +291,18 @@ class Session {
     const start = end - bytes.length;
     // PowTerm's view has the bytes from the host itself (ShellTerminals.onOutput).
     if (nativeTerms) return void (this.seen = end);
-    this.term.write(start < this.seen ? bytes.subarray(this.seen - start) : bytes, () => {
+    const fresh = start < this.seen ? bytes.subarray(this.seen - start) : bytes;
+    this.seen = end;
+    if (this.tmux) return this.tmux.control.feed(fresh);
+    this.draw(fresh);
+  }
+
+  /** Bytes for the screen, the view held where a drag left it. */
+  draw(bytes: Uint8Array | string) {
+    this.term.write(bytes, () => {
       const b = this.term.buffer.active;
       if (this.held != null && b.viewportY !== Math.min(this.held, b.baseY)) this.term.scrollToLine(Math.min(this.held, b.baseY));
     });
-    this.seen = end;
   }
 
   /** Shows the host's output again from what it wrote lately ([toXterm]). */
@@ -414,6 +447,94 @@ class Session {
   restyle() {
     this.term.options.theme = theme();
     this.show();
+  }
+}
+
+/** A command whose output is tmux's control mode (lib/apps/powos-terms attach --control). */
+export const isTmuxControl = (command: string | null) => !!command && /\bterms attach\b.*--control\b/.test(command);
+
+/**
+ * A session's source when its command is a tmux control-mode client: the client's lines parsed (tmux-control.ts), the
+ * active pane's output drawn, keys sent as send-keys -H, the size as refresh-client -C (a client taken over only: a
+ * read-only one never sizes the window). The pane's whole history (capture-pane -e -S -) seeds the scrollback first;
+ * output that comes meanwhile waits for it.
+ */
+export class TmuxSource {
+  readonly control: TmuxControl;
+  /** The pane shown (its %output drawn), once known. */
+  pane: string | null = null;
+  /** Output held while the history is read (null: none being read), and the seed running. */
+  private held: { pane: string; data: Uint8Array }[] | null = [];
+  private seeding: Promise<void> | null = null;
+  private size = "";
+
+  constructor(
+    private readonly s: Session,
+    readonly write: boolean,
+  ) {
+    this.control = new TmuxControl((line) => powos.term.write(s.id, b64(utf8.encode(line))), {
+      output: (pane, data) => {
+        if (this.held) this.held.push({ pane, data });
+        else if (pane === this.pane) s.draw(data);
+      },
+      // Another pane or window active: shown from its history, as at the start.
+      paneChanged: () => void this.seed(),
+      notify: (name) => name === "session-window-changed" && void this.seed(),
+      exit: () => {
+        s.status.value = "exited";
+      },
+    });
+  }
+
+  /** The active pane's history into the scrollback and its screen, then its output from there. */
+  seed(): Promise<void> {
+    if (this.seeding) return this.seeding.then(() => this.seed());
+    this.held ??= [];
+    const run = async () => {
+      const t = this.s.term;
+      // Sized first: the capture's screen is the pane's rows at this terminal's size.
+      if (this.write) this.resize(t.cols, t.rows, true);
+      const cap = this.control.command("capture-pane -p -e -S -");
+      const at = this.control.command("display-message -p '#{pane_id} #{cursor_x} #{cursor_y} #{pane_height}'");
+      const [c, d] = await Promise.all([cap, at]);
+      this.pane = d.ok ? (d.lines[0] ?? "").split(" ")[0] : null;
+      t.reset();
+      if (c.ok) this.drawCapture(c.raw, d.lines[0] ?? "");
+      const held = this.held ?? [];
+      this.held = null;
+      for (const o of held) if (o.pane === this.pane) this.s.draw(o.data);
+    };
+    this.seeding = run().finally(() => (this.seeding = null));
+    return this.seeding;
+  }
+
+  /**
+   * capture-pane's lines, each's bytes as they are (UTF-8, SGR escapes), CRLF between: the history, then the pane's
+   * screen as the last rows (capture-pane prints every row of it, blank ones too); then the cursor where tmux has it on
+   * that screen ([at]: "pane x y height"), when the pane is this terminal's height.
+   */
+  private drawCapture(lines: Uint8Array[], at: string) {
+    const all = new Uint8Array(lines.reduce((a, l) => a + l.length + 2, 0));
+    let n = 0;
+    lines.forEach((l, i) => {
+      if (i) all.set([13, 10], (n += 2) - 2);
+      all.set(l, n);
+      n += l.length;
+    });
+    this.s.draw(all.subarray(0, n));
+    const [, cx, cy, ph] = at.split(" ").map(Number);
+    if (ph === this.s.term.rows) this.s.draw(`\x1b[${cy + 1};${cx + 1}H`);
+  }
+
+  keys(bytes: Uint8Array) {
+    for (const cmd of sendKeysCommands(bytes)) void this.control.command(this.pane ? `${cmd.replace("send-keys", `send-keys -t ${quote(this.pane)}`)}` : cmd);
+  }
+
+  /** This client's size (tmux sizes the window to it: window-size latest). */
+  resize(cols: number, rows: number, force = false) {
+    if (!this.write || (!force && this.size === `${cols},${rows}`)) return;
+    this.size = `${cols},${rows}`;
+    void this.control.command(`refresh-client -C ${cols},${rows}`);
   }
 }
 

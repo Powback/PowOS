@@ -3,7 +3,7 @@
 
 A stand-in `tmux` and `ssh` on PATH play this host's and the linked host's tmux: list parses both, marks agents,
 serves a linked host from its cache and refreshes it in the background, keeps the last list when the link is down;
-attach is a read-only client unless --write, over the link for another host; bad names are refused; `powos help`
+attach is a read-only client unless --write, over the link for another host, a control-mode client with --control; bad names are refused; `powos help`
 names it.
 
 Usage:  python3 test/tier1/test-terms-cli.py
@@ -113,6 +113,18 @@ check("mac view-only over ssh: a capture, never an attach, never -t", c.startswi
 open(LOG, "w").close()
 run("attach", "mac", "7", "--write")
 check("mac --write: ssh -t, tmux -u attach", " -t " in calls() and "tmux -u attach -t 7" in calls())
+open(LOG, "w").close()
+run("attach", "phone", "main", "--control", "--write")
+check("--control --write: tmux control mode, a full client", "tmux -u -C attach -t main" in calls())
+open(LOG, "w").close()
+run("attach", "phone", "main", "--control")
+check("--control alone: a read-only control client that never sizes the window",
+      "tmux -u -C attach -f read-only,ignore-size -t main" in calls())
+open(LOG, "w").close()
+run("attach", "mac", "7", "--control", "--write")
+c = calls()
+check("mac --control: ssh -T (no far tty: the lines pass as tmux wrote them), tmux -u -C attach",
+      " -T " in c and " -t " not in c.replace(" -t 7", "") and "tmux -u -C attach -t 7" in c)
 r = run("attach", "mac", "x;rm -rf /")
 check("bad session name refused", r.returncode == 2 and "bad session name" in r.stderr)
 r = run("attach", "nowhere", "7")

@@ -15,6 +15,7 @@ dev/gate-scope.map      none
 dev/gate.sh             none
 dev/gate-*.sh           none
 ui/terminal.*           ^term-.*$
+ui/tmux-control.*       ^term-.*$
 ui/remote.*             none
 ui/glasses.*            none
 ui/rich.*               none

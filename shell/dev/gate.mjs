@@ -740,6 +740,172 @@ async function termSessionCheck() {
 }
 
 /**
+ * In the page: a fake tmux control client behind a terminal whose command is `powos terms attach ... --control`
+ * (ui/terminal.tsx TmuxSource): the page's command lines are read off its term.write and answered as tmux -C answers
+ * (a %begin/%end block, flags 1), in chunks cut mid-line. [screen] is capture-pane's reply (history, then the pane's
+ * rows); [before] goes out ahead of the first reply (what tmux sends on attach, output while the history is read).
+ */
+async function tmuxFake(G, { id, screen, before = "" }) {
+  const T = await G.mod("./ui/terminal.tsx");
+  const { powos } = await G.mod("./bridge.ts");
+  const { h, render } = await window.importShim("preact");
+  const enc = new TextEncoder();
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  const t = { cmds: [], wait, T, powos, n: 0 };
+  let end = 0, run = 0, first = true;
+  // Bytes to the page as term.data, in [cut]-byte chunks (a line split over two events).
+  t.emit = async (text, cut = 7) => {
+    const bytes = typeof text === "string" ? enc.encode(text) : text;
+    for (let i = 0; i < bytes.length; i += cut) {
+      const part = bytes.subarray(i, i + cut);
+      end += part.length;
+      window.__mockEvents.emit("term.data", { id, run, data: btoa(String.fromCharCode(...part)), end });
+    }
+    await wait(60);
+  };
+  const reply = (lines, ok = true) => `%begin 1 ${++t.n} 1\n${lines.map((l) => l + "\n").join("")}%${ok ? "end" : "error"} 1 ${t.n} 1\n`;
+  const orig = powos.term.write;
+  t.restore = () => (powos.term.write = orig);
+  powos.term.write = async (i, data) => {
+    if (i !== id) return orig(i, data);
+    const text = new TextDecoder().decode(Uint8Array.from(atob(data), (c) => c.charCodeAt(0)));
+    for (const cmd of text.split("\n").filter(Boolean)) {
+      t.cmds.push(cmd);
+      const term = T.terminalFor(id);
+      let out = "";
+      if (first) (out += before), (first = false);
+      if (cmd.startsWith("capture-pane")) out += reply(screen(term));
+      else if (cmd.startsWith("display-message")) out += reply([`%5 0 1 ${term.rows}`]);
+      else if (cmd.startsWith("bogus")) out += reply(["unknown command: bogus"], false);
+      else out += reply([]);
+      setTimeout(() => t.emit(out, 13), 5);
+    }
+  };
+  const box = document.createElement("div");
+  box.style.cssText = "position:fixed;left:0;top:0;width:400px;height:320px;z-index:99999;background:#000";
+  document.body.append(box);
+  render(h(T.TerminalView, { id, command: "powos terms attach 'mac' 'gate' --control --write", interactive: true }), box);
+  t.unmount = () => (render(null, box), box.remove());
+  const st = await powos.term.open(id, null, "x", 80, 24, false);
+  run = st.run;
+  end = st.end;
+  await G.until(() => T.terminalFor(id) && t.cmds.some((c) => c.startsWith("display-message")), 4000);
+  await wait(300);
+  t.text = (y) => T.terminalFor(id).buffer.active.getLine(y)?.translateToString(true) ?? "";
+  return t;
+}
+
+/**
+ * In the page: tmux's control mode (ui/tmux-control.ts) parsed as tmux 3.8 writes it - %output's octal escapes, a line
+ * cut over two chunks, a UTF-8 character split over two %output lines, replies matched to commands in order (the
+ * attach's own block, flags 0, answers none), %error, %extended-output, the notifications, %exit ending what waits -
+ * then a terminal on it: the pane's history seeded, output held through the seed, keys as send-keys -H, the size as
+ * refresh-client -C, another pane's output not drawn.
+ */
+async function termTmuxControlCheck() {
+  return [...(await window.__tmuxParser(window.__gw)), ...(await window.__tmuxTerminal(window.__gw))];
+}
+
+/** Each [what, got, want] whose got isn't want (as JSON): a line saying so. */
+function tmuxDiff(rows) {
+  return rows.filter(([, got, want]) => JSON.stringify(got) !== JSON.stringify(want)).map(([what, got, want]) => `${what}: ${JSON.stringify(got)} (want ${JSON.stringify(want)})`);
+}
+
+/** termTmuxControlCheck's parser fixture (ui/tmux-control.ts), fed in 5-byte chunks. */
+async function tmuxParser(G) {
+  const C = await G.mod("./ui/tmux-control.ts");
+  const enc = new TextEncoder();
+  const hex = (b) => Array.from(b, (x) => x.toString(16).padStart(2, "0")).join(" ");
+  const out = [], ev = [], wrote = [];
+  const c = new C.TmuxControl((l) => wrote.push(l), {
+    output: (p, d) => out.push([p, d]),
+    layout: (w, l) => ev.push(`layout ${w} ${l}`),
+    paneChanged: (w, p) => ev.push(`pane ${w} ${p}`),
+    exit: (r) => ev.push(`exit ${r}`),
+    notify: (n, r) => ev.push(`${n} ${r}`),
+  });
+  const feed = (s, cut = 5) => {
+    const b = typeof s === "string" ? enc.encode(s) : s;
+    for (let i = 0; i < b.length; i += cut) c.feed(b.subarray(i, i + cut));
+  };
+  feed("%begin 1796780035 371 0\n%end 1796780035 371 0\n%session-changed $0 t\n");
+  const r1 = c.command("display-message -p '#{pane_id}'");
+  const r2 = c.command("bogus");
+  feed("%begin 1 373 1\n%0\n%end 1 373 1\n%output %0 echo hi\\134 ");
+  // é is c3 a9: cut between the two %output lines, as tmux cuts them.
+  c.feed(new Uint8Array([0xc3, 0x0a]));
+  feed("%output %0 ");
+  c.feed(new Uint8Array([0xa9, 0x5c, 0x30, 0x31, 0x35, 0x0a]));
+  feed("%begin 1 374 1\nparse error: unknown command: bogus\n%error 1 374 1\n");
+  feed("%extended-output %0 12 : x\\041\n%layout-change @0 a87d,100x30,0,0,0 a87d,100x30,0,0,0 *\n%window-pane-changed @0 %3\n");
+  const [a, b] = await Promise.all([r1, r2]);
+  const bytes = out.filter(([p]) => p === "%0").flatMap(([, d]) => [...d]);
+  const r3 = c.command("list-panes");
+  feed("%exit detached\n");
+  const e = await r3;
+  return tmuxDiff([
+    ["unescapeOctal", hex(C.unescapeOctal(enc.encode("a\\033[1mb\\134c\\015\\012"))), hex(enc.encode("a\x1b[1mb\\c\r\n"))],
+    ["commands written", wrote.join(""), "display-message -p '#{pane_id}'\nbogus\nlist-panes\n"],
+    ["first reply (the attach's flags-0 block answers nothing)", [a.ok, a.lines], [true, ["%0"]]],
+    ["%error reply", [b.ok, b.lines], [false, ["parse error: unknown command: bogus"]]],
+    ["pane output (octal, split line, split UTF-8, extended)", new TextDecoder().decode(Uint8Array.from(bytes)), "echo hi\\ é\rx!"],
+    ["notifications", ev, ["session-changed $0 t", "layout @0 a87d,100x30,0,0,0", "pane @0 %3", "exit detached"]],
+    ["%exit ends what waits", [e.ok, c.exited], [false, true]],
+    ["sendKeysCommands", C.sendKeysCommands(enc.encode("é\r")), ["send-keys -H c3 a9 0d"]],
+    ["a 1200-byte paste in 512-byte send-keys", C.sendKeysCommands(new Uint8Array(1200), 512).length, 3],
+  ]);
+}
+
+/** termTmuxControlCheck's terminal: history seeded, output held through the seed, other panes not drawn, keys. */
+async function tmuxTerminal(G) {
+  const id = "tmux-control-gate";
+  const t = await window.__tmuxFake(G, {
+    id,
+    screen: (term) => ["hist one", "\x1b[31mred é\x1b[0m", "screen top", "", ...Array(term.rows - 2).fill("")],
+    before: "%begin 1 1 0\n%end 1 1 0\n%output %5 held\\040out\n",
+  });
+  const term = t.T.terminalFor(id);
+  const base = term.buffer.active.baseY;
+  const sized = t.cmds.some((x) => /^refresh-client -C \d+,\d+$/.test(x));
+  const seeded = [t.text(0), t.text(1), t.text(base + 1).slice(0, 8)];
+  await t.emit("%output %9 other\\040pane\n%output %5 \\015\\012live\n");
+  const all = Array.from({ length: term.buffer.active.length }, (_, y) => t.text(y)).join("\n");
+  const live = t.text(base + 2).slice(0, 4);
+  t.cmds.length = 0;
+  term.input("hé\r", true);
+  await t.wait(100);
+  const typed = t.cmds.slice();
+  t.restore();
+  t.unmount();
+  t.T.closeTerminal(id);
+  return tmuxDiff([
+    ["refresh-client -C before the capture", sized, true],
+    ["history, then the output held through the seed at the cursor (row 1)", seeded, ["hist one", "red é", "held out"]],
+    ["another pane's output drawn", all.includes("other pane"), false],
+    ["live %output", live, "live"],
+    ["typing", typed, ["send-keys -t '%5' -H 68 c3 a9 0d"]],
+  ]);
+}
+
+/** In the page: a tmux session's 10000 lines of history all in the terminal's scrollback (SCROLLBACK, the seed). */
+async function termScrollbackCheck() {
+  const G = window.__gw;
+  const fails = [];
+  const id = "tmux-scrollback-gate";
+  const t = await window.__tmuxFake(G, { id, screen: (term) => [...Array.from({ length: 10000 }, (_, i) => `line ${i + 1}`), ...Array(term.rows).fill("")] });
+  const term = t.T.terminalFor(id);
+  if (term.options.scrollback !== 10000) fails.push(`scrollback ${term.options.scrollback} (want 10000)`);
+  const b = term.buffer.active;
+  if (b.length !== 10000 + term.rows) fails.push(`buffer holds ${b.length} lines (want 10000 history + ${term.rows} rows)`);
+  if (t.text(0) !== "line 1" || t.text(9999) !== "line 10000") fails.push(`history ends ${JSON.stringify([t.text(0), t.text(9999)])}`);
+  if (b.viewportY !== b.baseY) fails.push("not at the bottom after the seed");
+  t.restore();
+  t.unmount();
+  t.T.closeTerminal(id);
+  return fails;
+}
+
+/**
  * In the page: a taken-over session's drag scrolls as PowTerm's (Termux's TerminalView; the user 11-02: "The terminal
  * still doesn't work half as well as the Powterm"): with tmux's mouse on, a drag of 6 rows is 6 wheel-up reports (it
  * was 2: one per move, and a finger's small moves counted as a trackpad's); a quick flick goes on after the release,
@@ -17006,6 +17172,26 @@ try {
           const fails = await r.page.evaluate(termScrollCheck);
           await r.page.screenshot({ path: "/cache/term-scroll.png" }).catch(() => {});
           return fails;
+        }),
+      ),
+    );
+  // tmux's control mode (ui/tmux-control.ts) and a terminal on it (ui/terminal.tsx TmuxSource): parser fixture + seed.
+  if (process.env.SHELL_PAGES !== "0")
+    runs.push(
+      open(browser, `${ORIGIN}/index.html`, "term-tmux-control", { width: 404, height: 900 }).then((r) =>
+        whenReady(r, async () => {
+          await r.page.evaluate(`window.__tmuxFake = ${tmuxFake}; window.__tmuxParser = ${tmuxParser}; window.__tmuxTerminal = ${tmuxTerminal}; window.tmuxDiff = ${tmuxDiff}`);
+          return r.page.evaluate(termTmuxControlCheck);
+        }),
+      ),
+    );
+  // A tmux session's 10000 history lines in the scrollback (SCROLLBACK 10000, the capture-pane seed).
+  if (process.env.SHELL_PAGES !== "0")
+    runs.push(
+      open(browser, `${ORIGIN}/index.html`, "term-scrollback", { width: 404, height: 900 }).then((r) =>
+        whenReady(r, async () => {
+          await r.page.evaluate(`window.__tmuxFake = ${tmuxFake}`);
+          return r.page.evaluate(termScrollbackCheck);
         }),
       ),
     );
