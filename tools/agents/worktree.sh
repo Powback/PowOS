@@ -5,10 +5,12 @@
 #                            branch agent/<name>, from origin's tip, shell/node_modules linked from
 #                            powos-multiplatform (no per-worktree install), the APK's gitignored inputs staged
 #                            (targets/android/prep-app.sh: PowStream natives, bundled apps - cached, seconds), and a
-#                            "ready: ..." self-check line on stderr; attaches board task T (default: the one
-#                            named <name>, created when missing - tools/agents/board-task-ensure)
+#                            "ready: ..." self-check line on stderr; with --task T attaches board task T (a user
+#                            task; created when missing - tools/agents/board-task-ensure). Without --task: NO board
+#                            task (12-09: the old default made one per agent job and ~32 stayed open after landing)
 #   worktree.sh ready [name] that self-check line again (this worktree when no name)
-#   worktree.sh done <name>  remove it; refuses while it has uncommitted or unpushed work; lists the phone checks
+#   worktree.sh done <name>  remove it; refuses while it has uncommitted or unpushed work; closes a legacy job-named
+#                            board task it still records (tools/agents/board-job-task-close); lists the phone checks
 #                            queued from it (they run in the verify checkout, so removing it is fine); looks under
 #                            $POWOS_WT_ROOT first, then the old .claude/worktrees location (pre-move worktrees)
 #   worktree.sh list         name, age of HEAD, commits not on origin (patch-id), dirty files; both locations
@@ -114,8 +116,8 @@ ready_line() {
 case "${1:-}" in
 new)
   n=${2:?name}; d=$WTR/$n
-  # --task T: the board task this worktree works on (default: one named like the worktree, created when missing).
-  wtask=$n; [ "${3:-}" = --task ] && wtask=${4:?--task needs a board task id}
+  # --task T: the user's board task this worktree works on. None by default - an agent job is not a board task.
+  wtask=; [ "${3:-}" = --task ] && wtask=${4:?--task needs a board task id}
   { [ -e "$d" ] || [ -e "$WT/$n" ]; } && { echo "exists: $(find_wt "$n")" >&2; exit 1; }
   mkdir -p "$WTR"
   git -C "$REPO" fetch -q origin "$BASE"
@@ -167,26 +169,29 @@ new)
       bash "$d/targets/android/prep-app.sh" "$d" > "$plog" 2>&1 || echo "worktree.sh: prep-app.sh failed ($plog) - jvm-offload/compile-check need it: bash targets/android/prep-app.sh"
       echo "worktree.sh: prep-app.sh in $((SECONDS - s)) s"; } > "$out/1-prep" 2>&1 &
   fi
-  # The board task (12-01: every agent hit queue.sh's "no board task" and bypassed it by hand, so land's ship/queue
-  # steps were skipped): attach the given/same-named one, or create it (board-task-ensure: status working, title
-  # from the id). Recorded in the worktree's git dir (powos-task) - land.sh --queue uses it when no task is named.
-  # Never fails `new`; POWOS_WT_TASK=0 skips it. Then the context pack (tools/agents/context,
+  # The board task: only with --task T (a user task) - attached, or created when missing (board-task-ensure: status
+  # working, title from the id), and recorded in the worktree's git dir (powos-task): land.sh --queue uses it when no
+  # task is named. Without --task there is none: 12-01..12-09 `new` made one named like the worktree for every agent
+  # job and nothing closed it (12-09: 57 open, ~32 of them landed jobs). A legacy one is retired by land.sh /
+  # `done` (tools/agents/board-job-task-close). Never fails `new`; POWOS_WT_TASK=0 skips it. Then the context pack (tools/agents/context,
   # docs/research/agent-context-gathering.md: agents spent a median 18 calls / 19k tok / 155 s before their first
   # edit): when the task is a board task, its pack is written now; else the hint. It needs the task id, so it
   # follows the task in the same job. Kept out of git status by the shared info/exclude. POWOS_WT_CONTEXT=0 skips it;
   # it never fails `new`.
   ex="$(git -C "$d" rev-parse --path-format=absolute --git-common-dir)/info/exclude"
   grep -qx '.powos-context.md' "$ex" 2>/dev/null || { mkdir -p "$(dirname "$ex")"; echo '.powos-context.md' >> "$ex"; }
-  { if [ "${POWOS_WT_TASK:-1}" != 0 ] && [ -x "$d/tools/agents/board-task-ensure" ]; then
+  { if [ -n "$wtask" ] && [ "${POWOS_WT_TASK:-1}" != 0 ] && [ -x "$d/tools/agents/board-task-ensure" ]; then
       if tid=$("$d/tools/agents/board-task-ensure" "$wtask" --note "created by worktree.sh new $n") && [ -n "$tid" ]; then
         echo "$tid" > "$gd/powos-task"
         echo "board task: $tid (land.sh --task $tid --step ...; --queue uses it by default)"
         wtask=$tid
       else
-        echo "board task: none attached (board-task-ensure above) - pass --task <id> to land.sh / queue.sh"
+        echo "board task: none attached (board-task-ensure above) - pass --task <id> to land.sh / queue.sh"; wtask=
       fi
+    elif [ -z "$wtask" ]; then
+      echo "board task: none (an agent job isn't one; give --task <user-task> to land.sh / queue.sh when the job is for one)"
     fi
-    if [ "${POWOS_WT_CONTEXT:-1}" != 0 ] && [ -x "$d/tools/agents/context" ] &&
+    if [ -n "$wtask" ] && [ "${POWOS_WT_CONTEXT:-1}" != 0 ] && [ -x "$d/tools/agents/context" ] &&
        (cd "$d" && tools/agents/context --task "$wtask" --out "$d/.powos-context.md" >/dev/null 2>&1) && [ -s "$d/.powos-context.md" ]; then
       echo "context pack: $d/.powos-context.md ($(( $(wc -c < "$d/.powos-context.md") / 4 )) tok) - Read it first: files+lines, tests, skill recipe, history, rules"
     else
@@ -210,6 +215,10 @@ done)
   git -C "$d" fetch -q origin "$BASE"
   a=$(ahead "$d"); x=$(dirty "$d")
   [ "$a" = 0 ] && [ "$x" = 0 ] || { echo "refused: $n has $a unpushed commit(s), $x uncommitted file(s)" >&2; exit 1; }
+  # A legacy job-named board task (worktree.sh new's pre-12-09 default) is closed citing what landed: the last land's
+  # commit (powos-landed-sha, land.sh), else HEAD (ahead=0: it is on origin).
+  ls=$(cat "$(git -C "$d" rev-parse --absolute-git-dir)/powos-landed-sha" 2>/dev/null) || ls=$(git -C "$d" rev-parse --short HEAD)
+  [ ! -x "$d/tools/agents/board-job-task-close" ] || "$d/tools/agents/board-job-task-close" "$d" "$ls" || true
   br=$(git -C "$d" symbolic-ref --short -q HEAD || true)
   q=$(grep -lE "${d//./\\.}([/ )']|\$)" "$HOME"/.cache/powos-verify-queue/*.job 2>/dev/null || true)
   [ -z "$q" ] || echo "queued phone checks from $n (they run from the verify checkout): $(for f in $q; do basename "$f" .job; done | tr '\n' ' ')"
@@ -256,5 +265,5 @@ gc)
       echo "gc: couldn't remove $name (left as is)" >&2
     fi
   done ;;
-*) sed -n '2,19p' "$0"; exit 1 ;;
+*) sed -n '2,22p' "$0"; exit 1 ;;
 esac

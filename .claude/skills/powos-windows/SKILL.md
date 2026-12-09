@@ -4,7 +4,7 @@ description: Use when working on PowOS window tasks - floating Android windows (
 ---
 
 ## Quick recipe
-- Board task: `worktree.sh new <name> [--task T]` attaches/creates it; `queue.sh add`/`land.sh --queue` create a missing one (`--title`), so never `QUEUE_NEW_TASK=1`. Other skills: Read `.claude/skills/<name>/SKILL.md` (no Skill tool).
+- Board task: `worktree.sh new <name> --task T` attaches/creates T (no --task = no task: agent jobs never get one); `queue.sh add`/`land.sh --queue` create a missing one (`--title`), so never `QUEUE_NEW_TASK=1`. Other skills: Read `.claude/skills/<name>/SKILL.md` (no Skill tool).
 - committed work auto-lands after 8 min — commit only working steps (tools/agents/land-watch): land.sh it yourself first.
 - Find code fast: `tools/agents/where "<what>"` first (top files + line + why, ~1 s; `--files <path>` lists its tests/gate
   scenes/verify scripts), never a wide grep/sed/cat sweep.

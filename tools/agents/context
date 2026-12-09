@@ -38,8 +38,8 @@ CHARS_PER_TOK = 4
 
 RULES = """\
 ## Rules (standard; you don't need to re-read land.sh/worktree.sh/the handbook for these)
-- Work in your own worktree: `tools/agents/worktree.sh new <name>` (~/pw/<name>, branch agent/<name>); never edit
-  ~/Projects/PowOS or another agent's tree. Never `git stash`. No Co-Authored-By. Don't watch CI.
+- Work in your own worktree: `tools/agents/worktree.sh new <name> [--task <user-task>]` (~/pw/<name>, branch
+  agent/<name>; no board task unless --task names the user's); never edit ~/Projects/PowOS or another agent's tree. Never `git stash`. No Co-Authored-By. Don't watch CI.
 - Find code with `tools/agents/where "<what>"` (`--files <path>` = its tests/gate scenes/verify scripts), never a
   wide grep. Read area skills with Read on `.claude/skills/<name>/SKILL.md` (the Skill tool doesn't load them).
 - Land with ONE call, then end your turn: `tools/agents/land.sh "msg" -- <paths> [--task <id> --step "..."]

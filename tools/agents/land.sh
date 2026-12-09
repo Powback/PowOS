@@ -20,7 +20,8 @@
 #      lints re-run on a retry only when the rebase changed one of the landed files;
 #   5. sets the board task's step (python3 lib/ai/agents/powos-agents-cli task set), creating the task first when
 #      it isn't on the board (tools/agents/board-task-ensure), skipped with a note if the board isn't reachable -
-#      never fails the landing over that;
+#      never fails the landing over that; then retires a legacy job-named task this worktree still records (merged
+#      into its parent or closed citing the landed commit: tools/agents/board-job-task-close);
 #   6. requests a ship automatically for critical paths (shell/, targets/android/, apps/, lib/, tools/app-api/),
 #      or if --ship "note" is given; use --no-ship to suppress automatic ship requests.
 #   7. queues phone/emulator checks (tools/phone/verify/queue.sh add), if asked: --queue [flags] <board-task> <cmd>
@@ -49,7 +50,7 @@
 # One land per worktree at a time (both modes): a lock in the worktree's git dir (powos-land.lock); a second land exits 4.
 #
 # Env overrides (tests): LAND_BASE (default main), LAND_AGENTS_CLI, LAND_SHIP,
-# LAND_QUEUE, LAND_REMOTE (default origin).
+# LAND_QUEUE, LAND_REMOTE (default origin), LAND_JOB_CLOSE.
 set -uo pipefail
 here=$(cd "$(dirname "$0")" && pwd -P)
 BASE=${LAND_BASE:-${POWOS_BASE:-main}}
@@ -59,7 +60,7 @@ RUN_ROOT=${POWOS_RUN_ROOT:-$HOME/pw}   # powos-multiplatform's new home (wt-move
 # /var -> /private/var) - an unresolved RUN_ROOT would never match a resolved $top.
 [ -d "$RUN_ROOT" ] && RUN_ROOT=$(cd "$RUN_ROOT" && pwd -P)
 
-usage() { sed -n '2,45p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,47p' "$0" | sed 's/^# \{0,1\}//'; }
 [ $# -ge 1 ] || { usage >&2; exit 2; }
 case "${1:-}" in -h|--help) usage; exit 0 ;; esac
 committed=0
@@ -72,7 +73,7 @@ else
 fi
 
 paths=()
-task_id= step_text= ship_note= ship_set=0 ship_suppress=0 queue_args=()
+task_id= step_text= ship_note= ship_set=0 ship_suppress=0 queue_args=() queue_task=
 while [ $# -gt 0 ]; do
   case "$1" in
     --task) task_id=${2:?--task needs an id}; shift 2 ;;
@@ -142,7 +143,7 @@ if [ ${#queue_args[@]} -gt 0 ]; then
     echo "land.sh: --queue needs the board task first: --queue <board-task> $* (or give --task <id>)" >&2; exit 2
   fi
   [ ${#qrest[@]} -ge 2 ] || { echo "land.sh: --queue ${qrest[0]}: no check command after the board task" >&2; exit 2; }
-  queue_args=(${qflags[@]+"${qflags[@]}"} "${qrest[@]}")
+  queue_args=(${qflags[@]+"${qflags[@]}"} "${qrest[@]}"); queue_task=${qrest[0]}
   set --
 fi
 
@@ -484,6 +485,15 @@ if [ -n "$task_id" ]; then
   else
     echo "land: board unreachable, skipped task step (reason: $(echo "$out" | tail -1))"
   fi
+fi
+
+# 5b. a legacy job-named board task (worktree.sh new made one per agent job until 12-09; nothing closed it) is merged
+# into its parent or closed citing this commit - tools/agents/board-job-task-close (the CLI's merge/done; never by
+# clearing its plan). Kept when this land's --queue check is on it (that check decides). Never fails the landing.
+echo "$final_sha" > "$(git -C "$top" rev-parse --path-format=absolute --git-path powos-landed-sha)" 2>/dev/null || true
+jc=${LAND_JOB_CLOSE:-"$top/tools/agents/board-job-task-close"}
+if [ -x "$jc" ]; then
+  BOARD_CLI=${LAND_AGENTS_CLI:-"$top/lib/ai/agents/powos-agents-cli"} "$jc" "$top" "$final_sha" ${queue_task:+--keep "$queue_task"} | sed 's/^/land: /'
 fi
 
 # 6. ship request.

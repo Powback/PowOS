@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# board-job-task-close <worktree-dir> <sha> [--keep TASK] - close a LEGACY per-job board task once its work landed.
+# Until 12-09 `worktree.sh new <name>` created a board task named <name> for every agent job (n2del, gatespeed,
+# term-picker ...) and nothing closed it: the user saw 57 open tasks, ~32 of them jobs whose commit had landed. `new`
+# no longer creates one (agent jobs attach to a user task only with --task); this retires the ones still recorded in a
+# worktree (<git-dir>/powos-task). land.sh runs it after a push, worktree.sh done before removing the worktree.
+#   A job task here = the worktree's recorded task, id == the worktree's name, created by worktree.sh new (its note
+#   says so, or the board row was made within 10 min of the worktree). Anything else - a user task attached with
+#   --task, or a user task that happens to share the name - is never touched.
+#   With a parent: `task merge <id> --into <parent>` (its open steps move there). Without: `task done <id> --commit
+#   <sha> --no-check ...` (Mac-side bookkeeping; the work's own checks live on the user task). The CLI's done rule
+#   still holds - a job task with open sub-tasks or planned steps is refused and left open, said on stdout; its plan
+#   is never cleared to force the close.
+#   --keep TASK: leave it open when TASK is the job task (land.sh --queue just queued a check on it: that check decides).
+# One line on stdout when it acted or was refused; silent when there is nothing to do. Never fails (exit 0) - callers
+# carry on. BOARD_CLI overrides the CLI (tests); default: this checkout's lib/ai/agents/powos-agents-cli.
+set -uo pipefail
+dir=${1:-}; sha=${2:-}; keep=
+[ "${3:-}" = --keep ] && keep=${4:-}
+[ -n "$dir" ] && [ -n "$sha" ] || { echo "usage: board-job-task-close <worktree-dir> <sha> [--keep TASK]" >&2; exit 0; }
+gd=$(git -C "$dir" rev-parse --absolute-git-dir 2>/dev/null) || exit 0
+tf=$gd/powos-task
+tid=$(cat "$tf" 2>/dev/null) || exit 0
+[ -n "$tid" ] || exit 0
+br=$(git -C "$dir" symbolic-ref --short -q HEAD 2>/dev/null || true)
+name=${br#agent/}; [ "$br" = "agent/$name" ] || name=$(basename "$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null || echo "$dir")")
+[ "$tid" = "$name" ] || exit 0                       # a task given with --task: a user task, kept
+[ "$tid" = "$keep" ] && { echo "board: job task $tid left open - the check just queued on it decides"; exit 0; }
+top=$(cd "$(dirname "$0")/../.." && pwd)
+cli=${BOARD_CLI:-$top/lib/ai/agents/powos-agents-cli}
+[ -x "$cli" ] || exit 0
+out=$("$cli" task list --json --full --id "$tid" 2>/dev/null) || { echo "board: unreachable - job task $tid left open (closes on the next land/done)"; exit 0; }
+born=$(cat "$gd/powos-created" 2>/dev/null || echo 0)
+row=$(python3 -c 'import json,sys
+try: d=json.loads(sys.argv[1])
+except Exception: sys.exit(1)
+w=next((t for t in d if t.get("id")==sys.argv[2]), None)
+if w is None: print("gone"); sys.exit()
+born=int(sys.argv[3] or 0)*1000; made=int(w.get("created") or 0)
+job=("created by worktree.sh new" in (w.get("note") or "")) or (born and born-5000 <= made <= born+600000)
+print(w.get("status") or "open", "job" if job else "user", w.get("parent") or "-")' "$out" "$tid" "$born") ||
+  { echo "board: answered no JSON - job task $tid left open"; exit 0; }
+read -r st kind parent <<<"$row"
+case "$st" in gone|done) rm -f "$tf"; exit 0 ;; esac
+[ "$kind" = job ] || exit 0                          # a user task that shares the worktree's name: not ours to close
+if [ "$parent" != - ] && res=$("$cli" task merge "$tid" --into "$parent" --note "agent job, landed $sha" 2>&1); then
+  rm -f "$tf"; echo "board: job task $tid merged into $parent (landed $sha)"
+elif res=$("$cli" task done "$tid" --commit "$sha" --note "agent job: landed $sha" \
+             --no-check "agent job task (worktree.sh new's old default); its work landed in $sha" 2>&1); then
+  rm -f "$tf"; echo "board: job task $tid closed (landed $sha)"
+else
+  echo "board: job task $tid left open - $(tail -1 <<<"$res")"
+fi
+exit 0

@@ -428,6 +428,54 @@ out=$(cd "$WS" && "$LAND" "mine20" -- test-x.sh --no-ship 2>&1); rc=$?
 { [ $rc -ne 0 ] && grep -q "no longer parses" <<<"$out" && [ "$(git -C "$BARE" log -1 --format=%s "$LAND_BASE")" = theirs20 ]; } \
   && ok "a union-merged .sh that no longer parses is refused, not pushed" || bad "union .sh parse guard" "rc=$rc: $out / theirs: $(cat "$TMP/t20") / $(git -C "$BARE" log -3 --format=%s "$LAND_BASE")"
 
+# == 21. a legacy job-named board task (worktree.sh new's pre-12-09 default: one per agent job, never closed) is retired
+# by the land that lands the job: merged into its parent, or done citing the pushed commit. A fake JSON board - never the real one.
+JB="$TMP/jboard"; mkdir -p "$JB"; JCLI="$TMP/jcli"
+cat > "$JCLI" <<'EOF2'
+#!/usr/bin/env python3
+import json, os, sys
+f = os.path.join(os.environ["JB"], "board.json"); b = json.load(open(f)); a = sys.argv[1:]
+open(os.path.join(os.environ["JB"], "calls"), "a").write(" ".join(a) + "\n")
+if a[:2] == ["task", "list"]:
+    want = a[a.index("--id") + 1]; print(json.dumps([t for t in b if t["id"] == want]))
+elif a[:2] in (["task", "done"], ["task", "merge"]):
+    t = next(t for t in b if t["id"] == a[2]); t["status"] = "done"
+    t["note"] = ("merged into " + a[a.index("--into") + 1]) if a[1] == "merge" else a[a.index("--note") + 1]
+    if "--commit" in a: t["commit"] = a[a.index("--commit") + 1]
+    json.dump(b, open(f, "w")); print(t["id"])
+else: sys.exit(1)
+EOF2
+chmod +x "$JCLI"; export JB
+jrow() { python3 -c 'import json,sys; print(next((json.dumps(t, sort_keys=True) for t in json.load(open(sys.argv[1])) if t["id"] == sys.argv[2]), ""))' "$JB/board.json" "$1"; }
+cat > "$JB/board.json" <<'EOF2'
+[{"id":"jobA","status":"working","note":"created by worktree.sh new jobA","created":1},
+ {"id":"jobB","status":"working","note":"created by worktree.sh new jobB","parent":"epic","created":1},
+ {"id":"epic","status":"working"},
+ {"id":"jobC","status":"working","note":"created by worktree.sh new jobC","created":1},
+ {"id":"userD","status":"working","note":"a user task","created":1}]
+EOF2
+jland() {   # jland <worktree-name> <recorded task> [land args...]: a worktree that recorded <task>, landed once
+  local w="$TMP/$1" t=$2; shift 2; new_worktree "$w"; echo "x-$RANDOM" > "$w/j-$(basename "$w").txt"
+  echo "$t" > "$(git -C "$w" rev-parse --absolute-git-dir)/powos-task"
+  (cd "$w" && LAND_JOB_CLOSE="$ROOT/tools/agents/board-job-task-close" LAND_AGENTS_CLI="$JCLI" LAND_QUEUE="$STUB_QUEUE" "$LAND" "land $(basename "$w")" -- "j-$(basename "$w").txt" --no-ship "$@" 2>&1)
+}
+out=$(jland jobA jobA); sha=$(git -C "$BARE" log -1 --format=%h "$LAND_BASE")
+{ grep -q '"status": "done"' <<<"$(jrow jobA)" && grep -q "\"commit\": \"$sha\"" <<<"$(jrow jobA)" && grep -q "land: board: job task jobA closed (landed $sha)" <<<"$out" \
+  && [ ! -e "$(git -C "$TMP/jobA" rev-parse --absolute-git-dir)/powos-task" ]; } \
+  && ok "a legacy job-named task is closed citing the landed commit" || bad "legacy job task closed on land" "$out | $(jrow jobA)"
+out=$(jland jobB jobB)
+grep -q '"note": "merged into epic"' <<<"$(jrow jobB)" && grep -q '"status": "working"' <<<"$(jrow epic)" \
+  && ok "a legacy job task with a parent is merged into it" || bad "legacy job task merged into parent" "$out | $(jrow jobB)"
+out=$(jland jobC jobC --queue tools/phone/verify/fake.sh)
+grep -q '"status": "working"' <<<"$(jrow jobC)" && grep -q "left open - the check just queued on it decides" <<<"$out" \
+  && ok "a job task this land queues a check on stays open" || bad "job task with a queued check kept" "$out | $(jrow jobC)"
+: > "$JB/calls"; out=$(jland wtE userD)
+grep -q '"status": "working"' <<<"$(jrow userD)" && [ ! -s "$JB/calls" ] \
+  && ok "an attached user task (another name) is never closed, nor the board asked" || bad "user task kept on land" "$out | $(cat "$JB/calls")"
+out=$(jland userD userD)
+grep -q '"status": "working"' <<<"$(jrow userD)" && ! grep -q "land: board:" <<<"$out" \
+  && ok "a user task sharing the worktree's name (not made by new) is left alone" || bad "same-name user task kept" "$out | $(jrow userD)"
+
 echo ""
 echo "== Results: $PASS passed, $FAIL failed =="
 [ $FAIL -eq 0 ]

@@ -39,11 +39,16 @@ land.sh/pkg-claim.sh for tests).
 start and never sees a `~/pw/<name>` worktree; f143/f212). Read `.claude/skills/<name>/SKILL.md` with Read - start
 with its `## Quick recipe`. "The X skill" anywhere in a brief, agent card or this handbook means that file.
 
-**Every agent has a board task (12-01):** `tools/agents/worktree.sh new <name> [--task T]` attaches board task T, or
-the one named `<name>`, creating it when missing (status working, title from the id; `tools/agents/board-task-ensure`)
-and records it in the worktree (`land.sh --queue <cmd>` uses it when no task is named). `queue.sh add` and
-`land.sh --task/--queue` create a missing task too (`--title TEXT` names it), with one line saying so - no more
-`QUEUE_NEW_TASK=1` by hand. A DONE task is still refused: reopen it (`powos agents task set <id> --status working
+**Board tasks are the user's, not the agents' (12-09):** `tools/agents/worktree.sh new <name>` creates NO board task -
+an agent job (n2del, gatespeed, term-picker ...) is not one; 12-01..12-09 it made one per job and they stayed open
+after landing (the user saw 57 open, ~32 of them landed jobs). When the job is for a user task, give it:
+`worktree.sh new <name> --task T` attaches T (created when missing: status working, title from the id;
+`tools/agents/board-task-ensure`) and records it in the worktree (`land.sh --queue <cmd>` uses it when no task is
+named). `queue.sh add` and `land.sh --task/--queue` create a missing task too (`--title TEXT` names it), with one line
+saying so - no more `QUEUE_NEW_TASK=1` by hand. A legacy job-named task a worktree still records is retired by
+`land.sh` (after the push) and `worktree.sh done`: merged into its parent, or done citing the landed commit
+(`tools/agents/board-job-task-close`, the CLI's real merge/done - never by clearing its plan; a task with open steps
+or sub-tasks stays open and says why). A DONE task is still refused: reopen it (`powos agents task set <id> --status working
 --step "reopened: <why>"`) first.
 
 ## Which expert owns what
