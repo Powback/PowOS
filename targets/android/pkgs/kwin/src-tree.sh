@@ -23,6 +23,10 @@
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 REPO=$(cd "$here/../../../.." && pwd)
+case "${1:-}" in
+--next) ;;
+-*) echo "usage: src-tree.sh [OUT_DIR] | --next (unknown option: $1)" >&2; exit 2 ;;
+esac
 OUT=${1:-$here/out/src-tree}
 PKGBUILD=$here/PKGBUILD
 
@@ -41,6 +45,14 @@ if [ -d "$tree/.git" ] && [ "$(git -C "$tree" log --oneline | wc -l | tr -d ' ')
   echo "$tree (already has all $n patches - nothing to do)"
   echo "next free patch number: $next"
   exit 0
+fi
+# Only ever delete a tree this script made: one under its own out/ root, or one carrying its marker
+# (.git/powos-src-tree, written below). Any other existing path is refused - OUT_DIR is user input.
+if [ -e "$tree" ]; then
+  case "$(cd "$tree" && pwd -P)/" in
+  "$(mkdir -p "$here/out" && cd "$here/out" && pwd -P)"/*) ;;
+  *) [ -f "$tree/.git/powos-src-tree" ] || { echo "src-tree.sh: $tree exists and isn't a tree src-tree.sh made (not under $here/out, no .git/powos-src-tree marker) - refusing to delete it" >&2; exit 1; } ;;
+  esac
 fi
 rm -rf "$tree"
 mkdir -p "$OUT"
@@ -61,6 +73,7 @@ got_sum=$(shasum -a 256 "$tarball" | cut -d' ' -f1)
 
 tar -xf "$tarball" -C "$OUT"
 git -C "$tree" init -q
+echo "made by targets/android/pkgs/kwin/src-tree.sh" > "$tree/.git/powos-src-tree"
 git -C "$tree" -c user.email=agent@powos -c user.name=powos-agent add -A
 git -C "$tree" -c user.email=agent@powos -c user.name=powos-agent commit -q -m "pristine $pkgname-$pkgver"
 

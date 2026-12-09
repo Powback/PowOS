@@ -32,4 +32,14 @@ got_tree=$("$K/src-tree.sh" --next)
 [ "$(wc -l < "$POWOS_PKG_CLAIMS/kwin-patch.claims" | tr -d ' ')" = 1 ] || fail "src-tree.sh reserved a number (must be a dry run)"
 grep -q 'reserve-patch "$here" --dry-run' "$K/src-tree.sh" || fail "src-tree.sh's printed next number doesn't come from pkg-claim"
 grep -qF "printf '%04d' \$((n" "$K/src-tree.sh" && fail "src-tree.sh still computes a next number from the patch count"
+# an unknown option is a usage error (exit 2) before anything is touched (it used to become OUT_DIR -> rm -rf)
+mkdir -p "$T/-x/kwin-6.7.5"; touch "$T/-x/kwin-6.7.5/keep"
+rc=0; (cd "$T" && "$K/src-tree.sh" -x) >/dev/null 2>&1 || rc=$?
+[ "$rc" = 2 ] || fail "unknown option -x: rc $rc, want 2"
+[ -e "$T/-x/kwin-6.7.5/keep" ] || fail "unknown option -x deleted something"
+# an existing tree outside src-tree.sh's out/ root without its marker is refused, never deleted
+mkdir -p "$T/elsewhere/kwin-6.7.5"; touch "$T/elsewhere/kwin-6.7.5/keep"
+rc=0; "$K/src-tree.sh" "$T/elsewhere" >/dev/null 2>&1 || rc=$?
+[ "$rc" != 0 ] || fail "a foreign tree outside out/ was accepted"
+[ -e "$T/elsewhere/kwin-6.7.5/keep" ] || fail "src-tree.sh deleted a foreign path outside its out/ root"
 echo "PASS: src-tree.sh's next patch number = pkg-claim's ($got_tree)"
