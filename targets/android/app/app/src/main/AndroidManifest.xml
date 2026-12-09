@@ -134,6 +134,14 @@
         <intent>
             <action android:name="android.speech.RecognitionService" />
         </intent>
+        <!-- The system photo picker (shell/PageFiles.kt): which package answers PICK_IMAGES, and its GET_CONTENT entry. -->
+        <intent>
+            <action android:name="android.provider.action.PICK_IMAGES" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.GET_CONTENT" />
+            <data android:mimeType="*/*" />
+        </intent>
         <!-- Health Connect's provider app (Android 13 and older; part of the system from 14). -->
         <package android:name="com.google.android.apps.healthdata" />
     </queries>

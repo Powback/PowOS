@@ -35,7 +35,7 @@ object PageFiles {
         if (activity == null) return false
         pending?.onReceiveValue(null)
         pending = callback
-        val intent = mediaPicker(params) ?: params.createIntent().putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple(params))
+        val intent = mediaPicker(activity, params) ?: params.createIntent().putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple(params))
         @Suppress("DEPRECATION")
         return runCatching { activity.startActivityForResult(intent, REQUEST) }.onFailure {
             Log.w(TAG, "no file picker: ${it.message}")
@@ -46,19 +46,38 @@ object PageFiles {
     private fun multiple(params: WebChromeClient.FileChooserParams) = params.mode == WebChromeClient.FileChooserParams.MODE_OPEN_MULTIPLE
 
     /**
-     * An input that takes only photos/videos (an accept of video or image types only): the system photo picker. GET_CONTENT went to the
-     * Files app on the OnePlus (DocumentsUI, priority 120 over the photo picker): its Recent/cloud entries are documents
-     * that may never load as a video (12-05, PowCut: "picked one -> processing -> nothing"). The photo picker answers
-     * local media URIs readable at once, and is the one the emulator used. Null: any other accept (Files, as before).
+     * An input that takes only photos/videos (an accept of video or image types only): the system photo picker's own
+     * GET_CONTENT entry. Plain GET_CONTENT went to the Files app on the OnePlus (DocumentsUI, priority 120 over the photo
+     * picker): its Recent/cloud entries are documents that may never load as a video (12-05, PowCut: "picked one ->
+     * processing -> nothing"). ACTION_PICK_IMAGES opens the right picker but answers content://media/picker/... URIs that
+     * the WebView (133) names and sizes yet can't read: NotReadableError on the File, "Format error" on a <video> of it
+     * (emulator, 12-05 15:35 and 12-09 07:23; the same picker through GET_CONTENT read and loaded at 15:23/15:26). So:
+     * GET_CONTENT pinned to the package that answers ACTION_PICK_IMAGES; ACTION_PICK_IMAGES only where that package has
+     * no GET_CONTENT entry. Null: any other accept (Files, as before).
      */
-    private fun mediaPicker(params: WebChromeClient.FileChooserParams): Intent? {
+    private fun mediaPicker(
+        activity: Activity,
+        params: WebChromeClient.FileChooserParams,
+    ): Intent? {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return null
+        val type = mediaType(params) ?: return null
+        val pick = Intent(MediaStore.ACTION_PICK_IMAGES)
+        if (type != "*/*") pick.type = type
+        if (multiple(params)) pick.putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, MediaStore.getPickImagesMaxLimit())
+        val pm = activity.packageManager
+        val picker = pm.resolveActivity(pick, 0)?.activityInfo?.packageName ?: return pick
+        // createIntent() carries the first accept type only; the picker gets the whole family.
+        val get = params.createIntent().setPackage(picker).putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple(params)).setType(type)
+        if (type == "*/*") get.putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("image/*", "video/*"))
+        return if (pm.resolveActivity(get, 0) != null) get else pick
+    }
+
+    // The MIME family for an accept of photo/video types only (video, image, or any type for both); null otherwise.
+    private fun mediaType(params: WebChromeClient.FileChooserParams): String? {
         val types = params.acceptTypes.flatMap { it.split(',') }.map { it.trim().lowercase() }.filter { it.isNotEmpty() }
-        if (types.isEmpty() || !types.all { it.startsWith("image/") || it.startsWith("video/") }) return null
-        val intent = Intent(MediaStore.ACTION_PICK_IMAGES)
-        if (types.all { it.startsWith("video/") }) intent.type = "video/*" else if (types.all { it.startsWith("image/") }) intent.type = "image/*"
-        if (multiple(params)) intent.putExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, MediaStore.getPickImagesMaxLimit())
-        return intent
+        val families = types.map { it.substringBefore('/') }.toSet()
+        if (types.isEmpty() || !families.all { it == "image" || it == "video" }) return null
+        return families.singleOrNull()?.let { "$it/*" } ?: "*/*"
     }
 
     /** The picker answered: one file ([Intent.getData]) or several ([Intent.getClipData]); cancelled: none. */
