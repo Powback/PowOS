@@ -254,6 +254,10 @@ install -m 755 "$P/session/powos-padd" /usr/bin/powos-padd
 install -m 755 "$P/session/powos-focus-watch" /usr/bin/powos-focus-watch
 # Android's keyboard for X11 apps' text fields (unit x11-ime-bridge; after the image's content, whose ibus.desktop and
 # plasma-workspace env/ibus.sh these replace).
+# xterm: the X11 text client the bridge's XIM path is checked with (tools/phone/verify/kbd-text-x11.sh: XIM is how
+# Wine/Proton games take text, and no other XIM client is in the image - Konsole/Qt and GTK reach IBus over D-Bus,
+# not XIM), and an X11 terminal for the user. ~1 MB. Also ensured on rooted deploys (rooted/powos-deploy.sh).
+pacman -S --noconfirm --needed xterm
 install -m 755 "$P/session/powos-ime-bridge" /usr/bin/powos-ime-bridge
 install -Dm 644 "$P/session/powos-ime-bridge.desktop" /etc/xdg/autostart/ibus.desktop
 install -Dm 644 "$P/session/plasma/powos-ime.sh" /etc/xdg/plasma-workspace/env/ibus.sh

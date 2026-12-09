@@ -30,6 +30,6 @@ case_() { local name=$1 cmd=$2 got f=/tmp/powos-kbt-$1.txt
 case_ wayland 'konsole --separate -p tabtitle=powos-kbt-wayland -e bash -c "$R"'
 if [ -n "$(wwc_ses 'command -v xterm')" ]; then
   case_ x11 'env -u WAYLAND_DISPLAY xterm -T powos-kbt-x11 -e bash -c "$R"'
-else bad "x11: no xterm in the rootfs (the XIM client this check types into)"; fi
+else bad "x11: no xterm in the rootfs (the XIM client this check types into; install-powos-android.sh / rooted powos-deploy.sh install it - a rooted deploy predating 12-09 has none)"; fi
 wwc_ses 'tail -n 3 "$XDG_RUNTIME_DIR/powos-ime-bridge.log" 2>/dev/null' | sed 's/^/   bridge: /'
 wwc_end "Konsole and xterm read '$WANT' (kwin $kw)"
