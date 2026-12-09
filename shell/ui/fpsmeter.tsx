@@ -234,7 +234,7 @@ function tick(count: number) {
 
 /** Home away (an app/game in front): not the bar's own frames - the front window's presents (pollGame). */
 function followGame() {
-  if (enabled && !document.hidden && main.gone && !rec) startGame(); else stopGame();
+  if (enabled && !unseen() && main.gone && !rec) startGame(); else stopGame();
 }
 
 /**
@@ -248,7 +248,7 @@ let staleTimer = 0;
 const ownLoop = () => rec || (!main.gone && !mainFresh());
 function follow() {
   followGame();
-  if (!enabled || document.hidden) return;
+  if (!enabled || unseen()) return;
   clearTimeout(staleTimer);
   if (ownLoop()) return start();
   if (raf) stopLoop();
@@ -274,10 +274,32 @@ function setEnabled(on: boolean) {
   if (on === enabled) return;
   enabled = on;
   if (ui) ui.root.hidden = !on;
-  if (on && !document.hidden) { start(); follow(); } else { stopLoop(); stopGame(); }
+  if (on && !unseen()) { start(); follow(); } else { stopLoop(); stopGame(); }
   window.dispatchEvent(new Event("fps-layout"));
 }
-document.addEventListener("visibilitychange", () => { if (enabled && !rec) { if (document.hidden) { stopLoop(); stopGame(); } else { start(); follow(); } } });
+/**
+ * The screen off (host "system.screen" {on:false}, StatusChrome.kt) or this page hidden: nothing the user sees is drawn,
+ * so there are no frames to measure. A recording ends there - the trace of 12-09 (perf-1796845416594) ran 93 s on with
+ * the screen off: the bar's WebView, never told, still asked for frames that were never drawn, Chromium skipped its
+ * BeginFrames (SendBeginFrame_skipped ~59/s, DrawFn_DrawGL 0) and rAF came ever slower, 60 -> 770 ms ("slows to ~1 fps
+ * and keeps getting worse"); main thread ~95% idle, no leak. The loop stops too, and starts again when it is back.
+ */
+let screenOff = false;
+const unseen = () => document.hidden || screenOff;
+function seenChanged() {
+  if (!enabled) return;
+  if (unseen()) {
+    if (rec && !busy) void endRecord(`${screenOff ? "screen off" : "page hidden"} at ${Math.round((performance.now() - settleAt) / 100) / 10} s: the recording ends there (nothing is drawn, no frames to measure)`);
+    else if (!rec) { stopLoop(); stopGame(); }
+  } else if (!rec) { start(); follow(); }
+}
+document.addEventListener("visibilitychange", seenChanged);
+function onScreen(v: { on?: boolean } | null) {
+  const off = v?.on === false;
+  if (off === screenOff) return;
+  screenOff = off;
+  seenChanged();
+}
 
 async function readSetting() {
   const v = await powos.store.get<{ on?: boolean; renders?: boolean }>(STORE).catch(() => null);
@@ -413,7 +435,7 @@ function takeRenders(home: Record<string, unknown> | undefined) {
   return r;
 }
 
-async function endRecord() {
+async function endRecord(ended?: string) {
   rec = false; busy = true; clearTimeout(stopTimer); clearTimeout(settleTimer); po?.disconnect(); po = null;
   const durMs = Math.max(0, performance.now() - settleAt), n = recN;
   const mode = new URLSearchParams(location.search).get("mode") ?? "?";
@@ -428,6 +450,7 @@ async function endRecord() {
   const sum = fromMain ? summarise({ ...mn, evs: events, durMs, mode: `main shell (home), ${mode} bar recorded` })
     : summarise({ t: recT, dt: recDt, n, evs: events, durMs, mode: `${mode} window only, main shell not reporting (${powos.host})` });
   const renders = takeRenders(home), surfaces = takeSurfaces();
+  if (ended) Object.assign(sum, { ended });
   Object.assign(sum, { settle: SETTLE_MS, warmup: warmLine(warm), home: homeLine(home), native: nativeLine(native), renders: rendersSummary(renders),
     surfaces: surfacesSummary(surfaces) });
   const full = { summary: sum, main: fromMain ? { frameDeltas: Array.from(mn.dt, (x) => Math.round(x * 10) / 10) } : undefined, when: new Date().toISOString(), ua: navigator.userAgent, dpr: devicePixelRatio,
@@ -436,6 +459,7 @@ async function endRecord() {
   await saveAndSend(full, sum, recSource);
   busy = false;
   follow(); // the recording's own loop ends unless home isn't reporting
+  if (unseen()) { stopLoop(); stopGame(); } // ended by the screen off: no loop until it is back (seenChanged)
   if (ui) drawText(ui); // clear the SEND label
 }
 
@@ -460,7 +484,7 @@ export function FpsMeter() {
     ui.root.hidden = !enabled;
     void readSetting();
     const poll = window.setInterval(() => { if (!rec) void readSetting(); }, 30000); // backstop; the host pushes changes
-    const offs = [powos.on("perf.meter", (v: { on?: boolean; renders?: boolean } | null) => { setEnabled(!!v?.on); showOverlay(v?.on && v.renders); }), powos.on("perf.sample", (s: ({ recPart?: number } & Parameters<typeof onSample>[0]) | null) => s && "surface" in s ? onSurface(s) : s && "recPart" in s ? onPart(s) : (onSample(s), follow()))];
+    const offs = [powos.on("perf.meter", (v: { on?: boolean; renders?: boolean } | null) => { setEnabled(!!v?.on); showOverlay(v?.on && v.renders); }), powos.on("system.screen", onScreen), powos.on("perf.sample", (s: ({ recPart?: number } & Parameters<typeof onSample>[0]) | null) => s && "surface" in s ? onSurface(s) : s && "recPart" in s ? onPart(s) : (onSample(s), follow()))];
     return () => { themeChanges.disconnect(); clearInterval(poll); offs.forEach((o) => o()); ui = null; };
   }, []);
   // Rendered always (hidden while off) so the node and canvas are stable; the bar never re-renders it per frame.

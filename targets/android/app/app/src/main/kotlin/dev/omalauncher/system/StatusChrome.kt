@@ -31,6 +31,9 @@ class StatusChrome(private val context: Context, private val changed: () -> Unit
     private val connectivity = context.getSystemService(ConnectivityManager::class.java)
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(c: Context, intent: Intent) {
+            when (intent.action) {
+                Intent.ACTION_SCREEN_OFF, Intent.ACTION_SCREEN_ON -> return screen(intent.action == Intent.ACTION_SCREEN_ON)
+            }
             if (intent.action == Intent.ACTION_BATTERY_CHANGED) {
                 val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
                 val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
@@ -62,6 +65,8 @@ class StatusChrome(private val context: Context, private val changed: () -> Unit
             addAction(Intent.ACTION_TIME_CHANGED)
             addAction(Intent.ACTION_TIMEZONE_CHANGED)
             addAction(Intent.ACTION_LOCALE_CHANGED)
+            addAction(Intent.ACTION_SCREEN_OFF)
+            addAction(Intent.ACTION_SCREEN_ON)
         })
         connectivity.registerDefaultNetworkCallback(network)
         connection()
@@ -203,6 +208,16 @@ class StatusChrome(private val context: Context, private val changed: () -> Unit
     private fun recordingState(state: RecordingOps.State) {
         data.put("recording", state.ring?.key ?: JSONObject.NULL)
         data.put("recordingApps", org.json.JSONArray(state.apps))
+    }
+    /**
+     * The screen off: the bar's page paused (hidden) and told ("system.screen"), running again when it is on. An overlay
+     * window isn't hidden by the screen going off, so its WebView kept asking for frames that were never drawn - Chromium
+     * skipped its BeginFrames and rAF came ever slower (60 -> 770 ms over 93 s: the fps meter's recording of 12-09 read
+     * that as "slows to ~1 fps and keeps getting worse", perf-1796845416594), and its timers ran on with the screen off.
+     */
+    private fun screen(on: Boolean) {
+        runCatching { if (on) web.onResume() else web.onPause() }
+        host.bridge.emit("system.screen", JSONObject().put("on", on))
     }
     private fun publish() {
         data.put("clock", android.text.format.DateFormat.getTimeFormat(context).format(java.util.Date()))
