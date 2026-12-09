@@ -68,8 +68,10 @@ judged=("the face resumed within 8 s of the screen off and on")
 
 # 3 (first half). The face's receiver heard the screen go off and on: the same receiver finishes the face on USER_PRESENT
 # (a fingerprint unlock's broadcast), so it is armed for the fingerprint path.
-log1=$(unlocklog)
-if echo "$log1" | grep -q "broadcast SCREEN_ON"; then judged+=("its USER_PRESENT receiver live (heard SCREEN_ON)")
+# Waited for (up to 8 s), not read once: Android's broadcast queue can deliver SCREEN_ON seconds after the face is up
+# (the emulator, 12-09: the face resumed, SCREEN_ON logged only later - a FAIL on one early read).
+log_has() { local i; for i in $(seq 1 $(( ${2:-8} * 2 ))); do unlocklog | grep -q "$1" && return 0; sleep 0.5; done; return 1; }
+if log_has "broadcast SCREEN_ON" 8; then judged+=("its USER_PRESENT receiver live (heard SCREEN_ON)")
 else fails+=("the face's receiver logged no SCREEN_ON - nothing would take the face away on a fingerprint's USER_PRESENT"); fi
 
 # 2. Covered, then the screen off and on: the face back in front (9396f95b: a live but covered face was skipped).
@@ -103,6 +105,9 @@ echo "$sens"
 # 4. The keyguard dismissed from outside the face: the face must follow. Not on a PIN phone: the dismiss raises the PIN
 # pad over the face and leaves it up (it covered the face for the next check too), and only the user's finger or PIN
 # unlocks it.
+if [ -z "$pin" ] && [ "$(lockface)" = 0 ]; then
+  fails+=("the face was gone before the keyguard was dismissed ($(focus) | $(locked)) - step 4 can't be judged"); printf 'FAIL: %s\n' "${fails[@]}"; exit 1
+fi
 if [ -n "$pin" ]; then
   if [ ${#fails[@]} -gt 0 ]; then printf 'FAIL: %s\n' "${fails[@]}"; exit 1; fi
   j=$(printf '%s; ' "${judged[@]}"); echo "SKIP: not judged: PIN phone, needs a real finger - the unlock from the face (judged: ${j%; })"; exit 0
@@ -111,6 +116,9 @@ fi
 "$A" shell "wm dismiss-keyguard" </dev/null
 gone=""
 for _ in 1 2 3 4 5 6 7 8; do sleep 0.5; [ "$(lockface)" = 0 ] && { gone=1; break; }; done
+# USER_PRESENT is a background broadcast: up to 8 s more for it (the emulator, 12-09: the face left the activity list
+# at once, the broadcast was logged ~4 s after the dismiss - after a single read had said "no USER_PRESENT").
+[ -n "$gone" ] && log_has "broadcast USER_PRESENT" 8
 log=$(unlocklog)
 echo "$log" | sed 's/^/  /' | tail -12
 echo "after dismiss: focus $(focus) | $(locked)"
