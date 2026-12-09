@@ -1081,6 +1081,12 @@ class WebWindows(
         // the root: hiding the root left it over the switcher, which opened (NavGesture "gesture: Switcher", 10-30
         // 22:34) under it, unseen - the user, 22:20: "I can't open the switcher now either". Hidden with the root.
         for (w in wins.values) if (!w.underRoot && w.container.isValid) t.setVisibility(w.container, over && w.shown)
+        // N3 (§3.2): popups hang above home's buffer too (WebWindowPopups.LAYER): hidden with the windows, and closed -
+        // the user left the window for the switcher, as focus leaving closes them in Plasma.
+        for (k in popups.hold(t, !(on && over))) {
+            WindowLog.i(TAG, "window kwin $k: its popups hidden under the switcher: dismiss")
+            andro.marchy.WebWindowSource.dismissPopups(k)
+        }
         val r = root?.takeIf { it.isValid }
         if (r == null) {
             t.apply()

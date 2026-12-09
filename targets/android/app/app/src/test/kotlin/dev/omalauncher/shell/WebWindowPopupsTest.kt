@@ -82,4 +82,19 @@ class WebWindowPopupsTest {
         assertTrue("over home's buffer and a full-screen window", layers.contains("const val LAYER = (1 shl 20) + 1"))
         assertTrue(src.contains("const val FULL_LAYER = 1 shl 20"))
     }
+
+    @Test
+    fun heldPopupsHideUnderTheSwitcherAndClose() {
+        // §3.2: below every PowOS surface. Held (the switcher up), a placed popup hides; released, it shows again.
+        val p = PopupPlace.of(WebWindowPopups.Origin(400f, 300f, 1f, true), PopupGeo(151, 148, 312, 900), screen)
+        assertTrue(PopupPlace.visible(false, p))
+        assertFalse(PopupPlace.visible(true, p))
+        assertFalse(PopupPlace.visible(false, null))
+        val src = File("src/main/kotlin/dev/omalauncher/shell/WebWindows.kt").readText()
+        val shown = src.substringAfter("private fun rootShown(").substringBefore("\n    }\n")
+        assertTrue("the windows' hide holds their popups in the same transaction", shown.contains("popups.hold(t, !(on && over))"))
+        assertTrue("and closes them (focus left)", shown.contains("dismissPopups(k)"))
+        val layers = File("src/main/kotlin/dev/omalauncher/shell/WebWindowPopups.kt").readText()
+        assertTrue(layers.contains("l.shown = PopupPlace.visible(held, p)"))
+    }
 }

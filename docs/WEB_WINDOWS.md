@@ -281,6 +281,19 @@ frame of drag latency; measure it before turning it on for drags (animations fir
     `ww-popups.sh` with kwin 3.72+: each menu's layer up and KWin's surface live, then Steam's window made short (edge
     drag, put back) so a menu is taller than it - its part below the window changed on screen (>= 40 % of samples), a
     swipe from that part is the window's (host log), a tap on an empty spot of the page closes it.
+  - [x] **N3c - below PowOS's own surfaces, 12-09** (§3.2 "popups stay below every PowOS system UI"): the popup
+    layers hang ABOVE home's buffer, so the switcher (home's own page) could not paint over them as it does over a
+    window's body - an open Steam menu stayed over the switcher's cards, since `WebWindows.rootShown` hid the root and
+    the full-screen containers but not the popups. Now `rootShown` holds them in the same transaction
+    (`WebWindowPopups.hold` -> `PopupPlace.visible`) and says `dismiss` to each window that had one open (focus left,
+    as in Plasma). JVM `WebWindowPopupsTest.heldPopupsHideUnderTheSwitcherAndClose`. Phone check owed (no device run
+    yet): `ww-popups.sh` with a Steam menu open, swipe up to the switcher - no popup layer shown over the cards (dumpsys
+    SurfaceFlinger `powos-ww-popup-*` hidden) and KWin logs the popup gone; back on home the menu stays closed.
+  - [ ] **N3d - in-DOM overlays over windows**: a panel/menu home's page draws over a window (tile menu, long-press
+    menu, sheets) opened by a touch is safe (the DOWN off the popups already says `dismiss`), but one opened without a
+    touch on home (a key, a voice/AI or system event) is still under an open popup layer. Next: the page says when such an overlay is up (a `w.*` port
+    command beside `w.area`) and the host holds + dismisses popups for it with the same `hold`. Then transients as web
+    windows of their own (§3.2) and Android popups (R8, research).
 - [ ] **N4 - resize with no drop**: the frame follows the finger every frame (today); Android: VD resize paced as RS1,
   last buffer anchored; Linux: screen-sized buffers (no allocation per step). Gate the frame stats: gfxinfo janky <= 5 %
   over `ww-glue.sh`'s edge drag, KWin's `window task N frames` commits ~= drawn during it.

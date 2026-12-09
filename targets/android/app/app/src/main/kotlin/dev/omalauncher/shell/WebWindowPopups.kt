@@ -111,6 +111,26 @@ internal class WebWindowPopups(
     /** Windows (KWin ids) with a popup shown now. */
     fun parents(): Set<Int> = layers.values.filter { it.shown }.mapTo(HashSet()) { it.parent }
 
+    /**
+     * Held: every popup hidden whatever its window's place ([PopupPlace.visible]) - a PowOS surface of home's own page
+     * is over the windows (the switcher: WebWindows.rootShown). docs/WEB_WINDOWS.md §3.2: popups stay below every PowOS
+     * system UI; they hang ABOVE home's buffer (over the page), so the page can't paint over them as it does over a
+     * window's body - before this, an open Steam menu floated over the switcher's cards. Into [t] (the transaction that
+     * hides the windows); returns the windows (KWin ids) whose popups were shown, for their "dismiss" (focus leaves).
+     */
+    fun hold(
+        t: SurfaceControl.Transaction,
+        on: Boolean,
+    ): Set<Int> {
+        if (held == on) return emptySet()
+        val open = parents()
+        held = on
+        for (l in layers.values) place(t, l, origins[l.parent])
+        return if (on) open else emptySet()
+    }
+
+    private var held = false
+
     /** Window [parent] went: its popups with it (KWin's "popup-gone" may never come after its close). */
     fun closed(parent: Int) {
         origins.remove(parent)
@@ -175,7 +195,7 @@ internal class WebWindowPopups(
     ) {
         if (!l.sc.isValid) return
         val p = o?.let { PopupPlace.of(it, l.geo, screenSize()) }
-        l.shown = p != null && !p.crop.isEmpty()
+        l.shown = PopupPlace.visible(held, p)
         l.screen = if (l.shown && p != null) p.screen else PopupBox.EMPTY
         if (p != null) {
             t.setPosition(l.sc, p.x, p.y)
@@ -267,6 +287,12 @@ internal object PopupPlace {
             )
         return Placement(x, y, s, if (crop.isEmpty()) PopupBox.EMPTY else crop, box)
     }
+
+    /** A popup layer shows: placed on screen (its window shown, not cut away whole) and not [held] (WebWindowPopups.hold). */
+    fun visible(
+        held: Boolean,
+        p: Placement?,
+    ): Boolean = !held && p != null && !p.crop.isEmpty()
 
     /** The screen in its window's task px (against the body's top left, unscaled): KWin's "popup-area" (0064). */
     fun area(
