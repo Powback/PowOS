@@ -36,8 +36,10 @@ ime_top() { local f t
   # Any display's IME state, not the first block's: an app window's keyboard shows for its own display (12-03 emulator:
   # the first mInputShown was display 0's false while the window's keyboard was up).
   [ "$(sh_ "dumpsys input_method | grep -c mInputShown=true")" -gt 0 ] 2>/dev/null || return 0
-  f=$(sh_ "dumpsys window InputMethod | grep -m1 -oE 'mFrame=\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]'")
-  t=$(sed -E 's/mFrame=\[[0-9]+,([0-9]+)\].*/\1/' <<<"$f")
+  # Android 14-15 print "mFrame=[l,t][r,b]", Android 16 (the emulator) "Frames: parent=... display=... frame=[l,t][r,b]"
+  # (12-09: only mFrame= was read, so the emulator's keyboard - up, mInputShown=true - was never seen: "no keyboard").
+  f=$(sh_ "dumpsys window InputMethod | grep -m1 -oE '(mFrame| frame)=\[[0-9]+,[0-9]+\]\[[0-9]+,[0-9]+\]'")
+  t=$(sed -E 's/^ ?m?[Ff]rame=\[[0-9]+,([0-9]+)\].*/\1/' <<<"$f")
   if [ -z "$t" ] || [ "$t" = 0 ]; then
     t=$(ev "(()=>{const k=parseFloat(document.documentElement.style.getPropertyValue('--inset-keyboard'))||0;return k>0?String(Math.round((innerHeight-k)*devicePixelRatio)):''})()"); fi
   echo "$t"; }
@@ -111,7 +113,7 @@ why_no_keyboard() { local js=${HIT_JS/TX/$1}; js=${js/TY/$2}
     | grep -v "field [0-9]" | tail -40 | sed 's/^/  why: /'
   # What ime_top reads: the IME service's shown state and the IME window's.
   sh_ "dumpsys input_method" | grep -E "InputShown|InputViewShown|mCurFocusedWindow=|ImeVisibility|mShowRequested" | head -12 | sed 's/^/  why imm: /'
-  sh_ "dumpsys window InputMethod" | grep -E "Window #|mFrame=|isOnScreen|isVisible|mHasSurface|mViewVisibility|mDisplayId" | head -12 | sed 's/^/  why imewin: /'; }
+  sh_ "dumpsys window InputMethod" | grep -E "Window #|mFrame=| frame=|isOnScreen|isVisible|mHasSurface|mViewVisibility|mDisplayId" | head -12 | sed 's/^/  why imewin: /'; }
 # drop: the tried app's window closed and, started by this check, the app ended.
 drop() { [ -n "${WID:-}" ] && ww_close "$WID"; sleep 1
   [ -n "${MINE_PKG:-}" ] && [ "${POWOS_DEVICE:-phone}" != emu ] && sh_ "am force-stop $MINE_PKG"; WID="" MINE_W="" MINE_PKG=""; }
