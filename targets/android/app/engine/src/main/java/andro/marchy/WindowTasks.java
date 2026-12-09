@@ -660,6 +660,10 @@ public final class WindowTasks {
                 break;
             case "move":
                 break; // an older app's task drag; "moveresize" is the web window's
+            case "icon":
+                // kwin 0080: its icon file (run/window-icons/<id>.png) was rewritten; the switcher's next list reads it.
+                Log.i(TAG, "web window " + id + ": its icon changed");
+                break;
             case "fullscreen":
                 // The window full screen or back (kwin 0043's answer to the app's request, or its own F11/video).
                 if (f.length > 2)
@@ -747,6 +751,8 @@ public final class WindowTasks {
                     a.runOnUiThread(() -> a.appFullScreen(on));
                 break;
             }
+            case "icon":
+                break; // kwin 0080: a task's icon file changed (only web windows' cards read it)
             default:
                 Log.w(TAG, "unknown control message: " + String.join("\t", f));
         }

@@ -1642,7 +1642,7 @@ class WebWindows(
     fun linuxCards(): List<LinuxCard> =
         wins.values.filter { it.linux != null }.sortedByDescending { it.geo?.z ?: -1 }.map { w ->
             val o = w.linux!!.offer
-            LinuxCard(LINUX_CARD + w.id, w.id, o.key, o.label)
+            LinuxCard(LINUX_CARD + w.id, w.id, o.key, o.label, w.linux!!.kwin)
         }
 
     /** [linuxGoes]: what KWin is told as a Linux web window goes. */
@@ -1653,6 +1653,8 @@ class WebWindows(
         val window: Int,
         val key: String,
         val label: String,
+        /** Its KWin window task: its own icon is run/window-icons/<kwin>.png (kwin 0080, [LinuxWindowIcons]). */
+        val kwin: Int = -1,
     )
 
     /**
@@ -5637,7 +5639,10 @@ class WebWindows(
             width: Int = 720,
         ): ByteArray? {
             val ww = current ?: return null
-            linuxCardWindow(taskId)?.let { return ww.contentShot(it)?.let { shot -> jpeg(shot, width) } }
+            linuxCardWindow(taskId)?.let { id ->
+                val shot = ww.contentShot(id) ?: return null.also { WindowLog.w(TAG, "Linux card $taskId (window $id): no picture of its content (no live layer)") }
+                return jpeg(shot, width)
+            }
             val id = WebWindowDisplays.windowOf(context, taskId) ?: return null
             if (WebWindowDisplays.fullScreenWindow(taskId) != null) return null
             dev.omalauncher.system.Tasks.capture(taskId)

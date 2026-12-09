@@ -1,6 +1,7 @@
 package dev.omalauncher.system
 
 import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -22,6 +23,17 @@ class ThumbCacheTest {
     @Test
     fun aRealFrameIsNotBlank() {
         assertFalse(ThumbCache.blank(frame { if (it % 4 == 0) 0xffffffff.toInt() else 0xff202840.toInt() }))
+    }
+
+    /** 12-09 19:46: a dark console's text and a Wine dialog's labels were averaged away at 1/16 (45 px of 720). */
+    @Test
+    fun theBlankCheckKeepsEnoughOfThePictureForText() {
+        assertEquals(4, ThumbCache.sampleFor(720))
+        assertEquals(1, ThumbCache.sampleFor(200))
+        assertEquals(1, ThumbCache.sampleFor(0))
+        assertTrue(720 / ThumbCache.sampleFor(720) >= ThumbCache.CHECK_WIDTH)
+        // A console: black with one line of light text is a real frame, not a black one.
+        assertFalse(ThumbCache.blank(frame { if (it in 8..13) 0xffc0c0c0.toInt() else 0xff000000.toInt() }))
     }
 
     @Test

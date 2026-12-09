@@ -1418,6 +1418,20 @@ With the APK installed, unfolded, `powos_web_windows` = 1 and the user idle: ope
   unchanged (a divider's live cover scale uses its body size); not yet tried on the phone.
 - **Switcher card:** a Linux web window has no Android task, so no card; it needs a card from the host
   (`contentShot` of its content layer) in `recents.tasks`, and the dock's running state for `l:` keys.
+  - **Cards of windows no desktop entry names (2026-12-09, kwin 0080 / 3.87):** the user 19:46, "these two windows
+    dont rend": Wine's vu.com console and its "Activation" dialog were empty grey cards with a blank icon. Two causes.
+    (1) No icon: the card's icon is its key's (`l:<appId>`), and Wine's "vu.com" / Proton's "steam_proton" name no
+    .desktop file, so `/_icon/l:vu.com` was a 404. KWin now writes each window task's own icon (`Window::icon()`: X11
+    `_NET_WM_ICON` - Wine/Proton set it from the exe's PE icon -, else the desktop file's, else KWin's generic one) to
+    `$XDG_RUNTIME_DIR/window-icons/<id>.png` (the app's `files/run`) before "open", again with `icon <id>` when it
+    changes, removed with the task; `ShellBridge.linuxCards` uses the desktop entry's icon, else that file
+    (`LinuxWindowIcons`, served at `/_wicon/<id>.png?v=<mtime>`). (2) No picture: `ThumbCache`'s blank check decoded
+    the 720 px card at 1/16 (45 px), averaging a dark console's text and a dialog's labels away, so the real capture
+    was judged blank and never served; it now keeps >= 160 px (`sampleFor`). A Linux card's last good picture is kept
+    per window (`<key>#w<window>`), never another Proton window's. Phone check `switcher-x11-cards.sh` (two xterms
+    shaped like the Wine windows, no desktop entry); JVM `LinuxWindowIconsTest`, `ThumbCacheTest`; kwin
+    `test/window-icon-source-test.py`. Left: the web window's own bar icon (`LinuxOffer.icon`) still only the desktop
+    entry's.
 - **Keyboard:** `SystemIME` hosted by home for the focused Linux web window (kwin 0010/0012/0016 text focus), and
   hardware keys (`nativeSendWindowKey`) from home's key dispatch while a Linux web window has focus (S5).
 - **Title updates** (`title <id>`): the bar shows the app's name; a caption change is ignored (WebWindowChrome is being

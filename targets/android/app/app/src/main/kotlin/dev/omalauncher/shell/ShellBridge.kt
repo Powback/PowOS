@@ -1487,14 +1487,19 @@ class ShellBridge(
      */
     private fun linuxCards(stamp: Long): List<JSONObject> {
         if (!webWindowsMade) return emptyList()
+        val run = java.io.File(context.filesDir, "run")
         return webWindows.linuxCards().map { c ->
             val key = c.key.takeIf { it.isNotEmpty() }
-            dev.omalauncher.system.ThumbCache.name(c.id, key)
+            // Its last good picture is this window's, not its app's: every Proton window is "l:steam_proton".
+            dev.omalauncher.system.ThumbCache.name(c.id, key?.let { "$it#w${c.window}" })
+            // Its app's icon when a desktop entry names it, else the window's own (KWin's: _NET_WM_ICON - a Wine or
+            // Proton window's PE icon): Wine's "vu.com" / Proton's "steam_proton" name none (12-09 19:46: blank cards).
+            val app = key?.removePrefix("l:")?.takeIf { runtime.linuxIcons[it] != null }?.let { icon("l:$it") }
             JSONObject()
                 .put("id", c.id)
                 .put("label", c.label)
                 .put("key", key ?: JSONObject.NULL)
-                .put("icon", key?.let(::icon) ?: JSONObject.NULL)
+                .put("icon", LinuxWindowIcons.pick(app, LinuxWindowIcons.url(run, c.kwin), key?.let(::icon)) ?: JSONObject.NULL)
                 .put("webwindow", c.window)
                 .put("snapshot", "${ShellHost.ORIGIN}/_task/${c.id}?v=$stamp")
                 .apply { if (dev.omalauncher.system.AppWindows.floating(context)) put("floats", true) }

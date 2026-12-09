@@ -82,12 +82,28 @@ object ThumbCache {
 
     private fun blankJpeg(jpeg: ByteArray): Boolean =
         runCatching {
-            val b = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, BitmapFactory.Options().apply { inSampleSize = 16 }) ?: return true
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, bounds)
+            val b = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size, BitmapFactory.Options().apply { inSampleSize = sampleFor(bounds.outWidth) }) ?: return true
             val px = IntArray(b.width * b.height)
             b.getPixels(px, 0, b.width, 0, 0, b.width, b.height)
             b.recycle()
             blank(px)
         }.getOrDefault(false)
+
+    /**
+     * The decode's sample for a picture [width] px wide: at least [CHECK_WIDTH] px left. A fixed 1/16 (45 px of a
+     * 720 px card) averaged a dark terminal's text and a Wine dialog's labels away: both judged blank, never served,
+     * the card an empty glass (the user, 12-09 19:46: Wine's vu.com console and its "Activation" dialog).
+     */
+    fun sampleFor(width: Int): Int {
+        var s = 1
+        while (width / (s * 2) >= CHECK_WIDTH) s *= 2
+        return s
+    }
+
+    /** [sampleFor]'s least width checked, px. */
+    const val CHECK_WIDTH = 160
 
     /** Below this luma (0-255) everywhere: a black frame. */
     const val DARK = 20

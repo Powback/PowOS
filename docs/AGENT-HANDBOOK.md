@@ -674,7 +674,7 @@ widened first; out of scope here. `tools/emu/emu.sh` otherwise needed no change 
 | *(phone only - Linux session, physical hardware, or a lane-only mechanism the emulator doesn't have)* |  |  |
 | `ww-opens.sh`, `ww-close-min.sh`, `ww-clamp.sh`, `ww-stop.sh`, `ww-popup-x11.sh` | phone only (emulator: docs/WINDOWS_FIX_PLAN.md 0.2) | Linux web windows (Kate, Dolphin, foot, a PySide6 probe) - need KWin and the session (`# needs: kwin`), which the emulator's snapshot doesn't carry |
 | `ww-resize.sh`, `ww-glue.sh`, `ww-drag-lag.sh`, `window-bench.sh` | phone only, for good (plan 0.3) | frame timing, missed vsyncs, perfetto, real touch speed - the phone's GPU and panel |
-| `ww-fill.sh`, `ww-popups.sh`, `window-render.sh`, `window-task-ime.sh`, `switcher-launch.sh` | phone only | Android web-window displays with OnePlus freeform, Steam's menus, the KWin consumer, a Linux task's IME, the recents overlay over Linux windows |
+| `ww-fill.sh`, `ww-popups.sh`, `window-render.sh`, `window-task-ime.sh`, `switcher-launch.sh`, `switcher-x11-cards.sh` | phone only | Android web-window displays with OnePlus freeform, Steam's menus, the KWin consumer, a Linux task's IME, the recents overlay over Linux windows |
 | `kwin-restart-windows.sh`, `kwin-hung-client.sh`, `steam-one-window.sh`, `board-look-windows.sh`, `game-window.sh` | phone only | KWin restarts, a hung game, Steam, the board's window screenshots, a game's X window |
 | `bf-checker.sh` .. `bf-window.sh` (16 scripts) | phone only | Broforce run/measurement - phone hardware/GPU driver (queue.sh's HW_ONLY) |
 | `desk-probe.sh` | phone only | mostly Calculator, but one Dolphin section at the end - not split yet |

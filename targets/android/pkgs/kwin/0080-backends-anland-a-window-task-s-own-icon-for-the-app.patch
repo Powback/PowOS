@@ -1,0 +1,136 @@
+From 78db0a86259d632d8555b2968fa5e190629509bc Mon Sep 17 00:00:00 2001
+From: powos <powos@local>
+Date: Wed, 9 Dec 2026 21:11:07 +0100
+Subject: [PATCH] backends/anland: a window task's own icon for the app
+ (window-icons/<id>.png, "icon <id>")
+
+---
+ src/backends/anland/anland_window_task.cpp | 61 ++++++++++++++++++++++
+ src/backends/anland/anland_window_task.h   | 11 ++++
+ 2 files changed, 72 insertions(+)
+
+diff --git a/src/backends/anland/anland_window_task.cpp b/src/backends/anland/anland_window_task.cpp
+index 4f994ef..a86c010 100644
+--- a/src/backends/anland/anland_window_task.cpp
++++ b/src/backends/anland/anland_window_task.cpp
+@@ -41,6 +41,13 @@
+ #endif
+ 
+ #include <QDBusConnection>
++#include <QDir>
++#include <QFileInfo>
++#include <QFile>
++#include <QIcon>
++#include <QImage>
++#include <QPixmap>
++#include <QSaveFile>
+ #include <QDateTime>
+ #include <QTimer>
+ #include <QProcess>
+@@ -135,6 +142,13 @@ AnlandWindowTask::AnlandWindowTask(AnlandWindowTasks *tasks, Window *window, uin
+     connect(window, &Window::captionChanged, this, [this]() {
+         m_tasks->send({QStringLiteral("title"), QString::number(m_id), m_window->caption()});
+     });
++    // PowOS (0080): its icon now (Wine sets _NET_WM_ICON after mapping the window): the file again, then "icon <id>".
++    connect(window, &Window::iconChanged, this, [this]() {
++        if (m_window && !m_window->isDeleted()) {
++            AnlandWindowTasks::writeIcon(m_window, m_id);
++            m_tasks->send({QStringLiteral("icon"), QString::number(m_id)});
++        }
++    });
+ 
+     // Who draws its title bar (tellDecoration): told before "open", again whenever its decoration comes or goes.
+     connect(window, &Window::decorationChanged, this, [this]() {
+@@ -2313,6 +2327,51 @@ void AnlandWindowTasks::integrate()
+     });
+ }
+ 
++static QString iconPath(uint32_t id)
++{
++    const QString run = qEnvironmentVariable("XDG_RUNTIME_DIR");
++    return run.isEmpty() ? QString() : run + QStringLiteral("/window-icons/") + QString::number(id) + QStringLiteral(".png");
++}
++
++void AnlandWindowTasks::writeIcon(const Window *window, uint32_t id)
++{
++    const QString path = iconPath(id);
++    if (path.isEmpty()) {
++        return;
++    }
++    const QIcon icon = window->icon();
++    // The biggest it has up to 256 px (an X11 icon is a set of pixmaps; a theme icon scales), drawn at 128 if larger.
++    QSize best(128, 128);
++    const QList<QSize> sizes = icon.availableSizes();
++    for (const QSize &s : sizes) {
++        if (s.width() <= 256 && s.width() > best.width()) {
++            best = s;
++        }
++    }
++    const QImage image = icon.isNull() ? QImage() : icon.pixmap(best).toImage();
++    if (image.isNull()) {
++        QFile::remove(path);
++        qCInfo(KWIN_ANLAND) << "window task" << id << "(" << window->caption() << "): no icon";
++        return;
++    }
++    QDir().mkpath(QFileInfo(path).absolutePath());
++    QSaveFile file(path);
++    if (!file.open(QIODevice::WriteOnly) || !image.save(&file, "PNG") || !file.commit()) {
++        qCWarning(KWIN_ANLAND) << "window task" << id << ": its icon not written to" << path;
++        return;
++    }
++    QFile::setPermissions(path, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ReadGroup | QFileDevice::ReadOther);
++    qCInfo(KWIN_ANLAND) << "window task" << id << "(" << window->caption() << "): icon" << image.size() << "->" << path;
++}
++
++void AnlandWindowTasks::dropIcon(uint32_t id)
++{
++    const QString path = iconPath(id);
++    if (!path.isEmpty()) {
++        QFile::remove(path);
++    }
++}
++
+ QString AnlandWindowTasks::offeredAppId(const Window *window)
+ {
+     // PowOS: who the window is to the app ("open"): its desktop file, else its X11 WM_CLASS class (KWin's
+@@ -2705,6 +2764,7 @@ bool AnlandWindowTasks::show(Window *window, bool fullScreen)
+         send({QStringLiteral("parent"), QString::number(id), QString::number(cover->id())});
+         m_overFull.insert(id, cover->id());
+     }
++    writeIcon(window, id); // PowOS (0080): there before "open", so the app's first card has it
+     QStringList open{QStringLiteral("open"), QString::number(id), offeredAppId(window), window->caption()};
+     if (fullScreen) {
+         open.append(QStringLiteral("fullscreen"));
+@@ -2942,6 +3002,7 @@ void AnlandWindowTasks::remove(AnlandWindowTask *task)
+     if (!m_tasks.remove(task->id())) {
+         return;
+     }
++    dropIcon(task->id()); // PowOS (0080)
+     task->deleteLater();
+     // After the window went back (the task's destructor).
+     QMetaObject::invokeMethod(this, &AnlandWindowTasks::dropTasksDesktopIfUnused, Qt::QueuedConnection);
+diff --git a/src/backends/anland/anland_window_task.h b/src/backends/anland/anland_window_task.h
+index f4e597b..0dbdad5 100644
+--- a/src/backends/anland/anland_window_task.h
++++ b/src/backends/anland/anland_window_task.h
+@@ -456,6 +456,17 @@ private:
+     void holdBehindFullScreen(Window *window, AnlandWindowTask *cover);
+     /** An Android app's own window (powos-android-app): back to Android, the app itself in front. */
+     static QString offeredAppId(const Window *window);
++public:
++    /**
++     * PowOS (0080): [window]'s own icon (QIcon: X11 _NET_WM_ICON - a Wine/Proton window's PE icon -, WM_HINTS, else
++     * its desktop file's, else KWin's generic one) as a PNG at $XDG_RUNTIME_DIR/window-icons/<id>.png (the app's
++     * files/run): the switcher's card and the web window's bar show it when no desktop entry names the window
++     * (Proton's "steam_proton", Wine's "vu.com"). No icon: the file is removed (never another session's id's).
++     */
++    static void writeIcon(const Window *window, uint32_t id);
++    /** PowOS (0080): window task [id]'s icon file gone with it. */
++    static void dropIcon(uint32_t id);
++private:
+     bool handBackAndroidApp(Window *window);
+     void watchFullScreen(Window *window);
+     void onFullScreenChanged(Window *window);
+-- 
+2.50.1 (Apple Git-155)
+

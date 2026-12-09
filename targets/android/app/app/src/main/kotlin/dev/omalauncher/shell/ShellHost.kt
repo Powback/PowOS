@@ -395,6 +395,11 @@ class ShellHost(
             val url = request.url
             if ("${url.scheme}://${url.host}" != ORIGIN) return null
             val path = url.path.orEmpty().trimStart('/').ifEmpty { "index.html" }
+            // A Linux window's own icon (kwin 0080's run/window-icons/<kwin>.png): its switcher card's, ?v= its version.
+            if (path.startsWith(LinuxWindowIcons.ROUTE)) {
+                val file = LinuxWindowIcons.file(File(context.filesDir, "run"), path.removePrefix(LinuxWindowIcons.ROUTE)) ?: return notFound()
+                return WebResourceResponse("image/png", null, file.inputStream()).apply { responseHeaders = mapOf("Cache-Control" to "max-age=86400") }
+            }
             if (path.startsWith("_icon/")) return icon(URLDecoder.decode(path.removePrefix("_icon/"), "UTF-8"))
             if (path.startsWith("_wimg/")) {
                 val rest = path.removePrefix("_wimg/")

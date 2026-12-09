@@ -5,6 +5,7 @@
 # fullscreenleave-test.cpp = 0069 + 0072: the stale-size leave refusal and its grace after a task resize;
 # text-route-source-test.py = 0077: the keyboard's text to an X11 field goes as text (X11Commit), one router;
 # web-dialogs-source-test.py = 0078: a web window's transient-for dialogs are windows of their own ("parent" first); 0079: with its own size and modality.
+# window-icon-source-test.py = 0080: a window task's own icon file for the app (window-icons/<id>.png, "icon <id>").
 set -euo pipefail
 here=$(cd "$(dirname "$0")/.." && pwd)
 tree=$("$here/src-tree.sh" "${KWIN_TREE:-$here/out/src-tree}" | { grep '^/' || true; } | head -1 | cut -d' ' -f1)
@@ -12,5 +13,6 @@ tree=$("$here/src-tree.sh" "${KWIN_TREE:-$here/out/src-tree}" | { grep '^/' || t
 python3 -I "$here/test/killprompt-source-test.py" "$tree"
 python3 -I "$here/test/text-route-source-test.py" "$tree"
 python3 -I "$here/test/web-dialogs-source-test.py" "$tree"
+python3 -I "$here/test/window-icon-source-test.py" "$tree"
 docker run --rm -v "$here/test:/test:ro" -v "$tree/src/backends/anland:/anland:ro" -v "$tree/src/utils:/utils:ro" -w /tmp gcc:14 sh -c \
   'gcc -std=gnu11 -Wall -Wextra -I/anland -o r /test/reconnect-test.c /anland/display_producer.c /anland/socket_utils.c -lpthread && ./r && g++ -std=c++17 -Wall -Wextra -Werror -I/utils -o s /test/xnativesnap-test.cpp && ./s && g++ -std=c++17 -Wall -Wextra -Werror -I/anland -o t /test/task-policy-test.cpp && ./t && g++ -std=c++17 -Wall -Wextra -Werror -I/utils -o f /test/fullscreenleave-test.cpp && ./f'
