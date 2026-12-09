@@ -366,7 +366,9 @@ home_ready() { local i bar1 bar2
 # chosen (enrollment.json / powstation-choice): nothing to do. Up to 20 s for the step to show.
 JOIN_JS='(()=>{const s=document.querySelector("[data-join-choice=standalone]");if(!s)return "none";if(!s.classList.contains("on")){s.click();return "chosen"}const d=[...document.querySelectorAll(".scr-join .scr-act")].find(b=>b.textContent.trim()==="done");if(d){d.click();return "closed"}return "chosen"})()'
 past_setup() { local i r=""
-  a shell 'ls /data/data/com.powos.app/files/devices/powstation-choice /data/data/com.powos.app/files/devices/enrollment.json' 2>/dev/null | grep -q '^/data' && return 0
+  r=$(a shell 'ls /data/data/com.powos.app/files/devices/powstation-choice /data/data/com.powos.app/files/devices/enrollment.json' 2>/dev/null)
+  case "$r" in */data/*) return 0 ;; esac
+  r=""
   for i in $(seq 20); do
     r=$(POWOS_DEVICE=emu CDP_TIMEOUT_S=5 "$ROOT/tools/phone/cdp.sh" eval home "$JOIN_JS" 2>/dev/null | tr -d '"\r' | tail -1)
     [ "$r" = closed ] && { say "first-run setup: 'Use PowOS on its own' chosen"; return 0; }
