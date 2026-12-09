@@ -6,7 +6,7 @@
 // web input. Only the app's pixels are native: the host (WebWindows.kt) puts the app's own buffers in a layer UNDER
 // home's surface, exactly where this file measures the body every frame (position, clip, visibility, z), on the same
 // draw. Over the body the page is transparent; anything above it in the DOM paints over the app and takes its taps.
-import { effect, signal } from "@preact/signals";
+import { computed, effect, signal } from "@preact/signals";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { geometryChannel, native, nextFrameId, sendGeometry } from "../apps/port.ts";
 import { powos } from "../bridge.ts";
@@ -472,8 +472,9 @@ async function openHost(key: string, label: string, page: number, another: boole
 // whole press outside every window (its UP: the edge back gesture's own DOWN on home is cancelled, so it never takes
 // the focus off the window it is meant for).
 let focusedWin = -1;
-function focusWin(id: number) {
-  if (id === focusedWin) return;
+/** [force]: tell the host even if the page last gave it [id] (the host may have moved it since: a dialog it opened). */
+function focusWin(id: number, force = false) {
+  if (id === focusedWin && !force) return;
   focusedWin = id;
   void powos.webwindows?.focus?.(id);
 }
@@ -1029,6 +1030,26 @@ export function modalOver(id: number, list = webWins.value): WebWin | undefined 
 }
 
 /**
+ * §3.2 T2b modal parent: each window a modal dialog is up over, as "parent:modal" pairs in one string - a computed whose
+ * value changes only when a modal comes, goes or changes owner, so a window's element ([AppWindowEl]) reads it without
+ * re-rendering on every webWins write (a drag frame; RS5's memo).
+ */
+const modalPairs = computed(() => {
+  const list = webWins.value;
+  // Every window of a dialog chain with a modal above it waits (modalOver: its descendants' top modal).
+  if (!list.some((w) => w.modal)) return "";
+  return list.flatMap((v) => {
+    const m = modalOver(v.id, list);
+    return m ? [`${v.id}:${m.id}`] : [];
+  }).join(",");
+});
+/** The modal dialog window [id] waits on, by id (from [modalPairs]: subscribes to it, not to webWins), or undefined. */
+function modalIdOf(id: number): number | undefined {
+  const hit = modalPairs.value.split(",").find((p) => p.startsWith(`${id}:`));
+  return hit ? Number(hit.slice(hit.indexOf(":") + 1)) : undefined;
+}
+
+/**
  * §3.2 T2b: a press on window [id] while a modal dialog of its is up: the dialog comes up at once (its parent with it,
  * [raise]'s group order, then the dialog itself above any sibling) and gets the focus - the page's answer, no wait for
  * KWin's (kwin 0078 raises it too once the focus reaches the parent). True: the press is the dialog's, not the app's.
@@ -1075,6 +1096,13 @@ function forget(id: number) {
   // by its process - Steam's dialogs - would stay as an orphan over nothing).
   // T2b: a dialog's dialogs too (each closes its own children again on its "closed"; a second close is a no-op).
   for (const c of childrenOf(id)) void powos.webwindows?.close(c.id).catch(() => false);
+  // T2b modal parent: a modal dialog closed gives its parent the focus back (it is the user's again; its scrim goes
+  // with the dialog's entry, [modalPairs]).
+  const gone = webWins.value.find((w) => w.id === id);
+  if (gone?.modal && gone.parent != null) queueMicrotask(() => {
+    const p = gone.parent!;
+    if (webWins.value.some((w) => w.id === p) && !modalOver(p)) focusWin(p, true);
+  });
   // A quick page's card closed: back to the search it was opened from (ui/quickpage.tsx returnAfterQuick).
   const token = webWins.value.find((w) => w.id === id)?.quick?.token;
   if (token) quickGone(token, "closed");
@@ -3421,9 +3449,11 @@ function snapSlot(x: number, y: number): Slot | null {
  * keyboard ([hasKeyboardButton]). Only the id and whether it is maximised: the whole window re-rendered them (4 Marks) on every frame of its drag (render scan 10-31).
  */
 const Controls = memo(function Controls({ id, restore, keyboard }: { id: number; restore: boolean; keyboard: boolean }) {
+  // T2b modal parent: while a modal dialog of this window is up, every button (close included: it asks the dialog
+  // first) raises the dialog instead - no close, minimise, tile or full screen of a window that waits on its dialog.
   const press = (f: () => void) => ({
     onPointerDown: (e: PointerEvent) => e.stopPropagation(),
-    onClick: (e: MouseEvent) => (e.stopPropagation(), f()),
+    onClick: (e: MouseEvent) => (e.stopPropagation(), pressToModal(id) || f()),
   });
   return (
     <div class="ww-controls">
@@ -3619,7 +3649,9 @@ function usePinch(win: WebWin) {
  * auto-hides - out of the layout, slid in over the app by a pull from the top (ui/barreveal.ts), kept while pressed.
  */
 function TitleBar({ win, auto = false }: { win: WebWin; auto?: boolean }) {
-  const drag = useRef<{ px: number; py: number; x: number; y: number; moved: boolean; tiled: boolean } | null>(null);
+  // [group] (T2b modal parent): a modal dialog was up at the press - the drag moves the window and its dialogs as one
+  // (their starts here), no tile drop, no tab join, no full screen; a tiled or maximised parent doesn't move at all.
+  const drag = useRef<{ px: number; py: number; x: number; y: number; moved: boolean; tiled: boolean; group?: Map<number, { x: number; y: number }> } | null>(null);
   const lastTap = useRef(0);
   const merged = !!win.restore && !auto;
   const end = (e: PointerEvent, cancelled: boolean) => {
@@ -3628,6 +3660,7 @@ function TitleBar({ win, auto = false }: { win: WebWin; auto?: boolean }) {
     if (!d) return;
     e.stopPropagation();
     drag.current = null;
+    if (d.group) return;
     if (cancelled || !d.moved) clearAim();
     if (cancelled) return;
     if (!d.moved) {
@@ -3646,9 +3679,11 @@ function TitleBar({ win, auto = false }: { win: WebWin; auto?: boolean }) {
       onPointerDown={(e) => {
         e.stopPropagation();
         if (auto) holdReveal(win.id);
-        raise(win.id);
         capture(e);
-        drag.current = { px: e.clientX, py: e.clientY, x: win.x, y: win.y, moved: false, tiled: tiledOn(win.id) != null };
+        // T2b modal parent: the press raises its modal dialog (and focuses it); a drag moves the pair together.
+        const group = pressToModal(win.id) ? groupStarts(win.id) : undefined;
+        if (!group) raise(win.id);
+        drag.current = { px: e.clientX, py: e.clientY, x: win.x, y: win.y, moved: false, tiled: tiledOn(win.id) != null, group };
         oneFinger.set(win.id, () => ((drag.current = null), clearAim()));
       }}
       onPointerMove={(e) => {
@@ -3658,6 +3693,7 @@ function TitleBar({ win, auto = false }: { win: WebWin; auto?: boolean }) {
         const dx = e.clientX - d.px;
         const dy = e.clientY - d.py;
         if (!d.moved && Math.hypot(dx, dy) < SLOP) return;
+        if (d.group) return void (d.tiled || win.restore || ((d.moved = true), moveGroup(win.id, d.group, dx, dy)));
         if (!d.moved && tiledOn(win.id) != null) untile(win.id, "keep");
         d.moved = true;
         update(win.id, { ...clampPlace(d.x + dx, d.y + dy, win.w), restore: undefined });
@@ -3675,6 +3711,33 @@ function TitleBar({ win, auto = false }: { win: WebWin; auto?: boolean }) {
       </div>
     </div>
   );
+}
+
+/** T2b modal parent: window [id]'s and its dialogs' places at a bar press, for [moveGroup]. */
+function groupStarts(id: number): Map<number, { x: number; y: number }> {
+  const list = webWins.value;
+  return new Map([id, ...childrenOf(id, list).map((c) => c.id)].map((i) => {
+    const w = list.find((v) => v.id === i)!;
+    return [i, { x: w.x, y: w.y }];
+  }));
+}
+
+/**
+ * T2b modal parent (desktop convention, KWin's and GNOME's attached modals): a bar drag of a window whose modal dialog
+ * is up moves the window by ([dx], [dy]) from its start in [starts] (clamped as any bar drag), and its dialogs by the
+ * same step - they stay where they sit over it. One webWins write a move.
+ */
+function moveGroup(id: number, starts: Map<number, { x: number; y: number }>, dx: number, dy: number) {
+  const s = starts.get(id);
+  const me = webWins.value.find((w) => w.id === id);
+  if (!s || !me) return;
+  const at = clampPlace(s.x + dx, s.y + dy, me.w);
+  const ox = at.x - s.x;
+  const oy = at.y - s.y;
+  webWins.value = webWins.value.map((w) => {
+    const from = starts.get(w.id);
+    return from ? { ...w, x: Math.round(from.x + ox), y: Math.round(from.y + oy) } : w;
+  });
 }
 
 /**
@@ -3718,7 +3781,7 @@ function Tab({ w, active, shown }: { w: WebWin; active: boolean; shown: number }
         class="ww-tab-close"
         aria-label={`Close ${w.label}`}
         onPointerDown={(e) => e.stopPropagation()}
-        onClick={(e) => (e.stopPropagation(), close(w.id))}
+        onClick={(e) => (e.stopPropagation(), pressToModal(w.id) || close(w.id))}
       >
         <Mark kind="close" />
       </button>
@@ -4502,13 +4565,28 @@ function AppWindowEl({ win, z, focused }: { win: WebWin; z: number; focused: boo
       <div class={cls} data-wwid={win.id} data-z={z} style={{ ...frame, "--ww-k": s }} {...pinch}>
         {(!win.ownFrame || orphaned(win.id)) && <TitleBar win={win} auto={auto} />}
         <Body win={win} body={body} />
-        {free && <Handles id={win.id} zones={zoneKey(win)} />}
+        <FreeEdges win={win} free={free} />
         <SwapHint win={win} />
         {outline.on && <ResizeOutline win={win} leaving={outline.leaving} />}
         {menu.on && <TileMenu win={win} leaving={menu.leaving} />}
+        <ModalScrim id={win.id} />
       </div>
     </>
   );
+}
+
+/** A free window's resize edges and grips; none while it waits on a modal dialog (T2b modal parent). */
+function FreeEdges({ win, free }: { win: WebWin; free: boolean }) {
+  return free && modalIdOf(win.id) == null ? <Handles id={win.id} zones={zoneKey(win)} /> : null;
+}
+
+/**
+ * T2b modal parent: a modal dialog of window [id] is up - its frame dimmed (a scrim in the page over the app's layer;
+ * the app's buffer is untouched). Its bar and buttons raise the dialog (TitleBar, Controls), its body's presses too
+ * (Body's pressToModal). The dialog closed: the scrim goes and the window is the user's again.
+ */
+function ModalScrim({ id }: { id: number }) {
+  return modalIdOf(id) != null ? <div class="ww-modal-scrim" aria-hidden="true" /> : null;
 }
 
 /** TS1: a tiled window's body during its zoom pinch: scaled about its top left (the host draws its layer so). */

@@ -4165,6 +4165,15 @@ html[data-sideways] .home.dock-right:not(.wide) > .bar { margin-right: var(--sid
 /* TS1: a tiled window's content-zoom preview (its body scaled) stays inside its tile. */
 .webwindow.ww-zooming { overflow: hidden; }
 .webwindow.maximised .webwindow-body { border-radius: 0; }
+/* T2b modal parent (docs/WEB_WINDOWS.md §3.2): a window waiting on its modal dialog dims - bar and body - under a scrim
+   in the page over its frame (the app's own buffer is never changed). It takes no presses: the bar, buttons and body
+   under it raise the dialog themselves (webwindows.tsx pressToModal). */
+.ww-modal-scrim {
+  position: absolute; inset: 0; z-index: 2; pointer-events: none; border-radius: inherit;
+  background: color-mix(in srgb, black 38%, transparent);
+  animation: ww-modal-scrim-in var(--spring-fast-ms) var(--spring-fast) both;
+}
+@keyframes ww-modal-scrim-in { from { opacity: 0; } }
 /* Until the app's first frame: a solid placeholder on the theme's surface (never a hole) - its icon and a quiet line. */
 .webwindow-body.placeholder { background: var(--color-surface); }
 .ww-placeholder { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 18px; }

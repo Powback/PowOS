@@ -5,7 +5,11 @@
  * (2) modal - a press on the parent's body while its modal dialog is up raises the dialog at once (no KWin reply
  *     waited for), focuses it, and sends the parent's app nothing; without a modal the press is the app's;
  * (3) chain - a dialog of the dialog is placed over its DIRECT parent (the dialog), the whole chain rises together
- *     in order, a press on the root reaches the innermost modal, and closing the root closes every descendant.
+ *     in order, a press on the root reaches the innermost modal, and closing the root closes every descendant;
+ * (4) modal parent - while its modal dialog is up the parent is dimmed (.ww-modal-scrim over its frame, none on the
+ *     dialog), has no resize edges, its close button raises the dialog instead of closing, a drag of its bar moves
+ *     the dialog with it by the same step (desktop convention); the modal gone (non-modal, or closed) the scrim goes
+ *     and a closed modal's parent gets the focus back.
  */
 const ROOT = 880;
 const DIALOG = 881;
@@ -81,13 +85,79 @@ async function modalFails(W, log, top) {
   ];
 }
 
+const frameOf = (id) => document.querySelector(`.webwindow[data-wwid="${id}"]`);
+const scrimOn = (id) => !!frameOf(id)?.querySelector(":scope > .ww-modal-scrim");
+
+/** Pointer events on [el] at its centre, then moved by [dx], [dy] in [steps]. */
+async function drag(el, dx, dy, steps = 4) {
+  const r = el.getBoundingClientRect();
+  const x = r.left + 60;
+  const y = r.top + r.height / 2;
+  const ev = (type, mx, my) => el.dispatchEvent(new PointerEvent(type, { clientX: x + mx, clientY: y + my, pointerId: 9, isPrimary: true, bubbles: true }));
+  ev("pointerdown", 0, 0);
+  for (let i = 1; i <= steps; i++) ev("pointermove", (dx * i) / steps, (dy * i) / steps);
+  ev("pointerup", dx, dy);
+  await settle();
+}
+
+/** (4) the parent of an up modal: dimmed, no edges (the dialog itself undimmed). */
+function scrimFails(top) {
+  return [
+    !scrimOn(ROOT) && `the parent waiting on its modal dialog is not dimmed (no .ww-modal-scrim in .webwindow[data-wwid=${ROOT}])`,
+    scrimOn(top) && "the modal dialog itself is dimmed",
+    !!frameOf(ROOT)?.querySelector(".ww-edge") && "the parent waiting on its modal dialog still has resize edges",
+  ];
+}
+
+/** (4) the parent's close while its modal is up raises and focuses the dialog; the parent stays. */
+async function closeRaisesFails(W, log, top) {
+  W.raise(889);
+  log.focus.length = 0;
+  const btn = frameOf(ROOT)?.querySelector(".ww-close");
+  if (!btn) return ["the parent has no close button (.ww-close)"];
+  btn.dispatchEvent(new PointerEvent("pointerdown", { bubbles: true, pointerId: 8, isPrimary: true }));
+  btn.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+  await settle();
+  const z = W.webWins.value.map((w) => w.id);
+  return [
+    (log.closed.includes(ROOT) || !z.includes(ROOT)) && "the parent's close closed it while its modal dialog is up",
+    z.slice(-1)[0] !== top && `the parent's close did not raise its modal dialog: z ${z}`,
+    log.focus.slice(-1)[0] !== top && `the parent's close did not focus its modal dialog (focus calls ${log.focus})`,
+  ];
+}
+
+/** (4) a drag of the parent's bar moves its modal dialog by the same step; the dialog stays on top. */
+async function dragTogetherFails(W, top) {
+  const at = (id) => ({ ...W.webWins.value.find((w) => w.id === id) });
+  const [r0, d0] = [at(ROOT), at(top)];
+  const bar = frameOf(ROOT)?.querySelector(".webwindow-title");
+  if (!bar) return ["the parent has no title bar"];
+  await drag(bar, 40, 30);
+  const [r1, d1] = [at(ROOT), at(top)];
+  const moved = [r1.x - r0.x, r1.y - r0.y];
+  const went = [d1.x - d0.x, d1.y - d0.y];
+  return [
+    !moved[0] && !moved[1] && `a drag of the parent's bar did not move it: ${JSON.stringify(r0)} -> ${JSON.stringify(r1)}`,
+    went.join() !== moved.join() && `the modal dialog did not move with its parent: parent by ${moved}, dialog by ${went}`,
+    W.webWins.value.map((w) => w.id).slice(-1)[0] !== top && "after the bar drag the modal dialog is not on top",
+  ];
+}
+
+async function modalParentFails(W, log, top) {
+  return [...scrimFails(top), ...(await closeRaisesFails(W, log, top)), ...(await dragTogetherFails(W, top))];
+}
+
 /** Without a modal (the dialog made non-modal), a press on the root is its app's. */
 async function nonModalFails(W, log) {
   W.webWins.value = W.webWins.value.map((w) => (w.parent != null ? { ...w, modal: undefined } : w));
   await settle();
   log.input.length = 0;
   await press(ROOT);
-  const fails = [!log.input.includes(`${ROOT}:down`) && `with no modal up the parent's app did not get the press: ${log.input}`];
+  const fails = [
+    !log.input.includes(`${ROOT}:down`) && `with no modal up the parent's app did not get the press: ${log.input}`,
+    scrimOn(ROOT) && "with no modal up the parent is still dimmed",
+    !frameOf(ROOT)?.querySelector(".ww-edge") && "with no modal up the parent has no resize edges",
+  ];
   W.webWins.value = W.webWins.value.map((w) => (w.parent != null ? { ...w, modal: true } : w));
   await settle();
   return fails;
@@ -102,6 +172,20 @@ function chainFails(W, dialog, inner) {
     inner.parent !== DIALOG && `the dialog's dialog's parent is ${inner.parent}, not the dialog ${DIALOG}`,
     off(centre(dialog), centre(inner)) && `the dialog's dialog is not centred over the dialog: ${centre(dialog)} vs ${centre(inner)}`,
     z().slice(-3).join() !== `${ROOT},${DIALOG},${INNER}` && `raising the root did not bring its chain up in order: z ${z()}`,
+  ];
+}
+
+/** (4) a modal closed restores its parent: the oversized one (INNER's) closed, INNER undimmed and focused again. */
+async function restoreFails(W, log) {
+  const was = scrimOn(INNER);
+  log.focus.length = 0;
+  window.__mockEvents.emit("webwindows.closed", 883);
+  await settle();
+  return [
+    !was && "the dialog waiting on its own modal dialog was not dimmed",
+    scrimOn(INNER) && "the modal dialog closed but its parent is still dimmed",
+    !log.focus.includes(INNER) && `the modal dialog closed but its parent did not get the focus back (focus calls ${log.focus})`,
+    !scrimOn(ROOT) && "the root is not dimmed while the dialog chain's modal (the inner dialog) is still up",
   ];
 }
 
@@ -131,7 +215,7 @@ export async function wwDialogsCheck() {
     await adopt(W, 41, ROOT, { width: 340, height: 260 });
     const dialog = W.webWins.value.find((w) => w.id === DIALOG);
     if (!dialog) return [`the sized dialog made no web window: ${JSON.stringify(W.webWins.value)}`];
-    const fails = [...sizeFails(W, root, dialog, a), ...(await modalFails(W, log, DIALOG)), ...(await nonModalFails(W, log))];
+    const fails = [...sizeFails(W, root, dialog, a), ...(await modalFails(W, log, DIALOG)), ...(await modalParentFails(W, log, DIALOG)), ...(await nonModalFails(W, log))];
     await adopt(W, 42, DIALOG, { width: 200, height: 120 });
     const inner = W.webWins.value.find((w) => w.id === INNER);
     if (!inner) return [...fails, "the dialog's dialog made no web window"].filter(Boolean);
@@ -143,6 +227,7 @@ export async function wwDialogsCheck() {
     if (!big) fails.push("the oversized dialog made no web window");
     else if (big.w > a.right - a.left + 1 || big.h > a.bottom - a.top + 1 || big.x + o.x < a.left - 1 || big.y + o.y < a.top - 1)
       fails.push(`an oversized dialog is not clamped into the work area: ${JSON.stringify(big)} in ${JSON.stringify(a)}`);
+    if (big) fails.push(...(await restoreFails(W, log)));
     fails.push(...(await closeFails(W, log)));
     return fails.filter(Boolean);
   } finally {
