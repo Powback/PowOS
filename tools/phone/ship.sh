@@ -142,7 +142,7 @@ resume)
 # again with every window file ($Q/window-unjudged "none", or an older unjudged base kept) and $Q/window-owed with the
 # reason, logs it to shipped.log, and starts the runner so owed_window runs it at the next awake, idle phone.
 unjudge)
-  shift; why= usha=
+  shift; why='' usha=''
   while [ $# -gt 0 ]; do case "$1" in
     --why) why=${2:-}; shift 2 || shift ;; --why=*) why=${1#--why=}; shift ;;
     -*) echo "ship.sh unjudge: unknown $1" >&2; exit 2 ;; *) usha=$1; shift ;; esac; done
@@ -156,7 +156,7 @@ unjudge)
   echo "$ub" > "$Q/window-unjudged"
   printf '%s %s %s %s\n' "$ft" "$fw" "$(date +%s)" "verdict taken back by $who ($why)" > "$Q/window-owed"
   rm -f "$Q/window-failed" "$Q/window-owed-try"
-  behind=; grep -q "^[0-9-]* [0-9:]* ${ft:0:9} apk SHELL BEHIND" "$Q/shipped.log" 2>/dev/null && behind=1
+  behind=''; grep -q "^[0-9-]* [0-9:]* ${ft:0:9} apk SHELL BEHIND" "$Q/shipped.log" 2>/dev/null && behind=1
   [ -z "$behind" ] && [ "$(cat "$Q/failed-apk" 2>/dev/null)" = "$ft" ] && rm -f "$Q/failed-apk"
   [ "$(cat "$Q/failed" 2>/dev/null)" = "$ft" ] && rm -f "$Q/failed"
   echo "$(date '+%F %T') ${ft:0:9} $fw window verdict NOT JUDGED (taken back by $who: $why) - WINDOWS BROKEN cleared, the window check is owed ($([ "$ub" = none ] && echo "every window file" || echo "window changes since ${ub:0:9}"))" >> "$Q/shipped.log"
