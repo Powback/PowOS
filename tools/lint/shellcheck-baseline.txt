@@ -445,7 +445,7 @@ tools/phone/verify/window-max.sh SC2046 4
 tools/phone/verify/window-rec.sh SC2034 4
 tools/phone/verify/window-rec.sh SC2046 2
 tools/phone/verify/window-rec.sh SC2154 1
-tools/phone/verify/window-render.sh SC1007 9
+tools/phone/verify/window-render.sh SC1007 8
 tools/phone/verify/window-render.sh SC1010 2
 tools/phone/verify/window-scroll.sh SC2034 3
 tools/phone/verify/window-scroll.sh SC2046 1
