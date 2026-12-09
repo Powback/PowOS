@@ -41,7 +41,7 @@ job=("created by worktree.sh new" in (w.get("note") or "")) or (born and born-50
 print(w.get("status") or "open", "job" if job else "user", w.get("parent") or "-")' "$out" "$tid" "$born") ||
   { echo "board: answered no JSON - job task $tid left open"; exit 0; }
 read -r st kind parent <<<"$row"
-case "$st" in gone|done) rm -f "$tf"; exit 0 ;; esac
+case "$st" in gone|"done") rm -f "$tf"; exit 0 ;; esac
 [ "$kind" = job ] || exit 0                          # a user task that shares the worktree's name: not ours to close
 if [ "$parent" != - ] && res=$("$cli" task merge "$tid" --into "$parent" --note "agent job, landed $sha" 2>&1); then
   rm -f "$tf"; echo "board: job task $tid merged into $parent (landed $sha)"

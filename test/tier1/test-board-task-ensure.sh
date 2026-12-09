@@ -100,23 +100,23 @@ legacy() {
 }
 head=$(git -C "$P" rev-parse --short HEAD)
 legacy n2del '{"id":"n2del","status":"working","note":"created by worktree.sh new n2del","created":1}'
-out=$(wt done n2del 2>&1); r=$(row n2del)
+out=$(wt "done" n2del 2>&1); r=$(row n2del)
 { grep -q '"status": "done"' <<<"$r" && grep -q "\"commit\": \"$head\"" <<<"$r" && grep -q "landed $head" <<<"$r" && grep -q "job task n2del closed" <<<"$out"; } \
   && ok "done: a job-named task is closed citing the landed commit (--no-check)" || no "done closes a job task" "$out | $r"
 python3 -c 'import json,sys; b=json.load(open(sys.argv[1])); b.append({"id":"epic","status":"working"}); json.dump(b, open(sys.argv[1],"w"))' "$T/board.json"
 legacy gatespeed '{"id":"gatespeed","status":"working","note":"created by worktree.sh new gatespeed","parent":"epic","created":1}'
-out=$(wt done gatespeed 2>&1); r=$(row gatespeed)
+out=$(wt "done" gatespeed 2>&1); r=$(row gatespeed)
 { grep -q '"note": "merged into epic"' <<<"$r" && grep -q '"status": "done"' <<<"$r" && grep -q '"status": "working"' <<<"$(row epic)"; } \
   && ok "done: a job task with a parent is merged into it" || no "done merges into the parent" "$out | $r"
 legacy term-picker '{"id":"term-picker","status":"working","note":"user named it","created":1}'
-out=$(wt done term-picker 2>&1)
+out=$(wt "done" term-picker 2>&1)
 grep -q '"status": "working"' <<<"$(row term-picker)" && ! grep -q "board:" <<<"$out" \
   && ok "done: a user task sharing the worktree's name (not made by new) is left alone" || no "user task kept" "$out | $(row term-picker)"
 legacy planned '{"id":"planned","status":"working","note":"created by worktree.sh new planned","refuse":1,"created":1}'
-out=$(wt done planned 2>&1)
+out=$(wt "done" planned 2>&1)
 grep -q '"status": "working"' <<<"$(row planned)" && grep -q "job task planned left open - .*planned step" <<<"$out" && [ ! -d "$T/pw/planned" ] \
   && ok "done: a refused close (open steps) is left open and said; the worktree still goes" || no "refused close" "$out | $(row planned)"
-out=$(wt done w2 2>&1)
+out=$(wt "done" w2 2>&1)
 grep -q '"status": "working"' <<<"$(row open-one)" && ! grep -q "board:" <<<"$out" && ok "done: an attached --task user task is never closed" || no "--task task kept" "$out"
 
 echo "pass=$pass fail=$fail"
