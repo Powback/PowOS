@@ -403,8 +403,6 @@ tools/phone/verify/queue.sh SC2164 1
 tools/phone/verify/resize-probe.sh SC2034 2
 tools/phone/verify/resize-probe.sh SC2046 3
 tools/phone/verify/resize-probe.sh SC2155 2
-tools/phone/verify/search-dock.sh SC1010 1
-tools/phone/verify/search-dock.sh SC2034 1
 tools/phone/verify/side-dock-layout.sh SC2034 1
 tools/phone/verify/sketch-canvas.sh SC2034 4
 tools/phone/verify/sketch-canvas.sh SC2154 2
