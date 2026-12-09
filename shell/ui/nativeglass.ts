@@ -850,7 +850,9 @@ const afterLayout = new ResizeObserver(() => {
 });
 
 function frame() {
-  if (!nativeGlass.value) {
+  // RS9 (12-01 Kate edge trace: ~100 layout reads a frame, this measure's, through a resize drag): while a drag pauses
+  // the regions none is sent, so none is measured - the loop stops; the drag's end ([dragPause] false) measures afresh.
+  if (!nativeGlass.value || dragPaused) {
     running = false;
     resting = false;
     return;
@@ -939,7 +941,7 @@ function wake() {
 function kick() {
   wake();
   still = 0;
-  if (running || !nativeGlass.value) return;
+  if (running || !nativeGlass.value || dragPaused) return;
   // A new run measures afresh: what changed while nothing ran (a window moved, a sibling's text) wasn't watched.
   follow = null;
   running = true;

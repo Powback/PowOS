@@ -1154,13 +1154,35 @@ export function tileArea(): Area {
  * every Handles' [zoneKey] (8 zones x a rect and a computed style) laid the page out again - per pointer move, ~3 ms of
  * a gate frame's 3.5 (render scan: SwapHint 183 ms over 60 moves). None of the three moves with a window's own frame.
  */
-let layoutCache: { origin: { x: number; y: number }; area: Area; strips: { top: number; bottom: number } } | null = null;
-function renderLayout(): NonNullable<typeof layoutCache> {
+type HeldLayout = { origin: { x: number; y: number }; area: Area; work: Area; inset: number; strips: { top: number; bottom: number } };
+let layoutCache: HeldLayout | null = null;
+function renderLayout(): HeldLayout {
+  if (heldLayout) return heldLayout;
   if (layoutCache) return layoutCache;
-  layoutCache = { origin: pageOrigin(), area: tileArea(), strips: readStrips() };
+  layoutCache = readLayout();
   setTimeout(() => (layoutCache = null), 0);
   return layoutCache;
 }
+function readLayout(): HeldLayout {
+  const work = workArea();
+  const strips = readStrips();
+  const inset = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--inset-top")) || 0;
+  return { origin: pageOrigin(), work, inset, area: { ...work, top: Math.max(work.top, inset), bottom: work.bottom - TILE_GAP }, strips };
+}
+
+/**
+ * RS9 (12-01 Kate edge trace, docs/WEB_WINDOWS.md N4: 108 layout updates a frame, the page's main thread over a 120 Hz
+ * frame): a resize drag reads no layout per move. The page's layout ([renderLayout], [clampPlace]'s) is read ONCE at
+ * the drag's start and held until its end - nothing a drag does moves the pages' box, the dock or the insets; a screen
+ * change mid-drag (a fold, a rotation: the window's "resize") reads it again.
+ */
+let heldLayout: HeldLayout | null = null;
+let heldBy = 0;
+function holdLayout(on: boolean) {
+  heldBy = Math.max(0, heldBy + (on ? 1 : -1));
+  heldLayout = heldBy ? (heldLayout ?? readLayout()) : null;
+}
+addEventListener("resize", () => void (heldLayout &&= readLayout()));
 
 /**
  * The page on screen's top left AT REST (windows are page-local): its pages' box, never the page's own rect - that one
@@ -1180,9 +1202,10 @@ export function pageOrigin(): { x: number; y: number } {
  * on screen sideways and above the work area's bottom.
  */
 export function clampPlace(x: number, y: number, w: number): { x: number; y: number } {
-  const o = pageOrigin();
-  const inset = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--inset-top")) || 0;
-  const a = workArea();
+  // RS9: a resize drag's held layout (no read per move); else read now.
+  const o = heldLayout?.origin ?? pageOrigin();
+  const inset = heldLayout?.inset ?? (parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--inset-top")) || 0);
+  const a = heldLayout?.work ?? workArea();
   // WC1: sideways against the work area, not the screen - a bar's third under the unfolded right dock is no grip (the
   // user 11-03: Steam "off the right edge ... couldn't be grabbed").
   const keep = Math.min(w / 3, a.right - a.left);
@@ -2715,6 +2738,7 @@ const resizing = new Map<number, Resizing>();
 /** A resize grab on window [id] began: its app's size paced from now ([pace]) until [resizeEnd]. */
 function resizeStart(id: number) {
   unslice(id, webWins.peek().find((v) => v.id === id)); // SH1: never a slice left from an earlier drag
+  if (!resizing.has(id)) holdLayout(true);
   resizing.set(id, { cw: -1, ch: -1, frame: 0, last: -Infinity, lastAt: -Infinity, steps: 0, reqs: 0 });
   liftStart(id);
   glassDrags.add(id);
@@ -2731,6 +2755,7 @@ function resizeEnd(id: number) {
   const r = resizing.get(id);
   if (!r) return;
   resizing.delete(id);
+  holdLayout(false);
   if (glassDrags.delete(id) && !glassDrags.size) glassDrag(false);
   unslice(id, webWins.peek().find((v) => v.id === id));
   // RS5c: the live frame committed (a new WebWin: the window's one render with it).

@@ -9107,8 +9107,13 @@ async function webWindowCheck() {
  * start to a task after its rendering: handler + renders + the window tick + style/layout/paint), and the components
  * rendered per move (the render scan). Returns the numbers; the node side judges them (wwResizeCost).
  */
-/** RS5: the most layout reads one resize move may make, its renders included (11 on 11-08: the handler's clamp, the window tick). */
-const RS5_READS = 16;
+/**
+ * RS5: the most layout reads one resize move may make, its renders and the frame's after-layout callbacks (the glass)
+ * included. 11 on 11-08 (the handler's clamp, the window tick), the glass pass 100 (its measure each frame); RS9
+ * (12-09, the 12-01 Kate trace's 108 layout updates a frame): 0 - the drag's layout held from its start, the glass's
+ * measure paused with its regions.
+ */
+const RS5_READS = 0;
 async function wwResizeCostIn(n, glass) {
   const S = await window.__gw.mod("./state.ts");
   const undoGlass = await window.__rs5.glass(glass);
@@ -9217,7 +9222,8 @@ async function rs5Pass(r, m, glass, how) {
   const tr = how === "trace" ? await r.page.tracing.stop() : null;
   const b = await m();
   const per = (k) => Math.round(((b[k] - a[k]) * 1000 * 100) / RS5_MOVES) / 100;
-  console.log(`ww-resize-cost${glass ? ` (glass${how ? `, ${how}` : ""})` : ""}: ${JSON.stringify(out)} per frame script ${per("ScriptDuration")} style ${per("RecalcStyleDuration")} layout ${per("LayoutDuration")} task ${per("TaskDuration")} ms`);
+  const count = (k) => Math.round(((b[k] - a[k]) * 100) / RS5_MOVES) / 100;
+  console.log(`ww-resize-cost${glass ? ` (glass${how ? `, ${how}` : ""})` : ""}: ${JSON.stringify(out)} per frame script ${per("ScriptDuration")} style ${per("RecalcStyleDuration")} layout ${per("LayoutDuration")} task ${per("TaskDuration")} ms, layouts ${count("LayoutCount")} restyles ${count("RecalcStyleCount")}`);
   if (tr) console.log(`ww-resize-cost trace self ms/move: ${traceTop(tr, RS5_MOVES)}`);
   return out;
 }
@@ -9304,7 +9310,7 @@ async function rs6Capture(r) {
 }
 
 /** RS5's read budget: [reads] (the glass-off pass's most a move) over [RS5_READS] fails. */
-const rs5ReadFails = (reads) => (reads > RS5_READS ? [`RS5: ${reads} layout reads (rects, computed styles) in one resize move's handler + renders (want <= ${RS5_READS}): a render reads layout per window again`] : []);
+const rs5ReadFails = (reads) => (reads > RS5_READS ? [`RS5: ${reads} layout reads (rects, computed styles) in one resize move's handler + renders + glass (want <= ${RS5_READS}): a move reads layout again (RS9: webwindows.tsx holdLayout, nativeglass.ts dragPaused)`] : []);
 
 /** RS5: a trace's main-thread events summed by name, per move ([n] moves), the top [k]: where a move's ms go. */
 function traceTop(buf, n, k = 14) {
@@ -16970,9 +16976,9 @@ try {
           for (const [glass, how] of [[false, ""], [true, ""], ...(process.env.GATE_PROFILE ? [[true, "trace"]] : [])]) {
             const out = await rs5Pass(r, m, glass, how);
             if (out.error) return [`RS5: ${out.error}`];
-            // The glass's own reads come after the frame's layout (nativeglass.ts: a ResizeObserver callback), never
-            // forced: the read budget is the glass-off pass's.
-            if (!glass) reads = out.readsMax;
+            // RS9: the glass pass's too - its measure came after the frame's layout (not forced), but 100 reads a frame
+            // on the phone (108 layout updates a frame in the 12-01 trace) for regions a drag never sends.
+            reads = Math.max(reads, out.readsMax);
           }
           // 11-08, before the fix: 79 layout reads a move (each window's SwapHint and Handles reading the page's rects and
           // computed styles mid-render, after the window before it wrote its style: a forced layout each); after: 11.

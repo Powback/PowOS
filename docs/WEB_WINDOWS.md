@@ -324,6 +324,14 @@ frame of drag latency; measure it before turning it on for drags (animations fir
   display (LG TV) was attached and the drags didn't resize. The 12-03 emulator "kate: no web window within 30 s" was
   the emulator having no Linux session (ww-resize is `lanes: phone`, `needs: kwin`; it ran as a --try-emu trial) -
   ww-resize.py now reports a device without KWin as not judged instead of a 30 s FAIL.
+  RS9 (12-09, page side of that trace): a resize move reads no layout. The ~100 reads a frame were nativeglass.ts's
+  measure, run every frame of the drag although RJ2's pause sends no region: paused, the glass loop now stops (the
+  drag's end measures afresh). The other 11 were the handler's clamp/work area (`renderLayout`, `clampPlace`): the
+  page's layout is read once at the drag's start and held to its end (`holdLayout`; a screen resize re-reads it). Gate
+  `ww-resize-cost`: reads a move 11 / 100 (glass) -> 0 / 0, now asserted (RS5_READS 0, both passes); script a frame
+  1.13 -> 0.81 ms with the glass. Still per move: the window tick's own reads in its rAF (pace's offsetWidth,
+  geometry's rects) - on the phone input comes before rAF, so those are the one forced layout a frame left; the title
+  bar (110x) and size label (120x) repaint (small layers, 4% / 1%).
   Page side, 11-08 (RS5, gate `ww-resize-cost`, four windows, the top one's corner dragged; `GATE_PROFILE=1` prints the
   trace's self ms and style invalidations a move): renders read no layout per window (79 -> 11 reads a move); the
   windows under the dragged one no longer re-render for their masks (WebWindowsOn's `cutAll` writes them after the
