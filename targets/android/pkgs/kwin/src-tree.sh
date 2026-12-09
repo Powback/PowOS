@@ -12,6 +12,10 @@
 # next patch: edit files in the tree, then `git -C OUT_DIR/kwin-$pkgver diff > .../00NN-your-change.patch` (or
 # `git format-patch -1 HEAD` after committing, and rename/renumber it) - never hand-apply patches again to get here.
 # Prints the tree path and the next free patch number (see also tools/agents/pkg-claim.sh to reserve it).
+# `src-tree.sh --next` prints only that number. It is pkg-claim.sh's own answer (reserve-patch --dry-run: the highest
+# of this tree's patches, origin's and the claims ledger, plus one), never the count of PKGBUILD's _patches - the
+# numbers have gaps and other agents' claims, so 12-09 the count said 0077 while 0077/0078 were taken and pkg-claim
+# gave 0079 (test/tier1/test-src-tree-next.sh).
 #
 # OUT_DIR default: targets/android/pkgs/kwin/out/src-tree (gitignored by targets/android/.gitignore's out/).
 # Re-running with the same pkgver/patches is a fast no-op check, not a rebuild: it skips straight to printing the
@@ -29,7 +33,9 @@ source "$PKGBUILD"
 _dirver=$(echo "$pkgver" | cut -d. -f1-3)
 tree=$OUT/$pkgname-$pkgver
 n=${#_patches[@]}
-next=$(printf '%04d' $((n + 1)))
+next=$("$REPO/tools/agents/pkg-claim.sh" reserve-patch "$here" --dry-run 2>/dev/null) \
+  || { echo "src-tree.sh: tools/agents/pkg-claim.sh reserve-patch --dry-run failed - no next patch number" >&2; exit 1; }
+[ "${1:-}" = --next ] && { echo "$next"; exit 0; }
 
 if [ -d "$tree/.git" ] && [ "$(git -C "$tree" log --oneline | wc -l | tr -d ' ')" = $((n + 1)) ]; then
   echo "$tree (already has all $n patches - nothing to do)"
