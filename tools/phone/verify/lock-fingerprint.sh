@@ -1,5 +1,5 @@
 #!/bin/bash
-# lanes: phone
+# lanes: phone emu
 # lock-fingerprint.sh (Mac side, board "Fingerprint unlocks straight from the lock face"): the path a fingerprint unlock
 # takes out of the PowOS lock face. A real finger can't be injected, so on a phone WITHOUT a PIN the keyguard is
 # dismissed the way the keyguard's own biometric unlock ends - from outside the face (`wm dismiss-keyguard`) - and the
