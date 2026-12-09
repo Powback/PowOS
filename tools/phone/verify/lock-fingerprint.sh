@@ -70,7 +70,7 @@ judged=("the face resumed within 8 s of the screen off and on")
 # (a fingerprint unlock's broadcast), so it is armed for the fingerprint path.
 # Waited for (up to 8 s), not read once: Android's broadcast queue can deliver SCREEN_ON seconds after the face is up
 # (the emulator, 12-09: the face resumed, SCREEN_ON logged only later - a FAIL on one early read).
-log_has() { local i; for i in $(seq 1 $(( ${2:-8} * 2 ))); do unlocklog | grep -q "$1" && return 0; sleep 0.5; done; return 1; }
+log_has() { local _; for _ in $(seq 1 $(( ${2:-8} * 2 ))); do unlocklog | grep -q "$1" && return 0; sleep 0.5; done; return 1; }
 if log_has "broadcast SCREEN_ON" 8; then judged+=("its USER_PRESENT receiver live (heard SCREEN_ON)")
 else fails+=("the face's receiver logged no SCREEN_ON - nothing would take the face away on a fingerprint's USER_PRESENT"); fi
 
