@@ -14,8 +14,8 @@
 #   - the keyboard down (Back), the window's body is its old size again.
 # Emulator and phone alike, the check brings its own typing target: the test window client's chat (tools/emu/testwin
 # Chat: messages + a field pinned to the bottom; it logs where it put its field, PowosTestChat, checked against the
-# keyboard's top) built as PowOS's test package dev.powos.testchat (testwin/build.sh chat), installed for the run and
-# uninstalled when it ends (12-03: the AVD's com.oneplus.calculator said emu-testwin-2 but had no Chat activity - an
+# keyboard's top) built as PowOS's test package dev.powos.testchat (testwin/build.sh chat), installed when the device's copy
+# differs (chat_install) and uninstalled from the phone when it ends; the emulator keeps it (12-03: the AVD's com.oneplus.calculator said emu-testwin-2 but had no Chat activity - an
 # older build under the same versionName - so the emulator SKIPped "no app free to type in" every run; 12-01: picking among the
 # user's Contacts/Messages/Settings ended "SKIP: no app free to type in", Messages and Settings running, Contacts' search
 # tap missed). Only when that can't be built or installed does it fall back to the first of Contacts, Messages, Settings
@@ -110,7 +110,17 @@ why_no_keyboard() { local js=${HIT_JS/TX/$1}; js=${js/TY/$2}
 drop() { [ -n "${WID:-}" ] && ww_close "$WID"; sleep 1
   [ -n "${MINE_PKG:-}" ] && [ "${POWOS_DEVICE:-phone}" != emu ] && sh_ "am force-stop $MINE_PKG"; WID="" MINE_W="" MINE_PKG=""; }
 wwc_extra() { [ -n "${MINE_PKG:-}" ] && [ "${POWOS_DEVICE:-phone}" != emu ] && sh_ "am force-stop $MINE_PKG"; MINE_PKG=""
-  [ -n "${FIXED:-}" ] && "$A" uninstall "$FIX" >/dev/null 2>&1; FIXED=""; sess_stop; }
+  [ -n "${FIXED:-}" ] && [ "${POWOS_DEVICE:-phone}" != emu ] && "$A" uninstall "$FIX" >/dev/null 2>&1; FIXED=""; sess_stop; }
+# chat_install <apk>: the test chat on the device, installed only when the installed one's APK differs (sha256 of the
+# device's base.apk vs the built one): 12-09 01:47 the emulator spent 193 s of its 230 s in build + `adb install` on a
+# loaded Mac and no tap was ever made. INST_S / INST_HOW say what it cost. The emulator keeps it between runs
+# (wwc_extra), so a run there normally installs nothing; the phone has it removed after every run.
+chat_install() { local t0=$SECONDS have want
+  want=$(shasum -a 256 "$1" | cut -d' ' -f1)
+  have=$(sh_ "p=\$(pm path $FIX 2>/dev/null | sed -n 's/^package://p' | head -1); [ -n \"\$p\" ] && sha256sum \"\$p\"" | cut -d' ' -f1)
+  if [ -n "$want" ] && [ "$have" = "$want" ]; then INST_HOW="already installed, same APK"; INST_S=0; return 0; fi
+  "$A" install -r "$1" >/dev/null 2>&1 || return 1
+  INST_S=$((SECONDS - t0)); INST_HOW="installed${have:+ over a different build}"; }
 
 wwc_start
 sess_start; say "sessions: shell ${SH_PID:+on}${SH_PID:-off}, page ${CDP_PID:+on}${CDP_PID:-off}"
@@ -124,8 +134,8 @@ shut=$(ev "$SHUT_JS"); say "page screens open before the run: $shut"
   # key fx fy: the app and where its text field is, as fractions of the window's body.
   FIX=dev.powos.testchat FIXED=""
   if [ -n "${KB_APP:-}" ]; then CANDS="$KB_APP ${KB_TAP:-0.5 0.08}"
-  elif apk=$("$T/../emu/testwin/build.sh" chat) && "$A" install -r "$apk" >/dev/null 2>&1; then
-    FIXED=1; say "test chat installed ($FIX, the check's own typing target)"
+  elif t0=$SECONDS && apk=$("$T/../emu/testwin/build.sh" chat) && BUILD_S=$((SECONDS - t0)) && chat_install "$apk"; then
+    FIXED=1; say "test chat ready ($FIX, the check's own typing target): build ${BUILD_S} s, install ${INST_S} s ($INST_HOW)"
     # home's apps list picks the new package up from its broadcast: wait for its key before opening it.
     for _ in $(seq 1 20); do
       [ "$(ev "importShim('./state.ts').then(m=>m.apps.value.some(a=>a.key.startsWith('a:$FIX/'))?'y':'n').catch(()=>'n')")" = y ] && break; sleep 1; done
@@ -136,15 +146,21 @@ shut=$(ev "$SHUT_JS"); say "page screens open before the run: $shut"
 a:com.google.android.apps.messaging 0.5 0.08
 a:com.android.settings 0.5 0.13"; fi
 }
-up="" busy=""
+up="" busy="" tried=0 SETUP_S=$SECONDS
 while read -r k fx fy <&3; do
   [ -n "$k" ] || continue
   p=${k#a:}; p=${p%%/*}
   if [ "${POWOS_DEVICE:-phone}" != emu ] && [ "$p" != "${FIX:-}" ] && [ -n "$(sh_ "pidof $p")" ]; then busy="$busy $p"; continue; fi
+  # A try (open + pin + two taps + the why) needs ~100 s of the queue's budget: none started past 150 s.
   [ "$SECONDS" -lt 150 ] || break
-  try "$k" "$fx" "$fy" && { up=1; break; }
+  tried=$((tried + 1)); try "$k" "$fx" "$fy" && { up=1; break; }
 done 3<<<"$CANDS"
 [ -n "$busy" ] && say "not used (running already - maybe the user's):$busy"
+# Setup ate the budget (12-09 01:47: 216 s to the chat, then the "keyboard never came up ... see 'why'" SKIP with no tap
+# and no why): not judged, said as what happened, rc 3 - the queue runs it again, and the chat is installed by then.
+if [ -z "$up" ] && [ "$tried" = 0 ] && [ -z "$busy" ]; then
+  say "not judged: setup took $SETUP_S s (test chat: build ${BUILD_S:-?} s, install ${INST_S:-?} s), no tap made - stays queued"
+  wwc_clean; exit 3; fi
 if [ -z "$up" ]; then
   # The check's own chat opened but no keyboard came for the taps: the tap -> IME path (WebWindows.homeIme, the focus
   # race), not the fit this check judges - named as such, never "no app" (12-03: the chat was there every run).

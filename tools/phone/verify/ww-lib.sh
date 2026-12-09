@@ -100,7 +100,9 @@ ww_close() { hcall webwindows.close "[${1#w}]" "()=>'ok'" >/dev/null 2>&1; }
 # for adb's connection) and every ev its own `docker exec` into the warm bun container plus bun's start; a step makes
 # 10-20 of them. sess_start opens ONE root shell on the phone (one adb) and ONE cdp.ts "serve" (one docker exec) that
 # the calls then talk to over two FIFO pairs: a round trip is the WireGuard RTT plus the command, not two process
-# starts. Off: E2E_SESS=0, the emulator, a second phone (their per-call paths are fast or differ). A call the session
+# starts. Off: E2E_SESS=0, a second phone (its per-call path differs). The emulator gets the shell session only (its
+# cdp.ts runs on the Mac, no docker exec to save): 12-09 01:47 ww-keyboard said "sessions: shell off" there and every
+# `dumpsys` was a fresh adb process on a loaded Mac (~3 s each). A call the session
 # can't carry (rc 75: none up, it died, the watchdog killed it) falls back to the per-call path, the same command; a
 # call sent but unanswered within SESS_TIMEOUT_S (rc 76) is not re-sent (an input must never run twice) - it answers
 # "" as a failed adb call did, and the session is stopped (its stream no longer trusted).
@@ -123,6 +125,9 @@ _sess_read() { local line buf="" c=$'\001' rc
   done; return 76; }
 # _sess_kill <pid>: a session's process and its children (adb.sh -> docker exec).
 _sess_kill() { [ -n "$1" ] || return 0; pkill -TERM -P "$1" 2>/dev/null; kill -TERM "$1" 2>/dev/null; return 0; }
+# _sess_sh_on: the root shell session - the phone's default address (as _sess_on) or the emulator (adb.sh: the Mac's own
+#   adb, su.c's `su -c`).
+_sess_sh_on() { [ "${E2E_SESS:-1}" = 1 ] && { [ "${POWOS_DEVICE:-phone}" = emu ] || _sess_on; }; }
 _sess_on() { [ "${E2E_SESS:-1}" = 1 ] && [ "${POWOS_DEVICE:-phone}" != emu ] && [ -z "${CDP_MAC_ADB:-}" ] &&
   case ${PHONE_SERIAL:-${POWOS_PHONE_ADDR:-10.13.13.7:5555}} in 10.13.13.7:5555) true ;; *) false ;; esac; }
 # sess_sh <script text>: run it in the phone's root shell session (stdin /dev/null, stderr dropped: sh_/ash's own
@@ -142,13 +147,13 @@ sess_ev() {
 # sess_start / sess_stop: both sessions up (each optional: one that doesn't answer its first call stays off, the
 # per-call path carries it). Called by e2e_setup before its watchdog (which spares them) and e2e_restore stops them.
 sess_start() {
-  _sess_on || return 0; sess_stop; local d
+  _sess_sh_on || return 0; sess_stop; local d
   if d=$(_sess_fifos); then
     "${A:-$T/adb.sh}" shell "su -c sh" <"$d/i" >"$d/o" 2>/dev/null & SH_PID=$!
     exec 7>"$d/i" 8<"$d/o"; rm -rf "$d"
     [ "$(SESS_TIMEOUT_S=30 sess_sh "echo ok")" = ok ] || { _sess_kill "$SH_PID"; SH_PID=; }
   fi
-  [ "${SESS_CDP:-1}" = 1 ] || return 0
+  [ "${SESS_CDP:-1}" = 1 ] && _sess_on || return 0
   "$T/cdp.sh" eval home 1 >/dev/null 2>&1   # the warm container, the forward and its cdp.ts copy, as cdp.sh makes them
   if d=$(_sess_fifos); then
     ( . "$T/cdp-warm.sh"; src="$(cd "$T" && pwd)/cdp.ts"
