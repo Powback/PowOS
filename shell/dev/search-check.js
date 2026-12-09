@@ -347,6 +347,7 @@ export async function launcherSearchInstantCheck() {
     for (const typed of ['w', 'wa', 'wal']) fails.push(...await typedInstantly(field, typed, search));
     fails.push(...walletBottomLeft(wallet));
     fails.push(...await prefixFirst(s));
+    fails.push(...await powosPagesFound(s));
     fails.push(...await keptOnReopen(s, wallet));
   } catch (e) { fails.push(`launcher-search-instant: ${e}`); }
   finally { align.alignTry.value = old.align; s.closeDrawer(true); s.query.value = old.query; s.drawer.value = old.drawer; }
@@ -398,6 +399,34 @@ async function prefixFirst(s) {
     const at = want.map((l) => got.findIndex((g) => g.startsWith(`${l}@`)));
     if (at.some((i, k) => i < 0 || (k && i < at[k - 1]))) fails.push(`launcher-search-instant: "${typed}" reads ${got.join(', ')} - want ${want.join(' before ')} (prefix > word prefix > substring)`);
   }
+  s.query.value = 'wal';
+  await frame();
+  return fails;
+}
+
+/**
+ * PowOS apps (a page of their own, from the registry - not Android apps) in the instant ranking: App API for "api" and
+ * "app api", Lights for "lights" - found by the e2e journey's own probe (tools/phone/verify/e2e-lib.sh searchresult:
+ * `.drawer-list.results [data-search-result="app:p:<id>"]`), the exact name bottom-left. E2E 304 (12-09) "no App API in
+ * the search results" ran on the emulator, which has no PowOS apps installed; this keeps the product side proven.
+ */
+async function powosPagesFound(s) {
+  const P = await importShim('./apps/pages.ts');
+  const before = P.installedApps.value;
+  const page = JSON.stringify({ page: { entry: 'pages/main.js' } });
+  const row = (id, name) => ({ id, name, version: '0.1.0', database: id.replace('.', '-'), tier: 0, manifest: page });
+  const fails = [];
+  try {
+    P.installedApps.value = [...before.filter((a) => a.id !== 'local.app-api' && a.id !== 'local.lights'), row('local.app-api', 'App API'), row('local.lights', 'Lights')];
+    for (const [typed, id, label, first] of [['api', 'local.app-api', 'App API', false], ['app api', 'local.app-api', 'App API', true], ['lights', 'local.lights', 'Lights', true]]) {
+      s.query.value = typed;
+      await frame();
+      const el = document.querySelector(`.drawer-list.results [data-search-result="app:p:${id}"]`);
+      const read = readFromBar();
+      if (!el) fails.push(`launcher-search-instant: "${typed}": no ${label} (p:${id}) in the results (${read.join(', ') || 'none'})`);
+      else if (first && !read[0]?.startsWith(`${label}@`)) fails.push(`launcher-search-instant: "${typed}": ${read[0] ?? 'nothing'} bottom-left, not ${label} (${read.join(', ')})`);
+    }
+  } finally { P.installedApps.value = before; }
   s.query.value = 'wal';
   await frame();
   return fails;

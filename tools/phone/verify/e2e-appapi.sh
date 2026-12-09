@@ -1,5 +1,9 @@
 #!/bin/bash
-# lanes: emu phone
+# lanes: phone
+# (Phone only, 12-09 E2E 304: the emulator lane ran it and FAILed "no App API / no Lights in the search results" - the AVD
+# says rooted (emu.sh persist.powos.root=1) but has no PowOS image, so no registry and not one PowOS app installed:
+# App API, Lights and the Hue rooms widget aren't there to find. The launcher's search of PowOS apps is proven in the
+# gate instead: launcher-search-instant, search-check.js powosPagesFound.)
 # needs: ship:apps
 # e2e-appapi.sh --round R [--part 1|2 --of 2]: the App API app and the Hue widgets used like a user, READ-ONLY, for the manager's review
 # (board manager-end-to-end-user-journeys-on-the-phone-qa; e2e-lib.sh has the rules: screenshots + steps.txt in
@@ -21,6 +25,11 @@ here=$(cd "$(dirname "$0")" && pwd)
 e2e_args "$@"
 e2e_init appapi
 e2e_setup
+# The journey's apps must be installed (the registry's rows on home's page, apps/registry.ts): without them every step
+# below FAILs on the device, not the product - an ENV skip that says so (a page reloaded while the screen was off
+# loads them once it shows: up to ~8 s).
+for _ in $(seq 16); do inst=$(ev "window.__powosApps?window.__powosApps.installedApps.value.map(a=>a.id).join(' '):'?'"); [[ " $inst " == *" local.app-api "* ]] && break; sleep 0.5; done
+[[ " $inst " == *" local.app-api "* ]] || { echo "ENV: App API (local.app-api) isn't installed on this device - PowOS apps here: '${inst:-none}' (no PowOS image / registry?)"; exit 5; }
 SCR="document.querySelector('.app-screen')"
 LIST="$SCR&&$SCR.querySelector('[data-add-app]')"   # App API's main page: the app list (its + add app card)
 TAB() { echo "($SCR&&$SCR.querySelector('[role=tab][data-tab=$1]'))"; }   # a Seg tab by its data-tab hook (ui.tsx)
