@@ -1387,11 +1387,22 @@ With the APK installed, unfolded, `powos_web_windows` = 1 and the user idle: ope
     app says it, `setWebDialogs` -> `unwatch`). An Xwayland dialog waits for its surface. A focus on the parent brings
     its modal dialog's task to the front (`focus()`: `findModal()` -> "open"). Tasks that never said it: unchanged.
     Tests: `pkgs/kwin/test/web-dialogs-source-test.py` (in `test/run.sh`), JVM `WebWindowsTransientTest`.
-  - **T2b (next):** the dialog's own size from KWin as its frame's size (today the page sizes it, `transientPlace`); the
-    page side of modal (a tap on the parent while a modal child is up raises the child at once, without waiting for
-    KWin's "open"); a dialog of a dialog (its task must also get "web-dialogs" - it does, every Linux web window
-    sends it). Phone check: Dolphin > File > Properties opens as a child web window centred over Dolphin, Dolphin's
-    buffer shows no dialog, KWin log "its dialog ... opens as a window of its own" + "is a dialog of window task".
+  - **T2b (2026-12-09, landed, kwin 0079 / pkgrel 3.86, not built or on the phone yet):** the page side of dialogs.
+    (1) **Size:** 0078's "parent <dialog> <id>" line carries the dialog's own client size in the task's px and its
+    modality, "parent <dialog> <id> <w> <h> <modal>" (`clientSize() * targetScale()`, `isModal()`; 0044 readers use the
+    first 3 fields). `WindowTasks.dialogs` -> `WebWindowSource.dialogOf` -> `LinuxOffer.dialog`; `offerToPage` turns it
+    into CSS px and `WebWindows.dialogFields` puts `size` {width, height} (the body) and `modal` on the adopt event and
+    the snapshot's pending offer. `transientPlace` frames the dialog at that size (+ the bar), centred over its direct
+    parent, clamped into the work area; no size (an older KWin): the old guess (80% of the parent). (2) **Modal:**
+    `WebWin.modal`; a press on a window's body while a modal descendant is up (`modalOver`) raises the parent group and
+    the modal at once and focuses it (`pressToModal`, no wait for KWin's "open"); the parent's app gets none of the
+    press. (3) **Chain:** a dialog of a dialog is that dialog's child (KWin's `dialogOwner` = the nearest task), placed
+    over it, raised as one chain, and closing a window closes every descendant (`forget`). Gate scene `ww-dialogs`
+    (`dev/ww-dialogs-check.js`), JVM `WebWindowsTransientTest.dialogCarriesItsSizeAndModal`, kwin
+    `test/web-dialogs-source-test.py`. Phone check (after kwin 3.86 is built + installed): Dolphin > File > Properties
+    opens as a child web window at its own size centred over Dolphin, Dolphin's buffer shows no dialog, a tap on Dolphin
+    while a modal (e.g. a delete confirm) is up raises the confirm and Dolphin does not react; KWin log "is a dialog of
+    window task". Left: the parent's bar stays interactive (move/close) while a modal is up; no dimming of the parent.
 - **Tiles:** a Linux web window is in the page's model like any window, so the tile menu, dividers and snap use it
   unchanged (a divider's live cover scale uses its body size); not yet tried on the phone.
 - **Switcher card:** a Linux web window has no Android task, so no card; it needs a card from the host

@@ -183,6 +183,15 @@ public final class WebWindowSource {
         return p != null && p != id && ids.contains(p) ? p : -1;
     }
 
+    /**
+     * Window [id]'s own size and modality as a web window's dialog (kwin 0079: "parent <id> <parent> <w> <h> <modal>",
+     * px of its task, docs/WEB_WINDOWS.md §3.2 T2b): {w, h, modal 1|0}, or null - no dialog, or an older KWin.
+     */
+    public static int[] dialogOf(int id) {
+        int[] d = WindowTasks.dialogs.get(id);
+        return d != null && d[0] > 0 && d[1] > 0 ? d.clone() : null;
+    }
+
     /** KWin's "open" for window [id]: true = the host took it (no task). Control channel's thread. */
     static boolean offer(int id, String appId, String title) {
         Host h = host;

@@ -161,6 +161,9 @@
 #               as its own window task with "parent <dialog> <id>" before its "open" (0044's message) and is no longer
 #               drawn into the parent's task (0013/0018's attach); ones already drawn move out when the app says it. A
 #               focus on the parent brings its modal dialog's task to the front ("open"). Tasks that never said it: as before.
+#   0079        ours (3.86): a web window's dialog's "parent" line carries its own client size in the task's px and 1 =
+#               modal ("parent <dialog> <id> <w> <h> <modal>"; readers of 0078's 3 fields unchanged): the page frames the
+#               dialog at KWin's size over its parent, and a tap on the parent raises a modal one at once (§3.2 T2b).
 # HACK: same pkgname as Arch's kwin with pkgrel 3.1 (makepkg allows only integer[.integer]; ".1" = ours), so every Plasma package's
 # "depends=(kwin)" is satisfied by ours and pacman sees it as newer than 6.7.5-3. The real fix is
 # getting the Anland backend upstream into KWin; until then each Plasma update means rebasing
@@ -169,7 +172,7 @@
 pkgname=kwin
 pkgver=6.7.5
 _dirver=$(echo $pkgver | cut -d. -f1-3)
-pkgrel=3.85
+pkgrel=3.86
 pkgdesc='An easy to use, but flexible, Wayland compositor (PowOS: Anland backend for Android)'
 arch=(aarch64)
 url='https://kde.org/plasma-desktop/'
@@ -261,11 +264,12 @@ _patches=(0001-Add-support-for-Anland-display-daemon-kwin-6.7.patch
           0075-backends-anland-a-window-that-doesn-t-take-a-full-screen-game-s-focus-is-held-off-screen.patch
           0076-backends-anland-a-game-s-own-full-screen-task-takes-a-new-screen-with-the-root.patch
           0077-backends-anland-the-Android-keyboard-s-text-reaches-X11-text-fields-as-text-through-IBus.patch
-          0078-backends-anland-a-web-window-s-transient-for-dialogs-are-windows-of-their-own.patch)
+          0078-backends-anland-a-web-window-s-transient-for-dialogs-are-windows-of-their-own.patch
+          0079-backends-anland-a-web-window-s-dialog-tells-its-own-size-and-modality.patch)
 source=(https://download.kde.org/stable/plasma/$_dirver/$pkgname-$pkgver.tar.xz
         "${_patches[@]}")
 sha256sums=('6baa910b732d93c48c90f9c1cc685cc93d0b8de0cdf138c24192c045bc3a48e2'
-            SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP)
+            SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP)
 
 prepare() {
   cd $pkgname-$pkgver

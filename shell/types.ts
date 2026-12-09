@@ -755,7 +755,18 @@ export interface HostWebWindow {
 
 /** A KWin window offered to the page and not opened yet (plan 2.2; "webwindows.adopt"). */
 /** [parent]: the web window it belongs with (kwin 0044 "parent": a dialog, a second window of the app; §3.2 transients). */
-export interface HostLinuxOffer { kwin: number; key: string; label: string; ownFrame?: boolean; alts?: string[]; parent?: number }
+export interface HostLinuxOffer {
+  kwin: number;
+  key: string;
+  label: string;
+  ownFrame?: boolean;
+  alts?: string[];
+  parent?: number;
+  /** §3.2 T2b (kwin 0079): a dialog's own body size, CSS px - the page frames it at that size over its parent. */
+  size?: { width: number; height: number };
+  /** §3.2 T2b (kwin 0079): a modal dialog - a tap on its parent raises it, the parent takes no input meanwhile. */
+  modal?: boolean;
+}
 
 /** The host snapshot, "webwindows.list" true (docs/WEB_WINDOWS.md "The host snapshot: the contract"). */
 export interface HostWebWindowsSnapshot {

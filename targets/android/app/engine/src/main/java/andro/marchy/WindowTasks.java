@@ -136,6 +136,13 @@ public final class WindowTasks {
      * its parent and in front of it: a task over a task, a web window over a web window.
      */
     static final Map<Integer, Integer> parents = new ConcurrentHashMap<>();
+    /**
+     * kwin 0079: a web window's dialog's own size and modality, by its surface id ("parent <id> <parent> <w> <h> <modal>",
+     * the 0078 dialog line with its client size in the task's px and 1 = modal): the page frames the dialog at that size
+     * centred over its parent, and a tap on the parent while a modal one is up raises the dialog (docs/WEB_WINDOWS.md
+     * §3.2 T2b). {w, h, modal}; none from an older KWin (the page guesses the size, no modal).
+     */
+    static final Map<Integer, int[]> dialogs = new ConcurrentHashMap<>();
     /** A window's "decor" changed for a task that may be framed already (the app's frames refresh). */
     public static volatile Runnable barChanged = null;
     /**
@@ -422,6 +429,7 @@ public final class WindowTasks {
             kwinBar.keySet().retainAll(live);
             ownFrame.retainAll(live);
             parents.keySet().retainAll(live);
+            dialogs.keySet().retainAll(live);
             finishStale(context, session, live);
             WebWindowSource.session(live);
             return;
@@ -436,6 +444,8 @@ public final class WindowTasks {
         if (f[0].equals("parent")) {
             try {
                 parents.put(id, Integer.parseInt(f.length > 2 ? f[2] : ""));
+                if (f.length > 5)
+                    dialogs.put(id, new int[] {Integer.parseInt(f[3]), Integer.parseInt(f[4]), Integer.parseInt(f[5])});
             } catch (NumberFormatException e) {
                 Log.w(TAG, "bad control message: " + line);
             }
@@ -447,8 +457,10 @@ public final class WindowTasks {
             onPopupLine(id, f);
             return;
         }
-        if (f[0].equals("close"))
+        if (f[0].equals("close")) {
             parents.remove(id);
+            dialogs.remove(id);
+        }
         if (f[0].equals("open"))
             open(context, id, f, true);
         else if (WebWindowSource.isWeb(id))

@@ -117,6 +117,11 @@ export interface WebWin {
    * ([transientPlace]), kept just above it in z ([raise]), closed with it ([forget]).
    */
   parent?: number;
+  /**
+   * §3.2 T2b (kwin 0079): a modal dialog of its [parent] - a tap on the parent (or on any window between them) raises
+   * this one at once, without waiting for KWin, and the parent's app takes no input while it is up ([modalOver]).
+   */
+  modal?: boolean;
 }
 
 /** An app's icon URL by its key (state.ts sets it: this file can't import that one), or undefined. */
@@ -603,13 +608,22 @@ function adoptPlace(body: WebWindowRect | undefined, bar: number): { vx: number;
 
 /**
  * §3.2 transients: where a child window opens - centred over its [parent]'s frame (viewport px: the page frame plus
- * [o]), at most the default size and a little smaller than the parent so its edges show around it, clamped into the
- * work area as any adopted window.
+ * [o]), clamped into the work area as any adopted window. T2b: at its own [size] (the dialog's body as KWin sized it,
+ * kwin 0079; its frame adds the [bar]), else at most the default size and a little smaller than the parent so its edges
+ * show around it (an older KWin says no size).
  */
-function transientPlace(parent: WebWin, o: { x: number; y: number }): { vx: number; vy: number; w: number; h: number } {
+function transientPlace(
+  parent: WebWin,
+  o: { x: number; y: number },
+  size?: { width: number; height: number },
+  bar = TITLE,
+): { vx: number; vy: number; w: number; h: number } {
   const a = workArea();
-  const w = Math.max(Math.min(Math.round(parent.w * 0.8), Math.round(innerWidth * 0.5), a.right - a.left), 200);
-  const h = Math.max(Math.min(Math.round(parent.h * 0.8), Math.round(innerHeight * 0.6), a.bottom - a.top), 160);
+  const aw = a.right - a.left;
+  const ah = a.bottom - a.top;
+  const own = size && size.width > 0 && size.height > 0;
+  const w = own ? Math.min(Math.round(size.width), aw) : Math.max(Math.min(Math.round(parent.w * 0.8), Math.round(innerWidth * 0.5), aw), 200);
+  const h = own ? Math.min(Math.round(size.height) + bar, ah) : Math.max(Math.min(Math.round(parent.h * 0.8), Math.round(innerHeight * 0.6), ah), 160);
   const cx = parent.x + o.x + parent.w / 2;
   const cy = parent.y + o.y + parent.h / 2;
   const vx = Math.round(Math.min(Math.max(cx - w / 2, a.left), a.right - w));
@@ -628,7 +642,7 @@ function transientPlace(parent: WebWin, o: { x: number; y: number }): { vx: numb
 const ANDROID_STAND_IN = "l:android-";
 
 export async function adoptWebWindow(
-  m: { task?: number; kwin?: number; key: string; label: string; body?: WebWindowRect; ownFrame?: boolean; alts?: string[]; parent?: number },
+  m: { task?: number; kwin?: number; key: string; label: string; body?: WebWindowRect; ownFrame?: boolean; alts?: string[]; parent?: number; size?: { width: number; height: number }; modal?: boolean },
   page: number,
 ): Promise<boolean> {
   // Plan 2.4: one adoption per offer at a time - the event's and a snapshot's (its pendingLinux) are the same one. Once
@@ -663,7 +677,7 @@ function launchPlaceholder(m: { kwin?: number; key: string; alts?: string[] }): 
 }
 
 async function adoptNow(
-  m: { task?: number; kwin?: number; key: string; label: string; body?: WebWindowRect; ownFrame?: boolean; alts?: string[]; parent?: number },
+  m: { task?: number; kwin?: number; key: string; label: string; body?: WebWindowRect; ownFrame?: boolean; alts?: string[]; parent?: number; size?: { width: number; height: number }; modal?: boolean },
   page: number,
 ): Promise<boolean> {
   // KWin's stand-in for an Android app ("l:android-<package>", the Linux session's powos-android-tasks / scrcpy
@@ -676,20 +690,26 @@ async function adoptNow(
   const parent = transientParent(m);
   const ph = parent ? undefined : launchPlaceholder(m);
   if (ph) return takePlaceholder(ph, m.kwin!, m.ownFrame);
-  const at = adoptAt(m.body, bar, page, parent);
+  const at = adoptAt(m.body, bar, page, { parent, size: m.size });
   const id = await ww.open(m.key, at.body, m.task, m.kwin).catch(() => -1);
   if (id < 0) return false;
-  adopted(id, m, at.win);
+  adopted(id, m, { ...at.win, modal: (parent && m.modal) || undefined });
   return true;
 }
 
 /**
- * Where [adoptNow]'s window goes: over its [parent] (§3.2 transients: on its page, centred over it) or at [body] /
+ * Where [adoptNow]'s window goes: over its [parent] (§3.2 transients: on its page, centred over it, T2b at KWin's
+ * [size] of it) or at [body] /
  * the default on [page]; the host's body rect (viewport px, below a [bar]) and the page's record (page px).
  */
-function adoptAt(body: WebWindowRect | undefined, bar: number, page: number, parent: WebWin | undefined) {
+function adoptAt(
+  body: WebWindowRect | undefined,
+  bar: number,
+  page: number,
+  { parent, size }: { parent?: WebWin; size?: { width: number; height: number } },
+) {
   const o = pageOrigin();
-  const { vx, vy, w, h } = parent ? transientPlace(parent, o) : adoptPlace(body, bar);
+  const { vx, vy, w, h } = parent ? transientPlace(parent, o, size, bar) : adoptPlace(body, bar);
   return {
     body: { left: vx, top: vy + bar, width: w, height: h - bar },
     win: { page: parent ? parent.page : page, x: vx - o.x, y: vy - o.y, w, h, parent: parent?.id },
@@ -703,7 +723,7 @@ function adoptAt(body: WebWindowRect | undefined, bar: number, page: number, par
 function adopted(
   id: number,
   m: { task?: number; kwin?: number; key: string; label: string; ownFrame?: boolean },
-  at: { page: number; x: number; y: number; w: number; h: number; parent?: number },
+  at: { page: number; x: number; y: number; w: number; h: number; parent?: number; modal?: boolean },
 ) {
   const { page } = at;
   // The host gave the app's existing window (one display per app task): it comes to [page], no second entry.
@@ -1000,6 +1020,28 @@ export function raise(id: number) {
   webWins.value = [...list.filter((w) => !ids.has(w.id)), ...group];
 }
 
+/**
+ * §3.2 T2b: the modal dialog window [id] waits on - the top (z) shown modal among its children and theirs (a dialog's
+ * modal dialog is the one the whole chain waits on), or undefined: [id] takes input.
+ */
+export function modalOver(id: number, list = webWins.value): WebWin | undefined {
+  return childrenOf(id, list).findLast((c) => c.modal && !c.minimised && !c.pending);
+}
+
+/**
+ * §3.2 T2b: a press on window [id] while a modal dialog of its is up: the dialog comes up at once (its parent with it,
+ * [raise]'s group order, then the dialog itself above any sibling) and gets the focus - the page's answer, no wait for
+ * KWin's (kwin 0078 raises it too once the focus reaches the parent). True: the press is the dialog's, not the app's.
+ */
+function pressToModal(id: number): boolean {
+  const modal = modalOver(id);
+  if (!modal) return false;
+  raise(id);
+  raise(modal.id);
+  focusWin(modal.id);
+  return true;
+}
+
 /** §3.2 transients: window [id]'s children and theirs (a dialog's dialog), in [list] (z) order. */
 export function childrenOf(id: number, list = webWins.value): WebWin[] {
   const out: WebWin[] = [];
@@ -1031,7 +1073,8 @@ export function orphaned(id: number): boolean {
 function forget(id: number) {
   // §3.2 transients: its dialogs close with it (KWin closes a transient-for dialog itself; a window KWin only ties to it
   // by its process - Steam's dialogs - would stay as an orphan over nothing).
-  for (const c of childrenOf(id)) if (c.parent === id) void powos.webwindows?.close(c.id).catch(() => false);
+  // T2b: a dialog's dialogs too (each closes its own children again on its "closed"; a second close is a no-op).
+  for (const c of childrenOf(id)) void powos.webwindows?.close(c.id).catch(() => false);
   // A quick page's card closed: back to the search it was opened from (ui/quickpage.tsx returnAfterQuick).
   const token = webWins.value.find((w) => w.id === id)?.quick?.token;
   if (token) quickGone(token, "closed");
@@ -4294,7 +4337,9 @@ function Body({ win, body }: { win: WebWin; body: { current: HTMLDivElement | nu
         toApp(e, "cancel");
       });
   };
-  bodyFinger.set(win.id, down);
+  // T2b: a modal dialog of this window is up - the press raises it (optimistic), the app gets none of it.
+  const press = (e: PointerEvent) => (pressToModal(win.id) ? e.stopPropagation() : down(e));
+  bodyFinger.set(win.id, press);
   const end = (e: PointerEvent, action: "up" | "cancel") => {
     edgeEnd(e.pointerId);
     const n = pressed.current.get(e.pointerId);
@@ -4311,7 +4356,7 @@ function Body({ win, body }: { win: WebWin; body: { current: HTMLDivElement | nu
       class={`webwindow-body ${win.live ? "live" : "placeholder"}`}
       ref={body}
       style={{ flex: 1, touchAction: "none", ...previewOf(win.id) }}
-      onPointerDown={down}
+      onPointerDown={press}
       onPointerMove={(e) => {
         edgeMove(e.pointerId, e.clientY);
         const n = pressed.current.get(e.pointerId);

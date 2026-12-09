@@ -111,7 +111,10 @@ class ShellBridge(
                 val icon = app?.let { runtime.linuxIcons[it.id] }?.let { android.graphics.drawable.BitmapDrawable(context.resources, it.asAndroidBitmap()) }
                 val alts = app?.let { a -> RunningApps.linuxSameCommand(runtime.linuxApps, a).map { "l:${it.id}" } }.orEmpty()
                 val offer = WebWindows.LinuxOffer(appId, title, label, icon, WebWindows.isGame(appId, app?.categories), alts)
-                    .also { it.parentKwin = andro.marchy.WebWindowSource.parentOf(id) }
+                    .also {
+                        it.parentKwin = andro.marchy.WebWindowSource.parentOf(id)
+                        it.dialog = andro.marchy.WebWindowSource.dialogOf(id)
+                    }
                 main.post { webWindows.also { webWindowsMade = true }.linuxOpened(id, key, offer) }
             }
 

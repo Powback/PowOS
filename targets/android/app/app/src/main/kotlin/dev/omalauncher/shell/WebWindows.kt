@@ -944,6 +944,16 @@ class WebWindows(
          * closed with it (docs/WEB_WINDOWS.md §3.2 transients).
          */
         var parent = -1
+
+        /**
+         * kwin 0079 ([andro.marchy.WebWindowSource.dialogOf]): as a web window's dialog its own size {w, h} in KWin's
+         * task px and 1 = modal; null: an older KWin or no dialog. [offerToPage] turns it into the offer's "size" (CSS
+         * px of its body) and "modal" (docs/WEB_WINDOWS.md §3.2 T2b).
+         */
+        var dialog: IntArray? = null
+
+        /** [dialog]'s size in CSS px (the body the page frames, [offerToPage]), or null. */
+        var size: Pair<Float, Float>? = null
     }
 
     /** KWin windows on their way to a web window: offered to the page ("webwindows.adopt"), not opened yet (main thread). */
@@ -1441,7 +1451,9 @@ class WebWindows(
         // Never a game's ([pageOwnFrame]): its borderless window has no bar of its own.
         val own = pageOwnFrame(andro.marchy.WebWindowSource.ownFrame(kwin), offer.game)
         val m = JSONObject().put("kwin", kwin).put("key", offer.key).put("label", offer.label).put("ownFrame", own).put("alts", org.json.JSONArray(offer.alts))
-        if (offer.parent >= 0) m.put("parent", offer.parent)
+        val dpr = lastDpr.takeIf { it > 0f } ?: density()
+        offer.size = offer.dialog?.takeIf { offer.parent >= 0 }?.let { d -> d[0] / dpr to d[1] / dpr }
+        dialogFields(m, offer)
         emit("webwindows.adopt", m)
     }
 
@@ -4972,6 +4984,21 @@ class WebWindows(
         /** Phase 2: [event] is a state change of the snapshot (any web-window event but [REALTIME] and [RESTATE]). */
         internal fun bumps(event: String) = event.startsWith("webwindows.") && event !in REALTIME && event !in RESTATE
 
+        /**
+         * An offer's §3.2 transient fields on its "webwindows.adopt" / snapshot entry [m]: its parent web window, and as
+         * a dialog (kwin 0079, T2b) its own body size in CSS px ("size" {width, height}: the page frames it at that size
+         * centred over the parent) and "modal" (a tap on the parent raises it; the parent takes no input meanwhile).
+         */
+        internal fun dialogFields(
+            m: JSONObject,
+            o: LinuxOffer,
+        ) {
+            if (o.parent < 0) return
+            m.put("parent", o.parent)
+            o.size?.let { (w, h) -> m.put("size", JSONObject().put("width", w).put("height", h)) }
+            if (o.size != null && o.dialog?.getOrNull(2) == 1) m.put("modal", true)
+        }
+
         /** Plan 2.4: the event that says the snapshot moved on (its data: the generation). */
         internal const val CHANGED = "webwindows.changed"
 
@@ -4990,7 +5017,7 @@ class WebWindows(
                 offers.put(
                     JSONObject().put("kwin", kwin).put("key", o.key).put("label", o.label)
                         .put("ownFrame", ownFrame(kwin, o.game)).put("alts", JSONArray(o.alts))
-                        .also { if (o.parent >= 0) it.put("parent", o.parent) },
+                        .also { dialogFields(it, o) },
                 )
             }
             return JSONObject().put("generation", generation).put("windows", windows).put("pendingLinux", offers)

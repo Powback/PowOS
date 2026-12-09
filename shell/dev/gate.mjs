@@ -17024,6 +17024,10 @@ try {
   // centred over it, above it, raised with it, closed with it (dev/ww-transient-check.js).
   runs.push(open(browser, `${ORIGIN}/index.html`, "ww-transient", { width: 821, height: 883 }).then((r) => whenReady(r, async () =>
     r.page.evaluate(async () => (await importShim("./dev/ww-transient-check.js")).wwTransientCheck()))));
+  // §3.2 T2b: a web window's dialogs at KWin's own size over the parent, a modal raised by a press on its parent (the
+  // parent's app gets none), dialogs of dialogs over their direct parent, raised and closed as a chain (dev/ww-dialogs-check.js).
+  runs.push(open(browser, `${ORIGIN}/index.html`, "ww-dialogs", { width: 1200, height: 900 }).then((r) => whenReady(r, async () =>
+    r.page.evaluate(async () => (await importShim("./dev/ww-dialogs-check.js")).wwDialogsCheck()))));
   // The launcher's chat while typing (the user, 2026-10-28: "launcher chat refreshes every keypress"): no search, no
   // re-render of the chat or its messages, the scroll where it was (dev/search-check.js launcherChatTypingCheck).
   // In the launcher: the overlay's page (index.html?mode=pull).

@@ -1,0 +1,31 @@
+From 8efd589e37ced9dbee217d3ec36c87434d805f91 Mon Sep 17 00:00:00 2001
+From: powos <powos@local>
+Date: Wed, 9 Dec 2026 05:59:28 +0100
+Subject: [PATCH] backends/anland: a web window's dialog tells its own size and
+ modality
+
+---
+ src/backends/anland/anland_window_task.cpp | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/src/backends/anland/anland_window_task.cpp b/src/backends/anland/anland_window_task.cpp
+index 43e76ef..4f994ef 100644
+--- a/src/backends/anland/anland_window_task.cpp
++++ b/src/backends/anland/anland_window_task.cpp
+@@ -2684,7 +2684,12 @@ bool AnlandWindowTasks::show(Window *window, bool fullScreen)
+         // the app opens it as that web window's child (docs/WEB_WINDOWS.md §3.2) - centred over it, raised with it.
+         qCInfo(KWIN_ANLAND) << "window task" << id << "is a dialog of window task" << dialogOf->id() << "(" << window->caption()
+                             << "of" << (dialogOf->window() ? dialogOf->window()->caption() : QString()) << ")";
+-        send({QStringLiteral("parent"), QString::number(id), QString::number(dialogOf->id())});
++        // PowOS (0079): with the dialog's own client size in the task's px (KWin's logical size times its scale, as
++        // "size" takes it) and 1 = modal - the page frames it at that size over the parent and, for a modal one,
++        // raises it on a tap on the parent at once (docs/WEB_WINDOWS.md §3.2 T2b). Older apps read the first 3 fields.
++        const QSizeF own = window->clientSize() * window->targetScale();
++        send({QStringLiteral("parent"), QString::number(id), QString::number(dialogOf->id()), QString::number(qRound(own.width())),
++              QString::number(qRound(own.height())), QString::number(window->isModal() ? 1 : 0)});
+     } else if (AnlandWindowTask *parent = relatedTask(window)) {
+         qCInfo(KWIN_ANLAND) << "window task" << id << "belongs with window task" << parent->id() << "(" << window->caption()
+                             << "of" << (parent->window() ? parent->window()->caption() : QString()) << ")";
+-- 
+2.50.1 (Apple Git-155)
+

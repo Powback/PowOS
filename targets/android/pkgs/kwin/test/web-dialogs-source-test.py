@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Structural regression only (0078); does NOT run KWin. Run against src-tree.sh's patched tree.
+"""Structural regression only (0078 + 0079); does NOT run KWin. Run against src-tree.sh's patched tree.
 A web window's transient-for dialogs (Dolphin's Properties, a file picker, a confirm box) are windows of their own
 once the app says "web-dialogs <id> 1" (cap "web-dialogs"): "parent <dialog> <id>" goes out before the dialog's
 "open" and the parent's task no longer draws it (0013/0018's attach and windowAdded paths). A task that never said
@@ -51,7 +51,11 @@ assert "unwatch(w.window);" in web and "exportDialog(w.window, this)" in web
 # "parent" before "open", naming the task it is a dialog of, ahead of 0044's same-process guess.
 show = body(cpp, "bool AnlandWindowTasks::show(Window *window, bool fullScreen)")
 assert "if (!exportable(window) && !dialogOf)" in show
-p = show.index('send({QStringLiteral("parent"), QString::number(id), QString::number(dialogOf->id())});')
+p = show.index('send({QStringLiteral("parent"), QString::number(id), QString::number(dialogOf->id()),')
+# 0079 (T2b): with the dialog's own client size in the task's px and its modality, after the 3 fields 0044 readers use.
+line = show[p:show.index(";", p)]
+assert "own.width()" in line and "own.height()" in line and "isModal()" in line
+assert "window->clientSize() * window->targetScale()" in show
 assert p < show.index("relatedTask(window)") < show.index('QStringList open{QStringLiteral("open"), QString::number(id)')
 
 # Modal: a focus on the parent raises its modal dialog's own task.
