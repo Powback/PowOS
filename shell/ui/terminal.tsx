@@ -465,6 +465,12 @@ export function takeOverTerminal(id: string): boolean {
   return true;
 }
 
+/**
+ * xterm.js here draws the terminals (no PowTerm view on this host): a tmux control client's output is parsed and drawn
+ * only here ([TmuxSource]); PowTerm's view draws a pty's bytes itself and would show %output lines as text.
+ */
+export const xtermDraws = () => !nativeTerms;
+
 /** A command whose output is tmux's control mode (lib/apps/powos-terms attach --control). */
 export const isTmuxControl = (command: string | null) => !!command && /\bterms attach\b.*--control\b/.test(command);
 

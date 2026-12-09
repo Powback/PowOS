@@ -729,9 +729,8 @@ async function termSessionCheck() {
   // The grow (260 ms) done and the fit settled; then output that hides the cursor, as the view-only frames do.
   await new Promise((r) => setTimeout(r, 700));
   const term = T.terminalFor(id);
-  const st = await powos.term.open(id, null, null, term.cols, term.rows, false);
-  const bytes = new TextEncoder().encode("\x1b[?25l\x1b[H\x1b[2J" + Array.from({ length: 5 }, (_, i) => `line ${i + 1}`).join("\r\n"));
-  window.__mockEvents.emit("term.data", { id, run: st.run, data: btoa(String.fromCharCode(...bytes)), end: st.end + bytes.length });
+  // The pane's output, as the session's tmux control client reads it (%output: bridge.ts's mock tmux).
+  window.__mockPane(id, "\x1b[?25l\x1b[H\x1b[2J" + Array.from({ length: 5 }, (_, i) => `line ${i + 1}`).join("\r\n"));
   await new Promise((r) => setTimeout(r, 300));
   const out = termGeometryProblems(term, document.querySelector(".session-term .term-holder"));
   S.closeSession();
@@ -962,9 +961,9 @@ async function termScrollbackCheck() {
 
 /**
  * In the page: a taken-over session's drag scrolls as PowTerm's (Termux's TerminalView; the user 11-02: "The terminal
- * still doesn't work half as well as the Powterm"): with tmux's mouse on, a drag of 6 rows is 6 wheel-up reports (it
- * was 2: one per move, and a finger's small moves counted as a trackpad's); a quick flick goes on after the release,
- * at most half a screen; without the mouse, a drag of 4 rows moves the scrollback 4 rows.
+ * still doesn't work half as well as the Powterm"). A session is a tmux control client (session.tsx): tmux's mouse is
+ * not in its output, so a drag scrolls this terminal's own scrollback (the pane's history, seeded) - a drag of 4 rows
+ * moves it 4 rows, a flick goes on after the release - and nothing of it reaches the session (no send-keys).
  */
 async function termScrollCheck() {
   const G = window.__gw;
@@ -979,54 +978,38 @@ async function termScrollCheck() {
   await G.until(() => T.terminalFor(id) && document.querySelector(".session-term.focused .xterm-screen"), 4000);
   await wait(500);
   const term = T.terminalFor(id);
-  const st = await powos.term.open(id, null, null, term.cols, term.rows, false);
-  // Output past the mock shell's own (its offsets go on from there), so nothing of it is taken as shown already.
-  let end = st.end;
-  const emit = async (text) => {
-    const bytes = new TextEncoder().encode(text);
-    end += bytes.length;
-    window.__mockEvents.emit("term.data", { id, run: st.run, data: btoa(String.fromCharCode(...bytes)), end });
-    await wait(150);
-  };
   const sent = [];
   const write = powos.term.write;
-  powos.term.write = (i, data) => (i === id && sent.push(atob(data)), write(i, data));
+  powos.term.write = (i, data) => (i === id && sent.push(...atob(data).split("\n").filter(Boolean)), write(i, data));
+  window.__mockPane(id, Array.from({ length: term.rows * 3 }, (_, i) => `scroll line ${i + 1}`).join("\r\n"));
+  await wait(300);
   const el = document.querySelector(".session-term");
   const cell = el.querySelector(".xterm-screen").offsetHeight / term.rows;
   const { left, width, top, height } = el.getBoundingClientRect();
   const [x, y0] = [left + width / 2, top + height / 3];
   const ev = (type, y) => el.dispatchEvent(new PointerEvent(type, { pointerId: 7, pointerType: "touch", clientX: x, clientY: y, bubbles: true, cancelable: true }));
-  const wheels = () => sent.join("").match(/\x1b\[<64;/g)?.length ?? 0;
-  // A drag in moves of [by] rows to [to] rows down, held still before the release (no fling).
-  const slowDrag = async (by, to) => {
-    ev("pointerdown", y0);
-    for (let n = by; n <= to; n += by) ev("pointermove", y0 + n * cell + 1);
-    await wait(250);
-    ev("pointerup", y0 + to * cell + 1);
-    await wait(400);
-  };
-  // tmux's mouse (SGR reports): a slow drag of 6 rows in two moves, held still before the release (no fling).
-  await emit("\x1b[?1049h\x1b[?1000h\x1b[?1006h");
-  await slowDrag(3, 6);
-  if (wheels() !== 6) fails.push(`a drag of 6 rows sent ${wheels()} wheel reports (PowTerm sends 6)`);
-  // A flick: 4 rows in ~50 ms, released at once - it goes on, at most half a screen more.
-  sent.length = 0;
+  // A drag of 4 rows in two moves, held still before the release (no fling).
+  const base = term.buffer.active.viewportY;
+  ev("pointerdown", y0);
+  for (let n = 2; n <= 4; n += 2) ev("pointermove", y0 + n * cell + 1);
+  await wait(250);
+  ev("pointerup", y0 + 4 * cell + 1);
+  await wait(400);
+  const moved = base - term.buffer.active.viewportY;
+  if (moved !== 4) fails.push(`a drag of 4 rows moved the scrollback ${moved} rows`);
+  // A flick: 4 rows in ~50 ms, released at once - it goes on.
+  const from = term.buffer.active.viewportY;
   ev("pointerdown", y0);
   for (let i = 1; i <= 4; i++) {
     await wait(12);
     ev("pointermove", y0 + i * cell + 1);
   }
-  const during = wheels();
+  const during = from - term.buffer.active.viewportY;
   ev("pointerup", y0 + 4 * cell + 1);
   await wait(900);
-  const after = wheels() - during;
-  if (after < 1 || after > Math.floor(term.rows / 2)) fails.push(`a flick went on ${after} rows after its ${during} (PowTerm: some, at most half the ${term.rows}-row screen)`);
-  // No mouse, the normal screen: the scrollback, a row per row.
-  await emit("\x1b[?1000l\x1b[?1006l\x1b[?1049l" + Array.from({ length: term.rows * 3 }, (_, i) => `scroll line ${i + 1}`).join("\r\n"));
-  const base = term.buffer.active.viewportY;
-  await slowDrag(2, 4);
-  const moved = base - term.buffer.active.viewportY;
-  if (moved !== 4) fails.push(`a drag of 4 rows moved the scrollback ${moved} rows`);
+  if (from - term.buffer.active.viewportY <= during) fails.push(`a flick stopped with the finger (${during} rows; PowTerm's goes on)`);
+  const keys = sent.filter((c) => c.startsWith("send-keys"));
+  if (keys.length) fails.push(`the scrolling sent ${JSON.stringify(keys)} to the session (it scrolls the scrollback only)`);
   powos.term.write = write;
   return fails;
 }
@@ -1068,10 +1051,7 @@ async function termPasteSetup(G, powos) {
   const id = "at-work:mac:powos-scratch-paste";
   await G.until(() => T.terminalFor(id) && document.querySelector(".session-term.focused .xterm-screen"), 4000);
   await wait(500);
-  const term = T.terminalFor(id);
-  const st = await powos.term.open(id, null, null, term.cols, term.rows, false);
-  const bytes = new TextEncoder().encode("\x1b[?2004h");
-  window.__mockEvents.emit("term.data", { id, run: st.run, data: btoa(String.fromCharCode(...bytes)), end: st.end + bytes.length });
+  window.__mockPane(id, "\x1b[?2004h");
   await wait(200);
   const clips = [
     { text: "git status", at: Date.now() - 5000 },
@@ -1082,7 +1062,9 @@ async function termPasteSetup(G, powos) {
   const t = { wait, sent: [], kb: [], reads: 0 };
   powos.clipboard.history = async () => clips;
   powos.clipboard.read = async () => (t.reads++, "blind");
-  powos.term.write = (i, data) => (i === id && t.sent.push(atob(data)), orig.write(i, data));
+  // The keys a control client sends (send-keys -H's hex bytes); its other commands aren't keys.
+  const keys = (line) => /^send-keys(?: -t \S+)? -H (.*)$/.exec(line)?.[1].split(" ").map((h) => String.fromCharCode(parseInt(h, 16))).join("") ?? "";
+  powos.term.write = (i, data) => (i === id && t.sent.push(...atob(data).split("\n").map(keys).filter(Boolean)), orig.write(i, data));
   powos.keyboard.hide = (...a) => (t.kb.push("hide"), orig.hide(...a));
   powos.keyboard.show = (...a) => (t.kb.push("show"), orig.show(...a));
   t.key = () => [...document.querySelectorAll(".term-key")].find((b) => b.textContent === "paste");
@@ -1137,10 +1119,10 @@ async function termPasteToggle(G, t) {
 
 /**
  * In the page: a view-only session scrolls (the coordinator's 11-02 step for "still not at PowTerm quality": `tmux -r`
- * drops mouse input, so a drag on a view-only session scrolled nothing). Its command is `powos terms attach`'s view on
- * every host (no tmux client); a drag of 4 rows moves its scrollback 4 rows with nothing written to the session; the
- * next frame (cleared and redrawn, as powos terms' view does once a second) leaves the view where the drag left it;
- * taking it over shows the keyboard as a terminal's (Termux's visible-password field: keyboard.show("terminal")).
+ * drops mouse input, so a drag on a view-only session scrolled nothing). Its command is a read-only tmux control client
+ * on every host (`powos terms attach ... --control`, session.tsx); a drag of 4 rows moves its scrollback 4 rows with
+ * nothing sent to the session (no send-keys); more output leaves the view where the drag left it; taking it over shows
+ * the keyboard as a terminal's (Termux's visible-password field: keyboard.show("terminal")).
  */
 async function termViewScrollCheck() {
   const G = window.__gw;
@@ -1156,21 +1138,17 @@ async function termViewScrollCheck() {
   const id = "at-work:local:powos-scratch-view";
   await G.until(() => T.terminalFor(id) && document.querySelector(".session-term .xterm-screen"), 4000);
   await wait(500);
-  if (!opened.some((c) => /^powos terms attach 'local' 'powos-scratch-view'$/.test(c ?? ""))) fails.push(`this host's view-only session ran ${JSON.stringify(opened)} (a read-only tmux client drops the drag's mouse reports)`);
+  if (!opened.some((c) => /^powos terms attach 'local' 'powos-scratch-view' --control$/.test(c ?? ""))) fails.push(`this host's view-only session ran ${JSON.stringify(opened)} (want a read-only control client)`);
   const term = T.terminalFor(id);
-  const st = await open(id, null, null, term.cols, term.rows, false);
-  let end = st.end;
   const sent = [];
   const write = powos.term.write;
-  powos.term.write = (i, data) => (i === id && sent.push(atob(data)), write(i, data));
-  const frame = async () => {
-    const text = "\x1b[?25l\x1b[H\x1b[2J\x1b[3J" + Array.from({ length: term.rows * 3 }, (_, i) => `view line ${i + 1}`).join("\r\n");
-    const bytes = new TextEncoder().encode(text);
-    end += bytes.length;
-    window.__mockEvents.emit("term.data", { id, run: st.run, data: btoa(String.fromCharCode(...bytes)), end });
+  powos.term.write = (i, data) => (i === id && sent.push(...atob(data).split("\n").filter(Boolean)), write(i, data));
+  let n = 0;
+  const more = async (rows) => {
+    window.__mockPane(id, Array.from({ length: rows }, () => `\r\nview line ${++n}`).join(""));
     await wait(200);
   };
-  await frame();
+  await more(term.rows * 3);
   const el = document.querySelector(".session-term");
   const cover = el.querySelector(".term-cover");
   if (!cover) fails.push("no view-only cover (the session opened focused?)");
@@ -1180,16 +1158,17 @@ async function termViewScrollCheck() {
   const ev = (type, y) => (cover ?? el).dispatchEvent(new PointerEvent(type, { pointerId: 9, pointerType: "touch", clientX: x, clientY: y, bubbles: true, cancelable: true }));
   const base = term.buffer.active.viewportY;
   ev("pointerdown", y0);
-  for (let n = 2; n <= 4; n += 2) ev("pointermove", y0 + n * cell + 1);
+  for (let k = 2; k <= 4; k += 2) ev("pointermove", y0 + k * cell + 1);
   await wait(250);
   ev("pointerup", y0 + 4 * cell + 1);
   await wait(400);
   const moved = base - term.buffer.active.viewportY;
   if (moved !== 4) fails.push(`a drag of 4 rows on a view-only session moved its scrollback ${moved} rows`);
-  if (sent.length) fails.push(`the drag wrote ${JSON.stringify(sent.join(""))} to the session (a view-only one gets nothing)`);
+  const keys = sent.filter((c) => c.startsWith("send-keys"));
+  if (keys.length) fails.push(`the drag sent ${JSON.stringify(keys)} to the session (a view-only one gets nothing)`);
   const held = term.buffer.active.viewportY;
-  await frame();
-  if (term.buffer.active.viewportY !== held) fails.push(`the next frame moved the view from line ${held} to ${term.buffer.active.viewportY} (it holds where the drag left it)`);
+  await more(3);
+  if (term.buffer.active.viewportY !== held) fails.push(`new output moved the view from line ${held} to ${term.buffer.active.viewportY} (it holds where the drag left it)`);
   [powos.term.write, powos.term.open] = [write, open];
   return fails;
 }
@@ -1203,10 +1182,20 @@ async function termTakeOverKeysCheck() {
   const shows = [];
   const show = powos.keyboard.show;
   powos.keyboard.show = (...a) => (shows.push(a[0] ?? null), show(...a));
+  // Taken over on the same control client (session.tsx -> takeOverTerminal): switch-client -r, no second term.open.
+  const id = "at-work:local:powos-scratch-view";
+  const { open, write } = powos.term;
+  const opens = [];
+  const cmds = [];
+  powos.term.open = (i, ...a) => (i === id && opens.push(a[1]), open(i, ...a));
+  powos.term.write = (i, data) => (i === id && cmds.push(...atob(data).split("\n").filter(Boolean)), write(i, data));
   S.takeOver();
   await G.until(() => document.querySelector(".session-term.focused"), 4000).catch(() => {});
-  await new Promise((r) => setTimeout(r, 200));
+  await new Promise((r) => setTimeout(r, 300));
   if (!shows.includes("terminal")) fails.push(`taking over showed the keyboard as ${JSON.stringify(shows)} ("terminal": Termux's field)`);
+  if (!cmds.includes("switch-client -r")) fails.push(`taking over sent ${JSON.stringify(cmds)} (switch-client -r on the same client)`);
+  if (opens.length) fails.push(`taking over opened ${JSON.stringify(opens)} (a second client; the control client is kept)`);
+  Object.assign(powos.term, { open, write });
   powos.keyboard.show = show;
   S.closeSession();
   return fails;
@@ -1259,10 +1248,8 @@ async function termCrispCheck() {
   await G.until(() => T.terminalFor(id) && document.querySelector(".session-term .xterm-screen canvas"), 4000);
   await wait(800);
   const term = T.terminalFor(id);
-  const st = await powos.term.open(id, null, null, term.cols, term.rows, false);
   const grid = Array.from({ length: 8 }, (_, i) => `${i} ┌──┐ The quick brown fox │ ▀▄█░ ✓ λ → ≠ abcdefghijklmnopqrstuvwxyz`).join("\r\n");
-  const bytes = new TextEncoder().encode("\x1b[H\x1b[2J" + grid);
-  window.__mockEvents.emit("term.data", { id, run: st.run, data: btoa(String.fromCharCode(...bytes)), end: st.end + bytes.length });
+  window.__mockPane(id, "\x1b[H\x1b[2J" + grid);
   await wait(600);
   const dpr = devicePixelRatio;
   const fails = Math.abs(dpr - 2.7625) > 0.001 ? [`the scene runs at devicePixelRatio ${dpr}, not the phone's 2.7625`] : [];
@@ -1314,7 +1301,6 @@ async function termGlyphsCheck() {
   await G.until(() => T.terminalFor(id) && document.querySelector(".session-term .xterm-screen"), 4000);
   await wait(500);
   const term = T.terminalFor(id);
-  const st = await powos.term.open(id, null, null, term.cols, term.rows, false);
   const w = Math.min(term.cols, 60) - 2;
   const rows = [
     `\x1b[?25l\x1b[H\x1b[2J┌${"─".repeat(w)}┐`,
@@ -1329,8 +1315,7 @@ async function termGlyphsCheck() {
     "╚══╩══╝ ╰──╯",
   ];
   const status = `\x1b[${term.rows};1H\x1b[42;30m${"[powos] 0:zsh* 1:htop-".padEnd(term.cols - 18)}"mac" 12:34 02-Nov\x1b[0m`;
-  const bytes = new TextEncoder().encode(rows.join("\r\n") + status);
-  window.__mockEvents.emit("term.data", { id, run: st.run, data: btoa(String.fromCharCode(...bytes)), end: st.end + bytes.length });
+  window.__mockPane(id, rows.join("\r\n") + status);
   await wait(400);
   return termGlyphsProblems(term, T.rendererFor?.(id) ?? "dom", await powos.term.style(null));
 }
@@ -1351,11 +1336,7 @@ async function termGlyphsCheck() {
  */
 /** In the page: a session's output, bold numbers, box drawing and a Claude line, as the screenshot's. */
 async function feed(id, term) {
-  const { powos } = await window.__gw.mod("./bridge.ts");
-  const st = await powos.term.open(id, null, null, term.cols, term.rows, false);
-  const text = "\x1b[H\x1b[2J" + Array.from({ length: 12 }, (_, i) => `\x1b[1m${i}\x1b[0m ┌──┐ Read 1 file, ran 2 shell commands · the quick brown fox`).join("\r\n");
-  const bytes = new TextEncoder().encode(text);
-  window.__mockEvents.emit("term.data", { id, run: st.run, data: btoa(String.fromCharCode(...bytes)), end: st.end + bytes.length });
+  window.__mockPane(id, "\x1b[H\x1b[2J" + Array.from({ length: 12 }, (_, i) => `\x1b[1m${i}\x1b[0m ┌──┐ Read 1 file, ran 2 shell commands · the quick brown fox`).join("\r\n"));
   await new Promise((r) => setTimeout(r, 300));
 }
 
@@ -1370,10 +1351,7 @@ async function termPinchSetup() {
   await G.until(() => T.terminalFor(id) && document.querySelector(".session-term .xterm-screen"), 4000);
   await new Promise((r) => setTimeout(r, 500));
   const term = T.terminalFor(id);
-  const st = await powos.term.open(id, null, null, term.cols, term.rows, false);
-  const text = "\x1b[H\x1b[2J" + Array.from({ length: 12 }, (_, i) => `\x1b[1m${i}\x1b[0m ┌──┐ Read 1 file, ran 2 shell commands · the quick brown fox`).join("\r\n");
-  const bytes = new TextEncoder().encode(text);
-  window.__mockEvents.emit("term.data", { id, run: st.run, data: btoa(String.fromCharCode(...bytes)), end: st.end + bytes.length });
+  window.__mockPane(id, "\x1b[H\x1b[2J" + Array.from({ length: 12 }, (_, i) => `\x1b[1m${i}\x1b[0m ┌──┐ Read 1 file, ran 2 shell commands · the quick brown fox`).join("\r\n"));
   await new Promise((r) => setTimeout(r, 300));
 }
 

@@ -1812,7 +1812,60 @@ function mockTerm(events: Events): Bridge["term"] {
     cols: number;
     rows: number;
     code: number | null;
+    /** A tmux control client's (`powos terms attach ... --control`): [MockTmux]. */
+    tmux?: MockTmux;
   }
+  /**
+   * The shell as tmux -C shows it (tmux 3.8, lib/apps/powos-terms attach --control): the attach's flags-0 block, the
+   * pane's output as %output lines (octal-escaped), command lines answered in order (%begin/%end, %error) - capture-pane
+   * (the pane's lines so far), display-message (pane id, cursor, height; #{client_readonly}), send-keys -H (the keys
+   * into this shell; refused read-only), switch-client -r (toggles read-only), refresh-client -C (refused read-only).
+   */
+  interface MockTmux {
+    readonly: boolean;
+    /** The pane's output so far, as the program wrote it (capture-pane's source). */
+    pane: number[];
+    /** A command line's start, its LF not written yet. */
+    partial: string;
+    n: number;
+  }
+  const isControl = (command: string | null) => !!command && /\bterms attach\b.*--control\b/.test(command);
+  const send = (id: string, sh: Shell, text: string) => {
+    const bytes = utf8.encode(text);
+    sh.out.push(...bytes);
+    const end = sh.out.length;
+    setTimeout(() => events.emit("term.data", { id, run: sh.run, data: b64(bytes), end }), 5);
+  };
+  /** %output's escaping: every byte below space and the backslash as \ooo. */
+  const octal = (bytes: Uint8Array) =>
+    Array.from(bytes, (b) => (b < 0x20 || b === 0x5c ? "\\" + b.toString(8).padStart(3, "0") : String.fromCharCode(b))).join("");
+  const latin1Bytes = (s: string) => Uint8Array.from(s, (c) => c.charCodeAt(0));
+  const paneLines = (t: MockTmux) => new TextDecoder().decode(Uint8Array.from(t.pane)).split("\n").map((l) => l.replace(/\r$/, ""));
+  /** The cursor at the end of the pane's last line (as the capture draws it), escapes not counted: "x y height". */
+  const cursor = (t: MockTmux, rows: number) => {
+    const lines = paneLines(t);
+    const x = [...lines[lines.length - 1].replace(/\x1b\[[\d;?]*[@-~]/g, "")].length;
+    return `${x} ${Math.min(lines.length, rows) - 1} ${rows}`;
+  };
+  /** A command's reply lines and whether it worked, after what it does. */
+  const perform = (id: string, sh: Shell, cmd: string): [string[], boolean] => {
+    const t = sh.tmux!;
+    if (cmd.startsWith("capture-pane")) return [paneLines(t), true];
+    if (cmd.startsWith("display-message")) return [[cmd.includes("client_readonly") ? String(+t.readonly) : `%0 ${cursor(t, sh.rows)}`], true];
+    if (cmd === "switch-client -r") return (t.readonly = !t.readonly), [[], true];
+    if (t.readonly && /^(send-keys|refresh-client -C)/.test(cmd)) return [["client is read-only"], false];
+    const keys = /^send-keys(?: -t \S+)? -H ((?:[0-9a-f]{2} ?)+)$/.exec(cmd);
+    // The keys go in after the reply (tmux answers send-keys before the program's output).
+    if (keys) setTimeout(() => type(id, sh, new TextDecoder().decode(Uint8Array.from(keys[1].trim().split(" "), (h) => parseInt(h, 16)))));
+    const size = /^refresh-client -C (\d+),(\d+)$/.exec(cmd);
+    if (size) Object.assign(sh, { cols: Number(size[1]), rows: Number(size[2]) });
+    return [[], true];
+  };
+  const answer = (id: string, sh: Shell, cmd: string) => {
+    const n = ++sh.tmux!.n;
+    const [lines, ok] = perform(id, sh, cmd);
+    send(id, sh, `%begin 1 ${n} 1\n${lines.map((l) => l + "\n").join("")}%${ok ? "end" : "error"} 1 ${n} 1\n`);
+  };
   const shells = new Map<string, Shell>();
   let runs = 0;
   const state = (sh: Shell): TermState => ({
@@ -1822,11 +1875,22 @@ function mockTerm(events: Events): Bridge["term"] {
     history: b64(Uint8Array.from(sh.out)),
     end: sh.out.length,
   });
+  /** The shell's output: the pty's bytes, or a control client's %output line. */
   const print = (id: string, sh: Shell, text: string) => {
+    if (!sh.tmux) return send(id, sh, text);
     const bytes = utf8.encode(text);
-    sh.out.push(...bytes);
+    sh.tmux.pane.push(...bytes);
+    const line = `%output %0 ${octal(bytes)}\n`;
+    const raw = latin1Bytes(line);
+    sh.out.push(...raw);
     const end = sh.out.length;
-    setTimeout(() => events.emit("term.data", { id, run: sh.run, data: b64(bytes), end }), 5);
+    setTimeout(() => events.emit("term.data", { id, run: sh.run, data: b64(raw), end }), 5);
+  };
+  // The gate's session scenes (dev/gate.mjs): a program's output in a control session's pane, as %output.
+  (window as unknown as { __mockPane?: (id: string, text: string) => void }).__mockPane = (id, text) => {
+    const sh = shells.get(id);
+    if (sh?.tmux) print(id, sh, text);
+    else if (sh) send(id, sh, text);
   };
   const prompt = "\x1b[32mmock\x1b[0m:\x1b[34m~\x1b[0m$ ";
   const exec = (id: string, sh: Shell, line: string) => {
@@ -1851,12 +1915,42 @@ function mockTerm(events: Events): Bridge["term"] {
     else if (cmd) print(id, sh, `${cmd}: not in the mock (echo, seq N, size, colors, mouse [off], exit N)\r\n`);
     print(id, sh, prompt);
   };
+  /** A key into the shell's line editor. */
+  const key = (id: string, sh: Shell, ch: string) => {
+    if (ch === "\r") {
+      print(id, sh, "\r\n");
+      const line = sh.line;
+      sh.line = "";
+      exec(id, sh, line);
+    } else if (ch === "\x7f") {
+      if (!sh.line) return;
+      sh.line = [...sh.line].slice(0, -1).join("");
+      print(id, sh, "\b \b");
+    } else if (ch === "\x03") {
+      sh.line = "";
+      print(id, sh, "^C\r\n" + prompt);
+    } else if (ch >= " ") {
+      sh.line += ch;
+      print(id, sh, ch);
+    }
+  };
+  /** Keys into the shell; keys that are escape sequences (arrows, mouse reports) do nothing here. */
+  const type = (id: string, sh: Shell, text: string) => {
+    for (const ch of text.replace(/\x1b(\[[\d;?<]*[ -\/]*[@-~]|O.)?/g, "")) key(id, sh, ch);
+  };
   return {
     open: async (id, _owner, command, cols, rows, restart) => {
       let sh = shells.get(id);
       if (!sh || (restart && sh.code != null)) {
         sh = { run: ++runs, out: [], line: "", cols, rows, code: null };
         shells.set(id, sh);
+        if (isControl(command)) {
+          sh.tmux = { readonly: !/--write\b/.test(command ?? ""), pane: [], partial: "", n: 0 };
+          // The attach's own block (flags 0: it answers no command of the client's).
+          send(id, sh, "%begin 1 0 0\n%end 1 0 0\n%session-changed $0 mock\n");
+          print(id, sh, `mock tmux \x1b[2m(${command})\x1b[0m\r\n` + prompt);
+          return state(sh);
+        }
         // The widget preview's transcripts (dev/preview: a terminal widget's data "term"): a shell as it's used.
         const t = (window as unknown as { __powosMockTerm?: string }).__powosMockTerm;
         if (t) print(id, sh, mockTranscript(t));
@@ -1867,26 +1961,10 @@ function mockTerm(events: Events): Bridge["term"] {
     write: async (id, data) => {
       const sh = shells.get(id);
       if (!sh || sh.code != null) return;
-      // Keys that are escape sequences (arrows, mouse reports) do nothing here.
-      for (const ch of unb64(data).replace(/\x1b(\[[\d;?<]*[ -\/]*[@-~]|O.)?/g, "")) {
-        if (ch === "\r") {
-          print(id, sh, "\r\n");
-          const line = sh.line;
-          sh.line = "";
-          exec(id, sh, line);
-        } else if (ch === "\x7f") {
-          if (sh.line) {
-            sh.line = [...sh.line].slice(0, -1).join("");
-            print(id, sh, "\b \b");
-          }
-        } else if (ch === "\x03") {
-          sh.line = "";
-          print(id, sh, "^C\r\n" + prompt);
-        } else if (ch >= " ") {
-          sh.line += ch;
-          print(id, sh, ch);
-        }
-      }
+      if (!sh.tmux) return type(id, sh, unb64(data));
+      const lines = (sh.tmux.partial + unb64(data)).split("\n");
+      sh.tmux.partial = lines.pop() ?? "";
+      for (const cmd of lines) answer(id, sh, cmd);
     },
     resize: async (id, cols, rows) => {
       const sh = shells.get(id);

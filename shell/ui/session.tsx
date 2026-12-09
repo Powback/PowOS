@@ -4,11 +4,11 @@
  * terminal widget's screen. The pty is the page's while it shows; closed, tmux keeps the session (only this client
  * detaches). A session of another host (the Mac's) opens over that host's link (`powos terms attach`). Every session
  * opens view-only - a read-only tmux client, so nothing typed reaches a live agent - until "take over" (an agent's:
- * tapped twice) reopens it as a read-write client.
+ * tapped twice) makes it read-write ([command]).
  */
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { closeSession, sessionView, takeOver } from "../state.ts";
-import { closeTerminal, TerminalView } from "./terminal.tsx";
+import { closeTerminal, takeOverTerminal, TerminalView, xtermDraws } from "./terminal.tsx";
 import { spring } from "./spring.ts";
 
 /** The grow and the shrink back (ms), as the drawer's settle. */
@@ -58,6 +58,10 @@ export function SessionScreen() {
     const t = window.setTimeout(done, MS);
     return () => clearTimeout(t);
   }, [s?.closing]);
+  // Taken over: a control session's same tmux client turns read-write (no second client, the scrollback kept).
+  useEffect(() => {
+    if (s?.write && !s.closing && control()) takeOverTerminal(id(s));
+  }, [s?.write, s?.name]);
   if (!s) return null;
   return (
     <div ref={el} class="session-screen" {...own}>
@@ -100,15 +104,23 @@ type Opened = NonNullable<typeof sessionView.value>;
 const id = (s: Opened) => `at-work:${s.host ?? "local"}:${s.name}`;
 
 /**
- * View-only, every host's session is `powos terms attach`'s view (lib/apps/powos-terms): no tmux client at all, the
- * pane's text redrawn here - its history in this terminal's own scrollback, which a drag scrolls (TerminalView
- * scroll), so nothing of the scroll ever reaches the session. This host's was a read-only client (`tmux attach -r`),
- * which drops every mouse report: a drag scrolled nothing. Taken over: this host's tmux directly, another's over its
- * link.
+ * Where xterm draws (the page's own terminal), every host's session is a tmux control client (`powos terms attach
+ * --control`, lib/apps/powos-terms; terminal.tsx TmuxSource): read-only until taken over, when the same client turns
+ * read-write (takeOverTerminal) - its command never changes, so nothing reattaches. The pane's history is seeded into
+ * this terminal's own scrollback, which a drag scrolls (TerminalView scroll) with nothing sent to the session.
+ *
+ * PowTerm's view (the phone's native terminal) draws a pty's bytes itself, not %output lines, so there: view-only is
+ * `powos terms attach`'s redrawn view (no tmux client at all; this host's read-only client, `tmux attach -r`, dropped
+ * every mouse report: a drag scrolled nothing), taken over this host's tmux directly, another's over its link.
  */
-const command = (s: Opened) =>
-  !s.write
-    ? `powos terms attach '${s.local || !s.host ? "local" : s.host}' '${s.name}'`
+const control = xtermDraws;
+
+const command = (s: Opened) => {
+  const host = s.local || !s.host ? "local" : s.host;
+  if (control()) return `powos terms attach '${host}' '${s.name}' --control`;
+  return !s.write
+    ? `powos terms attach '${host}' '${s.name}'`
     : s.local || !s.host
       ? `tmux attach -t '${s.name}'`
       : `powos terms attach '${s.host}' '${s.name}' --write`;
+};
