@@ -185,7 +185,7 @@ hidden() {
   # phone dozed between the user's touches, then shipped it unchecked; the queue wakes the same phone after 120 s.
   # NJ0: the state wake_if_idle saw and left alone (not woken / not unlocked) - the start is NOT JUDGED on it, never
   # on a re-read (12-09 03a2f1c65: the re-read said awake, the check ran on the dozing PIN-locked phone -> false FAIL).
-  WOKE= WI0= NJ0=''
+  WOKE='' WI0='' NJ0=''
   wake_if_idle() {
     local need=${WR_WAKE_IDLE_S:-${QUEUE_IDLE_S:-120}} i
     [ "$need" -gt 0 ] 2>/dev/null || return 0
