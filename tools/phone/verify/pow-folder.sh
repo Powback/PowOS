@@ -19,7 +19,8 @@ restore() {
 }
 trap restore EXIT
 sh_ 'am start -W -a android.intent.action.MAIN -c android.intent.category.HOME >/dev/null' >/dev/null
-ev 'importShim("./state.ts").then(s=>{s.goHome();return "home"})' >/dev/null
+# The launcher's own view, never a search kept from a launch < KEEP_SEARCH_MS ago (1a988bd5): cleared first.
+ev 'importShim("./state.ts").then(s=>{s.closeDrawer(true);s.goHome();return "home"})' >/dev/null
 label=$(ev 'innerWidth>=700?"unfolded":"folded"' | tr -d '"')
 cells='(sel)=>[...document.querySelectorAll(sel+" .app[data-key]")].map(e=>e.dataset.key)'
 all=$(ev "(async()=>{const s=await importShim('./state.ts'),d=await importShim('./ui/drawer.tsx');const c=$cells;s.drawer.value=1;await new Promise(r=>setTimeout(r,500));d.launcherLetter.value='All';await new Promise(r=>setTimeout(r,600));const k=c('.drawer-page [data-view=all]');const web=s.apps.value.filter(a=>a.key.startsWith('w:')).map(a=>a.key);return JSON.stringify({web,folder:k.filter(x=>x==='lib:pow').length,loose:k.filter(x=>x.startsWith('w:'))})})()")

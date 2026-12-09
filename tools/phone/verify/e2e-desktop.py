@@ -525,9 +525,11 @@ class Part1(Parts):
                 return
             kt = j.waitwin("l:org.kde.kate", 30)
             self.floats(kt, "Kate", "search", "kate", "Kate opened from search")
+            # 1a988bd5 (the user 12-09): a launch keeps the search KEEP_SEARCH_MS (60 s), reopened selected - "kate" stays.
             q = j.ev('importShim("./state.ts").then(m=>m.query.value)')
-            if q != "":
-                j.note(f"the search text stayed after the launch ({q!r})")
+            j.check(q == "kate", "the search text is kept after the launch", f"after Kate's launch the search is {q!r}, not the kept 'kate'")
+            # Then cleared, so the stages after this start from an empty launcher (its A-Z/sections, not "kate"'s results).
+            j.ev('importShim("./state.ts").then(m=>(m.closeDrawer(true),"cleared"))')
         if kt:
             with j.phase("kate-away", 30):
                 self.put_away("l:org.kde.kate", "l:org.kde.kate", "Kate", "kate-away")
@@ -695,6 +697,9 @@ def main():
     if not part:
         j.c.env(f"no part {j.part} (1-3)")
     j.setup(linux=LINUX if j.part == 1 and not j.a["android_only"] else ())
+    # An empty launcher to start from: a plain close keeps the search KEEP_SEARCH_MS (1a988bd5), and a kept one opens the
+    # drawer on its results - part 1's Chrome A-Z cell and part 3's drawer would be missing.
+    j.ev('importShim("./state.ts").then(m=>(m.closeDrawer(true),"cleared"))')
     j.step("start", f"the unfolded home, page 1 (the journey found home on page index {j.page0}; -1 = PowOS AI's)")
     j.note(f"found home on page index {j.page0}, {j.W}x{j.H}; the journey runs from page 1 and goes back there at the end")
     part(j).run()

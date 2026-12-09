@@ -20,7 +20,8 @@ restore() {
 }
 trap restore EXIT
 sh_ 'am start -W -a android.intent.action.MAIN -c android.intent.category.HOME >/dev/null' >/dev/null
-ev 'importShim("./state.ts").then(s=>{s.goHome();return "home"})' >/dev/null
+# The launcher's own view, never a search kept from a launch < KEEP_SEARCH_MS ago (1a988bd5): cleared first.
+ev 'importShim("./state.ts").then(s=>{s.closeDrawer(true);s.goHome();return "home"})' >/dev/null
 label=$(ev 'innerWidth>=700?"unfolded":"folded"' | tr -d '"')
 got=$(ev "(async()=>{const s=await importShim('./state.ts'),d=await importShim('./ui/drawer.tsx');d.launcherLetter.value=null;s.drawer.value=1;await new Promise(r=>setTimeout(r,900));const list=document.querySelector('.drawer-page .drawer-list');const kids=list?[...list.children].map(k=>k.getBoundingClientRect()).filter(r=>r.height>0):[];const l=list?.getBoundingClientRect();const mode=innerWidth>=700?'unfolded':'folded';return JSON.stringify({align:document.documentElement.dataset.alignLauncher,picked:localStorage.getItem('powos.align.launcher.'+mode)||'',sections:[...document.querySelectorAll('.drawer-page [data-view=sections] > [data-section], .drawer-page [data-view=sections] > section')].map(e=>e.dataset.section||'quick'),above:kids.length?Math.min(...kids.map(r=>r.top))-l.top:-1,below:kids.length?l.bottom-Math.max(...kids.map(r=>r.bottom)):-1})})()")
 echo "sections ($label): $got"

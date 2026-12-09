@@ -13,12 +13,13 @@ export CDP_TIMEOUT_S=30
 OUT=$HOME/.cache/powos-verify/searchbar-$(date +%m%d-%H%M%S)
 mkdir -p "$OUT"
 restore() {
-  ev 'Promise.all([importShim("./state.ts"),importShim("./ui/searchwidget.tsx")]).then(([s,w])=>{w.spotMenu.value=null;s.editing.value=false;s.searchTry.value="";s.closeDrawer();return "restored"})' >/dev/null || true
+  ev 'Promise.all([importShim("./state.ts"),importShim("./ui/searchwidget.tsx")]).then(([s,w])=>{w.spotMenu.value=null;s.editing.value=false;s.searchTry.value="";s.closeDrawer(true);return "restored"})' >/dev/null || true
   [ "${LOCK_HELD:-0}" = 1 ] || rm -rf "$L"
 }
 trap restore EXIT
 sh_ 'am start -W -a android.intent.action.MAIN -c android.intent.category.HOME >/dev/null' >/dev/null
-ev 'importShim("./state.ts").then(s=>{s.goHome();return "home"})' >/dev/null
+# closeDrawer(true): an empty bar to start from - a plain close keeps the search KEEP_SEARCH_MS (1a988bd5).
+ev 'importShim("./state.ts").then(s=>{s.closeDrawer(true);s.goHome();return "home"})' >/dev/null
 code=$(sed 's/^export async function/async function/' shell/dev/searchbar-check.js)
 label=$(ev 'innerWidth>=700?"unfolded":"folded"' | tr -d '"')
 r=$(ev "(async()=>{$code;return JSON.stringify([...(await barPersists('$label')),...(await editOnly('$label'))])})()")
