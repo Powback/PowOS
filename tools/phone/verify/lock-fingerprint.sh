@@ -49,7 +49,9 @@ lockface() { "$A" shell "dumpsys activity activities" </dev/null 2>/dev/null | t
 # Up to 8 s for the face: without root it comes as a full-screen intent a moment after the screen-off start is refused
 # (LockFace.kt FSI_AFTER_MS). The keyguard locked but no face by then is the product's miss: FAIL, not SKIP.
 offon() { "$A" shell "echo \$(( \$(date +%s) + 12 )) > /data/local/tmp/powos-selfinput; input keyevent KEYCODE_SLEEP; sleep 2; input keyevent KEYCODE_WAKEUP" </dev/null; }
-unlocklog() { "$A" logcat -d -s PowosUnlock </dev/null 2>/dev/null | tr -d '\r'; }
+# PageWatchdog too: a face whose page didn't answer in time is finished by it (LockFace.kt) - "face gone" with no
+# USER_PRESENT and the keyguard still up (emulator 12-09 07:47) says which.
+unlocklog() { "$A" logcat -d -s PowosUnlock PageWatchdog </dev/null 2>/dev/null | tr -d '\r'; }
 "$A" logcat -c </dev/null 2>/dev/null
 offon
 up=""
@@ -128,7 +130,12 @@ if [ -z "$gone" ]; then
       echo "SKIP: not judged: the keyguard stayed locked after wm dismiss-keyguard (a PIN pad - never entered), needs a real finger"; exit 0 ;;
     *) fails+=("the keyguard was dismissed but the PowOS lock face stayed up") ;; esac
 fi
-echo "$log" | grep -q "broadcast USER_PRESENT" || fails+=("no USER_PRESENT reached the face")
+if ! echo "$log" | grep -q "broadcast USER_PRESENT"; then
+  fails+=("no USER_PRESENT reached the face")
+  # Why: the keyguard's own account of the dismiss (it unlocked or not), from the same window.
+  "$A" logcat -d -s KeyguardViewMediator KeyguardService ActivityTaskManager </dev/null 2>/dev/null | tr -d '\r' |
+    grep -iE "dismiss|keyguard|going ?away|occlu|PowosLock" | tail -15 | sed 's/^/  kg: /'
+fi
 echo "$log" | grep -q "dismiss requested" && fails+=("the face asked a dismiss itself - the check didn't test the outside path")
 if [ ${#fails[@]} -gt 0 ]; then printf 'FAIL: %s\n' "${fails[@]}"; exit 1; fi
 echo "PASS: the keyguard dismissed from outside the face (as its fingerprint unlock does) took the face with it (USER_PRESENT, face gone)"

@@ -46,12 +46,22 @@ def dnd():
     return p.bridge("qs.state", [], page="shade", fn="s=>s.dnd")
 
 
+READS = []  # the last settled()'s reads: (s since its start, value or the error), logged when it found nothing
+
+
 def settled(js, timeout=5):
     """js's value once it reads the same twice running (a panel still sliding in moves its tiles) -> it, or None."""
     last = [None]
+    t0 = time.time()
+    READS.clear()
 
     def f():
-        v = ev(js)
+        try:
+            v = ev(js)
+        except (CdpError, BridgeError) as e:
+            READS.append((round(time.time() - t0, 1), f"error: {e}"[:160]))
+            raise
+        READS.append((round(time.time() - t0, 1), v))
         same = v is not None and v == last[0]
         last[0] = v
         return v if same else None
@@ -159,6 +169,14 @@ c.check("was on" in digest, "the digest card stays after the focus", f"the diges
 c.step("Show")
 s = settled(SHOW, 3)
 if not s:
+    c.log(f"Show's reads (s, centre): {READS}")
+    try:
+        c.log("digest buttons (text, top, height): " + str(ev(
+            'JSON.stringify([...document.querySelectorAll(".notif-digest button")].map(b=>'
+            '{const r=b.getBoundingClientRect();return [b.textContent,Math.round(r.top),Math.round(r.height)]}))')))
+    except (CdpError, BridgeError) as e:
+        c.log(f"digest buttons: not read ({e})")
+    c.log(f"shot: {p.shot(os.path.join(OUT, 'no-show.png'))}")
     c.fail("no Show on the digest card")
 else:
     tap(s, "show")
