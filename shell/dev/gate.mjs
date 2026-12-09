@@ -743,15 +743,18 @@ async function termSessionCheck() {
  * In the page: a fake tmux control client behind a terminal whose command is `powos terms attach ... --control`
  * (ui/terminal.tsx TmuxSource): the page's command lines are read off its term.write and answered as tmux -C answers
  * (a %begin/%end block, flags 1), in chunks cut mid-line. [screen] is capture-pane's reply (history, then the pane's
- * rows); [before] goes out ahead of the first reply (what tmux sends on attach, output while the history is read).
+ * rows); [before] goes out ahead of the first reply (what tmux sends on attach, output older than the capture), [after]
+ * right behind the capture's reply in the same chunk (output newer than it). [command]: the terminal's (read-only
+ * without --write: the client's read-only flag, which switch-client -r toggles and a refused send-keys/refresh-client
+ * keeps, as tmux 3.8's). t.opens counts term.open calls after the start.
  */
-async function tmuxFake(G, { id, screen, before = "" }) {
+async function tmuxFake(G, { id, screen, before = "", after = "", command = "powos terms attach 'mac' 'gate' --control --write" }) {
   const T = await G.mod("./ui/terminal.tsx");
   const { powos } = await G.mod("./bridge.ts");
   const { h, render } = await window.importShim("preact");
   const enc = new TextEncoder();
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-  const t = { cmds: [], wait, T, powos, n: 0 };
+  const t = { cmds: [], wait, T, powos, n: 0, readonly: !/--write\b/.test(command), opens: 0 };
   let end = 0, run = 0, first = true;
   // Bytes to the page as term.data, in [cut]-byte chunks (a line split over two events).
   t.emit = async (text, cut = 7) => {
@@ -765,30 +768,35 @@ async function tmuxFake(G, { id, screen, before = "" }) {
   };
   const reply = (lines, ok = true) => `%begin 1 ${++t.n} 1\n${lines.map((l) => l + "\n").join("")}%${ok ? "end" : "error"} 1 ${t.n} 1\n`;
   const orig = powos.term.write;
-  t.restore = () => (powos.term.write = orig);
+  const origOpen = powos.term.open;
+  t.restore = () => ((powos.term.write = orig), (powos.term.open = origOpen));
+  // tmux's answer to [cmd], as tmux 3.8's to a control client.
+  const answer = (cmd, term) => {
+    if (cmd.startsWith("capture-pane")) return reply(screen(term)) + after;
+    if (cmd.startsWith("display-message")) return reply([cmd.includes("client_readonly") ? String(+t.readonly) : `%5 0 1 ${term.rows}`]);
+    if (cmd === "switch-client -r") return (t.readonly = !t.readonly), reply([]);
+    if (t.readonly && /^(send-keys|refresh-client -C)/.test(cmd)) return reply(["client is read-only"], false);
+    return cmd.startsWith("bogus") ? reply(["unknown command: bogus"], false) : reply([]);
+  };
   powos.term.write = async (i, data) => {
     if (i !== id) return orig(i, data);
     const text = new TextDecoder().decode(Uint8Array.from(atob(data), (c) => c.charCodeAt(0)));
     for (const cmd of text.split("\n").filter(Boolean)) {
       t.cmds.push(cmd);
-      const term = T.terminalFor(id);
-      let out = "";
-      if (first) (out += before), (first = false);
-      if (cmd.startsWith("capture-pane")) out += reply(screen(term));
-      else if (cmd.startsWith("display-message")) out += reply([`%5 0 1 ${term.rows}`]);
-      else if (cmd.startsWith("bogus")) out += reply(["unknown command: bogus"], false);
-      else out += reply([]);
+      const out = (first ? before : "") + answer(cmd, T.terminalFor(id));
+      first = false;
       setTimeout(() => t.emit(out, 13), 5);
     }
   };
   const box = document.createElement("div");
   box.style.cssText = "position:fixed;left:0;top:0;width:400px;height:320px;z-index:99999;background:#000";
   document.body.append(box);
-  render(h(T.TerminalView, { id, command: "powos terms attach 'mac' 'gate' --control --write", interactive: true }), box);
+  render(h(T.TerminalView, { id, command, interactive: true }), box);
   t.unmount = () => (render(null, box), box.remove());
   const st = await powos.term.open(id, null, "x", 80, 24, false);
   run = st.run;
   end = st.end;
+  powos.term.open = (...a) => (a[0] === id && t.opens++, origOpen(...a));
   await G.until(() => T.terminalFor(id) && t.cmds.some((c) => c.startsWith("display-message")), 4000);
   await wait(300);
   t.text = (y) => T.terminalFor(id).buffer.active.getLine(y)?.translateToString(true) ?? "";
@@ -861,16 +869,18 @@ async function tmuxTerminal(G) {
   const id = "tmux-control-gate";
   const t = await window.__tmuxFake(G, {
     id,
-    screen: (term) => ["hist one", "\x1b[31mred é\x1b[0m", "screen top", "", ...Array(term.rows - 2).fill("")],
+    // "held out" went out before the capture's reply, so the capture has it; "after" behind the reply, so it hasn't.
+    screen: (term) => ["hist one", "\x1b[31mred é\x1b[0m", "screen top", "held out", ...Array(term.rows - 2).fill("")],
     before: "%begin 1 1 0\n%end 1 1 0\n%output %5 held\\040out\n",
+    after: "%output %5 \\033[3;1Hafter\n",
   });
   const term = t.T.terminalFor(id);
   const base = term.buffer.active.baseY;
   const sized = t.cmds.some((x) => /^refresh-client -C \d+,\d+$/.test(x));
-  const seeded = [t.text(0), t.text(1), t.text(base + 1).slice(0, 8)];
+  const seeded = [t.text(0), t.text(1), t.text(base + 1), t.text(base + 2).slice(0, 5)];
   await t.emit("%output %9 other\\040pane\n%output %5 \\015\\012live\n");
   const all = Array.from({ length: term.buffer.active.length }, (_, y) => t.text(y)).join("\n");
-  const live = t.text(base + 2).slice(0, 4);
+  const live = t.text(base + 3).slice(0, 4);
   t.cmds.length = 0;
   term.input("hé\r", true);
   await t.wait(100);
@@ -880,10 +890,55 @@ async function tmuxTerminal(G) {
   t.T.closeTerminal(id);
   return tmuxDiff([
     ["refresh-client -C before the capture", sized, true],
-    ["history, then the output held through the seed at the cursor (row 1)", seeded, ["hist one", "red é", "held out"]],
+    ["history, the capture's screen, then the output after its reply", seeded, ["hist one", "red é", "held out", "after"]],
+    ["output from before the capture's reply drawn again (the seed overlap)", all.split("held out").length - 1, 1],
     ["another pane's output drawn", all.includes("other pane"), false],
     ["live %output", live, "live"],
     ["typing", typed, ["send-keys -t '%5' -H 68 c3 a9 0d"]],
+  ]);
+}
+
+/**
+ * In the page: a read-only control session taken over (terminal.tsx takeOverTerminal) turns the SAME tmux client
+ * read-write - switch-client -r, then refresh-client -C to its size - with no second term.open (no reattach, no new
+ * client) and its scrollback kept; read-only it never sized the window.
+ */
+async function termTakeoverSameClientCheck() {
+  const G = window.__gw;
+  const id = "tmux-takeover-gate";
+  const t = await window.__tmuxFake(G, {
+    id,
+    command: "powos terms attach 'mac' 'gate' --control",
+    screen: (term) => ["hist kept", ...Array(term.rows).fill("")],
+  });
+  const term = t.T.terminalFor(id);
+  const sizedReadOnly = t.cmds.some((x) => x.startsWith("refresh-client -C"));
+  t.cmds.length = 0;
+  t.opens = 0;
+  const was = t.T.takeOverTerminal(id);
+  await t.wait(300);
+  const took = t.cmds.slice();
+  t.cmds.length = 0;
+  term.input("x", true);
+  await t.wait(100);
+  const typed = t.cmds.slice();
+  t.cmds.length = 0;
+  t.T.takeOverTerminal(id);
+  await t.wait(200);
+  const again = t.cmds.filter((x) => x === "switch-client -r").length;
+  const kept = t.text(0);
+  t.restore();
+  t.unmount();
+  t.T.closeTerminal(id);
+  return tmuxDiff([
+    ["a read-only client sized the window", sizedReadOnly, false],
+    ["takeOverTerminal on a control session", was, true],
+    ["take over's commands", took.map((x) => x.replace(/\d+,\d+$/, "C,R")), ["display-message -p '#{client_readonly}'", "switch-client -r", "refresh-client -C C,R"]],
+    ["the client read-write after", t.readonly, false],
+    ["term.open calls through the take over (a reattach opens again)", t.opens, 0],
+    ["typing after take over", typed, ["send-keys -t '%5' -H 78"]],
+    ["a second take over toggled it back", again, 0],
+    ["scrollback kept", kept, "hist kept"],
   ]);
 }
 
@@ -17186,6 +17241,16 @@ try {
         whenReady(r, async () => {
           await r.page.evaluate(`window.__tmuxFake = ${tmuxFake}; window.__tmuxParser = ${tmuxParser}; window.__tmuxTerminal = ${tmuxTerminal}; window.tmuxDiff = ${tmuxDiff}`);
           return r.page.evaluate(termTmuxControlCheck);
+        }),
+      ),
+    );
+  // A read-only control session taken over on the same tmux client (ui/terminal.tsx takeOverTerminal).
+  if (process.env.SHELL_PAGES !== "0")
+    runs.push(
+      open(browser, `${ORIGIN}/index.html`, "term-takeover-same-client", { width: 404, height: 900 }).then((r) =>
+        whenReady(r, async () => {
+          await r.page.evaluate(`window.__tmuxFake = ${tmuxFake}; window.tmuxDiff = ${tmuxDiff}`);
+          return r.page.evaluate(termTakeoverSameClientCheck);
         }),
       ),
     );

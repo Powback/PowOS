@@ -82,12 +82,16 @@ export class TmuxControl {
     readonly on: TmuxControlEvents = {},
   ) {}
 
-  /** Runs [cmd]; its reply. A command line can't hold a LF (tmux would take the rest as a second command). */
-  command(cmd: string): Promise<Reply> {
+  /**
+   * Runs [cmd]; its reply. A command line can't hold a LF (tmux would take the rest as a second command). [atReply]
+   * runs as the reply's %end is read, before any line after it: what came before it is older than the reply, what
+   * comes after newer (the promise resolves a microtask later, after the rest of the chunk is parsed).
+   */
+  command(cmd: string, atReply?: (r: Reply) => void): Promise<Reply> {
     if (/[\r\n]/.test(cmd)) return Promise.reject(new Error("tmux command with a line break"));
     if (this.exited) return Promise.resolve({ ok: false, raw: [], lines: ["client exited"] });
     return new Promise((resolve) => {
-      this.waiting.push(resolve);
+      this.waiting.push((r) => (atReply?.(r), resolve(r)));
       this.write(cmd + "\n");
     });
   }

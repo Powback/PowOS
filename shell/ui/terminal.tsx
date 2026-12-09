@@ -175,6 +175,8 @@ class Session {
   held: number | null = null;
   /** A tmux control-mode client's session (`powos terms attach --control`): its lines parsed, not drawn. */
   tmux: TmuxSource | null = null;
+  /** Taken over ([takeOverTerminal]): a control client opened again (a restart) is made read-write too. */
+  takenOver = false;
   /** "webgl" (PowTerm's canvas drawing: glyphs to a texture atlas, cells on the GPU) or "dom" (no WebGL, or it lost). */
   renderer: "webgl" | "dom" | "native" = "dom";
   /** Its WebGL context was lost (WebGL is there): a full-screen view showing it again asks for a new one ([show]). */
@@ -282,6 +284,7 @@ class Session {
   private opened(st: TermState) {
     this.tmux = isTmuxControl(this.command) && !nativeTerms ? new TmuxSource(this, /--write\b/.test(this.command ?? "")) : null;
     if (this.tmux) this.seen = Math.max(this.seen, st.end);
+    if (this.tmux && this.takenOver) void this.tmux.takeOver();
     else this.output(unb64(st.history), st.end);
   }
 
@@ -450,6 +453,18 @@ class Session {
   }
 }
 
+/**
+ * Hands the keys to a control session's same tmux client ([TmuxSource.takeOver]); false: [id] isn't one (its
+ * command, read-write, opens a client of its own).
+ */
+export function takeOverTerminal(id: string): boolean {
+  const s = sessions.get(id);
+  if (!s || !isTmuxControl(s.command)) return false;
+  s.takenOver = true;
+  void s.tmux?.takeOver();
+  return true;
+}
+
 /** A command whose output is tmux's control mode (lib/apps/powos-terms attach --control). */
 export const isTmuxControl = (command: string | null) => !!command && /\bterms attach\b.*--control\b/.test(command);
 
@@ -457,7 +472,9 @@ export const isTmuxControl = (command: string | null) => !!command && /\bterms a
  * A session's source when its command is a tmux control-mode client: the client's lines parsed (tmux-control.ts), the
  * active pane's output drawn, keys sent as send-keys -H, the size as refresh-client -C (a client taken over only: a
  * read-only one never sizes the window). The pane's whole history (capture-pane -e -S -) seeds the scrollback first;
- * output that comes meanwhile waits for it.
+ * output that comes meanwhile waits for it, and what came before the capture's reply is dropped (tmux answers in
+ * order: that output is in the capture already, and drawn again it showed the last lines twice). Taken over, the same
+ * client turns read-write ([takeOver]): no second client, no reattach.
  */
 export class TmuxSource {
   readonly control: TmuxControl;
@@ -470,7 +487,8 @@ export class TmuxSource {
 
   constructor(
     private readonly s: Session,
-    readonly write: boolean,
+    /** A read-write client (attached so, or [takeOver]): it types and sizes the window. */
+    public write: boolean,
   ) {
     this.control = new TmuxControl((line) => powos.term.write(s.id, b64(utf8.encode(line))), {
       output: (pane, data) => {
@@ -494,7 +512,8 @@ export class TmuxSource {
       const t = this.s.term;
       // Sized first: the capture's screen is the pane's rows at this terminal's size.
       if (this.write) this.resize(t.cols, t.rows, true);
-      const cap = this.control.command("capture-pane -p -e -S -");
+      // The output before the capture's reply is in it: dropped as the reply is read, before any line after it.
+      const cap = this.control.command("capture-pane -p -e -S -", () => this.held && (this.held.length = 0));
       const at = this.control.command("display-message -p '#{pane_id} #{cursor_x} #{cursor_y} #{pane_height}'");
       const [c, d] = await Promise.all([cap, at]);
       this.pane = d.ok ? (d.lines[0] ?? "").split(" ")[0] : null;
@@ -528,6 +547,21 @@ export class TmuxSource {
 
   keys(bytes: Uint8Array) {
     for (const cmd of sendKeysCommands(bytes)) void this.control.command(this.pane ? `${cmd.replace("send-keys", `send-keys -t ${quote(this.pane)}`)}` : cmd);
+  }
+
+  /**
+   * The keys, on this same client: a read-only one (attach -f read-only,ignore-size) turns read-write with switch-client
+   * -r, which toggles both flags (tmux 3.x; refresh-client -f '!read-only' answers ok and leaves it read-only), then
+   * sizes the window. Asked first, so a client already read-write isn't toggled back. False: the client refused.
+   */
+  async takeOver(): Promise<boolean> {
+    if (this.write) return true;
+    const r = await this.control.command("display-message -p '#{client_readonly}'");
+    if (!r.ok) return false;
+    if (r.lines[0] === "1" && !(await this.control.command("switch-client -r")).ok) return false;
+    this.write = true;
+    this.resize(this.s.term.cols, this.s.term.rows, true);
+    return true;
   }
 
   /** This client's size (tmux sizes the window to it: window-size latest). */
