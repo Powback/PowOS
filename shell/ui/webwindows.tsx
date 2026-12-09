@@ -2993,9 +2993,9 @@ function tick(ts: number) {
   const t0 = performance.now();
   if (moving()) {
     dirty = false;
-    for (const [id, r] of resizing) pace(id, r, ts);
     liftTick();
-    send(ts);
+    if (resizing.size) measureAfterLayout(ts);
+    else send(ts);
   } else glueEnd();
   tickMs.push(performance.now() - t0);
   if (tickMs.length > 240) tickMs.shift();
@@ -3004,6 +3004,32 @@ function tick(ts: number) {
   // vsync with nothing to do). What moves one next kicks it again (markDirty, transitionrun, webWins, resend).
   if (webWins.value.length && moving()) raf = requestAnimationFrame(tick);
   else glueEnd();
+}
+
+/**
+ * RS10 (follow-up to RS9, docs/WEB_WINDOWS.md N4): through a resize drag the tick's reads - [pace]'s body size and
+ * [geometry]'s rects and computed styles - run after this frame's layout, not in its rAF. On the phone the finger's
+ * move is dispatched BEFORE the frame's rAF, so the move's writes (the frame's box, the shadow's slices, the masks)
+ * were still unlaid when the tick read: one forced style + layout a drag frame. A ResizeObserver's callback comes in
+ * the rendering steps right after style and layout and before paint (as nativeglass.ts measures): its reads find
+ * layout clean, and the "w.f" still goes with this frame (same rAF time, same commit). Observing the root again is
+ * what asks for the callback (a new observation always reports once). Other motions (transitions, N2's frame ahead,
+ * which samples animations and measures in place) still measure in the rAF.
+ */
+let laidAt = -1;
+const afterLayout = new ResizeObserver(() => {
+  if (laidAt < 0) return;
+  const ts = laidAt;
+  laidAt = -1;
+  const t0 = performance.now();
+  for (const [id, r] of resizing) pace(id, r, ts);
+  send(ts);
+  if (tickMs.length) tickMs[tickMs.length - 1] += performance.now() - t0;
+});
+function measureAfterLayout(ts: number) {
+  laidAt = ts;
+  afterLayout.unobserve(document.documentElement);
+  afterLayout.observe(document.documentElement);
 }
 
 // ---- N1: native-glued windows - every motion that carries a window runs on the main thread -------------------------
@@ -3723,9 +3749,11 @@ function writeFrame(frame: HTMLElement, w: WebWin) {
   if (shadow) sliceShadow(shadow, w.id, shadowBox(w));
   const size = frame.querySelector(".ww-outline-size");
   // Its text nodes' data (the size, " × ", the size): Preact keeps these nodes and diffs their text on its next render.
+  // RS10: written only when its number changes (a same-value write is still a text change: the label repaints).
   if (size?.firstChild instanceof Text && size.lastChild instanceof Text) {
-    size.firstChild.data = String(Math.round(b.w));
-    size.lastChild.data = String(Math.round(b.h));
+    const [tw, th] = [String(Math.round(b.w)), String(Math.round(b.h))];
+    if (size.firstChild.data !== tw) size.firstChild.data = tw;
+    if (size.lastChild.data !== th) size.lastChild.data = th;
   }
 }
 /**

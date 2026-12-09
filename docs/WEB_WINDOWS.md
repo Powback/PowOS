@@ -353,6 +353,17 @@ frame of drag latency; measure it before turning it on for drags (animations fir
   1.13 -> 0.81 ms with the glass. Still per move: the window tick's own reads in its rAF (pace's offsetWidth,
   geometry's rects) - on the phone input comes before rAF, so those are the one forced layout a frame left; the title
   bar (110x) and size label (120x) repaint (small layers, 4% / 1%).
+  RS10 (12-09): the window tick's reads run after layout through a resize drag - `pace` and `geometry` in a
+  ResizeObserver callback (webwindows.tsx `measureAfterLayout`, as nativeglass.ts measures), the "w.f" still this
+  frame's. Gate `ww-resize-cost` now dispatches each move in a task BEFORE its frame (the phone's order; the old order -
+  the move inside a rAF after the tick's - hid the tick's forced layout) and counts forced layouts with a probe at the
+  document's start (`rs10Probe`: every layout read, forced when a MutationObserver saw a write since the last layout);
+  asserts 0 forced over the drag and the glass measured 0 times (RS9). The probe found one more: home.tsx's full
+  pull-region walk (~1000 style reads), set off by the drag's start (its shadow slices reshape home), ran in a timer
+  task after the next move's writes - home's `afterLayout` now runs in a ResizeObserver callback too (was rAF + a task),
+  and the reshape timer and the scroller top-crossing report go through it. Gate: forced 2-3 a drag -> 0. The size
+  label's text is written only when its number changes. Left: the title bar's repaint a move (its width changes: compositor-only needs a bar sized once for
+  the drag, clipped, controls translated) and the label's one repaint a move its number changes.
   Page side, 11-08 (RS5, gate `ww-resize-cost`, four windows, the top one's corner dragged; `GATE_PROFILE=1` prints the
   trace's self ms and style invalidations a move): renders read no layout per window (79 -> 11 reads a move); the
   windows under the dragged one no longer re-render for their masks (WebWindowsOn's `cutAll` writes them after the

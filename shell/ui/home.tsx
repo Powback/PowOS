@@ -177,7 +177,9 @@ const RESHAPE_MS = 300;
 let reshapeTimer = 0;
 function reshaped() {
   if (reshapeTimer) return;
-  reshapeTimer = setTimeout(() => ((reshapeTimer = 0), reportRegions?.(true)), RESHAPE_MS) as unknown as number;
+  // RS10: the walk after that frame's layout (a resize drag's start adds its shadow's slices: in a task, the drag's
+  // next move had written first - a forced layout over home's whole walk).
+  reshapeTimer = setTimeout(() => afterLayout(() => ((reshapeTimer = 0), reportRegions?.(true))), RESHAPE_MS) as unknown as number;
 }
 let watched: Element | null = null;
 
@@ -188,11 +190,14 @@ let watched: Element | null = null;
  * event of a kept scroller (its axes from the walk, no style read); a report only on a crossing.
  */
 const atTop = new WeakMap<Element, boolean>();
-let flipFrame = 0;
+let flipping = false;
 function scrolledOnHome(e: Event) {
   const el = e.target instanceof Element ? e.target : null;
   const axes = el && reportRegions ? axesOf.get(el) : undefined;
-  if (el && axes?.y && crossedTop(el, axes)) flipFrame ||= requestAnimationFrame(() => ((flipFrame = 0), reportRegions?.(true)));
+  // After that frame's layout (RS10: in its rAF the walk read over the frame's fresh writes).
+  if (!el || !axes?.y || !crossedTop(el, axes) || flipping) return;
+  flipping = true;
+  afterLayout(() => ((flipping = false), reportRegions?.(true)));
 }
 
 /** Whether [el] is now at its top when it wasn't, or the other way (first seen: only away from it counts). */
@@ -308,25 +313,46 @@ function followDock(el: HTMLElement | null) {
 /** How long a web window under a finger (moved, resized) holds still before home re-reports its pull regions. */
 const REPORT_SETTLE_MS = 120;
 /**
- * Runs [fn] once this frame is laid out: a frame, then a task after its rendering - its rect reads find layout clean.
- * Read in the rAF itself they forced a layout over the swipe's fresh transforms (and the PowOS AI page it had just
- * mounted): 10-14 ms forced, 3x in one swipe to PowOS AI (perf-1793458433606, "FrameRequestCallback ui/home.tsx").
+ * Runs [fn] once this frame is laid out - its rect reads find layout clean. Read in the rAF itself they forced a layout
+ * over the swipe's fresh transforms (and the PowOS AI page it had just mounted): 10-14 ms forced, 3x in one swipe to
+ * PowOS AI (perf-1793458433606, "FrameRequestCallback ui/home.tsx"). RS10 (12-09, gate ww-resize-cost): not in a task
+ * after the frame either - a resize drag's next move (input, dispatched before the next frame) wrote first, and the
+ * full report's walk forced a layout; now in a ResizeObserver callback, the rendering steps right after style and
+ * layout ([whenLaidOut], as nativeglass.ts and the web windows' tick measure).
  * While a finger swipes the pages it waits for the swipe to end: nothing under it is a pull meanwhile (the pages are).
  */
 function afterLayout(fn: () => void): () => void {
-  let timer = 0;
   let stop = () => {};
   const run = () => {
     if (pageDrag.peek() == null) return fn();
     const off = effect(() => {
       if (pageDrag.value != null) return;
       queueMicrotask(() => off());
-      timer = setTimeout(fn, 0) as unknown as number;
+      stop = whenLaidOut(fn);
     });
     stop = off;
   };
-  const frame = requestAnimationFrame(() => (timer = setTimeout(run, 0) as unknown as number));
-  return () => { cancelAnimationFrame(frame); clearTimeout(timer); stop(); };
+  const cancel = whenLaidOut(run);
+  return () => { cancel(); stop(); };
+}
+
+/** [whenLaidOut]'s callbacks due after the next frame's layout. */
+const laidDue = new Set<() => void>();
+const laidOut = new ResizeObserver(() => {
+  const due = [...laidDue];
+  laidDue.clear();
+  for (const f of due) f();
+});
+/**
+ * Runs [fn] in the next frame right after its layout (a ResizeObserver's callback: observing the root again asks for
+ * one; the empty rAF makes sure that frame comes). Returns its cancel.
+ */
+function whenLaidOut(fn: () => void): () => void {
+  laidDue.add(fn);
+  laidOut.unobserve(document.documentElement);
+  laidOut.observe(document.documentElement);
+  requestAnimationFrame(() => {});
+  return () => void laidDue.delete(fn);
 }
 
 /** The dock's and scrollers' regions from the last full report, reused by the per-frame window-only ones. */

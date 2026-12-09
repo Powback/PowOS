@@ -9148,7 +9148,7 @@ async function wwResizeCostIn(n, glass) {
     const glassMs = glass ? window.__rs5.glassMs() : undefined;
     pe("pointerup", n);
     await frame(), await frame();
-    return window.__rs5.summary(n, m, { renders: top, glassMs });
+    return window.__rs5.summary(n, m, { renders: top, glassMs, glassMeasured: m.glassMeasured, where: m.where });
   } finally {
     W.webWins.value = [];
     undoGlass();
@@ -9169,32 +9169,105 @@ async function rs5Glass(on) {
   };
 }
 
-/** In the page, RS5: [n] moves by [pe], one at each frame's start: each move's handler ms, its frame's work ms (to a
- *  task after its rendering) and its layout reads (rects, computed styles: each after a render's style write is forced). */
+/**
+ * RS10, at the document's start (evaluateOnNewDocument, before any module makes its observers): the page's layout
+ * reads (rects, offset/client/scroll sizes, computed styles) counted while `__rs10.on`, each as `reads` (before the
+ * frame's layout: in a task, an input handler, a rAF) or `post` (in a ResizeObserver callback - the rendering steps
+ * right after style and layout), and `forced` when the DOM changed since the last layout (a MutationObserver: every
+ * write that dirties style or layout is a mutation - an inline style, a class, text, nodes). Layout is clean after a
+ * read and at the frame's first ResizeObserver callback after its rAFs. Conservative: a computed style read after a
+ * write counts as forced even when only style (not layout) is recalculated - both are the main thread's, mid-frame.
+ */
+function rs10Probe() {
+  const st = { on: false, reads: 0, post: 0, forced: 0 };
+  window.__rs10 = st;
+  let dirty = false, inRO = 0, phase = "task";
+  const mo = new MutationObserver(() => (dirty = true));
+  mo.observe(document, { subtree: true, childList: true, attributes: true, characterData: true });
+  // Where the reads before layout (and any forced one, marked) come from: the caller's frame, for the failure's message.
+  const note = (forced) => {
+    if (!st.where || (inRO && !forced)) return;
+    const lines = (new Error().stack ?? "").split("\n").map((l) => l.trim().replace(/^at /, "").replace(/\(?https?:\/\/[^/]+\//, "("));
+    const caller = forced ? lines.slice(3, 9).join(" < ") : lines[4];
+    const at = `${forced ? "FORCED " : ""}${caller}`;
+    st.where.set(at, (st.where.get(at) ?? 0) + 1);
+  };
+  const read = () => {
+    if (!st.on) return;
+    const d = dirty || mo.takeRecords().length > 0;
+    inRO ? st.post++ : st.reads++;
+    if (d) st.forced++;
+    note(d);
+    dirty = false;
+  };
+  const raf = window.requestAnimationFrame.bind(window);
+  window.requestAnimationFrame = (cb) => raf((t) => ((phase = "raf"), cb(t)));
+  const RO = window.ResizeObserver;
+  window.ResizeObserver = class extends RO {
+    constructor(cb) {
+      super((es, o) => {
+        // The frame's first observer callback after its rAFs: style and layout just ran, nothing is dirty.
+        if (phase === "raf") (phase = "ro"), mo.takeRecords(), (dirty = false);
+        inRO++;
+        try {
+          return cb(es, o);
+        } finally {
+          inRO--;
+        }
+      });
+    }
+  };
+  const wrapFn = (o, k, self) => {
+    const f = o[k];
+    o[k] = function (...a) { read(); return f.apply(self ?? this, a); };
+  };
+  wrapFn(Element.prototype, "getBoundingClientRect");
+  wrapFn(Element.prototype, "getClientRects");
+  wrapFn(window, "getComputedStyle", window);
+  const wrapGet = (proto, keys) => {
+    for (const k of keys) {
+      const d = Object.getOwnPropertyDescriptor(proto, k);
+      if (d?.get) Object.defineProperty(proto, k, { ...d, get() { read(); return d.get.call(this); } });
+    }
+  };
+  wrapGet(HTMLElement.prototype, ["offsetWidth", "offsetHeight", "offsetLeft", "offsetTop", "offsetParent"]);
+  wrapGet(Element.prototype, ["clientWidth", "clientHeight", "clientTop", "clientLeft", "scrollWidth", "scrollHeight"]);
+}
+
+/**
+ * In the page, RS5: [n] moves by [pe], each in a task BEFORE its frame, as the phone dispatches a finger's input ahead
+ * of the frame's rAF (RS10: in the gate's earlier order - the move inside a rAF after the window tick's - the tick's
+ * reads found layout clean, and a forced layout a frame on the phone went unseen): each move's handler ms, its frame's
+ * work ms (the move to a task after its rendering), and its layout reads ([rs10Probe]): `reads` before the frame's
+ * layout, `post` after it, `forced` those that found the DOM changed since the last layout.
+ */
 async function rs5Moves(pe, n) {
-  const handler = [], work = [], reads = [];
-  const P = Element.prototype, gbcr = P.getBoundingClientRect, gcs = window.getComputedStyle;
-  let count = 0;
-  P.getBoundingClientRect = function () { count++; return gbcr.call(this); };
-  window.getComputedStyle = function (...a) { count++; return gcs.apply(window, a); };
+  const handler = [], work = [], reads = [], post = [], forced = [];
+  const st = window.__rs10;
+  if (!st) throw new Error("no RS10 probe in the page (rs10Probe at the document's start)");
+  const rendered = () => new Promise((ok) => requestAnimationFrame(() => setTimeout(ok, 0)));
+  await rendered();
+  // RS9: the glass's measure (after layout, so never `forced`) paused through the drag - none a move.
+  const glass = () => window.__glass?.live?.counts?.measured ?? 0;
+  const g0 = glass();
+  st.where = new Map();
+  st.on = true;
   try {
     for (let k = 1; k <= n; k++) {
-      const ms = await new Promise((ok) =>
-        requestAnimationFrame(() => {
-          const t0 = performance.now();
-          count = 0;
-          pe("pointermove", k);
-          handler.push(performance.now() - t0);
-          setTimeout(() => (reads.push(count), ok(performance.now() - t0)), 0);
-        }),
-      );
-      work.push(ms);
+      (st.reads = 0), (st.post = 0), (st.forced = 0);
+      const t0 = performance.now();
+      pe("pointermove", k);
+      handler.push(performance.now() - t0);
+      reads.push(st.reads);
+      await rendered();
+      work.push(performance.now() - t0);
+      post.push(st.post), forced.push(st.forced);
     }
   } finally {
-    P.getBoundingClientRect = gbcr;
-    window.getComputedStyle = gcs;
+    st.on = false;
   }
-  return { handler, work, reads };
+  const where = [...st.where].sort((a, b) => +b[0].startsWith("FORCED") - +a[0].startsWith("FORCED") || b[1] - a[1]).slice(0, 6).map(([k, v]) => `${k} x${v}`);
+  return { handler, work, reads, post, forced, glassMeasured: glass() - g0, where };
 }
 
 /** In the page, RS5: the glass's measure of the page as it is mid-drag (layout clean, as its after-layout callback finds it), ms each. */
@@ -9206,11 +9279,11 @@ function rs5GlassMs() {
 }
 
 /** In the page, RS5: [rs5Moves]'s lists as quantiles, with [extra] and the window tick's last [n]. */
-function rs5Summary(n, { handler, work, reads }, extra) {
+function rs5Summary(n, { handler, work, reads, post, forced }, extra) {
   const q = (l, f) => [...l].sort((a, b) => a - b)[Math.min(l.length - 1, Math.floor(l.length * f))];
   const r2 = (x) => Math.round(x * 100) / 100;
   const ticks = window.__ww.tickMs.slice(-n);
-  return { n, readsP50: q(reads, 0.5), readsMax: Math.max(...reads), handlerP50: r2(q(handler, 0.5)), handlerP90: r2(q(handler, 0.9)), workP50: r2(q(work, 0.5)), workP90: r2(q(work, 0.9)), workMax: r2(Math.max(...work)), ...extra, tick: r2(q(ticks, 0.5)), tickP90: r2(q(ticks, 0.9)) };
+  return { n, readsP50: q(reads, 0.5), readsMax: Math.max(...reads), forcedMax: Math.max(...forced), forcedSum: forced.reduce((a, b) => a + b, 0), postP50: q(post, 0.5), handlerP50: r2(q(handler, 0.5)), handlerP90: r2(q(handler, 0.9)), workP50: r2(q(work, 0.5)), workP90: r2(q(work, 0.9)), workMax: r2(Math.max(...work)), ...extra, tick: r2(q(ticks, 0.5)), tickP90: r2(q(ticks, 0.9)) };
 }
 
 /** RS5 (node side): one ww-resize-cost pass of [RS5_MOVES] moves on [r]'s page, CDP metrics ([m]) around it, printed; traced when [how] says. */
@@ -9310,7 +9383,17 @@ async function rs6Capture(r) {
 }
 
 /** RS5's read budget: [reads] (the glass-off pass's most a move) over [RS5_READS] fails. */
-const rs5ReadFails = (reads) => (reads > RS5_READS ? [`RS5: ${reads} layout reads (rects, computed styles) in one resize move's handler + renders + glass (want <= ${RS5_READS}): a move reads layout again (RS9: webwindows.tsx holdLayout, nativeglass.ts dragPaused)`] : []);
+const rs5ReadFails = (reads) => (reads > RS5_READS ? [`RS5: ${reads} layout reads (rects, computed styles) in one resize move's handler and its renders (want <= ${RS5_READS}): a move reads layout again (RS9: webwindows.tsx holdLayout)`] : []);
+/**
+ * RS10: forced layouts (a read that found the DOM changed since the last layout: [rs10Probe]) over a drag's frames, the
+ * move dispatched before the frame as on the phone - want 0 (the window tick measures after layout: webwindows.tsx
+ * measureAfterLayout); and the glass's measures through the drag ([glass] the glass pass's count) - want 0 (RS9:
+ * nativeglass.ts dragPaused, its measure after layout so not "forced", but 100 reads a frame on the phone).
+ */
+const rs10Fails = (forced, glass) => [
+  ...(forced > 0 ? [`RS10: ${forced} forced layouts over a resize drag's ${RS5_MOVES} frames (want 0): a read before the frame's layout after the move's writes (the window tick measures after layout: webwindows.tsx measureAfterLayout)`] : []),
+  ...(glass > 0 ? [`RS9: the glass measured ${glass} times through a resize drag (want 0: nativeglass.ts dragPaused)`] : []),
+];
 
 /** RS5: a trace's main-thread events summed by name, per move ([n] moves), the top [k]: where a move's ms go. */
 function traceTop(buf, n, k = 14) {
@@ -16918,22 +17001,28 @@ try {
           const cdp = await r.page.target().createCDPSession();
           await cdp.send("Performance.enable");
           const m = async () => Object.fromEntries((await cdp.send("Performance.getMetrics")).metrics.map((x) => [x.name, x.value]));
-          await r.page.evaluate(`window.wwResizeCostIn = ${wwResizeCostIn}; window.__rs5 = { glass: ${rs5Glass}, moves: ${rs5Moves}, glassMs: ${rs5GlassMs}, summary: ${rs5Summary} }`);
           // Twice: the glass off (the gate's page as it boots), then its stand-in on (the phone: nativeglass.ts measures
           // each frame of the drag). GATE_PROFILE=1: once more with the glass, traced (the main thread's events, self ms a
           // move, and the elements restyled): where a move's ms go.
+          // RS10: the layout-read probe at the document's start (before the modules make their observers).
+          await r.page.evaluateOnNewDocument(rs10Probe);
+          await r.page.reload();
+          await r.page.waitForFunction(() => window.__powosAlive === true, { timeout: READY_MS, polling: 50 });
           const paints = await rs6Capture(r);
-          let reads = 0;
+          await r.page.evaluate(`window.wwResizeCostIn = ${wwResizeCostIn}; window.__rs5 = { glass: ${rs5Glass}, moves: ${rs5Moves}, glassMs: ${rs5GlassMs}, summary: ${rs5Summary} }`);
+          let reads = 0, forced = 0, glassMeasured = 0;
           for (const [glass, how] of [[false, ""], [true, ""], ...(process.env.GATE_PROFILE ? [[true, "trace"]] : [])]) {
             const out = await rs5Pass(r, m, glass, how);
             if (out.error) return [`RS5: ${out.error}`];
             // RS9: the glass pass's too - its measure came after the frame's layout (not forced), but 100 reads a frame
             // on the phone (108 layout updates a frame in the 12-01 trace) for regions a drag never sends.
             reads = Math.max(reads, out.readsMax);
+            forced = Math.max(forced, out.forcedSum);
+            glassMeasured = Math.max(glassMeasured, out.glassMeasured ?? 0);
           }
           // 11-08, before the fix: 79 layout reads a move (each window's SwapHint and Handles reading the page's rects and
           // computed styles mid-render, after the window before it wrote its style: a forced layout each); after: 11.
-          return [...rs5ReadFails(reads), ...(await paints.judge())];
+          return [...rs5ReadFails(reads), ...rs10Fails(forced, glassMeasured), ...(await paints.judge())];
         }),
       ),
     );
