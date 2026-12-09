@@ -289,11 +289,20 @@ frame of drag latency; measure it before turning it on for drags (animations fir
     as in Plasma). JVM `WebWindowPopupsTest.heldPopupsHideUnderTheSwitcherAndClose`. Phone check owed (no device run
     yet): `ww-popups.sh` with a Steam menu open, swipe up to the switcher - no popup layer shown over the cards (dumpsys
     SurfaceFlinger `powos-ww-popup-*` hidden) and KWin logs the popup gone; back on home the menu stays closed.
-  - [ ] **N3d - in-DOM overlays over windows**: a panel/menu home's page draws over a window (tile menu, long-press
-    menu, sheets) opened by a touch is safe (the DOWN off the popups already says `dismiss`), but one opened without a
-    touch on home (a key, a voice/AI or system event) is still under an open popup layer. Next: the page says when such an overlay is up (a `w.*` port
-    command beside `w.area`) and the host holds + dismisses popups for it with the same `hold`. Then transients as web
-    windows of their own (§3.2) and Android popups (R8, research).
+  - [x] **N3d - in-DOM overlays over windows, 12-09**: a panel/menu home's page draws over a window (tile menu, long-press
+    menu, sheets) opened by a touch was safe (the DOWN off the popups already says `dismiss`), but one opened without a
+    touch on home (a key, a voice/AI or system event) stayed under an open popup layer. Now the page has ONE overlay
+    state (`state.ts overlayOpen`: the same list Back closes - presentation, session, PowOS app, settings screens,
+    notification panel, menu, folder, tile edit, edit mode, PowOS AI's page, the drawer) and sends `w.o 1|0` over the
+    native port on each change (and again to a new port); the host (`WebWindows.overlayCommand`) holds the popups with
+    the switcher's `WebWindowPopups.hold` - now per holder (`PopupHolds`: `switcher`, `page`; shown again when the last
+    lets go, `dismiss` only as the first holds) - and a page reload releases the page's hold. Gate scene
+    `ww-overlay-hold` (each open/close path sends exactly one `w.o 1` / `w.o 0`, none on a hand-over), JVM
+    `WebWindowPopupsTest.aPageOverlayHoldsAndDismissesPopupsAsTheSwitcherDoes`. Phone check owed: `ww-popups.sh` with a
+    Steam menu open, then open the notification panel / settings by a key or `screens.open` (no touch) - host log
+    "its popups hidden under a page overlay: dismiss", `powos-ww-popup-*` hidden in SurfaceFlinger, KWin logs the
+    popup gone. Not covered: windows of their own over home (shade, launcher overlay, lock face) are above home's
+    surface already. Next: transients as web windows of their own (§3.2) and Android popups (R8, research).
 - [ ] **N4 - resize with no drop**: the frame follows the finger every frame (today); Android: VD resize paced as RS1,
   last buffer anchored; Linux: screen-sized buffers (no allocation per step). Gate the frame stats: gfxinfo janky <= 5 %
   over `ww-glue.sh`'s edge drag, KWin's `window task N frames` commits ~= drawn during it.

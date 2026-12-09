@@ -8,7 +8,8 @@ import { closeRemote, remoteOpen } from "./remote.ts";
 import { closeHdmiIn, hdmiView, openHdmiIn } from "./hdmiin.ts";
 import { closeGlasses, glassesOpen } from "./glasses/open.ts";
 import { agentsView, closeAgents } from "./agents.ts";
-import { backScreen, closeScreens } from "./screens.ts";
+import { backScreen, closeScreens, screens } from "./screens.ts";
+import { native, send } from "./apps/port.ts";
 import { recentsBack, recentsHome, recentsLaunched } from "./ui/recents.tsx";
 import { forgetPairOf } from "./ui/splitpair.ts";
 import { stableRows } from "./apps/stable.ts";
@@ -689,6 +690,48 @@ export function goHome() {
   editing.value = false;
   closeDrawer();
   page.value = 0;
+}
+
+/**
+ * N3d (docs/WEB_WINDOWS.md "Native-glued windows", §3.2): the page's ONE overlay state - anything of home's page drawn
+ * over its web windows, the same list [back] closes (a presentation, a session, a PowOS app or settings screen, the
+ * notification panel, a menu, a folder, a tile's edit, edit mode, PowOS AI's page, the drawer). A Linux window's popups
+ * (a Steam menu) are layers ABOVE home's buffer, so the page can't paint over them: the host holds them hidden and
+ * dismisses them while this is up ("w.o 1|0", WebWindows.overlayCommand) - as under the switcher. A touch already
+ * dismissed them; this also covers an overlay opened without one (a key, voice/AI, a system event).
+ */
+export const overlayOpen = computed(() =>
+  [
+    topBack.value,
+    sessionView.value,
+    appView.value,
+    remoteOpen.value,
+    hdmiView.value === "full",
+    glassesOpen.value,
+    screens.value.length > 0,
+    agentsView.value,
+    screen.value.key,
+    notif.value,
+    menu.value,
+    folder.value,
+    selected.value,
+    editing.value,
+    page.value === -1,
+    drawer.value > 0,
+  ].some(Boolean),
+);
+
+if (homePage) {
+  // Sent on each change, and again to a new port (the host forgets it on a page load).
+  let sent: { port: MessagePort; on: boolean } | null = null;
+  effect(() => {
+    const on = overlayOpen.value;
+    const port = native.value;
+    if (!port || (sent?.port === port && sent.on === on)) return;
+    if (!sent && !on) return void (sent = { port, on });
+    sent = { port, on };
+    send(`w.o ${on ? 1 : 0}`);
+  });
 }
 
 powos.on("system.back", () => back());

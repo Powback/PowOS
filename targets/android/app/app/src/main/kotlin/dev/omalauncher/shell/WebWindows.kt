@@ -141,6 +141,8 @@ class WebWindows(
         // last page's count (f399) made FrameSync drop every new frame as old - no geometry, empty bodies.
         sync.reset()
         renderWatch.pageStarted(SystemClock.uptimeMillis())
+        // N3d: the last page's overlay went with it; the new one says "w.o 1" again if one opens.
+        overlayCommand("0")
         if (wins.isEmpty()) return
         wins.values.forEach { it.claimed = false }
         WindowLog.i(TAG, "page (re)loaded: ${wins.size} window(s) wait for the page to claim them (${wins.keys})")
@@ -1061,6 +1063,25 @@ class WebWindows(
             vri.javaClass.getMethod("getSurfaceControl").invoke(vri) as SurfaceControl?
         }.onFailure { if (rootParent != "bounds") WindowLog.w(TAG, "home's window surface unreadable", it) }.getOrNull()?.takeIf { it.isValid }
 
+    /**
+     * N3d (docs/WEB_WINDOWS.md "Native-glued windows", §3.2): "w.o 1|0" - an overlay of home's page (a menu, sheet,
+     * folder, settings, the notification panel, edit mode, the AI page, the drawer: state.ts overlayOpen, one state) is
+     * up / down. Popup layers hang ABOVE home's buffer, so the page can't paint its overlay over them: held hidden and
+     * dismissed as under the switcher ([rootShown]). A touch already dismissed them ([popupDown]); this covers an
+     * overlay opened without one (a key, voice/AI, a system event). Any thread: applied on the main one.
+     */
+    fun overlayCommand(rest: String) {
+        val on = rest.trim() == "1"
+        main.post {
+            val t = SurfaceControl.Transaction()
+            for (k in popups.hold(t, WebWindowPopups.HOLD_PAGE, on)) {
+                WindowLog.i(TAG, "window kwin $k: its popups hidden under a page overlay: dismiss")
+                andro.marchy.WebWindowSource.dismissPopups(k)
+            }
+            t.apply()
+        }
+    }
+
     /** The switcher is up: every window's layer hidden under it (main thread). */
     private var underSwitcher = false
 
@@ -1083,7 +1104,7 @@ class WebWindows(
         for (w in wins.values) if (!w.underRoot && w.container.isValid) t.setVisibility(w.container, over && w.shown)
         // N3 (§3.2): popups hang above home's buffer too (WebWindowPopups.LAYER): hidden with the windows, and closed -
         // the user left the window for the switcher, as focus leaving closes them in Plasma.
-        for (k in popups.hold(t, !(on && over))) {
+        for (k in popups.hold(t, WebWindowPopups.HOLD_SWITCHER, !(on && over))) {
             WindowLog.i(TAG, "window kwin $k: its popups hidden under the switcher: dismiss")
             andro.marchy.WebWindowSource.dismissPopups(k)
         }

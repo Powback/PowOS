@@ -189,6 +189,11 @@ class ShellBridge(
         if (webWindowsMade) webWindows.frameCommand(rest, direct)
     }
 
+    /** "w.o 1|0" over the native port: an overlay of home's page up / down ([WebWindows.overlayCommand], N3d). */
+    fun webWindowOverlay(rest: String) {
+        if (webWindowsMade) webWindows.overlayCommand(rest)
+    }
+
     /** Speech to text for the bar's mic (the Compose prompt bar's): the page gets its state as it changes. */
     private val speech = Speech(context.applicationContext) { pageName() }.also { s -> lookups.execute { s.warm() } }
 

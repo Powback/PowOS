@@ -10047,6 +10047,67 @@ async function glassFrameLayoutScene() {
   return fails;
 }
 
+/**
+ * N3d (docs/WEB_WINDOWS.md "Native-glued windows"): home's page tells the host whenever ANY of its overlays is up or
+ * down - one "w.o 1|0" from its one overlay state (state.ts overlayOpen), so a Linux popup (a layer above home's buffer)
+ * is held + dismissed under an overlay opened without a touch. Each open/close path, by its signal and by the host's
+ * events (a key's Back/Home, an edge gesture's panel): exactly one "w.o 1" on the way up, one "w.o 0" on the way down,
+ * none while one overlay hands over to another.
+ */
+async function wwOverlayHoldScene() {
+  const N = await window.__gw.mod("./apps/native.ts");
+  const S = await window.__gw.mod("./state.ts");
+  const SC = await window.__gw.mod("./screens.ts");
+  const fails = [], sent = [], log = [], had = N.native.value;
+  const port = () => {
+    const ch = new MessageChannel();
+    ch.port2.onmessage = (m) => /^w\.o /.test(String(m.data)) && sent.push(String(m.data));
+    return ch.port1;
+  };
+  // What the page sent in the next frames (and forgets it).
+  const take = async () => (await window.__gw.frames(3), sent.splice(0).join());
+  const want = (label, got, w) => (log.push(`${label}: ${got || "-"}`), got !== w && fails.push(`N3d ${label}: sent "${got}" (want "${w}")`));
+  const step = async (label, open, close) => {
+    await open();
+    want(`${label} up`, await take(), "w.o 1");
+    await close();
+    want(`${label} down`, await take(), "w.o 0");
+    if (S.overlayOpen.value) fails.push(`N3d ${label}: overlayOpen still true after it closed`);
+  };
+  const set = (sig, v) => () => void (sig.value = v);
+  const emit = (name, e = {}) => () => window.__mockEvents.emit(name, e);
+  try {
+    await window.__gw.settled();
+    emit("system.home")();
+    await take();
+    N.native.value = port();
+    want("a new port, nothing open", await take(), "");
+    await step("notification panel (Back key)", set(S.notif, true), emit("system.back"));
+    await step("edit mode (Home key)", set(S.editing, true), emit("system.home"));
+    await step("PowOS AI page", set(S.page, -1), set(S.page, 0));
+    await step("settings (host screens.open)", emit("screens.open", { name: "settings" }), () => SC.closeScreen());
+    await step("drawer (edge gesture home.panel)", emit("home.panel", { kind: "apps" }), emit("system.home"));
+    await step("presentation (topBack)", set(S.topBack, () => (S.topBack.value = null)), emit("system.back"));
+    // One overlay handing over to another: no "w.o 0" between them.
+    S.notif.value = true;
+    await window.__gw.frames(2);
+    (S.editing.value = true), (S.notif.value = false);
+    await window.__gw.frames(3);
+    S.editing.value = false;
+    want("hand-over notif -> edit mode", await take(), "w.o 1,w.o 0");
+    // A new port (page reconnect) with an overlay up hears it again.
+    S.notif.value = true;
+    await take();
+    N.native.value = port();
+    want("a new port, an overlay up", await take(), "w.o 1");
+    S.notif.value = false;
+  } finally {
+    N.native.value = had;
+  }
+  window.__wwOverlayHold = log.join("; ");
+  return fails;
+}
+
 /** K4's live glass mocked on: every "b.r"/"b.f" region set the page sends, collected; undo() puts it back. */
 async function lockGlassOn() {
   const N = await window.__gw.mod("./apps/native.ts");
@@ -17151,7 +17212,7 @@ try {
       return fails;
     })));
     // PERF5 (perf-1793474464493): no pet.overlay with the pet off, stable registry rows, the glass measure after layout.
-    for (const [name, fn, out] of [["pet-overlay-off", petOverlayOffScene, "__petOverlay"], ["stdb-rows-stable", stdbRowsStableScene, "__stdbStable"], ["app-badge-home", appBadgeScene, "__appBadge"], ["notif-dot-home", notifDotScene, "__notifDot"], ["glass-frame-layout", glassFrameLayoutScene, "__glassLayout"]])
+    for (const [name, fn, out] of [["pet-overlay-off", petOverlayOffScene, "__petOverlay"], ["stdb-rows-stable", stdbRowsStableScene, "__stdbStable"], ["app-badge-home", appBadgeScene, "__appBadge"], ["notif-dot-home", notifDotScene, "__notifDot"], ["glass-frame-layout", glassFrameLayoutScene, "__glassLayout"], ["ww-overlay-hold", wwOverlayHoldScene, "__wwOverlayHold"]])
       runs.push(open(browser, `${ORIGIN}/index.html`, name, { width: 404, height: 900 }).then((r) => whenReady(r, async () => {
         const fails = await r.page.evaluate(fn);
         console.log(`     ${name}: ${await r.page.evaluate((k) => window[k], out).catch(() => "?")}`);

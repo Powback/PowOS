@@ -92,9 +92,32 @@ class WebWindowPopupsTest {
         assertFalse(PopupPlace.visible(false, null))
         val src = File("src/main/kotlin/dev/omalauncher/shell/WebWindows.kt").readText()
         val shown = src.substringAfter("private fun rootShown(").substringBefore("\n    }\n")
-        assertTrue("the windows' hide holds their popups in the same transaction", shown.contains("popups.hold(t, !(on && over))"))
+        assertTrue("the windows' hide holds their popups in the same transaction", shown.contains("popups.hold(t, WebWindowPopups.HOLD_SWITCHER, !(on && over))"))
         assertTrue("and closes them (focus left)", shown.contains("dismissPopups(k)"))
         val layers = File("src/main/kotlin/dev/omalauncher/shell/WebWindowPopups.kt").readText()
         assertTrue(layers.contains("l.shown = PopupPlace.visible(held, p)"))
+    }
+
+    @Test
+    fun aPageOverlayHoldsAndDismissesPopupsAsTheSwitcherDoes() {
+        // N3d: two holders (switcher, page overlay); the popups show again only when the last lets go.
+        val h = PopupHolds()
+        assertTrue("the first holder hides them", h.set(WebWindowPopups.HOLD_PAGE, true))
+        assertTrue(h.held)
+        assertFalse("a second holder changes nothing (no second dismiss)", h.set(WebWindowPopups.HOLD_SWITCHER, true))
+        assertFalse("the overlay closing under the switcher keeps them hidden", h.set(WebWindowPopups.HOLD_PAGE, false))
+        assertTrue(h.held)
+        assertFalse("a repeated release is nothing", h.set(WebWindowPopups.HOLD_PAGE, false))
+        assertTrue("the last holder out shows them", h.set(WebWindowPopups.HOLD_SWITCHER, false))
+        assertFalse(h.held)
+        // The host side of "w.o": the port routes it, the windows hold + dismiss on the main thread, a reload releases.
+        val native = File("src/main/kotlin/dev/omalauncher/shell/ShellNative.kt").readText()
+        assertTrue(native.contains("\"w.o\" -> windowOverlay?.invoke(rest)"))
+        assertTrue(File("src/main/kotlin/dev/omalauncher/shell/ShellHost.kt").readText().contains("native.windowOverlay = bridge::webWindowOverlay"))
+        val src = File("src/main/kotlin/dev/omalauncher/shell/WebWindows.kt").readText()
+        val cmd = src.substringAfter("fun overlayCommand(").substringBefore("\n    }\n")
+        assertTrue(cmd.contains("popups.hold(t, WebWindowPopups.HOLD_PAGE, on)"))
+        assertTrue(cmd.contains("dismissPopups(k)"))
+        assertTrue("a reloaded page's overlay is gone", src.substringAfter("fun pageStarted(").substringBefore("\n    }\n").contains("overlayCommand(\"0\")"))
     }
 }

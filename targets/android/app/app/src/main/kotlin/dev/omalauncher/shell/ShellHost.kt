@@ -118,6 +118,7 @@ class ShellHost(
 
     init {
         native.windowFrame = bridge::webWindowFrame
+        native.windowOverlay = bridge::webWindowOverlay
         // The control centre's controller overlay, as the user left it before this process (ControllerPad.restore).
         if (mode == null && activity != null) ControllerPad.restore(activity)
         ShellIcons.init(context.applicationContext, runtime)

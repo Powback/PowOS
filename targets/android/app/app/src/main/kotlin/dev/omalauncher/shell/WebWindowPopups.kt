@@ -113,23 +113,26 @@ internal class WebWindowPopups(
 
     /**
      * Held: every popup hidden whatever its window's place ([PopupPlace.visible]) - a PowOS surface of home's own page
-     * is over the windows (the switcher: WebWindows.rootShown). docs/WEB_WINDOWS.md §3.2: popups stay below every PowOS
-     * system UI; they hang ABOVE home's buffer (over the page), so the page can't paint over them as it does over a
-     * window's body - before this, an open Steam menu floated over the switcher's cards. Into [t] (the transaction that
-     * hides the windows); returns the windows (KWin ids) whose popups were shown, for their "dismiss" (focus leaves).
+     * is over the windows. docs/WEB_WINDOWS.md §3.2: popups stay below every PowOS system UI; they hang ABOVE home's
+     * buffer (over the page), so the page can't paint over them as it does over a window's body - before this, an open
+     * Steam menu floated over the switcher's cards. Held while any holder [by] holds: [HOLD_SWITCHER] (WebWindows
+     * .rootShown, N3c) and [HOLD_PAGE] (an overlay of home's page up: "w.o 1", N3d). Into [t] (the transaction that hides
+     * the windows); returns the windows (KWin ids) whose popups were shown as the hold began, for their "dismiss" (focus
+     * leaves).
      */
     fun hold(
         t: SurfaceControl.Transaction,
+        by: String,
         on: Boolean,
     ): Set<Int> {
-        if (held == on) return emptySet()
-        val open = parents()
-        held = on
+        if (!holds.set(by, on)) return emptySet()
+        val open = if (held) parents() else emptySet()
         for (l in layers.values) place(t, l, origins[l.parent])
-        return if (on) open else emptySet()
+        return open
     }
 
-    private var held = false
+    private val holds = PopupHolds()
+    private val held get() = holds.held
 
     /** Window [parent] went: its popups with it (KWin's "popup-gone" may never come after its close). */
     fun closed(parent: Int) {
@@ -227,6 +230,26 @@ internal class WebWindowPopups(
     companion object {
         /** Over home's buffer and over a full-screen window (WebWindows.FULL_LAYER = 1 shl 20): a menu is on top. */
         const val LAYER = (1 shl 20) + 1
+
+        /** [hold]'s holders: the switcher up (N3c), an overlay of home's page up (N3d, "w.o 1"). */
+        const val HOLD_SWITCHER = "switcher"
+        const val HOLD_PAGE = "page"
+    }
+}
+
+/** Who holds the popups hidden ([WebWindowPopups.hold]): none, they show where their windows are. Pure, for the JVM tests. */
+internal class PopupHolds {
+    private val by = HashSet<String>()
+    val held get() = by.isNotEmpty()
+
+    /** [who] holds ([on]) or lets go: true when that changed [held] (the first holder in, the last one out). */
+    fun set(
+        who: String,
+        on: Boolean,
+    ): Boolean {
+        val was = held
+        if (on) by.add(who) else by.remove(who)
+        return held != was
     }
 }
 

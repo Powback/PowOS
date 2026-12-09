@@ -50,6 +50,8 @@ import android.widget.FrameLayout
  *   w.f <id> <dpr> <n> <window...>     web windows' frames and bodies, measured on the page's frame <id>: their layers
  *                                      placed on the draw that shows it, as "b.f" ([WebWindows.frameCommand])
  *   w.area <dpr> <l> <t> <r> <b>       where web windows may be (above the dock and bar) ([WebWindows.areaCommand])
+ *   w.o 1|0                            an overlay of home's page is up / down: Linux popups held hidden and dismissed
+ *                                      under it ([WebWindows.overlayCommand], N3d)
  *   w.theme <bg rgba> <fg rgba>        the web windows' native bars in the page's colours ([WebWindows.themeCommand])
  *
  * Why surfaces: a canvas in the page, however it's drawn (an OffscreenCanvas in a worker included), makes the whole
@@ -121,6 +123,9 @@ class ShellNative(
 
     /** Where "w.f" goes (ShellHost: the bridge's web windows); [direct]: it came on [Geometry], not the port. */
     @Volatile var windowFrame: ((rest: String, direct: Boolean) -> Unit)? = null
+
+    /** Where "w.o" goes (ShellHost: the bridge's web windows, [WebWindows.overlayCommand]). */
+    @Volatile var windowOverlay: ((rest: String) -> Unit)? = null
 
     /**
      * "w.f" off the main thread: the port's messages reach home's MAIN thread first (the WebView receives them there,
@@ -198,6 +203,8 @@ class ShellNative(
                 "b.rest" -> glass?.restCommand(rest)
                 // Web windows' geometry, frame-synced like "b.f" (WebWindows.frameCommand; home's page only).
                 "w.f" -> windowFrame?.invoke(rest, false)
+                // An overlay of home's page up / down: Linux popups held under it (WebWindows.overlayCommand, N3d).
+                "w.o" -> windowOverlay?.invoke(rest)
                 "b.lag" -> glass?.let { it.lag = rest.trim().toInt() }
                 "b.liquid" -> glass?.liquidCommand(rest)
                 "b.lens" -> glass?.lensCommand(rest)
