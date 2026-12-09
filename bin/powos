@@ -176,7 +176,7 @@ Layers & rollback:
 
 Packages, containers & build:
   units               What is installed/running here: owner, purpose, status, limits (check/remove/enforce)
-  terms [list|attach] Every linked host's tmux sessions; attach view-first (--write to take over)
+  terms [list|attach] Every linked host's tmux sessions; attach view-first (--write to take over); new, shell
   platform            Compose policy: check, plan, fleet, units, register, status (same adapter as pow-compose)
   containers          List containers and images
   containers run      Run a container with hard limits (--memory/--cpus/--pids-limit; phone too)

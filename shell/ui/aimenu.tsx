@@ -15,6 +15,7 @@ import { installedApps, manifestOf, moduleUrl } from "../apps/pages.ts";
 import { host as appHost } from "../apps/stdb.ts";
 import type { AgentHost } from "../types.ts";
 import { SessionRow, hostOf, hosts, localHost, sessions, sessionsOn, useSessions } from "./terms.tsx";
+import { openTermPicker } from "./termpicker.tsx";
 import { ago } from "./time.ts";
 import { HOSTS, Units } from "./units.tsx";
 import { AccountDevices } from "./aidevices.tsx";
@@ -67,6 +68,9 @@ export function AtWork() {
             {names.length > 1 && (
               <div class="ai-session-host-head muted">
                 {host || "here"} · {hostState(h, list.length)}
+                <button type="button" class="ai-host-term" aria-label={`terminal on ${host || "here"}`} onClick={() => openTermPicker(host)}>
+                  + terminal
+                </button>
               </div>
             )}
             {list.map((s) => (
@@ -89,6 +93,14 @@ function AgentsScreen({ shown }: { shown: boolean }) {
         <span class="ai-session-main">
           <span class="ai-session-task">Agents</span>
           <span class="ai-session-meta muted">what every agent is on: tree, tasks, tools, comms</span>
+        </span>
+      </button>
+      {/* The terminal picker for this host: its sessions, a new one, a plain shell (termpicker.tsx). */}
+      <button type="button" class="ai-session tile ai-term-new" onClick={() => openTermPicker(localHost())}>
+        <span class="ai-dot" />
+        <span class="ai-session-main">
+          <span class="ai-session-task">Terminal</span>
+          <span class="ai-session-meta muted">a session here, a new one, or a plain shell</span>
         </span>
       </button>
       <AtWork />

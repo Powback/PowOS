@@ -1069,6 +1069,11 @@ export interface Bridge {
     sessions(): Promise<void>;
     /** Opens a terminal on one of them. */
     attach(name: string): Promise<void>;
+    /**
+     * A new tmux session on [host] (`powos terms new`: detached, named [name] or the first free term-N): its name, null
+     * when it couldn't be made. The next "ai.sessions" lists it. ?: older hosts.
+     */
+    newSession?(host: string, name?: string): Promise<string | null>;
   };
   /**
    * Terminals: a process on a pty, by an id the page picks (views naming one id share it). Bytes are base64 both ways.

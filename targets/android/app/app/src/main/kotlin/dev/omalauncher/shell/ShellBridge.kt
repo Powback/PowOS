@@ -520,6 +520,7 @@ class ShellBridge(
             in LOOKUPS -> lookups
             in REALM -> realmIo
             "devices.findMy" -> findIo
+            "ai.newSession" -> findIo
             "voice.catalog", "voice.preview" -> findIo
             else -> null
         }
@@ -742,6 +743,7 @@ class ShellBridge(
             "ai.mailClear" -> AgentMail.readAll(context)
             "ai.sessions" -> aiSessions()
             "ai.attach" -> aiAttach(a.getString(0))
+            "ai.newSession" -> aiNewSession(a.getString(0), a.opt(1) as? String ?: "")
             "lock.unlock" -> lock?.unlock()
             // The face's corner shortcuts (LockShortcuts): what this phone has, the torch switched, the camera over the lock.
             "lock.shortcuts" -> requireNotNull(lock) { "not the lock face" }.shortcuts.state()
@@ -1882,6 +1884,23 @@ class ShellBridge(
     }
 
     /** Opens a terminal on tmux session [name] (an agent's), as the tile's picker would. */
+    /**
+     * The terminal picker's "+ new" (shell/ui/termpicker.tsx): a new detached tmux session on [host] (`powos terms new`,
+     * over that host's link for another), named [name] or the first free term-N; its name, null when it wasn't made.
+     * Off the main thread ([findIo]: another host's answer can take an ssh login).
+     */
+    private fun aiNewSession(
+        host: String,
+        name: String,
+    ): String? {
+        val ok = Regex("[A-Za-z0-9_.:-]+")
+        require(host.matches(ok)) { "bad host: $host" }
+        require(name.isEmpty() || name.matches(ok)) { "bad session name: $name" }
+        val out = ArrayList<String>()
+        val code = Guest.runOwn("powos terms new '$host'${if (name.isEmpty()) "" else " '$name'"} 2>/dev/null") { out += it.trim() }
+        return out.lastOrNull { it.matches(ok) }.takeIf { code == 0 }
+    }
+
     private fun aiAttach(name: String) {
         require(name.matches(Regex("[A-Za-z0-9_.:-]+"))) { "bad session name: $name" }
         runtime.terminal("tmux attach -t '$name'", name)

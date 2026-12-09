@@ -5,6 +5,7 @@
  * the phone, so the shell still runs.
  */
 import type {
+  AgentSession,
   ApiActionRef,
   Automation,
   SystemToolResult,
@@ -246,6 +247,7 @@ function native(host: NonNullable<Window["PowosHost"]>): Bridge {
       mailClear: () => call("ai.mailClear"),
       sessions: () => call("ai.sessions"),
       attach: (name) => call("ai.attach", name),
+      newSession: (host, name) => call<string | null>("ai.newSession", host, name ?? ""),
     },
     term: {
       open: (id, owner, command, cols, rows, restart) =>
@@ -545,6 +547,8 @@ function mock(): Bridge {
   const events = new Events();
   // Dev tools (dev/shots.mjs, a desktop browser's console): host events emitted by hand - __mockEvents.emit(name, e).
   (window as unknown as { __mockEvents: Events }).__mockEvents = events;
+  /** The sessions ai.newSession made (listed after the sample ones). */
+  const mockMade: AgentSession[] = [];
   const names = [
     "Brave",
     "Calculator",
@@ -927,7 +931,7 @@ function mock(): Bridge {
           },
         ];
       },
-      // Two agents: one working (a spinner in its title, as Claude Code shows), one waiting.
+      // Two agents: one working (a spinner in its title, as Claude Code shows), one waiting; then the ones newSession made.
       sessions: async () => {
         const now = Math.floor(Date.now() / 1000);
         events.emit("ai.sessions", [
@@ -955,9 +959,21 @@ function mock(): Bridge {
             path: "/home/powos",
             command: "bash",
           },
+          ...mockMade,
         ]);
       },
       attach: async (name) => console.log("[mock] attach", name),
+      // `powos terms new`: the first free term-N (or [name]), a shell in it; a name in use is refused.
+      newSession: async (host, name) => {
+        const taken = new Set(["launcher", "spec-llm", "main", ...mockMade.map((s) => s.name)]);
+        if (name && taken.has(name)) return null;
+        let n = 1;
+        while (taken.has(n === 1 ? "term" : `term-${n}`)) n++;
+        const made = name || (n === 1 ? "term" : `term-${n}`);
+        const local = host === "local" || host === "phone";
+        mockMade.push({ name: made, activity: Math.floor(Date.now() / 1000), attached: false, title: "powos@localhost:~", path: "/home/powos", command: "bash", ...(local ? {} : { host }) });
+        return made;
+      },
     },
     term: mockTerm(events),
     clipboard: {

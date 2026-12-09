@@ -24,6 +24,7 @@ import { DockOutGhost } from "./dockout.tsx";
 import { buttonSlot, carriedApp, shownLess, slotPast } from "./dockdrop.ts";
 import { ScreenPanel } from "./screen.tsx";
 import { SessionScreen } from "./session.tsx";
+import { TermPicker } from "./termpicker.tsx";
 import { AppScreen } from "./appscreen.tsx";
 import { RemoteScreen } from "./remote.tsx";
 import { HdmiInScreen } from "./hdmiin.tsx";
@@ -901,6 +902,7 @@ export function Home() {
       <Pet />
       {/* Outside home: its touches never reach home's swipes. */}
       <ScreenPanel />
+      <TermPicker />
       <SessionScreen />
       <AppScreen />
       <HdmiInScreen />

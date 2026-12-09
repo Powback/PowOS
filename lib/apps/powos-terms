@@ -19,6 +19,10 @@
                                        send-keys -H, its size as refresh-client -C. This terminal goes raw first (no
                                        echo of the commands, no CR added). Without --write the client is read-only and
                                        never sizes the window (attach -f read-only,ignore-size): it can read, not type.
+  powos terms new <host> [name]        a new tmux session there (detached, a login shell in it), named [name] or the
+                                       first free "term", "term-2", ...; prints its name. A name in use is refused.
+  powos terms shell <host>             a plain shell there, no tmux: this host's login shell, another's over its link
+                                       (ssh -t). Gone when this terminal closes.
   powos terms hosts                    the links: host name and how it's reached.
 
 Transport per host: this host's tmux directly; a linked host over the ssh link the host already has (BatchMode, its
@@ -364,6 +368,61 @@ def cmd_attach(args):
     os.execvp("ssh", SSH[:1] + ["-t"] + SSH[1:] + [target, REMOTE_PATH + "exec " + " ".join(shlex.quote(a) for a in tmux)])
 
 
+def link_of(host):
+    """(local, ssh target) of [host]; an unknown host dies."""
+    local = host in (this_host(), "local")
+    target = None if local else dict(links()).get(host)
+    if not local and not target:
+        die(f"no link to {host} (powos terms hosts)")
+    return local, target
+
+
+def free_name(taken):
+    """The first of term, term-2, term-3, ... that no session on the host has."""
+    n = 1
+    while (name := "term" if n == 1 else f"term-{n}") in taken:
+        n += 1
+    return name
+
+
+def cmd_new(args):
+    if len(args) not in (1, 2):
+        die("usage: powos terms new <host> [name]")
+    host = args[0]
+    name = args[1] if len(args) == 2 else None
+    if name is not None and not NAME.match(name):
+        die(f"bad session name: {name}")
+    local, target = link_of(host)
+    got = read_local() if local else read_remote(host, target)
+    if not got["ok"]:
+        die(got["error"] or f"{host}: tmux didn't answer", 1)
+    taken = {s["name"] for s in got["sessions"]}
+    if name in taken:
+        die(f"{host} already has a session {name}", 1)
+    name = name or free_name(taken)
+    tmux = ["tmux", "-u", "new-session", "-d", "-s", name]
+    argv = tmux if local else remote_cmd(target, " ".join(shlex.quote(a) for a in tmux))
+    try:
+        r = subprocess.run(argv, capture_output=True, text=True, timeout=12, stdin=subprocess.DEVNULL)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        die(f"{host}: {str(e)[:160]}", 1)
+    if r.returncode != 0:
+        die(f"{host}: {r.stderr.strip()[:160] or 'tmux new-session failed'}", 1)
+    print(name)
+
+
+def cmd_shell(args):
+    if len(args) != 1:
+        die("usage: powos terms shell <host>")
+    local, target = link_of(args[0])
+    if local:
+        sh = os.environ.get("SHELL") or "/bin/bash"
+        os.execvp(sh, ["-" + os.path.basename(sh)])
+    os.makedirs(CONTROL_DIR, mode=0o700, exist_ok=True)
+    # No command: the far side's login shell, on a tty.
+    os.execvp("ssh", SSH[:1] + ["-t"] + SSH[1:] + [target])
+
+
 def cmd_hosts(_):
     print(f"{this_host()}  local")
     for name, target in links():
@@ -386,7 +445,7 @@ def main():
             except OSError:
                 pass
         return
-    cmds = {"list": cmd_list, "ls": cmd_list, "attach": cmd_attach, "hosts": cmd_hosts}
+    cmds = {"list": cmd_list, "ls": cmd_list, "attach": cmd_attach, "new": cmd_new, "shell": cmd_shell, "hosts": cmd_hosts}
     if a[0] not in cmds:
         die(f"unknown command: {a[0]} (powos terms help)")
     cmds[a[0]](a[1:])

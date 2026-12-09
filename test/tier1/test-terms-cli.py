@@ -3,8 +3,9 @@
 
 A stand-in `tmux` and `ssh` on PATH play this host's and the linked host's tmux: list parses both, marks agents,
 serves a linked host from its cache and refreshes it in the background, keeps the last list when the link is down;
-attach is a read-only client unless --write, over the link for another host, a control-mode client with --control; bad names are refused; `powos help`
-names it.
+attach is a read-only client unless --write, over the link for another host, a control-mode client with --control; new makes a
+detached session (the first free term-N, or a given name; a name in use refused), over the link for another host; bad
+names are refused; `powos help` names it.
 
 Usage:  python3 test/tier1/test-terms-cli.py
 """
@@ -129,6 +130,29 @@ r = run("attach", "mac", "x;rm -rf /")
 check("bad session name refused", r.returncode == 2 and "bad session name" in r.stderr)
 r = run("attach", "nowhere", "7")
 check("unknown host refused", r.returncode == 2 and "no link" in r.stderr)
+
+print("== new ==")
+open(LOG, "w").close()
+r = run("new", "phone")
+check("new without a name: the first free one, a detached tmux session, its name printed",
+      r.returncode == 0 and r.stdout.strip() == "term" and "tmux -u new-session -d -s term" in calls())
+open(LOG, "w").close()
+r = run("new", "local", "work")
+check("new with a name: that name", r.returncode == 0 and r.stdout.strip() == "work" and "new-session -d -s work" in calls())
+open(LOG, "w").close()
+r = run("new", "phone", "main")
+check("new with a name in use: refused, nothing made", r.returncode == 1 and "already has" in r.stderr and "new-session" not in calls())
+open(LOG, "w").close()
+r = run("new", "mac")
+c = calls()
+check("new on mac: over ssh, tmux new-session there", r.returncode == 0 and r.stdout.strip() == "term"
+      and c.count("ssh ") == 2 and "tmux -u new-session -d -s term" in c)
+r = run("new", "phone", "x;y")
+check("new: bad name refused", r.returncode == 2 and "bad session name" in r.stderr)
+r = run("new", "nowhere")
+check("new: unknown host refused", r.returncode == 2 and "no link" in r.stderr)
+r = run("new", "mac", SSH_DOWN="1")
+check("new: host down says so", r.returncode == 1 and "unreachable" in r.stderr)
 
 print("== help ==")
 r = subprocess.run(["bash", os.path.join(ROOT, "bin", "powos"), "help"], capture_output=True, text=True, timeout=60)

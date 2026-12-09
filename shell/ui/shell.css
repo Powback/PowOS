@@ -2113,6 +2113,23 @@ html:root .ai-board .tile { background: none; box-shadow: none; }
 .ai-session-host { display: flex; flex-direction: column; gap: 6px; }
 .ai-session-host + .ai-session-host { margin-top: 10px; }
 .ai-session-host-head { font-size: var(--text-small); padding: 0 4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A host line's way to its terminal picker (termpicker.tsx), at the line's end. */
+.ai-host-term { font: var(--text-small) var(--font-body); color: var(--accent-text); background: none; border: 0; padding: 4px 0 4px 10px; float: right; }
+/*
+ * The terminal picker (termpicker.tsx): a frosted sheet at the foot of the screen - the menus' material (.tile.sheet.pop),
+ * opaque over the page (§2) - its scrim taking the touches outside it. The session list scrolls when it's longer.
+ */
+.term-picker-scrim { z-index: 45; }
+.term-picker.tile {
+  position: fixed; left: var(--edge); right: var(--edge); bottom: calc(var(--edge) + env(safe-area-inset-bottom, 0px));
+  max-height: 70vh; display: flex; flex-direction: column; gap: 8px; box-sizing: border-box; padding: 10px var(--edge) var(--edge);
+  --glass-blur-native: var(--backdrop-blur-native); background: var(--menu-tint);
+  animation: wsheet-in var(--spring-fast-ms) var(--spring-fast) both;
+}
+.term-picker-list { min-height: 0; overflow-y: auto; overscroll-behavior: contain; display: flex; flex-direction: column; gap: 6px; }
+.term-picker-empty { font-size: var(--text-small); padding: 4px; }
+.term-picker-note { font-size: var(--text-small); color: var(--status-needs); }
+
 .ai-session-agent { color: var(--accent-text); }
 /* A device card's terminals (Devices: terms.tsx HostSessions), under its name, open or folded. */
 .ai-host-terms { display: flex; flex-direction: column; padding: 4px 8px 2px; }

@@ -60,7 +60,7 @@ export function SessionScreen() {
   }, [s?.closing]);
   // Taken over: a control session's same tmux client turns read-write (no second client, the scrollback kept).
   useEffect(() => {
-    if (s?.write && !s.closing && control()) takeOverTerminal(id(s));
+    if (s?.write && !s.plain && !s.closing && control()) takeOverTerminal(id(s));
   }, [s?.write, s?.name]);
   if (!s) return null;
   return (
@@ -101,7 +101,7 @@ function TakeOver() {
 
 type Opened = NonNullable<typeof sessionView.value>;
 
-const id = (s: Opened) => `at-work:${s.host ?? "local"}:${s.name}`;
+const id = (s: Opened) => `at-work:${s.host ?? "local"}:${s.plain ? "#shell" : s.name}`;
 
 /**
  * Where xterm draws (the page's own terminal), every host's session is a tmux control client (`powos terms attach
@@ -117,6 +117,7 @@ const control = xtermDraws;
 
 const command = (s: Opened) => {
   const host = s.local || !s.host ? "local" : s.host;
+  if (s.plain) return `powos terms shell '${host}'`;
   if (control()) return `powos terms attach '${host}' '${s.name}' --control`;
   return !s.write
     ? `powos terms attach '${host}' '${s.name}'`

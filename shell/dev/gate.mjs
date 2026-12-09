@@ -1202,6 +1202,85 @@ async function termTakeOverKeysCheck() {
 }
 
 /**
+ * The terminal picker (ui/termpicker.tsx), opened (termPickerOpen: this host's sessions listed, then a screenshot): "+ new" (ai.newSession: `powos terms new`) landing in
+ * the new session taken over on its control client, and "Plain shell" (`powos terms shell`, no tmux).
+ */
+async function termPickerOpen() {
+  const G = window.__gw;
+  const P = await G.mod("./ui/termpicker.tsx");
+  P.openTermPicker("");
+  const n = () => document.querySelectorAll(".term-picker .ai-session[data-term]").length;
+  await G.until(() => n() >= 3, 4000);
+  const fails = n() >= 3 ? [] : [`the picker listed ${n()} sessions (the mock's 3)`];
+  for (const want of [".term-picker-new", ".term-picker-plain"])
+    if (!document.querySelector(want)) fails.push(`no ${want} in the picker`);
+  await new Promise((r) => setTimeout(r, 300));
+  return fails;
+}
+
+/** term.open / term.write per terminal id from now: the commands opened, the control lines written; restore() ends it. */
+function termSpy(powos) {
+  const { open, write } = powos.term;
+  const opens = {};
+  const cmds = {};
+  const add = (m, i, v) => (m[i] = m[i] || []).push(...v);
+  powos.term.open = (i, ...a) => (add(opens, i, [a[1]]), open(i, ...a));
+  powos.term.write = (i, d) => (add(cmds, i, atob(d).split("\n").filter(Boolean)), write(i, d));
+  return { opens: (i) => opens[i] || [], cmds: (i) => cmds[i] || [], restore: () => Object.assign(powos.term, { open, write }) };
+}
+
+/** The picker's "+ new": the new session (term) open, its one control client taken over (switch-client -r), the picker gone. */
+async function termPickerNew(G, S, spy) {
+  const id = "at-work:local:term";
+  document.querySelector(".term-picker-new").click();
+  await G.until(() => spy.cmds(id).includes("switch-client -r"), 4000);
+  const v = S.sessionView.value || {};
+  return [
+    [v.name === "term", `"+ new" opened ${JSON.stringify(v.name)} (the new session, term)`],
+    [v.write, `"+ new" opened it view-only (the user's own new shell has its keys)`],
+    [!document.querySelector(".term-picker"), "the picker stayed over the new session"],
+    [/terms attach 'local' 'term' --control$/.test(String(spy.opens(id)[0])), `the new session ran ${JSON.stringify(spy.opens(id))} (its control client)`],
+    [spy.cmds(id).includes("switch-client -r"), `the new session's client sent ${JSON.stringify(spy.cmds(id))} (taken over: switch-client -r)`],
+    [spy.opens(id).length === 1, `the new session opened ${spy.opens(id).length} clients (one)`],
+  ].filter(([ok]) => !ok).map(([, m]) => m);
+}
+
+/** The picker's "Plain shell": `powos terms shell 'local'` (no tmux), its keys from the start (no take over). */
+async function termPickerPlain(G, S, spy) {
+  const id = "at-work:local:#shell";
+  document.querySelector(".term-picker-plain").click();
+  await G.until(() => spy.opens(id).length, 4000);
+  return [
+    [S.sessionView.value?.plain, "Plain shell opened no plain shell"],
+    [spy.opens(id)[0] === "powos terms shell 'local'", `Plain shell ran ${JSON.stringify(spy.opens(id))} (powos terms shell 'local')`],
+    [!document.querySelector(".session-mode:not(.taken)"), "a plain shell offered 'take over' (it has its keys)"],
+  ].filter(([ok]) => !ok).map(([, m]) => m);
+}
+
+async function termPickerCheck() {
+  const G = window.__gw;
+  const S = await G.mod("./state.ts");
+  const P = await G.mod("./ui/termpicker.tsx");
+  const { powos } = await G.mod("./bridge.ts");
+  const spy = window.__tpkSpy(powos);
+  const closed = async () => {
+    S.closeSession();
+    return (await G.until(() => !S.sessionView.value, 4000)) ? [] : ["the session screen never closed"];
+  };
+  try {
+    const fails = [...(await window.__tpkNew(G, S, spy)), ...(await closed())];
+    // Listed now (the next list has it), then a plain shell from the same picker.
+    P.openTermPicker("");
+    if (!(await G.until(() => document.querySelector('.term-picker .ai-session[data-term$=":term"]'), 6000))) fails.push("the picker didn't list the new session term");
+    fails.push(...(await window.__tpkPlain(G, S, spy)), ...(await closed()));
+    return fails;
+  } finally {
+    spy.restore();
+    P.termPicker.value = null;
+  }
+}
+
+/**
  * In the page, at the phone's devicePixelRatio (2.7625): a session's text as crisp as PowTerm's (the user 11-07,
  * "still broken": "no powterm is perfect the one we have suuuucks"). Termux's TerminalRenderer draws straight into the
  * view's device pixels; xterm's WebGL canvas is composited by Chromium, so it is only as sharp as PowTerm's when its
@@ -17238,6 +17317,19 @@ try {
         whenReady(r, async () => {
           await r.page.evaluate(`window.__tmuxFake = ${tmuxFake}; window.tmuxDiff = ${tmuxDiff}`);
           return r.page.evaluate(termTakeoverSameClientCheck);
+        }),
+      ),
+    );
+  // The terminal picker (ui/termpicker.tsx): a host's sessions, "+ new" into a new session, a plain shell.
+  if (process.env.SHELL_PAGES !== "0")
+    runs.push(
+      open(browser, `${ORIGIN}/index.html`, "term-picker", { width: 404, height: 900 }).then((r) =>
+        whenReady(r, async () => {
+          await r.page.evaluate(`window.__tpkSpy = ${termSpy}; window.__tpkNew = ${termPickerNew}; window.__tpkPlain = ${termPickerPlain}`);
+          const listed = await r.page.evaluate(termPickerOpen);
+          if (listed.length) return listed;
+          await r.page.screenshot({ path: "/cache/term-picker.png" }).catch(() => {});
+          return r.page.evaluate(termPickerCheck);
         }),
       ),
     );

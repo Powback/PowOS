@@ -174,6 +174,8 @@ export const sessionView = signal<{
   agent?: boolean;
   /** Taken over: keys reach the session. Every session opens view-only (a read-only tmux client) until then. */
   write?: boolean;
+  /** A plain shell on the host, no tmux (`powos terms shell`, the terminal picker's): its keys from the start. */
+  plain?: boolean;
   task?: string;
   from: DOMRect | null;
   card: HTMLElement | null;
@@ -192,6 +194,12 @@ export function openSession(
 ) {
   if (!/^[A-Za-z0-9_.:-]+$/.test(name) || (at.host && !/^[A-Za-z0-9_.:-]+$/.test(at.host))) return;
   sessionView.value = { name, task, ...at, write: false, card, from: card?.getBoundingClientRect() ?? null };
+}
+
+/** A plain shell on [host] (no tmux: gone when it closes), from the terminal picker (termpicker.tsx). */
+export function openShell(host: string, local: boolean) {
+  if (!/^[A-Za-z0-9_.:-]+$/.test(host)) return;
+  sessionView.value = { name: "shell", host, local, plain: true, write: true, card: null, from: null };
 }
 
 /** The open session's keys to the user (a read-write client in place of the read-only one). */
