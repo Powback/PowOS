@@ -38,13 +38,9 @@ x() { echo $(( W * $1 / 1000 )); }; y() { echo $(( H * $1 / 1000 )); }
 
 step "lock face"
 # Android's keyguard (its window is "NotificationShade" - not named lock) behind PowOS's face: while it shows, the
-# screen dozes after ~10 s, so dismiss it first (no PIN: wm dismiss-keyguard), then swipe PowOS's face if it's up.
-kg() { sh_ "dumpsys window policy | grep -m1 -E \"mIsShowing=\""; }
-if kg | grep -q true; then
-  sh_ "wm dismiss-keyguard"; sleep 1.5
-  kg | grep -q true && { sh_ "input swipe $(x 500) $(y 900) $(x 500) $(y 250) 300"; sleep 1.5; }
-  kg | grep -q true && { shot lock-still-showing; echo "ENV: the keyguard didn't go (a PIN?) - stopping"; exit 5; }
-fi
+# screen dozes after ~10 s, so dismiss it first (keyguard_off, window-lock.sh: a swipe lock only - a PIN keyguard is
+# never dismissed, exit 3), then swipe PowOS's face if it's up.
+keyguard_off "$W" "$H" || { shot lock-still-showing; echo "ENV: the keyguard didn't go - stopping"; exit 5; }
 if sh_ "dumpsys window | grep -m1 mCurrentFocus" | grep -qi "PowosLock"; then sh_ "input swipe $(x 500) $(y 900) $(x 500) $(y 250) 300"; sleep 1.5; fi
 chk lock
 step "home: merged tiles"; sh_ "am start -W -a android.intent.action.MAIN -c android.intent.category.HOME >/dev/null"; sleep 1.5; chk home

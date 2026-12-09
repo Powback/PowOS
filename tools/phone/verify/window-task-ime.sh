@@ -57,10 +57,7 @@ I0=$(irq)
 chk() { [ "$(irq)" = "$I0" ] || { log "STOP: a real touch at $1 - restoring"; exit 3; }; }
 s=$(sh_ "dumpsys power | sed -n s/.*mWakefulness=//p | head -1")
 [ "$s" = Awake ] || { log "the screen is $s - not woken (rule); nothing done"; exit 3; }
-if sh_ "dumpsys window policy | grep -m1 mIsShowing=" | grep -q true; then
-  sh_ "wm dismiss-keyguard"; sleep 1.5
-  sh_ "dumpsys window policy | grep -m1 mIsShowing=" | grep -q true && { WHY="ENV: the keyguard is up"; echo "$WHY"; exit 5; }
-fi
+keyguard_off || { WHY="ENV: the keyguard is up"; echo "$WHY"; exit 5; }   # window-lock.sh: never on a PIN keyguard (exit 3)
 
 # 1. Deployed? Not now?
 # The caps list is one QStringLiteral: UTF-16 in the binary, so a plain grep never found "window-ime" (11-10 04:13: a

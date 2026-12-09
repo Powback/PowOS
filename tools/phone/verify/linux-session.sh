@@ -66,7 +66,7 @@ rm -f /var/tmp/linux-session.raw" > "$OUT/h.sh"; "$T/root.sh" "$OUT/h.sh" 2>/dev
 }
 home() {
   sh_ "cmd device_state state 3"; sleep 2
-  if sh_ "dumpsys window policy | grep -m1 mIsShowing=" | grep -q true; then sh_ "wm dismiss-keyguard"; sleep 1.5; fi
+  keyguard_off   # window-lock.sh: never on a PIN keyguard (exit 3)
   sh_ "am start -W -a android.intent.action.MAIN -c android.intent.category.HOME >/dev/null"; sleep 2; chk "$1"
 }
 

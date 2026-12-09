@@ -117,7 +117,7 @@ s=$(sh_ "dumpsys power | sed -n s/.*mWakefulness=//p | head -1")
 for p in kate dolphin; do [ -n "$(us "pgrep -x $p" | tail -1)" ] && { echo "$p already runs (maybe the user's): not now"; exit 3; }; done
 GAME_GATE_PREFIX=""; . "$(dirname "$0")/game-lib.sh"; game_gate   # one test for every check (game-lib.sh)
 sh_ "cmd device_state state 3"; sleep 3; chk unfold
-if sh_ "dumpsys window policy | grep -m1 mIsShowing=" | grep -q true; then sh_ "wm dismiss-keyguard"; sleep 1.5; fi
+keyguard_off   # window-lock.sh: never on a PIN keyguard (exit 3)
 . "$here/kwin-up.sh"
 kwin_up "$KWIN_MIN"; chk kwin
 sh_ "am start -W -a android.intent.action.MAIN -c android.intent.category.HOME >/dev/null"; sleep 3; chk home
