@@ -5,7 +5,7 @@
 # Why (2026-10-31): web windows shipped as empty frames twice in one night with every headless gate green. This is the
 # device check the ship service runs after a ship that touches window files (tools/phone/ship.sh window_gate).
 #   tools/phone/verify/window-render.sh        exit 0 PASS, 1 FAIL, 2 SKIP (user active / folded / phone not free)
-#   tools/phone/verify/window-render.sh --hidden   exit 0 PASS, 1 FAIL (timeout included), never a skip: the ship gate's
+#   tools/phone/verify/window-render.sh --hidden   exit 0 PASS, 1 FAIL (a timeout on an awake phone included), never a skip: the ship gate's
 #                                                  run - the host path on a display nobody sees (see hidden() below)
 #   tools/phone/verify/window-render.sh --hidden --hold S   the same, its display kept up S s after content+tap pass
 #                                                  (ship.sh runs render_watch across it; see hold below)
@@ -81,11 +81,20 @@ if [ -f "$here/../su-quote.sh" ]; then . "$here/../su-quote.sh"; else . "$T/su-q
 if [ -f "$here/window-lock.sh" ]; then . "$here/window-lock.sh"; else . "$T/verify/window-lock.sh"; fi
 sh_() { mt "${SH_T:-60}" "$A" shell "$(su_q "$*")" </dev/null 2>/dev/null | tr -d '\r'; }
 # asleep: true when the phone's power state isn't Awake (Dozing/Asleep/Dreaming); WAKE is that state. Read-only
-# (dumpsys power) - it never wakes the screen. Unreadable (no answer) counts as awake: the step is judged as before.
-asleep() { WAKE=$(mt "${SH_T:-60}" "$A" shell "dumpsys power | grep -m1 mWakefulness=" </dev/null 2>/dev/null | tr -d '\r ' | cut -d= -f2); [ -n "$WAKE" ] && [ "$WAKE" != Awake ] && return 0
+# (dumpsys power) - it never wakes the screen. Unreadable (both reads gave no answer) returns 1 with WAKE_UNREAD=1:
+# not_judgeable (below) counts that as not judgeable - a verdict needs a phone READ as Awake and unlocked.
+asleep() { local kg; WAKE_UNREAD=
+  WAKE=$(mt "${SH_T:-60}" "$A" shell "dumpsys power | grep -m1 mWakefulness=" </dev/null 2>/dev/null | tr -d '\r ' | cut -d= -f2); [ -n "$WAKE" ] && [ "$WAKE" != Awake ] && return 0
   # Locked counts as asleep: the test display is in the default display group since 63cdfdb9, so it follows the
   # keyguard and draws no app (11-01 04:18: 16 colours, flat, the phone woken by keys but still on its swipe lock).
-  mt "${SH_T:-60}" "$A" shell "dumpsys window | grep -m1 isKeyguardShowing" </dev/null 2>/dev/null | grep -q "isKeyguardShowing=true" && { WAKE=locked; return 0; }; return 1; }
+  kg=$(mt "${SH_T:-60}" "$A" shell "dumpsys window | grep -m1 isKeyguardShowing" </dev/null 2>/dev/null | tr -d '\r')
+  case $kg in *isKeyguardShowing=true*) WAKE=locked; return 0 ;; esac
+  [ -z "$WAKE" ] && [ -z "$kg" ] && WAKE_UNREAD=1
+  return 1; }
+# not_judgeable: the phone isn't Awake+unlocked, or its state can't be read (WAKE says which). 12-09 19:44 (03a2f1c65):
+# the start read Dozing + PIN lock (not woken), a re-read then came back as "awake", the hidden check ran on the dozing,
+# locked phone, timed out at 210 s and was recorded WINDOWS BROKEN. An unreadable state is never judged as awake.
+not_judgeable() { asleep && return 0; [ -n "$WAKE_UNREAD" ] || return 1; WAKE="unreadable (dumpsys power/window gave no answer)"; return 0; }
 UNQ='import json,sys
 s=sys.stdin.read().strip()
 try:
@@ -144,7 +153,7 @@ shot() {   # shot NAME: raw screencap gzipped on the phone -> $OUT/NAME.raw.gz
 # removed), the display released and the helper ended (its stdin closed: it releases what's left and exits; a holder
 # that keeps stdin open ends by itself after WR_HOLD_S (default WR_TIMEOUT_S + 60, plus the hold: never before the
 # check's own deadline), so a killed check leaves nothing either; every write to its stdin is fput's, never blocking). Exit 0 PASS, 1 FAIL;
-# the whole run is bounded by WR_TIMEOUT_S (210: the Linux step adds up to ~50 s; plus the hold): a timeout is a FAIL. Shots in WR_OUT/<stamp>/.
+# the whole run is bounded by WR_TIMEOUT_S (210: the Linux step adds up to ~50 s; plus the hold): a timeout on an awake, unlocked phone is a FAIL; asleep, locked or unreadable then: NOT JUDGED (htimeout). Shots in WR_OUT/<stamp>/.
 # --hold S (HOLD): after content+tap pass, the PASS line is logged at once (ship.sh window_gate waits for it, then runs
 # its passive render_watch) and the display stays up S s with the check app on it: every ~5 s its content is measured again
 # and logged to the phone's logcat (tag PowosWrHidden: "hold display D ..." - the helper's display geometry first),
@@ -174,20 +183,25 @@ hidden() {
   # then). Else (the user active, a game, no idle reading): never woken, the check stays NOT JUDGED and ship.sh waits as
   # before (WINDOW_WAIT_MAX_S). 12-02: its own 600 s rule held every APK ship 68-78 min push->installed while the
   # phone dozed between the user's touches, then shipped it unchecked; the queue wakes the same phone after 120 s.
-  WOKE= WI0=
+  # NJ0: the state wake_if_idle saw and left alone (not woken / not unlocked) - the start is NOT JUDGED on it, never
+  # on a re-read (12-09 03a2f1c65: the re-read said awake, the check ran on the dozing PIN-locked phone -> false FAIL).
+  WOKE= WI0= NJ0=
   wake_if_idle() {
     local need=${WR_WAKE_IDLE_S:-${QUEUE_IDLE_S:-120}} i
     [ "$need" -gt 0 ] 2>/dev/null || return 0
-    if asleep && [ "$WAKE" = locked ]; then
+    # One state read decides (a second read that comes back empty was taken as awake - 12-09 03a2f1c65).
+    local sl=1; asleep && sl=0
+    if [ $sl = 1 ] && [ -n "$WAKE_UNREAD" ]; then NJ0="unreadable (dumpsys power/window gave no answer)"; log "start: the phone's state is $NJ0 - not woken"; return 0; fi
+    if [ $sl = 0 ] && [ "$WAKE" = locked ]; then
       # Awake on its swipe lock (the verify queue's woken window, an earlier attempt's wake): nobody on it for need s and
       # no game -> unlocked here (12-04 19:13: "locked, idle 973 s - not woken: the screen is on" -> NOT JUDGED).
       i=$("$T/idle.sh" 2>/dev/null | sed -n 's/^idle=\([0-9]*\) .*/\1/p')
-      if [ -z "$i" ] || [ "$i" -lt "$need" ]; then log "start: the phone is locked, idle ${i:-?} s - not unlocked (touched in the last $need s)"; return 0; fi
-      if [ -n "$("$A" shell "pgrep -f '[r]eaper SteamLaunch'" </dev/null 2>/dev/null | tr -d '\r')" ]; then log "start: the phone is locked and a game is running - not unlocked"; return 0; fi
+      if [ -z "$i" ] || [ "$i" -lt "$need" ]; then log "start: the phone is locked, idle ${i:-?} s - not unlocked (touched in the last $need s)"; NJ0=locked; return 0; fi
+      if [ -n "$("$A" shell "pgrep -f '[r]eaper SteamLaunch'" </dev/null 2>/dev/null | tr -d '\r')" ]; then log "start: the phone is locked and a game is running - not unlocked"; NJ0=locked; return 0; fi
       log "start: the screen is on, locked, the user idle $i s - unlocking it for the check: $(unlock)"
       WOKE=1; WI0=$(irq); return 0
     fi
-    if ! asleep; then
+    if [ $sl = 1 ]; then
       # Awake but nobody on it for >= need s (an earlier attempt's wake, or a screen left on): this check keeps it awake
       # like one it woke - else the 30 s screen timeout locks it mid-hold (11-11 22:04, f743cdcb: content + tap PASS,
       # then "hold 10 s: the phone is locked" -> NOT JUDGED, every retry). A touch still hands it back (keep_awake).
@@ -195,7 +209,7 @@ hidden() {
       [ -n "$i" ] && [ "$i" -ge "$need" ] && { WOKE=1; WI0=$(irq); log "start: awake and idle $i s - kept awake through the check"; }
       return 0
     fi
-    if ! wl_may_wake "$T" "$need" "" game; then log "start: the phone is $WAKE, idle ${WL_IDLE:-?} s - not woken: $WL_WHY"; return 0; fi
+    if ! wl_may_wake "$T" "$need" "" game; then log "start: the phone is $WAKE, idle ${WL_IDLE:-?} s - not woken: $WL_WHY"; NJ0=$WAKE; return 0; fi
     i=$WL_IDLE
     # The wake's own panel resume moves the touch IRQs (no finger): the baseline is read once it has settled, and the
     # wake is marked as the tools' own for idle.sh's watcher (powos-selfinput) - else the wake read as the user (11-07).
@@ -218,12 +232,12 @@ hidden() {
   # A phone this check woke that reads locked gets one more unlock wait before NOT JUDGED (the keyguard came back, or
   # the first dismiss was still being applied).
   awake_or_nj() { keep_awake; if asleep && [ -n "$WOKE" ] && [ "$WAKE" = locked ]; then log "$1: locked - unlocking again: $(unlock)"; fi
-    asleep && hnj "$1"; return 0; }
+    not_judgeable && hnj "$1"; return 0; }
   # A failed step on a phone that fell asleep is not a window fault (10-31 a4dcb83b: the tap "changed nothing", Dozing).
   # A phone that left adb (VPN dropped, out of range) is not a window verdict (11-11 17:25: 93d0ab881 mailed WINDOWS
   # BROKEN for "no phone (adb get-state)"): NOT JUDGED, ship.sh keeps the request and retries.
   no_phone() { "$A" get-state >/dev/null 2>&1 && return 1; log "$1: no phone (adb get-state) - not judged"; hclean; log "window-render: NOT JUDGED (no phone: adb unreachable) - $OUT"; exit 2; }
-  hfail() { no_phone "FAIL ($*)"; asleep && hnj "FAIL ($*) while asleep"; log "FAIL: $*"; hclean; log "window-render: FAIL (hidden: $*) - $OUT"; exit 1; }
+  hfail() { no_phone "FAIL ($*)"; not_judgeable && hnj "FAIL ($*) while not awake"; log "FAIL: $*"; hclean; log "window-render: FAIL (hidden: $*) - $OUT"; exit 1; }
   # fput MSG: one line to the helper's stdin, never blocking (fifo_put_cmd); prints sent or gone.
   fput() { sh_ "$(fifo_put_cmd "$dir" "$*")"; }
   # hclean: bounded as a whole - every phone call SH_T=15 s, and the run KILLed after WR_CLEAN_S (90) s whatever hangs
@@ -309,12 +323,22 @@ except Exception: print('')"; }
   trap 'hclean' EXIT
   # A timeout while the phone sleeps is the sleep, not the windows (10-31 17:57, 1943e3e5: an adb su call hung with the
   # phone Dozing after passing the start check) - NOT JUDGED like every other asleep path.
-  trap '"$A" get-state >/dev/null 2>&1 || { log "window-render: NOT JUDGED (no phone: adb unreachable; timed out) - $OUT"; hclean; exit 2; }; if asleep; then log "window-render: NOT JUDGED (the phone is $WAKE; timed out after ${WR_TIMEOUT_S:-210} s) - $OUT"; hclean; exit 2; fi; log "FAIL: timeout (${WR_TIMEOUT_S:-210} s)"; hclean; log "window-render: FAIL (hidden: timeout) - $OUT"; exit 1' TERM INT
+  # htimeout: the watchdog's TERM. Runs once (a second TERM - ship.sh's own deadline - is ignored, its KILL follows),
+  # short phone reads (SH_T 15), and the verdict line is logged BEFORE the cleanup, so ship.sh reads it even if it has
+  # to kill a hung cleanup. A phone not read as Awake+unlocked at the timeout (asleep, locked, unreadable) or one that
+  # was never judgeable this run (NJ0) is NOT JUDGED; a timeout on an awake phone stays a FAIL.
+  htimeout() { trap '' TERM INT; local SH_T=15
+    "$A" get-state >/dev/null 2>&1 || { log "window-render: NOT JUDGED (no phone: adb unreachable; timed out) - $OUT"; hclean; exit 2; }
+    if [ -n "$NJ0" ] && [ -z "$WOKE" ]; then WAKE=$NJ0; fi
+    if [ -n "$NJ0" ] && [ -z "$WOKE" ] || not_judgeable; then log "window-render: NOT JUDGED (the phone is $WAKE; timed out after ${WR_TIMEOUT_S:-210} s) - $OUT"; hclean; exit 2; fi
+    log "FAIL: timeout (${WR_TIMEOUT_S:-210} s)"; log "window-render: FAIL (hidden: timeout) - $OUT"; hclean; exit 1; }
+  trap htimeout TERM INT
   # The watchdog: kills whatever adb call hangs (bash runs the trap only once its foreground child is gone), then us.
   ( sleep $(( ${WR_TIMEOUT_S:-210} + HOLD )); pkill -P $$ 2>/dev/null; kill -TERM $$ 2>/dev/null ) & wd=$!
 
   no_phone "start"
   wake_if_idle
+  [ -n "$NJ0" ] && { WAKE=$NJ0; hnj "start"; }
   awake_or_nj "start"
   dpi=$(sh_ "wm density" | sed -n 's/^Override density: //p'); [ -n "$dpi" ] || dpi=$(sh_ "wm density" | sed -n 's/^Physical density: //p')
   apk=$(sh_ "pm path com.powos.app" | sed -n '1s/^package://p'); [ -n "$apk" ] || hfail "PowOS isn't installed (pm path com.powos.app)"

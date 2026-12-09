@@ -3,6 +3,9 @@
 #   ship.sh request --note "what changed, for the user"   after your push to origin - and nothing else. Returns at once.
 #   ship.sh request --silent                              a change the user can't see (refactor, lint, tooling)
 #   ship.sh status                                        queued requests, the service, what's live, the last ships
+#   ship.sh unjudge SHA --why TEXT                        a WINDOWS BROKEN verdict on SHA was false (the phone wasn't
+#                                                         judgeable): cleared, the window check owed again (runs at the
+#                                                         next awake, idle phone; a real FAIL then flags it again)
 #   ship.sh pause --why TEXT [--until WHEN]               pause: no new ship starts; a ship in flight that hasn't begun
 #        installing is stopped (its ship-apk / build / gate killed, the ship lock freed, its requests kept); an install
 #        or shell push in flight finishes, then nothing more. Records who paused (the caller's worktree/agent, or
@@ -133,6 +136,32 @@ resume)
   rm -f "$Q/paused"
   ls "$Q"/*.req >/dev/null 2>&1 && { runner_up || agent_kick || { nohup bash "$here/ship.sh" run >> "$Q/runner.log" 2>&1 & }; }
   echo "resumed$(ls "$Q"/*.req >/dev/null 2>&1 && echo ": $(ls "$Q"/*.req | wc -l | tr -d ' ') request(s) ship now")" ;;
+# unjudge SHA --why TEXT: the runner's own way to take back a false WINDOWS BROKEN (12-09 03a2f1c65: the hidden check
+# ran on a dozing, PIN-locked phone, timed out and was recorded FAIL). SHA must be the flagged tip ($Q/window-failed).
+# Clears window-failed (and failed-apk / failed for that tip unless a SHELL BEHIND also failed it), owes the check
+# again with every window file ($Q/window-unjudged "none", or an older unjudged base kept) and $Q/window-owed with the
+# reason, logs it to shipped.log, and starts the runner so owed_window runs it at the next awake, idle phone.
+unjudge)
+  shift; why= usha=
+  while [ $# -gt 0 ]; do case "$1" in
+    --why) why=${2:-}; shift 2 || shift ;; --why=*) why=${1#--why=}; shift ;;
+    -*) echo "ship.sh unjudge: unknown $1" >&2; exit 2 ;; *) usha=$1; shift ;; esac; done
+  [ -n "$usha" ] && [ -n "${why// }" ] || { echo "ship.sh unjudge SHA --why TEXT (why the verdict wasn't a real judgement)" >&2; exit 2; }
+  [ -s "$Q/window-failed" ] || { echo "ship.sh unjudge: no WINDOWS BROKEN verdict to take back" >&2; exit 3; }
+  read -r ft fw _ < "$Q/window-failed"
+  case "$ft" in "$usha"*) ;; *) echo "ship.sh unjudge: WINDOWS BROKEN is on ${ft:0:9} ($fw), not $usha - nothing changed" >&2; exit 3 ;; esac
+  who=$(who_default); who=${who:-unknown}
+  ub=$(cat "$Q/window-unjudged" 2>/dev/null || true)
+  { [ -n "$ub" ] && [ "$ub" != "$ft" ] && git cat-file -e "$ub^{commit}" 2>/dev/null && git merge-base --is-ancestor "$ub" "$ft" 2>/dev/null; } || ub=none
+  echo "$ub" > "$Q/window-unjudged"
+  printf '%s %s %s %s\n' "$ft" "$fw" "$(date +%s)" "verdict taken back by $who ($why)" > "$Q/window-owed"
+  rm -f "$Q/window-failed" "$Q/window-owed-try"
+  behind=; grep -q "^[0-9-]* [0-9:]* ${ft:0:9} apk SHELL BEHIND" "$Q/shipped.log" 2>/dev/null && behind=1
+  [ -z "$behind" ] && [ "$(cat "$Q/failed-apk" 2>/dev/null)" = "$ft" ] && rm -f "$Q/failed-apk"
+  [ "$(cat "$Q/failed" 2>/dev/null)" = "$ft" ] && rm -f "$Q/failed"
+  echo "$(date '+%F %T') ${ft:0:9} $fw window verdict NOT JUDGED (taken back by $who: $why) - WINDOWS BROKEN cleared, the window check is owed ($([ "$ub" = none ] && echo "every window file" || echo "window changes since ${ub:0:9}"))" >> "$Q/shipped.log"
+  runner_up || agent_kick || { nohup bash "$here/ship.sh" run >> "$Q/runner.log" 2>&1 & }
+  echo "unjudged ${ft:0:9} ($fw): WINDOWS BROKEN cleared$([ -n "$behind" ] && echo " (the APK stays failed: SHELL BEHIND)"); the window check is owed - it runs at the next awake, idle phone (status: tools/phone/ship.sh status)" ;;
 status)
   pi=$(paused_info)
   [ -z "$pi" ] || echo "PAUSED $pi since $(date -r "$(stat -c %Y "$Q/paused" 2>/dev/null || stat -f %m "$Q/paused")" +%H:%M) - tools/phone/ship.sh resume$(installing && echo " (an install in flight finishes first)")"
@@ -147,7 +176,7 @@ status)
   [ -s "$Q/rooted-pending" ] && { read -r rb rt < "$Q/rooted-pending"; echo "rooted deploy pending since ${rb:0:9} (origin ${rt:0:9}; runs after the APK, under the phone-busy rules)"; }
   [ -s "$Q/kwin-activation" ] && [ -f "$here/verify/kwin-activate-lib.sh" ] && ( . "$here/verify/kwin-activate-lib.sh"; kwact_status_line "$Q/kwin-activation" )
   [ -s "$Q/window-failed" ] && { read -r wt ww wf < "$Q/window-failed"; if [ "$wf" = render-watch ]; then echo "WINDOWS BROKEN: ${wt:0:9} ($ww) failed the passive window check (render-watch) - log $Q/done/render-watch-${wt:0:9}.log"; else echo "WINDOWS BROKEN: ${wt:0:9} ($ww) failed the device window check (verify/window-render.sh; changed: $wf) - log $Q/done/window-render-${wt:0:9}.log"; fi; }
-  [ -s "$Q/window-owed" ] && { read -r ot ow oat < "$Q/window-owed"; echo "WINDOW CHECK OWED: ${ot:0:9} ($ow) shipped unchecked at $(date -r "${oat:-0}" '+%F %T' 2>/dev/null) after ${WINDOW_WAIT_MAX_S:-1800} s NOT JUDGED - runs at the next awake/idle phone (requests: shipped-unchecked)"; }
+  [ -s "$Q/window-owed" ] && { read -r ot ow oat owhy < "$Q/window-owed"; [ -n "$owhy" ] && echo "WINDOW CHECK OWED: ${ot:0:9} ($ow) since $(date -r "${oat:-0}" '+%F %T' 2>/dev/null): $owhy - runs at the next awake/idle phone"; [ -z "$owhy" ] && echo "WINDOW CHECK OWED: ${ot:0:9} ($ow) shipped unchecked at $(date -r "${oat:-0}" '+%F %T' 2>/dev/null) after ${WINDOW_WAIT_MAX_S:-1800} s NOT JUDGED - runs at the next awake/idle phone (requests: shipped-unchecked)"; }
   [ -s "$Q/window-gate.pid" ] && kill -0 "$(cat "$Q/window-gate.pid")" 2>/dev/null && echo "device window check running (pid $(cat "$Q/window-gate.pid"); hidden display, no wait)"
   gd=$(for f in "$Q"/gate-deferred/*; do [ -s "$f" ] || continue; read -r gt ga _ < "$f"; echo "$(basename "$f") ${gt:0:9} since $(date -r "$ga" +%H:%M)"; done | paste -sd, - | sed 's/,/, /g')
   [ -z "$gd" ] || echo "GATE DEFERRED (no verdict: the gate machine ${POW_JOB_CONTEXT:-pow58} didn't answer): $gd - nothing failed, requests kept; gated again once it answers"
@@ -508,15 +537,23 @@ run)
   # status, shipped.log, a mail) and the caller keeps the ship's requests and marks it failed, so nothing later ships as
   # done while windows are broken: as long as $Q/window-failed is there EVERY ship runs the check, window files or not,
   # and only a PASS clears it. No rollback (fix forward). The log ($Q/done/window-render-<tip>.log) is always written.
-  # SHIP_WINDOW_GATE=0 turns it off; off in tests (SHIP_DIR), as e2e_round. WINDOW_GATE_TIMEOUT_S (240) bounds it.
+  # SHIP_WINDOW_GATE=0 turns it off; off in tests (SHIP_DIR), as e2e_round. WINDOW_GATE_TIMEOUT_S bounds it (default
+  # WR_TIMEOUT_S 210 + the hold + 60: the check's own timeout handler reads the phone and logs its verdict first).
+  # Killed at that deadline: the check's last logged verdict decides - NOT JUDGED (or no verdict and the phone left
+  # unwoken/locked at the start: wr_killed_nj) is rc 2, never WINDOWS BROKEN (12-09 03a2f1c65: a dozing PIN-locked
+  # phone's timeout recorded as FAIL).
   # It runs with --hold RENDER_WATCH_S: once its log shows the content+tap PASS line, render_watch runs WHILE the hidden
   # display stays up (a live window across the watch; manager: "a watch with no window open is not a pass"), then the
   # gate waits for window-render's exit (its hold re-measures the display: going flat there is a FAIL too). RW_DONE=TIP
   # tells the caller's own render_watch call that this tip was watched already.
   WINDOW_FILES='(^|/)(webwindows[^/]*|WebWindows[^/]*\.kt|WebWindowLaunch\.kt|FreeformTasks\.kt|SystemFloat\.kt|home\.tsx|shell\.css)$'
+  # wr_killed_nj LOG: a killed window check that wasn't judgeable - its last verdict line is NOT JUDGED, or it has none
+  # and its start left the phone asleep/locked (not woken / not unlocked).
+  wr_killed_nj() { local v; v=$(grep -E '^window-render: (PASS|FAIL|NOT JUDGED)' "$1" | tail -1)
+    case "$v" in "window-render: NOT JUDGED"*) return 0 ;; "") grep -qE '^start: .* - not (woken|unlocked)' "$1" ;; *) return 1 ;; esac; }
   window_gate() {
     [ "${SHIP_WINDOW_GATE:-1}" = 1 ] && [ -z "${SHIP_DIR:-}" ] || return 0
-    local b=$1 t=$2 what=$3 f= wb wl wrc gp wdg
+    local b=$1 t=$2 what=$3 f= wb wl wrc gp wdg wgt=${WINDOW_GATE_TIMEOUT_S:-$(( ${WR_TIMEOUT_S:-210} + ${RENDER_WATCH_S:-20} + 60 ))}
     RW_DONE=
     # A shell window check superseded while NOT JUDGED (window_wait) left its base here: this check covers that base's
     # window changes too, so a newer tip shipping past an unjudged one never skips its device check.
@@ -534,12 +571,13 @@ run)
       echo "$(date +%T) ${t:0:9}: window files changed ($f) - device window check running ($wl)"
       WR_TOOLS=$here WR_OUT=$Q/window-render bash "$wb/window-render.sh" --hidden --hold "${RENDER_WATCH_S:-20}" >> "$wl" 2>&1 & gp=$!
       echo "$gp" > "$Q/window-gate.pid"
-      gate_deadline "${WINDOW_GATE_TIMEOUT_S:-240}" "$gp"; wdg=$!
+      gate_deadline "$wgt" "$gp"; wdg=$!
       while kill -0 "$gp" 2>/dev/null && ! grep -q '^window-render: PASS' "$wl"; do sleep 1; done
       if grep -q '^window-render: PASS' "$wl"; then render_watch "$t" "$what"; RW_DONE=$t; fi
       wait "$gp"; wrc=$?
       kill "$wdg" 2>/dev/null; rm -f "$Q/window-gate.pid"
-      [ $wrc -ge 128 ] && echo "window-render: FAIL (killed after ${WINDOW_GATE_TIMEOUT_S:-240} s, rc $wrc)" >> "$wl"
+      if [ $wrc -ge 128 ] && wr_killed_nj "$wl"; then echo "window-render: NOT JUDGED (killed after $wgt s, rc $wrc, the phone not judgeable)" >> "$wl"; wrc=2
+      elif [ $wrc -ge 128 ]; then echo "window-render: FAIL (killed after $wgt s, rc $wrc)" >> "$wl"; fi
     else wrc=1; echo "window-render: FAIL (verify/window-render.sh missing or not copied)" >> "$wl"; fi
     grep -q '^window-render: ' "$wl" || echo "window-render: FAIL (no verdict, rc $wrc)" >> "$wl"
     # rc 2 = NOT JUDGED (the phone isn't Awake: the hidden display goes dark with the screen; or the user acted -

@@ -16,9 +16,14 @@ bad() { echo "FAIL $1"; fails=$((fails + 1)); [ -n "${2:-}" ] && echo "$2" | sed
 mkdir -p "$T/tools"
 # The phone: its power state in $T/wake, every adb call logged to $T/adb.log. PowOS "not installed" (empty pm path):
 # a judged FAIL right after the start check - what tells a judged run (exit 1) from NOT JUDGED (exit 2).
+# \$T/pin: a PIN lock (dumpsys lock_settings); \$T/unread: the power/keyguard state answers once, then nothing (a flaky
+# link - 12-09 03a2f1c65). \$T/hang: \`pm path\` hangs 12 s (\$T/doze_on_hang: the phone dozes off meanwhile).
 cat > "$T/tools/adb.sh" <<EOF2
 #!/bin/bash
 echo "\$*" >> "$T/adb.log"
+case "\$*" in *mWakefulness=*|*isKeyguardShowing*) [ -e "$T/unread" ] && [ -e "$T/read1" ] && exit 0 ;; esac
+case "\$*" in *"pm path"*) [ -e "$T/hang" ] && { [ -e "$T/doze_on_hang" ] && echo Dozing > "$T/wake"; sleep 12; } ;; esac
+case "\$*" in *lock_settings*) [ -e "$T/pin" ] && echo "CredentialType: PIN"; exit 0 ;; esac
 # \$T/locked: the keyguard (+ PowOS's lock face) up even once Awake - only the unlock WAIT (window-lock.sh WL_UNLOCK_SH:
 # dismiss + isKeyguardShowing polled) clears it; a lone dismiss right after the wake key doesn't (12-04 19:07-19:22).
 case "\$*" in *dismiss-keyguard*isKeyguardShowing*|*isKeyguardShowing*dismiss-keyguard*)
@@ -27,7 +32,7 @@ case "\$*" in
   get-state*) echo device ;;
   *KEYCODE_WAKEUP*) echo Awake > "$T/wake" ;;
   *KEYCODE_SLEEP*) echo Dozing > "$T/wake" ;;
-  *mWakefulness=*) echo "mWakefulness=\$(cat "$T/wake")" ;;
+  *mWakefulness=*) touch "$T/read1"; echo "mWakefulness=\$(cat "$T/wake")" ;;
   *SteamLaunch*) [ -e "$T/game" ] && echo 4711 ;;
   *isKeyguardShowing*) [ "\$(cat "$T/wake")" = Awake ] && [ ! -e "$T/locked" ] && echo isKeyguardShowing=false || echo isKeyguardShowing=true ;;
   */proc/interrupts*) echo 4242 ;;
@@ -42,10 +47,10 @@ printf '#!/bin/bash\necho null\n' > "$T/tools/cdp.sh"
 chmod +x "$T/tools/"*.sh
 
 run() {   # run IDLE_S: a dozing phone, the user idle IDLE_S s -> rc in $rc, the check's output in $out
-  echo "${2:-Dozing}" > "$T/wake"; echo "$1" > "$T/idle"; : > "$T/adb.log"
+  echo "${2:-Dozing}" > "$T/wake"; echo "$1" > "$T/idle"; : > "$T/adb.log"; rm -f "$T/read1"
   # To a file, not $(...): the check's watchdog sleeps (WR_TIMEOUT_S, WR_CLEAN_S 90 s) outlive it holding a $(...) pipe
   # open - each run took ~90 s and four of them hit run-all's 300 s limit.
-  WL_WOKE=$T/queue-woke WR_TOOLS=$T/tools WR_OUT=$T/out WR_TIMEOUT_S=30 bash "$src/tools/phone/verify/window-render.sh" --hidden > "$T/run.out" 2>&1; rc=$?
+  WL_WOKE=$T/queue-woke WR_TOOLS=$T/tools WR_OUT=$T/out WR_TIMEOUT_S=${WRT:-30} bash "$src/tools/phone/verify/window-render.sh" --hidden > "$T/run.out" 2>&1; rc=$?
   out=$(cat "$T/run.out")
 }
 
@@ -94,6 +99,61 @@ run 60
 if [ $rc = 2 ] && grep -q 'NOT JUDGED (the phone is Dozing)' <<<"$out" && ! grep -q KEYCODE_WAKEUP "$T/adb.log"; then
   ok "dozing + user idle 60 s: not woken, NOT JUDGED (waits)"
 else bad "dozing + user idle 60 s: not woken, NOT JUDGED" "rc=$rc"$'\n'"$out"$'\n'"$(cat "$T/adb.log")"; fi
+
+# 12-09 19:44 (03a2f1c65, false WINDOWS BROKEN): Dozing + PIN lock, idle 1493 s -> "not woken: phone locked with PIN";
+# a re-read of the state then came back empty (read as awake) and the hidden check ran, timed out, FAIL. Now the start
+# is NOT JUDGED on what wake_if_idle saw - no re-read, no hidden check - and nothing is woken or unlocked.
+touch "$T/pin" "$T/unread"; run 1493; rm -f "$T/pin" "$T/unread"
+if [ $rc = 2 ] && grep -q 'not woken: .*PIN' <<<"$out" && grep -q '^window-render: NOT JUDGED (the phone is Dozing)' <<<"$out" \
+   && ! grep -q 'hidden check:' <<<"$out" && ! grep -qE 'KEYCODE_WAKEUP|dismiss-keyguard|pm path' "$T/adb.log"; then
+  ok "dozing + PIN-locked (state re-read unreadable): NOT JUDGED at the start, not woken/unlocked, no hidden check"
+else bad "dozing + PIN-locked: NOT JUDGED at the start" "rc=$rc"$'\n'"$out"$'\n'"$(cat "$T/adb.log")"; fi
+# A judged step whose failure comes with an unreadable phone state: NOT JUDGED, never FAIL.
+touch "$T/unread"; run 30 Awake; rm -f "$T/unread"
+if [ $rc = 2 ] && grep -q 'NOT JUDGED (the phone is unreadable' <<<"$out"; then ok "awake at the start, then the state unreadable: NOT JUDGED"
+else bad "unreadable phone state: NOT JUDGED" "rc=$rc"$'\n'"$out"; fi
+# The hidden check timing out (WR_TIMEOUT_S) while the phone dozed off: NOT JUDGED; on an awake phone: a real FAIL.
+touch "$T/hang" "$T/doze_on_hang"; WRT=8 run 30 Awake; rm -f "$T/doze_on_hang"
+if [ $rc = 2 ] && grep -q '^window-render: NOT JUDGED (the phone is Dozing; timed out' <<<"$out" && ! grep -q 'FAIL' <<<"$out"; then
+  ok "timeout while the phone dozed: NOT JUDGED (not WINDOWS BROKEN)"
+else bad "timeout while dozing: NOT JUDGED" "rc=$rc"$'\n'"$out"; fi
+WRT=8 run 30 Awake; rm -f "$T/hang"
+if [ $rc = 1 ] && grep -q '^window-render: FAIL (hidden: timeout)' <<<"$out" && ! grep -q 'NOT JUDGED' <<<"$out"; then
+  ok "timeout on an awake, unlocked phone: FAIL"
+else bad "timeout on an awake phone: FAIL" "rc=$rc"$'\n'"$out"; fi
+
+# ship.sh window_gate killed at its deadline: the check's last verdict decides (wr_killed_nj).
+eval "$(sed -n '/^  wr_killed_nj() {/,/^    case /p' "$src/tools/phone/ship.sh")"
+kn() { printf '%s\n' "$@" > "$T/wl"; wr_killed_nj "$T/wl"; }
+kn "start: the phone is Dozing, idle 1493 s - not woken: phone locked with PIN" "hidden check: x" && ok "killed, no verdict, the start left a dozing phone: NOT JUDGED" || bad "killed after a not-woken start: NOT JUDGED"
+kn "hidden check: x" "window-render: NOT JUDGED (the phone is Dozing; timed out after 210 s) - x" && ok "killed after its NOT JUDGED verdict: NOT JUDGED" || bad "killed after NOT JUDGED: NOT JUDGED"
+kn "start: awake and idle 900 s - kept awake through the check" "hidden check: x" && bad "killed on an awake phone, no verdict: FAIL" || ok "killed on an awake phone, no verdict: FAIL"
+kn "hidden check: x" "FAIL: timeout (210 s)" "window-render: FAIL (hidden: timeout) - x" && bad "killed after its FAIL verdict: FAIL" || ok "killed after its FAIL verdict: FAIL"
+grep -q 'wr_killed_nj "\$wl"; then echo "window-render: NOT JUDGED (killed' "$src/tools/phone/ship.sh" && ok "window_gate uses wr_killed_nj on a kill" || bad "window_gate uses wr_killed_nj on a kill"
+
+# ship.sh unjudge: a false WINDOWS BROKEN taken back through the runner - cleared, the check owed with every window file.
+(
+  export HOME="$T/home3" GIT_CONFIG_GLOBAL="$T/gitconfig" GIT_CONFIG_NOSYSTEM=1 SHIP_DIR="$T/q3"
+  mkdir -p "$HOME" "$SHIP_DIR" "$T/repo3"; cd "$T/repo3" || exit 1
+  git init -q; git config user.email t@t; git config user.name t; echo a > f; git add .; git commit -qm A; A=$(git rev-parse HEAD)
+  expect() { "$@" || { echo "expect failed: $*" >&2; exit 1; }; }
+  echo "$A apk WebWindows.kt home.tsx" > "$SHIP_DIR/window-failed"; echo "$A" > "$SHIP_DIR/failed-apk"; echo "$A" > "$SHIP_DIR/window-unjudged"
+  bash "$src/tools/phone/ship.sh" unjudge "${A:0:9}" >/dev/null 2>&1; expect test $? = 2   # --why required
+  bash "$src/tools/phone/ship.sh" unjudge 123456789 --why x >/dev/null 2>&1; expect test $? = 3; expect test -s "$SHIP_DIR/window-failed"
+  bash "$src/tools/phone/ship.sh" unjudge "${A:0:9}" --why "phone dozing + PIN-locked" > "$T/uj.out" 2>&1; expect test $? = 0
+  expect test ! -e "$SHIP_DIR/window-failed"; expect test ! -e "$SHIP_DIR/failed-apk"
+  expect test "$(cat "$SHIP_DIR/window-unjudged")" = none
+  expect grep -q "^$A apk [0-9]* verdict taken back" "$SHIP_DIR/window-owed"
+  expect grep -q "${A:0:9} apk window verdict NOT JUDGED (taken back" "$SHIP_DIR/shipped.log"
+  bash "$src/tools/phone/ship.sh" status > "$T/st.out" 2>&1
+  expect grep -q "WINDOW CHECK OWED: ${A:0:9} (apk) since .*verdict taken back" "$T/st.out"; if grep -q '^WINDOWS BROKEN' "$T/st.out"; then exit 1; fi
+  # A SHELL BEHIND on the same tip keeps the APK failed.
+  echo "$A apk WebWindows.kt" > "$SHIP_DIR/window-failed"; echo "$A" > "$SHIP_DIR/failed-apk"
+  echo "2026-12-09 19:49:14 ${A:0:9} apk SHELL BEHIND - the phone serves x" >> "$SHIP_DIR/shipped.log"
+  bash "$src/tools/phone/ship.sh" unjudge "$A" --why x >/dev/null 2>&1; expect test $? = 0
+  expect test ! -e "$SHIP_DIR/window-failed"; expect test "$(cat "$SHIP_DIR/failed-apk")" = "$A"
+) && ok "ship.sh unjudge: WINDOWS BROKEN cleared, the window check owed (every window file), status says why" ||
+  bad "ship.sh unjudge"
 
 # The user's page's window list changed during the check (11-03 241478a42: they closed a window, '2:-2,2' -> '1:2'):
 # the user's action - NOT JUDGED (exit 2, ship.sh window_gate waits and retries), never a FAIL. Unchanged: goes on.

@@ -60,6 +60,6 @@ s=$SECONDS; wait $gp; rc=$?; s=$((SECONDS - s)); kill $wdg 2>/dev/null
 # 8. Every write to the helper's fifo in window-render.sh goes through fput / 1<>.
 n=$(grep -nE '(echo|printf)[^#]*[^<1]> *\$dir/in' "$WR" | grep -v 'exec sleep')
 [ -z "$n" ] && ok "no blocking '> \$dir/in' write left" || bad "blocking fifo write: $n"
-grep -q 'gate_deadline "${WINDOW_GATE_TIMEOUT_S:-240}" "$gp"' "$SH" && ok "window_gate uses gate_deadline" || bad "window_gate has no hard deadline"
+grep -q 'gate_deadline "$wgt" "$gp"' "$SH" && ok "window_gate uses gate_deadline" || bad "window_gate has no hard deadline"
 echo "test-window-render-fifo: $pass passed, $fail failed"
 [ $fail = 0 ]
