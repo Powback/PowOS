@@ -57,7 +57,7 @@ k2=$(shasum "$P/shell/package-lock.json" | cut -c1-16)
 wt new b1 > "$T/b1.log" 2>&1 & wt new b2 > "$T/b2.log" 2>&1; wait
 check "b1, b2 on the new key" '[ "$(readlink "$T/pw/b1/shell/node_modules")" = "$NB/$k2/node_modules" ] && [ "$(readlink "$T/pw/b2/shell/node_modules")" = "$NB/$k2/node_modules" ]'
 check "one npm ci for the two racing news" '[ "$(calls)" = 2 ]' ||
-  { echo "    npm calls:"; sed 's/^/      /' "$T/npm-calls"; for n in b1 b2; do echo "    wt new $n:"; sed 's/^/      /' "$T/$n.log"; done; }
+  { sed 's/^/FAIL | npm /' "$T/npm-calls"; for n in b1 b2; do grep -E 'node-base|worktree.sh|fatal|error' "$T/$n.log" | sed "s/^/FAIL | $n: /"; done; }   # FAIL-prefixed: run-all shows only those
 check "the old key is kept for a1" '[ -x "$NB/$k1/node_modules/.bin/tsc" ]'
 check "no lock or temp left" '[ -z "$(ls -A "$NB" | grep "^\.")" ]'
 
