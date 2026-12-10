@@ -28,26 +28,27 @@ lock_of() {  # lock_of <checkout>: its shell/package-lock.json, or fails loudly
 }
 alive() { [ -n "${1:-}" ] && kill -0 "$1" 2>/dev/null; }
 
-# ensure_install <checkout> <key>: npm ci into $NB/<key>, once. A mkdir lock (macOS has no flock) holds out a second
-# installer, which waits and then uses the first one's result; a dead holder's lock is taken over.
+# ensure_install <checkout> <key>: npm ci into $NB/<key>, once. A lock file created by bash's own noclobber open
+# (O_EXCL; macOS has no flock) holds out a second installer, which waits and then uses the first one's result; a dead
+# holder's lock is taken over. Not `mkdir`: Ubuntu 26.04's Rust coreutils mkdir isn't exclusive under a race (both of
+# two racing mkdirs succeeded 47 times in 200; CI 12-10 ran npm ci twice), and the pid is in the file from the start.
 ensure_install() {
   local c=$1 key=$2 dst=$NB/$2 lk=$NB/.lock-$2 waited=0
   mkdir -p "$NB"
-  until mkdir "$lk" 2>/dev/null; do
+  until (set -C; echo $$ > "$lk") 2>/dev/null; do
     [ -d "$dst/node_modules" ] && return 0
-    if ! alive "$(cat "$lk/pid" 2>/dev/null)" && [ "$waited" -ge 2 ]; then
-      echo "node-base: $lk's holder ($(cat "$lk/pid" 2>/dev/null || echo 'no pid')) is gone - taking the lock over" >&2
-      rm -rf "$lk"; continue
+    if ! alive "$(cat "$lk" 2>/dev/null)" && [ "$waited" -ge 2 ]; then
+      echo "node-base: $lk's holder ($(cat "$lk" 2>/dev/null || echo 'no pid')) is gone - taking the lock over" >&2
+      rm -f "$lk"; continue
     fi
     [ "$waited" -gt 0 ] || echo "node-base: another checkout is installing $key - waiting" >&2
     [ "$waited" -lt "${POWOS_NODE_BASE_WAIT_S:-900}" ] || { echo "node-base: gave up waiting for $lk" >&2; return 1; }
     sleep 1; waited=$((waited + 1))
   done
-  echo $$ > "$lk/pid"
-  trap 'rm -rf "$lk"' EXIT
+  trap 'rm -f "$lk"' EXIT
   local rc=0
   [ -d "$dst/node_modules" ] || npm_ci "$c" "$key" || rc=$?   # skipped: installed while we waited for the lock
-  rm -rf "$lk"; trap - EXIT
+  rm -f "$lk"; trap - EXIT
   return $rc
 }
 npm_ci() {  # npm_ci <checkout> <key>
@@ -105,7 +106,7 @@ gc)
     case $k in
       .tmp-*) pid=${k##*-}; alive "$pid" && continue ;;   # an install in progress
       *) case $used in *" $k "*) continue ;; esac
-         [ ! -d "$NB/.lock-$k" ] || continue ;;
+         [ ! -e "$NB/.lock-$k" ] || continue ;;
     esac
     if [ -n "$dry" ]; then echo "node-base: would remove $k"
     else rm -rf "$d" && echo "node-base: removed $k (no checkout links to it)"; fi
