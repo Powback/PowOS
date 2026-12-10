@@ -289,7 +289,10 @@ const els = (sel, from) => ((from || st.dom[page] || {})[sel] || []).map(e => ({
   getBoundingClientRect: () => { const [l, t, w, h] = e.rect || [0, 0, 0, 0]; return { left: l, top: t, width: w, height: h }; },
   scrollIntoView() {} }));
 const ls = st.local[page] = st.local[page] || {};
+// requestAnimationFrame: a frame every 16 ms - focus-modes.py's CENTER reads a box once it stood still 2 frames
+// (23ae9437); without it every read was a ReferenceError and "the focus tile isn't shown".
 const ctx = { window, devicePixelRatio: 1, innerWidth: 1116, innerHeight: 2484, JSON, Promise, Math, String, Array, Object, setTimeout,
+  requestAnimationFrame: f => setTimeout(() => f(Date.now()), 16),
   document: { querySelector: s => els(s)[0] || null, querySelectorAll: s => els(s), hidden: !!st.page_hidden, visibilityState: st.page_hidden ? "hidden" : "visible" },
   localStorage: { getItem: k => (k in ls ? ls[k] : null), setItem: (k, v) => { ls[k] = String(v); save(); }, removeItem: k => { delete ls[k]; save(); } },
   btoa: s => Buffer.from(s, "binary").toString("base64"), atob: s => Buffer.from(s, "base64").toString("binary") };

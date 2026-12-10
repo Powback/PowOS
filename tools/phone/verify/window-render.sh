@@ -333,8 +333,11 @@ except Exception: print('')"; }
     if [ -n "$NJ0" ] && [ -z "$WOKE" ] || not_judgeable; then log "window-render: NOT JUDGED (the phone is $WAKE; timed out after ${WR_TIMEOUT_S:-210} s) - $OUT"; hclean; exit 2; fi
     log "FAIL: timeout (${WR_TIMEOUT_S:-210} s)"; log "window-render: FAIL (hidden: timeout) - $OUT"; hclean; exit 1; }
   trap htimeout TERM INT
-  # The watchdog: kills whatever adb call hangs (bash runs the trap only once its foreground child is gone), then us.
-  ( sleep $(( ${WR_TIMEOUT_S:-210} + HOLD )); pkill -P $$ 2>/dev/null; kill -TERM $$ 2>/dev/null ) & wd=$!
+  # The watchdog: TERMs us, then kills whatever adb call hangs (bash runs the trap only once its foreground child is
+  # gone). TERM first: the watchdog subshell is itself a child of $$, so `pkill -P $$` first killed the watchdog before
+  # its `kill -TERM` (Linux, CI 12-09) - the hung call died, the script went on with its empty answer ("PowOS isn't
+  # installed") and the timeout verdict never came. With the TERM pending, the trap runs as soon as the call dies.
+  ( sleep $(( ${WR_TIMEOUT_S:-210} + HOLD )); kill -TERM $$ 2>/dev/null; pkill -P $$ 2>/dev/null ) & wd=$!
 
   no_phone "start"
   wake_if_idle

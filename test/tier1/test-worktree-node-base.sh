@@ -13,7 +13,7 @@ REPO=$(cd "$(dirname "$0")/../.." && pwd)
 pass=0 fail=0
 ok() { echo "  PASS $1"; pass=$((pass + 1)); }
 no() { echo "  FAIL $1"; fail=$((fail + 1)); }
-check() { if eval "$2"; then ok "$1"; else no "$1"; fi; }
+check() { if eval "$2"; then ok "$1"; else no "$1"; return 1; fi; }
 
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
 export HOME=$T/home POWOS_WT_ROOT=$T/pw POWOS_RUN_ROOT=$T/pw POWOS_BUILD_INPUTS_CACHE=$T/cache
@@ -24,7 +24,7 @@ NB=$T/pw/node-base
 # A stub npm: counts its runs, takes a second (so racing `new`s overlap), and installs a tsc.
 cat > "$T/bin/npm" <<EOF
 #!/bin/bash
-echo run >> "$T/npm-calls"; sleep 1
+echo "run pid=\$\$ ppid=\$PPID dir=\$PWD t=\$(date +%s)" >> "$T/npm-calls"; sleep 1
 [ "\$1" = ci ] && [ -f package-lock.json ] || exit 1
 mkdir -p node_modules/.bin && printf '#!/bin/sh\necho tsc\n' > node_modules/.bin/tsc && chmod +x node_modules/.bin/tsc
 EOF
@@ -54,9 +54,10 @@ check "the link isn't work (dirty=0)" 'wt list | grep "^a1 " | grep -q "dirty=0"
 echo "a lock bump gets its own key, racing installs once"
 echo '{"lock":2}' > "$P/shell/package-lock.json"; git -C "$P" commit -qam two; git -C "$P" push -q origin main
 k2=$(shasum "$P/shell/package-lock.json" | cut -c1-16)
-wt new b1 >/dev/null 2>&1 & wt new b2 >/dev/null 2>&1; wait
+wt new b1 > "$T/b1.log" 2>&1 & wt new b2 > "$T/b2.log" 2>&1; wait
 check "b1, b2 on the new key" '[ "$(readlink "$T/pw/b1/shell/node_modules")" = "$NB/$k2/node_modules" ] && [ "$(readlink "$T/pw/b2/shell/node_modules")" = "$NB/$k2/node_modules" ]'
-check "one npm ci for the two racing news" '[ "$(calls)" = 2 ]'
+check "one npm ci for the two racing news" '[ "$(calls)" = 2 ]' ||
+  { echo "    npm calls:"; sed 's/^/      /' "$T/npm-calls"; for n in b1 b2; do echo "    wt new $n:"; sed 's/^/      /' "$T/$n.log"; done; }
 check "the old key is kept for a1" '[ -x "$NB/$k1/node_modules/.bin/tsc" ]'
 check "no lock or temp left" '[ -z "$(ls -A "$NB" | grep "^\.")" ]'
 

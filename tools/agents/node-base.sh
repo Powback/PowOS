@@ -35,7 +35,10 @@ ensure_install() {
   mkdir -p "$NB"
   until mkdir "$lk" 2>/dev/null; do
     [ -d "$dst/node_modules" ] && return 0
-    if ! alive "$(cat "$lk/pid" 2>/dev/null)" && [ "$waited" -ge 2 ]; then rm -rf "$lk"; continue; fi
+    if ! alive "$(cat "$lk/pid" 2>/dev/null)" && [ "$waited" -ge 2 ]; then
+      echo "node-base: $lk's holder ($(cat "$lk/pid" 2>/dev/null || echo 'no pid')) is gone - taking the lock over" >&2
+      rm -rf "$lk"; continue
+    fi
     [ "$waited" -gt 0 ] || echo "node-base: another checkout is installing $key - waiting" >&2
     [ "$waited" -lt "${POWOS_NODE_BASE_WAIT_S:-900}" ] || { echo "node-base: gave up waiting for $lk" >&2; return 1; }
     sleep 1; waited=$((waited + 1))
@@ -95,7 +98,9 @@ gc)
   now=$(date +%s)
   for d in "$NB"/*/ "$NB"/.tmp-*/; do
     d=${d%/}; [ -d "$d" ] || continue; k=$(basename "$d")
-    age=$(( now - $(stat -f %m "$d" 2>/dev/null || stat -c %Y "$d") ))
+    # GNU stat first: on Linux `stat -f` is --file-system and `%m` prints "?" with rc 0, so a BSD-first order
+    # never fell through and the age was garbage (CI, 12-09). BSD stat (macOS) rejects -c and takes the fallback.
+    age=$(( now - $(stat -c %Y "$d" 2>/dev/null || stat -f %m "$d") ))
     [ "$age" -ge 3600 ] || continue
     case $k in
       .tmp-*) pid=${k##*-}; alive "$pid" && continue ;;   # an install in progress

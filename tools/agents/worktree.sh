@@ -86,7 +86,7 @@ live() {
 # time, so `new` on a tip older than 30 min was gc-able before its first edit. `new` stamps powos-created in the
 # worktree's admin dir (.git/worktrees/<name>); older worktrees fall back to that dir's commondir file, which
 # `git worktree add` writes once and nothing rewrites.
-mtime() { stat -f %m "$1" 2>/dev/null || stat -c %Y "$1" 2>/dev/null; }
+mtime() { stat -c %Y "$1" 2>/dev/null || stat -f %m "$1" 2>/dev/null; }   # GNU first: GNU `stat -f %m` prints fs info
 created() {
   local gd; gd=$(git -C "$1" rev-parse --absolute-git-dir 2>/dev/null) || return 0
   cat "$gd/powos-created" 2>/dev/null || mtime "$gd/commondir" || true
