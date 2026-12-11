@@ -181,12 +181,14 @@ function filled(rgba: Uint8ClampedArray, b: [number, number, number, number]): S
 /**
  * The opaque body's box (alpha > 200) when the picture is a tile in a surround of any kind - a soft shadow, a
  * translucent ring, an adaptive icon's padding (One UI's theme-pack icons, 12-11) -: that body a tile ([isTile]) and
- * at least half the picture's box (smaller is a detail of soft art). Null for anything else - a circle, a glyph keep
+ * at least 0.75 of the picture's box (smaller is a glyph on a translucent tile, or a detail of soft art). Null for anything else - a circle, a glyph keep
  * the plate.
  */
 function core(alpha: Uint8Array, [, , w, h]: [number, number, number, number]): [number, number, number, number] | null {
   const c = box(alpha, 200);
-  return c && Math.max(c[2], c[3]) >= 0.5 * Math.max(w, h) && isTile(alpha, c) ? c : null;
+  // At least 0.75 of the visible box: a glyph on a translucent tile (One UI's themed icons, 12-11 evening - a bubble or
+  // a rect glyph, 0.5-0.66 of its tile) is never "the tile"; only a thin shadow/ring round an opaque body is dropped.
+  return c && Math.max(c[2], c[3]) >= 0.75 * Math.max(w, h) && isTile(alpha, c) ? c : null;
 }
 
 /** The face's clip: a rounded square, corners --icon-radius (22%). */

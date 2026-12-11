@@ -40,11 +40,20 @@ object IconFrame {
     /** A rounder tile's solidity (One UI's squircle ~0.86) - counts only with straight sides ([straight]); a circle ~0.79. */
     private const val LOOSE = 0.80f
 
+    /** The alpha above which a foreground pixel is part of what shows: a translucent tile body or ring counts. */
+    private const val LOW = 24
+
+    /**
+     * What a translucent tile is seen over when the background layer is clear: One UI's plate, as the S25 screenshots
+     * show it round its themed tiles (39,44,50) - the colours the user saw those icons in.
+     */
+    const val BASE = 0xff272c32.toInt()
+
     /** Colour distance within which a pixel is a frame band's / the plate's colour when fitting ([fitted]). */
     private const val NEAR = 12
 
     /** The most [fitted] crops a tile's box by, a side, as a share of its side. */
-    private const val CROP_MAX = 0.12f
+    private const val CROP_MAX = 0.16f
 
     /** How far from square a tile may be, as a share of its longer side. */
     private const val SQUARE = 0.06f
@@ -65,18 +74,141 @@ object IconFrame {
 
     /**
      * An adaptive icon drawn [n] px square (its shown part, the layers' outer 1/6 cut off): [foreground] and
-     * [background] (null: no layer) as ARGB. The foreground's box when it is a whole tile of its own on a plain (or
-     * no) background - draw just that box, filling the shape -; null when the icon is a real adaptive one.
+     * [background] (null: no layer) as ARGB. The box of the foreground's tile when it is a whole tile of its own on a
+     * plain (or no) background, cropped ([fitted]) so PowOS's shape lies inside any ring round it - the fallback draw
+     * when [flatten] can't ground it -; null when the icon is a real adaptive one.
      */
     fun wrappedLayer(
         foreground: IntArray,
         background: IntArray?,
         n: Int,
     ): Box? {
+        val tile = wrappedTile(foreground, background, n) ?: return null
+        val base = groundOf(background, n) ?: return null
+        val comp = IntArray(n * n) { over(foreground[it], base) }
+        return fitted(comp, n, tile, Body(listOfNotNull(base, edgeBand(comp, n, tile, visible(foreground))), foreground))
+    }
+
+    /**
+     * The foreground's tile - its VISIBLE extent (alpha > [LOW]), a translucent body and ring included, never just the
+     * opaque glyph on it - when the icon is a tile on a plain (or no) background; null otherwise. One UI's themed icons
+     * (the S25, 12-11 evening: "better but its super weird some work some super broken") are a TRANSLUCENT dark
+     * squircle (black ~28% over the plate: 28,32,36 over 39,44,50) in a ~60% black ring with an opaque white glyph:
+     * f85f1ada took alpha > 200 as the tile, i.e. the glyph - a bubble/rect glyph (Messages, WhatsApp, YouTube, Gmail,
+     * Discord, Firefox, Gallery, WireGuard) was blown up to fill the face, a thin one (Phone, Settings, X, Spotify,
+     * Terminal) was no tile at all and kept the plate and ring.
+     */
+    fun wrappedTile(
+        foreground: IntArray,
+        background: IntArray?,
+        n: Int,
+    ): Box? {
         if (background != null && !plain(background, n, Box(0, 0, n, n))) return null
-        val content = BooleanArray(n * n) { (foreground[it] ushr 24) > 200 }
-        val inner = tile(content, n)?.takeIf { it.side in (MIN_INNER * n).toInt()..(MAX_INNER * n).toInt() } ?: return null
-        return fitted(foreground, n, inner, listOfNotNull(edgeBand(foreground, n, inner, content)))
+        val seen = tile(visible(foreground), n) ?: return null
+        // An opaque body nearly as big (a soft shadow or thin ring round it) is the tile; a smaller opaque part is a
+        // glyph on a translucent tile, never the tile.
+        val body = tile(BooleanArray(n * n) { (foreground[it] ushr 24) > 200 }, n)?.takeIf { it.side >= 0.75f * seen.side }
+        return (body ?: seen).takeIf { it.side in (MIN_INNER * n).toInt()..(MAX_INNER * n).toInt() }
+    }
+
+    /** The opaque colour a translucent tile is seen over: the plain background layer's, else [BASE]; null: not plain. */
+    fun groundOf(
+        background: IntArray?,
+        n: Int,
+    ): Int? {
+        if (background == null || background.all { (it ushr 24) < 16 }) return BASE
+        return mean(background.toList()).takeIf { plain(background, n, Box(0, 0, n, n)) }
+    }
+
+    /**
+     * The foreground [fg] (n x n, drawn with its tile filling the square) over [base], its tile's surround - the ring or
+     * outline along its edge, and everything outside the tile - replaced by the tile's own ground (its body's colour
+     * just inside the ring): one seamless tile filling PowOS's shape, the glyph at its natural size within it (its share
+     * of the tile, ~1.3x what it was on the plate at 0.76). Null when the body just inside the edge is not one colour (a
+     * gradient, a picture): then the caller crops instead ([wrappedLayer]).
+     */
+    fun flatten(
+        fg: IntArray,
+        base: Int,
+        n: Int,
+    ): IntArray? {
+        val mask = visible(fg)
+        val tile = tile(mask, n) ?: return null
+        val comp = IntArray(n * n) { over(fg[it], base) }
+        val band = edgeBand(comp, n, tile, mask)
+        val depth = (band?.let { ringDepth(comp, edgeLines(n, tile, mask).flatten(), tile.side / 4, it) } ?: 0) + 1
+        val inside = depthMap(mask, n)
+        val ring = ArrayList<Int>()
+        for (i in inside.indices) if (inside[i] in depth + 1..depth + 3) ring += comp[i]
+        if (ring.size < 8) return null
+        val ground = mean(ring)
+        if (ring.count { distance(it, ground) <= NEAR } < PLAIN * ring.size) return null
+        return IntArray(n * n) { if (inside[it] > depth) comp[it] else ground }
+    }
+
+    /** How deep (px) the band of colour [band] runs in from a tile's edge [lines] (up to [reach]), the median. */
+    private fun ringDepth(
+        comp: IntArray,
+        lines: List<IntArray>,
+        reach: Int,
+        band: Int,
+    ): Int {
+        val runs = lines.map { (o, step) ->
+            var d = 0
+            while (d < reach && distance(comp[o + step * d], band) <= NEAR) d++
+            d
+        }
+        return runs.sorted()[runs.size / 2]
+    }
+
+    /** The alpha of [layer]'s tile body: the median 12% in from [box]'s sides (past a ring, short of a glyph). */
+    private fun bodyAlpha(
+        layer: IntArray,
+        n: Int,
+        box: Box,
+    ): Int {
+        val d = Math.round(box.side * 0.12f)
+        val a = edgeLines(n, box, visible(layer)).flatten().mapNotNull { (o, step) -> layer.getOrNull(o + step * d)?.let { it ushr 24 } }
+        return if (a.isEmpty()) 255 else a.sorted()[a.size / 2]
+    }
+
+    /** Each pixel's depth inside [mask] (px, chamfer: 1 straight, ~1.4 diagonal; 0 outside). */
+    private fun depthMap(
+        mask: BooleanArray,
+        n: Int,
+    ): IntArray {
+        val d = IntArray(n * n) { if (mask[it]) 1 shl 20 else 0 }
+        chamfer(d, n, 1)
+        chamfer(d, n, -1)
+        return IntArray(n * n) { (d[it] + 5) / 10 }
+    }
+
+    /** One chamfer pass over [d] ([dir] 1: top-left to bottom-right, -1: back): each cell its least neighbour's + step. */
+    private fun chamfer(
+        d: IntArray,
+        n: Int,
+        dir: Int,
+    ) {
+        fun at(x: Int, y: Int) = if (x in 0 until n && y in 0 until n) d[y * n + x] else 0
+        val order = if (dir > 0) 0 until n * n else (n * n - 1) downTo 0
+        for (i in order) {
+            if (d[i] == 0) continue
+            val x = i % n
+            val y = i / n
+            d[i] = minOf(d[i], at(x - dir, y) + 10, at(x, y - dir) + 10, at(x - dir, y - dir) + 14, at(x + dir, y - dir) + 14)
+        }
+    }
+
+    private fun visible(argb: IntArray) = BooleanArray(argb.size) { (argb[it] ushr 24) > LOW }
+
+    /** [top] over the opaque [under], source-over: an opaque pixel. */
+    private fun over(
+        top: Int,
+        under: Int,
+    ): Int {
+        val a = top ushr 24
+        fun ch(sh: Int) = (((top shr sh) and 0xff) * a + ((under shr sh) and 0xff) * (255 - a)) / 255
+        return (0xff shl 24) or (ch(16) shl 16) or (ch(8) shl 8) or ch(0)
     }
 
     /**
@@ -97,7 +229,7 @@ object IconFrame {
                 (argb[i] ushr 24) > 200 && distance(argb[i], rim) > SAME
         }
         val inner = tile(content, n)?.takeIf { it.side.toFloat() / outer.side in MIN_INNER..MAX_INNER } ?: return null
-        return fitted(argb, n, inner, listOfNotNull(rim, edgeBand(argb, n, inner, content)))
+        return fitted(argb, n, inner, Body(listOfNotNull(rim, edgeBand(argb, n, inner, content))))
     }
 
     /** The box of [content] when it is a tile: about square and its rows filled edge to edge (holes inside don't count). */
@@ -152,12 +284,31 @@ object IconFrame {
         box: Box,
         content: BooleanArray,
     ): Int? {
+        val sides = edgeLines(n, box, content)
+        val outer = sides.flatten().map { argb[it[0]] }
+        if (outer.size < 8) return null
+        val c = mean(outer)
+        if (outer.count { distance(it, c) <= NEAR } < 0.9f * outer.size) return null
+        val deep = max(2, Math.round(box.side * 0.07f)) + 1
+        val inside = sides.all { lines -> lines.count { (o, step) -> distance(argb[o + step * deep], c) > NEAR } >= 0.5f * lines.size }
+        return c.takeIf { inside }
+    }
+
+    /**
+     * Per side of [box], for lines across its middle half: the offset of the first [content] pixel in from that side and
+     * the offset step one pixel further in. Lines meeting no content within a quarter of the side are left out.
+     */
+    private fun edgeLines(
+        n: Int,
+        box: Box,
+        content: BooleanArray,
+    ): List<List<IntArray>> {
         val sides = List(4) { ArrayList<IntArray>() }
         val reach = box.side / 4
         fun walk(s: Int, start: Int, step: Int) {
             for (t in 0 until reach) {
                 val o = start + step * t
-                if (content[o]) return run { sides[s] += intArrayOf(o, step) }
+                if (o in content.indices && content[o]) return run { sides[s] += intArrayOf(o, step) }
             }
         }
         for (i in box.side / 4 until box.side - box.side / 4) {
@@ -168,13 +319,7 @@ object IconFrame {
             walk(2, y * n + box.x, 1)
             walk(3, y * n + box.x + box.w - 1, -1)
         }
-        val outer = sides.flatten().map { argb[it[0]] }
-        if (outer.size < 8) return null
-        val c = mean(outer)
-        if (outer.count { distance(it, c) <= NEAR } < 0.9f * outer.size) return null
-        val deep = max(2, Math.round(box.side * 0.07f)) + 1
-        val inside = sides.all { lines -> lines.count { (o, step) -> distance(argb[o + step * deep], c) > NEAR } >= 0.5f * lines.size }
-        return c.takeIf { inside }
+        return sides
     }
 
     /**
@@ -187,30 +332,48 @@ object IconFrame {
         argb: IntArray,
         n: Int,
         box: Box,
-        excluded: List<Int>,
+        body: Body,
     ): Box {
-        fun body(p: Int) = (p ushr 24) >= 235 && excluded.none { distance(p, it) <= NEAR }
-        fun misses(e: Int): Int {
-            val s = box.side - 2 * e - 2f
-            return OUTLINE.count { (u, v) ->
-                val x = (box.x + e + 1 + u * s).toInt().coerceIn(0, n - 1)
-                val y = (box.y + e + 1 + v * s).toInt().coerceIn(0, n - 1)
-                !body(argb[y * n + x])
-            }
-        }
-        var best = 0
-        var least = Int.MAX_VALUE
-        for (e in 0..(CROP_MAX * box.side).toInt()) {
-            val m = misses(e)
-            // One pixel more: the drawing resamples, and the outline is sampled, not traced.
-            if (m == 0) return crop(box, if (e == 0) 0 else minOf(e + 1, (CROP_MAX * box.side).toInt()))
-            if (m < least) {
-                best = e
-                least = m
-            }
-        }
-        return crop(box, best)
+        val last = (CROP_MAX * box.side).toInt()
+        val b = body.copy(alpha = body.layer?.let { bodyAlpha(it, n, box) })
+        val misses = (0..last).map { e -> misses(argb, n, crop(box, e), b) }
+        val first = misses.indexOf(0)
+        // One pixel more: the drawing resamples, and the outline is sampled, not traced.
+        if (first >= 0) return crop(box, if (first == 0) 0 else minOf(first + 1, last))
+        return crop(box, misses.indexOf(misses.min()))
     }
+
+    /**
+     * What a tile's body is: not one of [excluded] (a plate, a band), and - with the [layer] the tile was drawn from - of
+     * the body's own alpha: a ring, shadow or padding round it is more or less see-through than the body, whatever its
+     * colour over the ground (One UI's: body ~28%, ring ~60%).
+     */
+    data class Body(
+        val excluded: List<Int>,
+        val layer: IntArray? = null,
+        val alpha: Int? = null,
+    )
+
+    /** How many points of PowOS's outline, drawn filling [box] (1 px inside), are off the tile's [body]. */
+    private fun misses(
+        argb: IntArray,
+        n: Int,
+        box: Box,
+        body: Body,
+    ): Int {
+        val alpha = body.alpha
+        val s = box.side - 2f
+        return OUTLINE.count { (u, v) ->
+            val i = (box.y + 1 + v * s).toInt().coerceIn(0, n - 1) * n + (box.x + 1 + u * s).toInt().coerceIn(0, n - 1)
+            !onBody(argb[i], body, alpha?.let { abs((body.layer!![i] ushr 24) - it) <= 24 } ?: true)
+        }
+    }
+
+    private fun onBody(
+        p: Int,
+        body: Body,
+        sameAlpha: Boolean,
+    ) = sameAlpha && (p ushr 24) >= 235 && body.excluded.none { distance(p, it) <= NEAR }
 
     private fun crop(
         box: Box,

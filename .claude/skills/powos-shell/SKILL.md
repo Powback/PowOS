@@ -367,6 +367,10 @@ WindowBlur.kt, WallpaperBackdrop.kt, LiquidGlass.kt; page side shell/ui/nativegl
   (One UI's squircle, superellipse n ~2.8, ~0.86 solid) counts when its sides are straight, and IconFrame.fitted crops
   the box until PowOS's rounded square lies on the body all round (no plate/ring/outline at the corners); FRAME_N 192.
   Icon fixes on Android are Kotlin (APK), not iconshape.ts. Tests IconFrameOneUiTest (pixels from the screenshots).
+  12-11 evening: One UI's themed tile is TRANSLUCENT (black ~28% body, ~60% ring, opaque white glyph) - alpha > 200
+  found the glyph (Messages etc. blown up) or nothing (Phone etc.). The tile is the visible extent (alpha > 24) unless an
+  opaque body >= 0.75 of it exists; IconFrame.flatten grounds ring + surround in the body's colour (the tile fills the
+  face, glyph at its share of the tile, ~1.3x the old plate look); fitted() also checks the body's alpha.
   12-01 "still has like a border around all icons" (S25): the inner tile may now be up to all but a pixel of the plate
   (MAX_INNER 0.94 left a thin plate rim), and the shell trims any frame band itself: iconshape.ts rimOf - a fill icon
   whose straight sides carry one plain colour band <= 7% deep with something else inside on all four sides is measured

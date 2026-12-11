@@ -68,14 +68,43 @@ fun drawShapedIcon(
         }
         return
     }
-    val wrapped =
-        adaptive.foreground?.let { fg ->
-            runCatching { IconFrame.wrappedLayer(pixels(fg, FRAME_N / 4), adaptive.background?.let { pixels(it, FRAME_N / 4) }, FRAME_N) }.getOrNull()
-        }
+    if (!drawFlat(adaptive, canvas, size)) drawAdaptive(adaptive, canvas, size)
+}
+
+/**
+ * A tile on a plain layer (One UI's themed icons, a wrapped legacy icon): the tile alone, filling the shape, its
+ * ring/outline and what is round it given the tile's own ground ([IconFrame.flatten]). False when it isn't one, or its
+ * ground isn't one colour.
+ */
+private fun drawFlat(
+    adaptive: AdaptiveIconDrawable,
+    canvas: Canvas,
+    size: Int,
+): Boolean {
+    val fg = adaptive.foreground ?: return false
+    val bgPx = adaptive.background?.let { runCatching { pixels(it, FRAME_N / 4) }.getOrNull() }
+    val tile = runCatching { IconFrame.wrappedTile(pixels(fg, FRAME_N / 4), bgPx, FRAME_N) }.getOrNull() ?: return false
+    val base = IconFrame.groundOf(bgPx, FRAME_N) ?: return false
+    val flat = runCatching { IconFrame.flatten(rendered(fg, scaledBounds(tile, FRAME_N / 4, size), size), base, size) }.getOrNull() ?: return false
+    masked(canvas, size) { canvas.drawBitmap(Bitmap.createBitmap(flat, size, size, Bitmap.Config.ARGB_8888), 0f, 0f, null) }
+    return true
+}
+
+/** [adaptive] in PowOS's shape: a tile on a plain layer cropped inside its ring ([IconFrame.wrappedLayer]), else its layers as they are. */
+private fun drawAdaptive(
+    adaptive: AdaptiveIconDrawable,
+    canvas: Canvas,
+    size: Int,
+) {
+    val fg = adaptive.foreground
+    val bgPx = adaptive.background?.let { runCatching { pixels(it, FRAME_N / 4) }.getOrNull() }
+    val wrapped = fg?.let { runCatching { IconFrame.wrappedLayer(pixels(it, FRAME_N / 4), bgPx, FRAME_N) }.getOrNull() }
+    val base = wrapped?.let { IconFrame.groundOf(bgPx, FRAME_N) }
     masked(canvas, size) {
-        if (wrapped != null) {
-            adaptive.foreground.bounds = scaledBounds(wrapped, FRAME_N / 4, size)
-            adaptive.foreground.draw(canvas)
+        if (wrapped != null && base != null) {
+            canvas.drawColor(base)
+            fg.bounds = scaledBounds(wrapped, FRAME_N / 4, size)
+            fg.draw(canvas)
         } else {
             // Layers are 108dp with the 72dp shown: scaled so the shown part fills the square.
             val inset = size / 4
@@ -84,6 +113,21 @@ fun drawShapedIcon(
                 layer.draw(canvas)
             }
         }
+    }
+}
+
+/** [d] drawn at [bounds] on a clear [size] px square, as ARGB. */
+private fun rendered(
+    d: Drawable,
+    bounds: Rect,
+    size: Int,
+): IntArray {
+    val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+    d.bounds = bounds
+    d.draw(Canvas(bmp))
+    return IntArray(size * size).also {
+        bmp.getPixels(it, 0, size, 0, 0, size, size)
+        bmp.recycle()
     }
 }
 
