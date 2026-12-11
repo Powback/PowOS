@@ -326,9 +326,13 @@ run)
   link_down() { grep -qE "adb\.sh: phone offline|^ *(adb: )?error: (closed|device offline|device '[^']*' not found|no devices)" "$1" 2>/dev/null || return 1
     [ -e "$Q/phone-offline" ] || echo "$(date +%T) the phone is offline (adb.sh) - what needs it waits, checked every ${SHIP_OFFLINE_POLL_S:-60} s"
     date +%s > "$Q/phone-offline"; }
+  # on_powapps TIP: the APK on PowApps ($Q/apk-published, a --publish-only run's) serves TIP - it is TIP, or an ancestor
+  # with no APK input changed since (apk_inputs). Else TIP's APK inputs differ from PowApps' and an offline pass publishes.
+  on_powapps() { local p; p=$(cat "$Q/apk-published" 2>/dev/null) && [ -n "$p" ] || return 1
+    [ "$p" = "$1" ] || { git merge-base --is-ancestor "$p" "$1" 2>/dev/null && [ -z "$(apk_inputs "$p" "$1")" ]; }; }
   # offline_wait WHAT: logged once per tip and step - the step's requests stay pending, nothing is marked failed.
   offline_wait() { ! grep -qxF "$T $1" "$Q/offline-wait" 2>/dev/null || return 0; echo "$T $1" >> "$Q/offline-wait"
-    if [ "$1" = APK ] && [ "$(cat "$Q/apk-published" 2>/dev/null)" = "$T" ]; then
+    if [ "$1" = APK ] && on_powapps "$T"; then
       echo "$(date +%T) ${T:0:9}: APK published to PowApps; the OnePlus install waits for the phone (offline) - kept pending, it goes once the phone is back"
     else echo "$(date +%T) ${T:0:9}: $1 waits for the phone (offline) - kept pending, it goes once the phone is back"; fi; }
   # NO GATE VERDICT (11-10): shell/dev/gate.sh exits 75 (only) when its job machine (POW_JOB_CONTEXT, default pow58 = .58)
@@ -1120,13 +1124,17 @@ run)
           echo "$(date +%T) ${T:0:9}: shell held for its APK ${T:0:9} (APK inputs + shell in the same commit: $cpl) - they land together at the install"; }
       else rm -f "$Q/shell-held"; fi
       post_gate_retry
-      if [ -n "$d" ] && [ -z "$cpl" ] && [ "$(cat "$Q/failed" 2>/dev/null)" != "$T" ] && gate_ready shell; then
+      sgo=; [ -n "$d" ] && [ -z "$cpl" ] && [ "$(cat "$Q/failed" 2>/dev/null)" != "$T" ] && gate_ready shell && sgo=1
+      # The phone OFFLINE: its shell push waits (kept pending), and the loop goes ON to step 2 - an APK this tip needs is
+      # still published to PowApps for the pull phones (12-11: a `continue` here skipped step 2, so a tip with a shell
+      # change since the last push never published its APK while the OnePlus was off the VPN - fa4be128/3d4bacd5).
+      if [ -n "$sgo" ] && phone_offline; then offline_wait shell
+      elif [ -n "$sgo" ]; then
         # Never inside a verify window. The phone is taken with $SL/phone while our own APK ship holds the ship
         # lock (ship-apk takes it for its install), else with the ship lock itself (a --direct ship).
         # Held: ask the verify queue to yield before its next check (queue.sh reads wants-phone, as for ship-apk) - it
         # touches its lock every heartbeat, so waiting for the lock alone held every ship for a whole window (15:07-15:41,
         # 2026-10-23). Cleared below once the phone is ours and done.
-        if phone_offline; then offline_wait shell; sleep "$POLL"; continue; fi
         if verify_held; then echo $$ > "$Q/wants-phone"; echo "$(date +%T) verify lock held ($(cat "$VL/who" 2>/dev/null)) - asked it to yield, waiting"; sleep "$POLL"; continue; fi
         if apk_alive && mkdir "$SL/phone" 2>/dev/null; then held="$SL/phone"
         elif ! apk_alive && ship_lock; then held=$SL
@@ -1231,7 +1239,7 @@ run)
         # The phone OFFLINE (11-23): the pull phones needn't wait for it - publish to PowApps now (device-free gate +
         # build; the module-first and device checks are the OnePlus install's, below, once it's back). Once per tip.
         mfa=0
-        if [ "${SHIP_PUBLISH_OFFLINE:-1}" = 1 ] && [ "$(cat "$Q/apk-published" 2>/dev/null)" != "$T" ] && phone_offline; then mfa=3
+        if [ "${SHIP_PUBLISH_OFFLINE:-1}" = 1 ] && ! on_powapps "$T" && phone_offline; then mfa=3
           echo "$(date +%T) ship ${T:0:9} as an APK to PowApps only (the phone is offline; its install waits for it) for $who_s - beside the loop"
           apk_launch "$T" --publish-only "${na[@]}" && echo "note=${an:-(silent)}" > "$Q/apk/notes" || echo "$(date +%T) ${T:0:9}: couldn't check out $SA for the APK"
         else modules_first APK lock || mfa=$?; fi   # rc 2 (busy / offline): the APK stays pending, tried next pass

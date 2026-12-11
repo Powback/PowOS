@@ -439,6 +439,27 @@ for _ in $(seq 150); do [ "$(cat "$Q/failed-apk" 2>/dev/null)" = "$t16c" ] && gr
   ok "offline publish with a failing build: FAILED + mailed, not published" || { bad "offline build fail"; cat "$LOG"; tail -8 "$Q/runner.log"; }
 rm -f "$HOME/phone-offline" "$HOME/build-fail"; land targets/android/app/Main.kt 'class Main16d' "kt16d"; req --note "sixteen d"
 drained 60 && ok "the next tip ships" || bad "after offline build fail"
+# 16e. 12-11 (fa4be128 + 3d4bacd5): offline, the tip has a shell change since the last push AND, in a separate commit,
+#      APK inputs. The shell push waits for the phone - and the APK is still published to PowApps (published=TIP); the
+#      offline shell wait used to `continue` past the APK step, so nothing was published for a week.
+: > "$LOG"; touch "$HOME/phone-offline"
+land shell/ui/a.tsx 'export const a = 16' "a16e"; req --note "sixteen e shell"
+land targets/android/app/Main.kt 'class Main16e' "kt16e"; req --note "sixteen e apk"; t16e=$(tip)
+for _ in $(seq 150); do grep -q "${t16e:0:9}: APK published to PowApps; the OnePlus install waits" "$Q/runner.log" && break; sleep 0.2; done; sleep 2
+grep -q "${t16e:0:9}: shell waits for the phone (offline)" "$Q/runner.log" && [ "$(grep -c "^APKPUBLISH $t16e .*--publish-only" "$LOG")" = 1 ] &&
+  ! grep -q '^PUSH' "$LOG" && [ "$(cat "$Q/apk-published" 2>/dev/null)" = "$t16e" ] && [ "$(cat "$Q/published/commit" 2>/dev/null)" = "$t16e" ] &&
+  [ "$(grep -l "^published=$t16e" "$Q"/*.req | wc -l | tr -d ' ')" = 1 ] && [ "$(ls "$Q"/*.req | wc -l | tr -d ' ')" = 2 ] &&
+  ok "VPN offline, shell + APK inputs (separate commits): shell waits, APK published to PowApps (its request published=TIP, both kept pending)" || { bad "offline shell+APK publish"; cat "$LOG"; tail -8 "$Q/runner.log"; }
+# 16f. Still offline, a pure shell tip on top: it waits for the phone, and nothing is published again (PowApps' APK
+#      already serves it - no APK input changed since).
+land shell/ui/b.tsx 'export const b = 16' "b16f"; req --note "sixteen f shell"; t16f=$(tip)
+for _ in $(seq 100); do grep -q "${t16f:0:9}: shell waits for the phone (offline)" "$Q/runner.log" && break; sleep 0.2; done; sleep 3
+grep -q "${t16f:0:9}: shell waits for the phone (offline)" "$Q/runner.log" && [ "$(grep -c '^APKPUBLISH' "$LOG")" = 1 ] && ! grep -q '^PUSH' "$LOG" &&
+  [ "$(cat "$Q/apk-published" 2>/dev/null)" = "$t16e" ] && ! grep -q '^MAIL' "$LOG" &&
+  ok "VPN offline, pure shell tip: the shell waits, no new publish" || { bad "offline pure shell"; cat "$LOG"; tail -8 "$Q/runner.log"; }
+rm -f "$HOME/phone-offline"
+drained 60 && grep -q "^APK $t16f" "$LOG" && grep -q 'b = 16' "$PHONE/files/shell/ui/b.tsx" &&
+  ok "VPN back: the APK installs and the shell goes live" || { bad "VPN back after 16e/f"; cat "$LOG"; tail -8 "$Q/runner.log"; }
 
 # 17. 11-10: no gate verdict (gate.sh exit 75: its machine, .58, didn't answer) is DEFERRED, never a failure: no
 #     FAILED/REFUSED, no mail, no failed mark, the request stays queued, `ship.sh status` says so in one line, nothing
