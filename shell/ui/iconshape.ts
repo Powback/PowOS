@@ -16,6 +16,12 @@
  *   inside it (a vendor's outline, a legacy icon on a system plate a little bigger than it, a site's bordered tile) -
  *   is measured by what is inside that band, so the face's clip cuts the band off: an icon never shows a border (the
  *   S25, 12-01: "it still has like a border around all icons"). [rimOf].
+ * - A tile wearing a soft ring - a translucent shadow/outline round an opaque rounded square (One UI's theme-pack
+ *   icons, 12-11) - is measured by its opaque body, cropped so the face's corners cut the ring off as well: it fills
+ *   the face. [haloed]. Before, the ring's translucent pixels widened the box past the body, the box read as not
+ *   solid (~0.78 < 0.88), and the tile went on the plate at GLYPH: the S25 screenshot 12-11 ("the s25 still has like
+ *   a border around the icons") shows exactly that - the plate (39,44,50) round a squircle 160/210 = 0.76 of the face,
+ *   ringed by ~7 px of black at ~55% (17,17,17 over the plate), a second frame inside the first.
  */
 import { signal } from "@preact/signals";
 
@@ -25,8 +31,9 @@ const GLYPH = 0.76;
 const N = 192;
 /** Measures kept in localStorage, newest last (an icon that changed leaves its old URL behind). */
 const KEEP = 600;
-// "2": measures since rims are trimmed (12-01); the first key's are dropped, every icon measured once more.
-const STORE = "powos.icons.shape2";
+// "3": measures since a tile in a soft ring is a fill (12-11); "2" (rims trimmed, 12-01) and the first key's are
+// dropped, every icon measured once more.
+const STORE = "powos.icons.shape3";
 
 /** kind, then the picture's box as fractions of its square: x, y, w, h. */
 export type Shape = { kind: "fill" | "plate"; x: number; y: number; w: number; h: number };
@@ -36,6 +43,7 @@ try {
   const saved = JSON.parse(localStorage.getItem(STORE) ?? "[]") as [string, string][];
   for (const [src, v] of saved) shapes.set(src, decode(v));
   localStorage.removeItem("powos.icons.shape");
+  localStorage.removeItem("powos.icons.shape2");
 } catch {
   // No storage (a preview, a private window): measured again this load.
 }
@@ -119,15 +127,64 @@ export function shapeOfPixels(rgba: Uint8ClampedArray): Shape | null {
   for (let i = 0; i < alpha.length; i++) alpha[i] = rgba[i * 4 + 3];
   const b = box(alpha);
   if (!b) return null;
+  if (isTile(alpha, b)) return filled(rgba, b, 0);
+  const core = haloed(alpha, b);
+  if (core) return filled(rgba, core, cornerCrop(alpha, core));
   const [x0, y0, w, h] = b;
+  return { kind: "plate", x: x0 / N, y: y0 / N, w: w / N, h: h / N };
+}
+
+/**
+ * A shape of its own: about square, and its box nearly all solid (a squircle is ~96%, a rounded square more; a
+ * circle ~79% and a monitor, a folder, a glyph less, or not square) - those go on the plate.
+ */
+function isTile(alpha: Uint8Array, [x0, y0, w, h]: [number, number, number, number]): boolean {
+  if (Math.abs(w - h) > 0.06 * Math.max(w, h)) return false;
   let solid = 0;
   for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) solid += alpha[y * N + x] > 200 ? 1 : 0;
-  // A shape of its own: about square, and its box nearly all solid (a squircle is ~96%, a rounded square more; a
-  // circle ~79% and a monitor, a folder, a glyph less, or not square) - those go on the plate.
-  const square = Math.abs(w - h) <= 0.06 * Math.max(w, h);
-  if (!(square && solid / (w * h) >= 0.88)) return { kind: "plate", x: x0 / N, y: y0 / N, w: w / N, h: h / N };
-  const d = rimOf(rgba, b);
+  return solid / (w * h) >= 0.88;
+}
+
+/** A fill measure of the tile in box [b], inside any frame band it wears, cropped [crop] canvas px more each side. */
+function filled(rgba: Uint8ClampedArray, b: [number, number, number, number], crop: number): Shape {
+  const [x0, y0, w, h] = b;
+  const d = rimOf(rgba, b) + crop;
   return { kind: "fill", x: (x0 + d) / N, y: (y0 + d) / N, w: (w - 2 * d) / N, h: (h - 2 * d) / N };
+}
+
+/** How much of the picture's box a soft ring may take, per side: deeper is a glyph's own shadow or soft art, a plate. */
+const HALO_MAX = 0.1;
+
+/**
+ * The opaque body's box (alpha > 200) when the picture is a tile in a soft ring: that body about square and solid (a
+ * rounded square / squircle), and the translucent rest only a thin band round it ([HALO_MAX] a side at most). Null for
+ * anything else - a circle, a glyph, soft art keep the plate.
+ */
+function haloed(alpha: Uint8Array, [, , w, h]: [number, number, number, number]): [number, number, number, number] | null {
+  const core = box(alpha, 200);
+  const thin = core && Math.max(core[2], core[3]) >= (1 - 2 * HALO_MAX) * Math.max(w, h);
+  return thin && isTile(alpha, core) ? core : null;
+}
+
+/** Where the face's clip (a rounded square, --icon-radius 22%) meets its diagonal, from the centre, per axis. */
+const FACE_CORNER = 0.5 - 0.22 + 0.22 / Math.SQRT2;
+
+/**
+ * Canvas px to crop a ringed tile's box [b] by, so the face's corners lie on its opaque body and cut the ring there too:
+ * a squircle reaches less far along its diagonal than the face's rounded square, and the ring would show in the gap.
+ */
+function cornerCrop(alpha: Uint8Array, [x0, y0, w, h]: [number, number, number, number]): number {
+  const half = Math.min(w, h) / 2;
+  const cx = x0 + w / 2;
+  const cy = y0 + h / 2;
+  let reach = half;
+  for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
+    let t = 0;
+    while (t < half && alpha[Math.floor(cy + sy * (t + 0.5)) * N + Math.floor(cx + sx * (t + 0.5))] > 200) t++;
+    reach = Math.min(reach, t);
+  }
+  const q = reach / (2 * half);
+  return Math.min(0.06, Math.max(0, (1 - q / FACE_CORNER) / 2)) * 2 * half;
 }
 
 /** How deep (canvas px) a frame band may be: deeper is the icon's own ground (a plain tile with a glyph), not a rim. */
@@ -188,13 +245,13 @@ async function pixelsOf(src: string): Promise<Uint8ClampedArray | null> {
   return g.getImageData(0, 0, N, N).data;
 }
 
-/** The box of the pixels with alpha > 24: x, y, w, h in canvas px, or null when there are none. */
-function box(alpha: Uint8Array): [number, number, number, number] | null {
+/** The box of the pixels with alpha > [min]: x, y, w, h in canvas px, or null when there are none. */
+function box(alpha: Uint8Array, min = 24): [number, number, number, number] | null {
   const rows: number[] = [];
   const cols = new Uint8Array(N);
   for (let y = 0; y < N; y++) {
     let any = 0;
-    for (let x = 0; x < N; x++) if (alpha[y * N + x] > 24) any = cols[x] = 1;
+    for (let x = 0; x < N; x++) if (alpha[y * N + x] > min) any = cols[x] = 1;
     if (any) rows.push(y);
   }
   if (!rows.length) return null;
