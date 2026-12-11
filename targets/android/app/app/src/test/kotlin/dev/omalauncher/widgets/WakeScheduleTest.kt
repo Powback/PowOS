@@ -14,7 +14,7 @@ import java.io.File
  * Budget (powos-perf): the home's only steady wake is the performance tile's 5 s, everything else shares it.
  */
 class WakeScheduleTest {
-    private val pushed = setOf("android.battery", "android.media", "android.notifications", "android.volume", "android.alarm", "android.modes")
+    private val pushed = setOf("android.battery", "android.media", "android.notifications", "android.volume", "android.alarm", "android.modes", "android.location")
 
     private fun polled(): List<Global.Source> =
         File("src/main/assets/widgets").listFiles { f -> f.extension == "owl" }!!.flatMap { f ->

@@ -14,6 +14,7 @@ import android.os.Handler
 import android.os.Looper
 import android.provider.CalendarContract
 import android.util.Log
+import dev.omalauncher.system.DeviceLocation
 import dev.omalauncher.widgets.lang.Builtins
 import org.json.JSONObject
 import java.io.File
@@ -29,8 +30,10 @@ import java.util.concurrent.Executors
  * place}}, each part null when there's none - the page shows what is there.
  *
  * The weather is the today widget's (widgets/10-today.owl): wttr.in's j1 for the city typed into it (its persisted
- * `city`), else where the phone is by IP; its icon the widget's glyph (Builtins.weatherIcon). Kept 30 minutes, also
- * on disk: the face shows the last one at once and never waits for the network.
+ * `city`), else where the phone is ([DeviceLocation], coarse network location), else by IP - its place then marked
+ * "by network" (over the VPN home the IP says home, not here); its icon the widget's glyph (Builtins.weatherIcon).
+ * Kept 30 minutes (asked again at once when the place changes), also on disk: the face shows the last one at once and
+ * never waits for the network.
  */
 object LockGlance {
     data class Event(
@@ -44,6 +47,8 @@ object LockGlance {
         val icon: String,
         val place: String,
         val at: Long,
+        /** The wttr.in path it was asked for: a new place is asked again before [WEATHER_TTL_MS]. */
+        val query: String = "",
     )
 
     /** How far ahead an event is shown. */
@@ -98,11 +103,26 @@ object LockGlance {
         return Weather("$temp°", Builtins.weatherGlyph(code, night), first(area, "areaName"), now)
     }
 
-    /** The today widget's city (its persisted `state city`), percent-encoded for wttr's path; empty: by IP. */
+    /** The today widget's city (its persisted `state city`), percent-encoded for wttr's path; empty: none typed. */
     fun cityQuery(saved: String?): String {
         val city = runCatching { JSONObject(saved ?: return "").optJSONObject("values")?.optString("city") }.getOrNull().orEmpty().trim()
         return if (city.isEmpty()) "" else URLEncoder.encode(city, "UTF-8")
     }
+
+    /** Where to ask: the widget's typed city, else where the phone is ([fix], asked only then), else by IP. */
+    fun weatherPlace(
+        saved: String?,
+        fix: () -> DeviceLocation.Fix?,
+    ): DeviceLocation.Place {
+        val city = cityQuery(saved)
+        return DeviceLocation.place(city, if (city.isEmpty()) fix() else null)
+    }
+
+    /** The place as the glance shows it: by IP it says so. */
+    fun shownPlace(
+        place: String,
+        basis: DeviceLocation.Basis,
+    ) = if (basis == DeviceLocation.Basis.NETWORK && place.isNotEmpty()) "$place · by network" else place
 
     // --- on the phone
 
@@ -148,27 +168,37 @@ object LockGlance {
     private fun cachedWeather(context: Context): Weather? =
         weather ?: runCatching {
             val o = JSONObject(cacheFile(context).readText())
-            Weather(o.getString("temp"), o.getString("icon"), o.optString("place"), o.getLong("at"))
+            Weather(o.getString("temp"), o.getString("icon"), o.optString("place"), o.getLong("at"), o.optString("query"))
         }.getOrNull()?.also { weather = it }
 
-    /** Older than [WEATHER_TTL_MS] (or none): asked again off the main thread, [done] with the state once it's in. */
+    /**
+     * Older than [WEATHER_TTL_MS] (or none, or for another place): asked again off the main thread, [done] with the state
+     * once it's in.
+     */
     fun refreshWeather(
         context: Context,
         done: (JSONObject) -> Unit,
     ) {
         val app = context.applicationContext
         val now = System.currentTimeMillis()
-        if ((cachedWeather(app)?.at ?: 0) + WEATHER_TTL_MS > now || fetching) return
+        if (fetching) return
         fetching = true
         net.execute {
             try {
                 val saved = File(app.filesDir, "widget-state/10-today.owl.json").takeIf { it.isFile }?.readText()
-                val conn = URL("https://wttr.in/${cityQuery(saved)}?format=j1").openConnection() as HttpURLConnection
+                val where = weatherPlace(saved) { DeviceLocation.current(app) }
+                val last = cachedWeather(app)
+                if (last != null && last.at + WEATHER_TTL_MS > now && last.query == where.query) return@execute
+                val conn = URL("https://wttr.in/${where.query}?format=j1").openConnection() as HttpURLConnection
                 conn.connectTimeout = 8000
                 conn.readTimeout = 10000
-                val w = conn.inputStream.bufferedReader().use { weatherFrom(JSONObject(it.readText()), now) } ?: return@execute
+                val w =
+                    conn.inputStream.bufferedReader().use { weatherFrom(JSONObject(it.readText()), now) }
+                        ?.let { it.copy(place = shownPlace(it.place, where.basis), query = where.query) } ?: return@execute
                 weather = w
-                cacheFile(app).writeText(JSONObject().put("temp", w.temp).put("icon", w.icon).put("place", w.place).put("at", w.at).toString())
+                cacheFile(app).writeText(
+                    JSONObject().put("temp", w.temp).put("icon", w.icon).put("place", w.place).put("at", w.at).put("query", w.query).toString(),
+                )
                 val s = read(app)
                 main.post { done(s) }
             } catch (e: Exception) {
@@ -204,6 +234,9 @@ object LockGlance {
                 }
             }
 
+        /** Moved: the weather for the new place (asked again only if its query changed). */
+        private val moved: (DeviceLocation.Fix) -> Unit = { main.post { if (on) refreshWeather(context, emit) } }
+
         private fun push() = io.execute { read(context).let { s -> main.post { if (on) emit(s) } } }
 
         fun start() {
@@ -213,6 +246,7 @@ object LockGlance {
             if (calendarAllowed(context)) {
                 runCatching { context.contentResolver.registerContentObserver(CalendarContract.CONTENT_URI, true, calendarChanged) }
             }
+            DeviceLocation.listeners += moved
             push()
             main.post(tick)
         }
@@ -223,6 +257,7 @@ object LockGlance {
             runCatching { context.unregisterReceiver(alarmChanged) }
             runCatching { context.contentResolver.unregisterContentObserver(calendarChanged) }
             main.removeCallbacks(tick)
+            DeviceLocation.listeners -= moved
         }
     }
 }

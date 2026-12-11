@@ -3,13 +3,18 @@ widget "weather" {
   order: 1
   size: 6x2
   minSize: 3x2
-  meta { owl: 9 }
+  meta { owl: 10 }
 
+  // Where the phone is (coarse network location): "lat,lon", or "" - then wttr.in goes by the IP, which over a VPN is
+  // the VPN's end, so the place says "by network".
+  source here = android.location
+  let q = here.query ?? ""
   // Straight from Android: no curl, no shell.
-  source now = http("https://wttr.in/?format=%t+%C") every 30m timeout 8s status
-  source place = http("https://wttr.in/?format=%l") every 30m timeout 8s
+  source now = http("https://wttr.in/${q}?format=%t+%C") every 30m timeout 8s status
+  // The place by name: wttr's %l echoes coordinates back, its j1 names the nearest area.
+  source area = http("https://wttr.in/${q}?format=j1") every 30m timeout 8s json
 
-  onTap: url("https://wttr.in")
+  onTap: url("https://wttr.in/${q}")
 
   // The temperature big, the sky in words under it, the place last - sized from the tile, never fixed (each line's
   // width as measure() gives it in the face it's drawn in, a line 1.4 em budgeted), centred: the temperature as big as the width and the height leave
@@ -23,7 +28,8 @@ widget "weather" {
   let temp = now == null ? "…" : ok ? w[0] : "offline"
   let skyWords = ok ? drop(w, 1) : []
   let sky = join(skyWords, " ")
-  let where = trim(place ?? "")
+  let named = trim(area.nearest_area[0].areaName[0].value ?? "")
+  let where = named == "" ? "" : named + (q == "" ? " · by network" : "")
   // Each line's width at 1 dp (em); the temperature at least two digits' wide, so "5°" doesn't outgrow "15°".
   // The shell's mono face can be wider than the host's advance table (including fallback glyphs).
   // Budget each line for both; don't let extra height make a narrow tile's text wider than its box.

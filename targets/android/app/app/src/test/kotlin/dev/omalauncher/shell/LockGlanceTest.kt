@@ -1,5 +1,6 @@
 package dev.omalauncher.shell
 
+import dev.omalauncher.system.DeviceLocation
 import dev.omalauncher.widgets.lang.Builtins
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
@@ -65,5 +66,19 @@ class LockGlanceTest {
         assertEquals("", LockGlance.cityQuery("""{"v":1,"values":{"city":"  "}}"""))
         assertEquals("New+York%2FNY", LockGlance.cityQuery("""{"v":1,"values":{"city":"New York/NY"}}"""))
         assertEquals("", LockGlance.cityQuery("not json"))
+    }
+
+    @Test fun typedCityThenWhereThePhoneIsThenByIp() {
+        val madrid = DeviceLocation.Fix(40.4168, -3.7038, null, now)
+        var asked = 0
+        val fix = { asked++; madrid }
+        // A typed city wins, still percent-encoded, and the location isn't even read.
+        assertEquals(DeviceLocation.Place("New+York%2FNY", DeviceLocation.Basis.CITY), LockGlance.weatherPlace("""{"v":1,"values":{"city":"New York/NY"}}""", fix))
+        assertEquals(0, asked)
+        assertEquals(DeviceLocation.Place("40.42,-3.70", DeviceLocation.Basis.DEVICE), LockGlance.weatherPlace("""{"v":1,"values":{"city":" "}}""", fix))
+        assertEquals(DeviceLocation.Place("", DeviceLocation.Basis.NETWORK), LockGlance.weatherPlace(null) { null })
+        assertEquals("Zurich · by network", LockGlance.shownPlace("Zurich", DeviceLocation.Basis.NETWORK))
+        assertEquals("Madrid", LockGlance.shownPlace("Madrid", DeviceLocation.Basis.DEVICE))
+        assertEquals("", LockGlance.shownPlace("", DeviceLocation.Basis.NETWORK))
     }
 }

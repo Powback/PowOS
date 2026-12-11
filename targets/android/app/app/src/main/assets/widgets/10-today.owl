@@ -3,17 +3,24 @@ widget "today" {
   order: 1
   size: 3x3
   minSize: 3x2
-  meta { description: "The date and the weather where you are, by IP or a city you type. Tap it for the next 24 hours, three days, wind, UV, sun and moon"; version: "1.4"; license: "MIT"; category: "world"; owl: 5 }
+  meta { description: "The date and the weather where you are (the phone's location) or in a city you type. Tap it for the next 24 hours, three days, wind, UV, sun and moon"; version: "1.5"; license: "MIT"; category: "world"; owl: 10 }
 
   source now = clock every 1m
   state city = "" persist
-  // The city, percent-encoded so "/", "?", "&" or "#" in it can't break the URL. Empty means located by IP.
-  let q = city.replace("%", "%25").replace("+", "%2B").replace("/", "%2F").replace("?", "%3F").replace("#", "%23").replace("&", "%26").replace("'", "%27").replace(" ", "+")
+  // Where the phone is (coarse network location, cached): "lat,lon" in here.query, "" until known or allowed.
+  source here = android.location
+  // The city, percent-encoded so "/", "?", "&" or "#" in it can't break the URL.
+  let cityQ = city.replace("%", "%25").replace("+", "%2B").replace("/", "%2F").replace("?", "%3F").replace("#", "%23").replace("&", "%26").replace("'", "%27").replace(" ", "+")
+  // A typed city first, then where the phone is, else wttr.in by the request's IP - which over the VPN home is home,
+  // not here, so the place then says "by network".
+  let byNetwork = city == "" && (here.query ?? "") == ""
+  let q = city != "" ? cityQ : (here.query ?? "")
   // One request. Icons and °F countries match omarchy's weather panel.
   source wx = http("https://wttr.in/${q}?format=j1") every 30m timeout 10s json
   let cur = wx.current_condition[0]
   let day = wx.weather[0]
   let area = wx.nearest_area[0]
+  let place = area == null ? "" : lower(area.areaName[0].value) + (byNetwork ? " · by network" : "")
   let imperial = contains(["united states", "united states of america", "liberia", "myanmar", "burma"], lower(trim(area.country[0].value)))
   let unit = imperial ? "F" : "C"
   let night = contains(cur.weatherIconUrl[0].value, "_night")
@@ -123,7 +130,7 @@ widget "today" {
       Text { text: lower(fmtTime(now, "EEEE")); fontSize: fs; color: accent; maxLines: 1 }
       Text { text: lower(fmtTime(now, "d MMM")); fontSize: fs; color: muted; maxLines: 1; weight: 1 }
       if area != null && !narrow {
-        Text { text: lower(area.areaName[0].value); fontSize: fs; color: muted; maxLines: 1; align: end }
+        Text { text: place; fontSize: fs; color: muted; maxLines: 1; align: end }
       }
     }
     Spacer { weight: 1 }
@@ -192,7 +199,7 @@ widget "today" {
           gap: 6
           align: center
           if narrow {
-            Text { text: area != null ? lower(area.areaName[0].value) : ""; fontSize: fs; color: muted; maxLines: 1; weight: 1 }
+            Text { text: place; fontSize: fs; color: muted; maxLines: 1; weight: 1 }
           } else if days3 {
             // As big as the line beside "rain 100%" allows: never an ellipsis.
             Text { text: "${lower(trim(cur.weatherDesc[0].value))} · wind ${wind}"; fontSize: clamp(min(fs, floor((iw - 10 * 0.62 * fs - 12) / (len("${trim(cur.weatherDesc[0].value)} · wind ${wind}") * 0.62))), 8, 24); color: cyan; maxLines: 1; weight: 1 }
@@ -266,7 +273,7 @@ widget "today" {
           }
         }
         Text {
-          text: "feels ${get(cur, "FeelsLike" + unit)}° · ↑${get(day, "maxtemp" + unit)}° ↓${get(day, "mintemp" + unit)}° · ${lower(area.areaName[0].value)}, ${lower(area.country[0].value)}"
+          text: "feels ${get(cur, "FeelsLike" + unit)}° · ↑${get(day, "maxtemp" + unit)}° ↓${get(day, "mintemp" + unit)}° · ${lower(area.areaName[0].value)}, ${lower(area.country[0].value)}${byNetwork ? " · by network" : ""}"
           style: small
           color: muted
         }
@@ -362,11 +369,11 @@ widget "today" {
         }
       }
     }
-    // The place: where you are (by IP) unless a city is typed here - last, out of the forecast's way, and there
+    // The place: where the phone is (by IP without location) unless a city is typed here - last, out of the forecast's way, and there
     // offline too (a wrong city is how it goes offline).
     Input {
       text: city
-      placeholder: "city"
+      placeholder: "city (empty: where you are)"
       onSubmit: { city = trim(value); refresh() }
     }
   }

@@ -346,6 +346,31 @@ class LangTest {
         assertEquals(true, bundled("45-terminal.owl"))
     }
 
+    /** The today widget asks wttr.in for the typed city, else where the phone is (android.location), else by IP. */
+    @Test fun todayWidgetAsksForTheCityThenThePhonesLocationThenTheIp() {
+        val p = Compiler.compile(java.io.File("../app/src/main/assets/widgets/10-today.owl").readText())
+        fun slot(name: String) = p.globals.indexOfFirst { it.name == name }
+        val wx = p.globals[slot("wx")] as Global.Source
+        assertEquals("android.location", (p.globals[slot("here")] as Global.Source).kind)
+        fun url(
+            city: String,
+            here: Value,
+        ): Pair<String, String> {
+            val host = TestHost(p)
+            host.slots[slot("city")] = Str(city)
+            host.slots[slot("here")] = here
+            return wx.arg!!(Env.root(host)).toString() to host.read(slot("byNetwork")).toString()
+        }
+        val madrid = Obj(mapOf("allowed" to bool(true), "known" to bool(true), "query" to Str("40.42,-3.70")))
+        val unknown = Obj(mapOf("allowed" to bool(false), "known" to bool(false), "query" to Str("")))
+        assertEquals("https://wttr.in/40.42,-3.70?format=j1" to "false", url("", madrid))
+        assertEquals("https://wttr.in/New+York%2FNY%3F%23%26?format=j1" to "false", url("New York/NY?#&", madrid))
+        assertEquals("https://wttr.in/?format=j1" to "true", url("", unknown))
+        // Before the location's first value (null), by IP too.
+        assertEquals("https://wttr.in/?format=j1" to "true", url("", Null))
+        assertTrue(p.commands.any { it.contains("where the phone is") })
+    }
+
     @Test fun persistOnStateAndHistory() {
         val p = Compiler.compile("widget \"t\" {\nsource x = clock\nstate n = 0 persist\nstate m = 1\nlet h = history(x, 5) persist\nText { text: n }\n}")
         assertTrue((p.globals[1] as Global.State).persist)

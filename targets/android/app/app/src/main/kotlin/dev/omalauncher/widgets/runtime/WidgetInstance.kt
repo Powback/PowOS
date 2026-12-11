@@ -54,6 +54,9 @@ import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -541,9 +544,25 @@ class WidgetInstance(
                                 }
                             else -> {
                                 val seen = refreshes.value
+                                // An http URL built from widget values (a typed city, where the phone is) is fetched
+                                // anew as soon as it changes, not at the next interval - at most once every 5 s.
+                                val url = if (g.kind == "http") runCatching { eval(g.arg!!, root, g.name) }.getOrNull() else null
+                                val started = System.currentTimeMillis()
                                 update(slot, g)
-                                // Sleeps until the interval is up, or a refresh() wakes it early.
-                                withTimeoutOrNull(nextWake(g.every, System.currentTimeMillis())) { refreshes.first { it != seen } }
+                                // Sleeps until the interval is up, or a refresh() (or the URL changing) wakes it early.
+                                val moved =
+                                    withTimeoutOrNull(nextWake(g.every, System.currentTimeMillis())) {
+                                        if (url == null) {
+                                            refreshes.first { it != seen }
+                                            false
+                                        } else {
+                                            merge(
+                                                refreshes.filter { it != seen }.map { false },
+                                                snapshotFlow { runCatching { eval(g.arg!!, root, g.name) }.getOrNull() }.filter { it != null && it != url }.map { true },
+                                            ).first()
+                                        }
+                                    }
+                                if (moved == true) delay((started + URL_CHANGE_GAP_MS - System.currentTimeMillis()).coerceAtLeast(0))
                             }
                         }
                     }
@@ -824,6 +843,9 @@ class WidgetInstance(
             val wait = (every * 1000).toLong().coerceAtLeast(100)
             return wait - Math.floorMod(now, wait)
         }
+
+        /** An http source whose URL changed is fetched again no sooner than this after its last fetch. */
+        private const val URL_CHANGE_GAP_MS = 5_000L
 
         private const val SLOW_DRAW_NANOS = 4_000_000.0
 

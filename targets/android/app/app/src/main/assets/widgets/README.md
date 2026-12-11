@@ -72,6 +72,7 @@ that read it redraw. Properties are separated by newlines or `;`.
 | `source a = android.alarm` | the next alarm set in any clock app: `{set, time, app}`, updated as it changes. `time` is in Unix seconds (`fmtTime(a.time, "EEE HH:mm")`, or `at a.time`), `app` the clock app's package (`androidApp(a.app)`); both null when no alarm is set (owl 7) |
 | `source m = android.modes` | the phone's modes: `{dnd, saver, ringer, torch}`, updated as they change. `dnd` is Do Not Disturb in any form, `saver` battery saver, `ringer` is `normal`, `vibrate` or `silent`, and `torch` is null on a phone without a flash. Switch the torch with `torch(...)` (owl 7) |
 | `source p = android.perf every 5s` | the phone under load from what any app may read, no root or Linux: `{cpu, gpu, gpuNeedsRoot, cpuTemp, gpuTemp, skinTemp, battTemp}`. `cpu` is the load in percent from the cores' idle times (null on the first read), temperatures in °C from the thermal zones (0 when the phone has none). `gpu` is the Adreno busy percent where the app can read it, else null with `gpuNeedsRoot` true. See `55-performance.owl` (owl 7) |
+| `source here = android.location` | where the phone is, coarsely (network location, never GPS; kept, so it answers at once): `{allowed, known, lat, lon, query, accuracy, at}`, updated when the phone moves. `query` is `"lat,lon"` to two decimals (~1 km), the way wttr.in takes a place (`http("https://wttr.in/${here.query}?format=j1")`, whose `nearest_area` names it), `""` while not known; `allowed` is false until the user lets PowOS use location (home asks once, the first time a widget reads it). Without it, `wttr.in/?format=j1` goes by the request's IP - over a VPN that's the VPN's end, not the phone: say so ("by network"). Order a weather widget's place as `10-today.owl` does: a typed city, then `here.query`, then the IP. `accuracy` is in metres, `at` in Unix seconds (owl 10) |
 | `state x = 0` | a value that handlers can change. Add `persist` to keep it across restarts: `state endsAt = 0 persist` |
 | `let x = expr` | a derived value, recomputed only when what it reads changes. It can use sources, state and earlier lets |
 | `let h = history(x, 60)` | the last 60 values of `x`, sampled whenever a source updates (for Sparkline). With `persist` it survives restarts, unless it's older than it would take to fill |
@@ -80,7 +81,7 @@ that read it redraw. Properties are separated by newlines or `;`.
 | `asset logo = base64"iVBOR..."` | an embedded image (under 2 MB) for `Image { src: logo }`, so the widget is one self-contained file |
 | `requires { pacman: ["jq", "curl"] }` | packages the widget's commands need; see Dependencies |
 | `meta { description: "..."; version: "1.0"; license: "MIT"; category: "news" }` | needed to publish to the widget store (see Sharing) |
-| `meta { owl: 7 }` | the language version the widget needs (this launcher has 9; the default is 1). Older launchers say "update the launcher" instead of failing on what they don't know. `Terminal` needs 2, `sprite` 3, triggers, `file`, `Slider`, `Input`, `android.notifications`, `android.volume`, `volume` and `notification` need 4, and `screen { }`, `screen()`, `close()`, `screenWidth` and `screenHeight` need 5, `Input`'s `focus`, `sh()` and `corners` 6, `android.alarm`, `android.modes`, `torch`, `share` and `haptic` 7, `Terminal`'s `session`, `interactive`, `textSize` and `focus` 8, and `measure()` 9; using them without declaring it is an error |
+| `meta { owl: 7 }` | the language version the widget needs (this launcher has 10; the default is 1). Older launchers say "update the launcher" instead of failing on what they don't know. `Terminal` needs 2, `sprite` 3, triggers, `file`, `Slider`, `Input`, `android.notifications`, `android.volume`, `volume` and `notification` need 4, and `screen { }`, `screen()`, `close()`, `screenWidth` and `screenHeight` need 5, `Input`'s `focus`, `sh()` and `corners` 6, `android.alarm`, `android.modes`, `torch`, `share` and `haptic` 7, `Terminal`'s `session`, `interactive`, `textSize` and `focus` 8, `measure()` 9, and `android.location` 10; using them without declaring it is an error |
 | `onTap: ...` | runs when the tile (not a button inside it) is tapped |
 | `screen { ... }` | a full-screen view of the widget, opened with `screen()`; see Screens (owl 5) |
 | `every 10s { ... }`, `at t { ... }`, `when c { ... }`, `on x { ... }` | statements that run without a tap; see Triggers |
@@ -101,7 +102,8 @@ source w = cmd("curl -sf wttr.in/?format=j1") every 30m json timeout 20s status
 Text { text: w == null ? "…" : w.ok ? "${w.out.current_condition[0].temp_C}°" : "offline" }
 ``` Keep commands fast. A command
 can depend on state (`cmd("curl wttr.in/${city}")`) and re-runs with the new
-value at its next interval.
+value at its next interval. An `http(...)` URL built from state or sources (a typed city, `android.location`)
+is fetched again as soon as it changes, at most once every 5 s.
 
 ## Triggers
 
@@ -257,8 +259,10 @@ behind a weather tile, all processes behind a CPU tile, a log behind a build sta
 
 ```owl
 widget "weather" {
-  meta { owl: 5 }
-  source wx = http("https://wttr.in/?format=j1") every 30m json
+  meta { owl: 10 }
+  // Where the phone is ("lat,lon"); "" until known, and then wttr.in goes by the IP.
+  source here = android.location
+  source wx = http("https://wttr.in/${here.query ?? ""}?format=j1") every 30m json
   let days = wx.weather ?? []
   onTap: screen()
 

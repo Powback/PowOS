@@ -231,7 +231,10 @@ class ShellActivity : Activity() {
         checkStuckSoon("resumed")
         // PowOS draws the status bar: its SIM icons need the phone permission - asked once, not rooted only. Then the
         // lock face's next event: the calendar, asked once (one dialog at a time: the next resume if the phone's was).
-        if (!dev.omalauncher.system.StatusPermission.askOnce(this)) CalendarPermission.askOnce(this)
+        // Then the weather where you are: coarse location, once, when a widget or the glance wants it.
+        if (!dev.omalauncher.system.StatusPermission.askOnce(this) && !CalendarPermission.askOnce(this)) {
+            dev.omalauncher.system.LocationPermission.askOnce(this)
+        }
     }
 
     private val main = android.os.Handler(android.os.Looper.getMainLooper())
@@ -498,6 +501,9 @@ class ShellActivity : Activity() {
         if (requestCode == SearchSources.REQUEST) SearchSources.answered()
         if (requestCode == dev.omalauncher.system.StatusPermission.REQUEST) {
             dev.omalauncher.system.StatusPermission.answered(grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
+        }
+        if (requestCode == dev.omalauncher.system.LocationPermission.REQUEST) {
+            dev.omalauncher.system.LocationPermission.answered(this, grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
         }
     }
 

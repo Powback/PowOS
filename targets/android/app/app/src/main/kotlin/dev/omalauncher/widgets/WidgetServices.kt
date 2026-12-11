@@ -43,6 +43,7 @@ import dev.omalauncher.widgets.lang.bool
 import dev.omalauncher.androidAppKey
 import dev.omalauncher.ui.LauncherStyle
 import dev.omalauncher.widgets.runtime.Alarm
+import dev.omalauncher.widgets.runtime.Here
 import dev.omalauncher.widgets.runtime.Media
 import dev.omalauncher.widgets.runtime.Modes
 import dev.omalauncher.widgets.runtime.Notifications
@@ -95,6 +96,8 @@ class WidgetServices(
     private val volume = Volume(context)
     private val alarm = Alarm(context)
     private val modes = Modes(context)
+    /** Where the phone is, coarsely (network location, cached): `android.location`. */
+    private val here = Here(context)
     /** CPU load and temperatures any app may read (no root, no Linux): `android.perf`. */
     private val perf = Perf()
 
@@ -138,6 +141,7 @@ class WidgetServices(
             "volume" -> volume.value()
             "alarm" -> alarm.value()
             "modes" -> modes.value()
+            "location" -> here.value()
             else -> throw WidgetError("unknown android source $name")
         }
 
@@ -148,6 +152,7 @@ class WidgetServices(
             "volume" -> volume.updates()
             "alarm" -> alarm.updates()
             "modes" -> modes.updates()
+            "location" -> here.updates()
             "battery" ->
                 callbackFlow {
                     val receiver =
