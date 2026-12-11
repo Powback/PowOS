@@ -9,9 +9,10 @@
 # screen off. This: the meter's record clicked over CDP (a check's recording, __perfSource = "verify"), SCREEN_ON_S of
 # the screen on, the screen put to sleep (KEYCODE_SLEEP, marked as the check's own input), then the new trace waited for
 # (up to the meter's 120 s auto-stop + 15 s). PASS: the recording ended at the screen off - summary.ended "screen off"
-# (the host's "system.screen" won) or "page hidden" (StatusChrome's web.onPause() won: the same moment), and its length
-# is at most the time from the record tap to the sleep key + 3 s, so no frame was recorded with the screen off. FAIL:
-# the decay - it ran on, the frames recorded with the screen off listed by 10 s.
+# (the host's "system.screen" won) or "page hidden" (StatusChrome's web.onPause() won: the same moment) - only the
+# screen off ends a recording that way, and its length (reported against the record-tap-to-sleep-key time) is not
+# judged: on a loaded emulator the key took 4.7 s to reach SCREEN_OFF (12-11 10:23:26 "Going to sleep" -> 10:23:31).
+# FAIL: the decay - it ran on to the 120 s cap, the frames recorded with the screen off listed by 10 s.
 # The frames while the screen is still on are judged on the phone only (p50 >= 30 fps). The emulator's are reported,
 # not judged: its GPU is the Mac's, shared and headless (-gpu host, ANGLE), and under host load a window's frame stalls
 # in HWUI's command phase for seconds (12-11: 2 frames in 17 s, native "command" 2113 ms, a 4.7 s long animation frame
@@ -39,11 +40,11 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do [ "$(ev "!!document.querySelector('.fps-meter'
 
 step record "the fps meter records, ${SCREEN_ON_S} s with the screen on, then the screen goes off"
 BEFORE=$(newest)
+REC_AT=$SECONDS
 ev "(window.__perfSource='verify',document.querySelector('.fps-meter').click(),'ok')" statusbar >/dev/null
 for _ in 1 2 3 4 5 6 7 8 9 10; do sleep 0.4; [ "$(ev "document.querySelector('.fps-meter').classList.contains('rec')" statusbar)" = true ] && break; done
 [ "$(ev "document.querySelector('.fps-meter').classList.contains('rec')" statusbar)" = true ] || { fail "the meter didn't start recording"; meter_back; e2e_finish; exit 1; }
 pass "recording"
-REC_AT=$SECONDS
 sleep "$SCREEN_ON_S"
 chk sleep
 sh_ "echo \$(( \$(date +%s) + 8 )) > /data/local/tmp/powos-selfinput; input keyevent KEYCODE_SLEEP" >/dev/null
@@ -67,13 +68,13 @@ for a, b in late: by10.setdefault(int(a // 10000) * 10, []).append(b)
 decay = " ".join(f"{k}s:{round(sum(v) / len(v))}ms" for k, v in sorted(by10.items()))
 worst = max([b for _, b in late] or [0])
 ended = s.get("ended") or ""
-at_off = ended.startswith(("screen off", "page hidden")) and s.get("durationMs", 0) <= off + 3000
+at_off = ended.startswith(("screen off", "page hidden"))
 p50 = (s.get("fps") or {}).get("p50") or 0
 on_ok = emu or p50 >= 30
 why = "" if at_off and on_ok else " - ran on past the screen off" if not at_off else " - under 30 fps with the screen on"
 note = "; screen-on fps not judged on the emulator (the Mac's shared GPU)" if emu else ""
 print("PASS" if at_off and on_ok else "FAIL", f"duration {round(s.get('durationMs', 0) / 1000, 1)} s, {s.get('frames')} frames, fps {s.get('fps')},",
-      f"screen off at {round(off / 1000)} s, ended: {ended or 'not at the screen off'}; frames after {round(on / 1000)} s: {len(late)}, worst {worst} ms; mean by 10 s: {decay or 'none'}{note}{why}")
+      f"sleep key at ~{round(off / 1000)} s, ended: {ended or 'not at the screen off'}; frames after {round(on / 1000)} s: {len(late)}, worst {worst} ms; mean by 10 s: {decay or 'none'}{note}{why}")
 PY
 )
   echo "RESULT: $v" | tee -a "$OUT/log.txt"
