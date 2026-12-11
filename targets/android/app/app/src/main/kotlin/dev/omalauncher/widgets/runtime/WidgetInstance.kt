@@ -542,28 +542,7 @@ class WidgetInstance(
                                         if (path != Null) services.fileUpdates(path.toString()).collect { text -> set(slot, g, text) }
                                     }
                                 }
-                            else -> {
-                                val seen = refreshes.value
-                                // An http URL built from widget values (a typed city, where the phone is) is fetched
-                                // anew as soon as it changes, not at the next interval - at most once every 5 s.
-                                val url = if (g.kind == "http") runCatching { eval(g.arg!!, root, g.name) }.getOrNull() else null
-                                val started = System.currentTimeMillis()
-                                update(slot, g)
-                                // Sleeps until the interval is up, or a refresh() (or the URL changing) wakes it early.
-                                val moved =
-                                    withTimeoutOrNull(nextWake(g.every, System.currentTimeMillis())) {
-                                        if (url == null) {
-                                            refreshes.first { it != seen }
-                                            false
-                                        } else {
-                                            merge(
-                                                refreshes.filter { it != seen }.map { false },
-                                                snapshotFlow { runCatching { eval(g.arg!!, root, g.name) }.getOrNull() }.filter { it != null && it != url }.map { true },
-                                            ).first()
-                                        }
-                                    }
-                                if (moved == true) delay((started + URL_CHANGE_GAP_MS - System.currentTimeMillis()).coerceAtLeast(0))
-                            }
+                            else -> poll(slot, g)
                         }
                     }
                 }
@@ -727,6 +706,30 @@ class WidgetInstance(
         terminals.clear()
         // A change made during the write interval would otherwise be lost.
         if (persisted.isNotEmpty()) save(persisted.map { read(it) })
+    }
+
+    /**
+     * One update of a polled source, then sleeps until the interval is up or a refresh() wakes it early. An http URL
+     * built from widget values (a typed city, where the phone is) is fetched anew as soon as it changes, not at the next
+     * interval - at most once every [URL_CHANGE_GAP_MS].
+     */
+    private suspend fun poll(
+        slot: Int,
+        g: Global.Source,
+    ) {
+        val seen = refreshes.value
+        fun url() = runCatching { eval(g.arg!!, root, g.name) }.getOrNull()
+        val url = if (g.kind == "http") url() else null
+        val started = System.currentTimeMillis()
+        update(slot, g)
+        val wakes =
+            if (url == null) {
+                refreshes.filter { it != seen }.map { false }
+            } else {
+                merge(refreshes.filter { it != seen }.map { false }, snapshotFlow { url() }.filter { it != null && it != url }.map { true })
+            }
+        val moved = withTimeoutOrNull(nextWake(g.every, System.currentTimeMillis())) { wakes.first() }
+        if (moved == true) delay((started + URL_CHANGE_GAP_MS - System.currentTimeMillis()).coerceAtLeast(0))
     }
 
     private suspend fun update(

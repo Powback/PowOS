@@ -146,23 +146,21 @@ object DeviceLocation {
         val t = System.currentTimeMillis()
         if (!allowed(app) || (!now && t - askedAt < ASK_GAP_MS)) return
         askedAt = t
-        io.execute {
-            try {
-                val lm = app.getSystemService(LocationManager::class.java) ?: return@execute
-                if (!lm.isLocationEnabled) return@execute
-                val providers = lm.getProviders(true)
-                val last = providers.mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }.maxByOrNull { it.time }
-                last?.let { store(app, it) }
-                if (!stale(cached, System.currentTimeMillis()) || Build.VERSION.SDK_INT < 30) return@execute
-                // Network-based only: fused (which needs no GPS for a coarse answer) or the network provider.
-                val provider = listOf("fused", LocationManager.NETWORK_PROVIDER).firstOrNull { it in providers } ?: return@execute
-                val cancel = CancellationSignal()
-                main.postDelayed({ cancel.cancel() }, FIX_TIMEOUT_MS)
-                lm.getCurrentLocation(provider, cancel, io) { loc -> loc?.let { store(app, it) } }
-            } catch (e: Exception) {
-                Log.i(TAG, "location: ${e.message}")
-            }
-        }
+        io.execute { runCatching { ask(app) }.onFailure { Log.i(TAG, "location: ${it.message}") } }
+    }
+
+    @Suppress("MissingPermission")
+    private fun ask(app: Context) {
+        val lm = app.getSystemService(LocationManager::class.java) ?: return
+        if (!lm.isLocationEnabled) return
+        val providers = lm.getProviders(true)
+        providers.mapNotNull { runCatching { lm.getLastKnownLocation(it) }.getOrNull() }.maxByOrNull { it.time }?.let { store(app, it) }
+        if (!stale(cached, System.currentTimeMillis()) || Build.VERSION.SDK_INT < 30) return
+        // Network-based only: fused (which needs no GPS for a coarse answer) or the network provider.
+        val provider = listOf("fused", LocationManager.NETWORK_PROVIDER).firstOrNull { it in providers } ?: return
+        val cancel = CancellationSignal()
+        main.postDelayed({ cancel.cancel() }, FIX_TIMEOUT_MS)
+        lm.getCurrentLocation(provider, cancel, io) { loc -> loc?.let { store(app, it) } }
     }
 
     private fun store(
@@ -195,17 +193,20 @@ object LocationPermission {
         if (prefs.getBoolean(ASKED, false)) return false
         prefs.edit().putBoolean(ASKED, true).apply()
         if (andro.marchy.RootMode.enabled()) {
-            val app = activity.applicationContext
-            Executors.newSingleThreadExecutor().execute {
-                val r = andro.marchy.RootShell.run("pm grant ${app.packageName} ${Manifest.permission.ACCESS_COARSE_LOCATION}")
-                Log.i("DeviceLocation", "pm grant ACCESS_COARSE_LOCATION: ${if (r.code == 0) "ok" else r.output}")
-                if (r.code == 0) DeviceLocation.refresh(app, now = true)
-            }
+            grantRooted(activity.applicationContext)
             return false
         }
         activity.requestPermissions(arrayOf(Manifest.permission.ACCESS_COARSE_LOCATION), REQUEST)
         return true
     }
+
+    /** Rooted: PowOS grants it to itself, no dialog. */
+    private fun grantRooted(app: Context) =
+        Executors.newSingleThreadExecutor().execute {
+            val r = andro.marchy.RootShell.run("pm grant ${app.packageName} ${Manifest.permission.ACCESS_COARSE_LOCATION}")
+            Log.i("DeviceLocation", "pm grant ACCESS_COARSE_LOCATION: ${if (r.code == 0) "ok" else r.output}")
+            if (r.code == 0) DeviceLocation.refresh(app, now = true)
+        }
 
     /** The answer ([Activity.onRequestPermissionsResult]): granted, the phone is asked where it is. */
     fun answered(
