@@ -525,6 +525,7 @@ class ShellBridge(
             "devices.findMy" -> findIo
             "ai.newSession" -> findIo
             "voice.catalog", "voice.preview" -> findIo
+            "apps.iconDiagnostics" -> findIo
             else -> null
         }
 
@@ -614,6 +615,8 @@ class ShellBridge(
             "webwindows.restore" -> webWindowsMade && webWindows.restore(a.getInt(0))
             "webwindows.zoom" -> webWindowsMade && webWindows.zoom(a.getInt(0), a.getDouble(1))
             "apps.info" -> android(a.getString(0))?.let { runtime.androidApps.openInfo(it) }
+            // Settings > style > icons > "send icon diagnostics": every app's raw icon + layers + bake, zipped and uploaded (ui/IconDiagnostics.kt).
+            "apps.iconDiagnostics" -> runtime.androidApps.iconDiagnostics()
             "apps.uninstall" ->
                 if (a.getString(0).startsWith("w:")) WebApps.uninstall(context, a.getString(0).removePrefix("w:"))
                 else android(a.getString(0))?.let { runtime.androidApps.uninstall(it) }

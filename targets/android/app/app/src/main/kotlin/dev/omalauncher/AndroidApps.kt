@@ -253,6 +253,10 @@ class AndroidAppCatalog(
     }
 
     /** Asks the system to uninstall; the list updates through the package callback. */
+    /** Settings > style > icons > "send icon diagnostics" (ui/IconDiagnostics.kt): every app's raw icon, its layers and what PowOS bakes, uploaded; the line to show. Off the main thread. */
+    fun iconDiagnostics(): String =
+        dev.omalauncher.ui.IconDiagnostics.run(context, iconPx) { pkg, activity, profile -> originals[androidAppKey(ComponentName(pkg, activity), profile)] }
+
     fun uninstall(app: AndroidApp) {
         runCatching {
             context.startActivity(

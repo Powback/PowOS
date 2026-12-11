@@ -157,6 +157,7 @@ function native(host: NonNullable<Window["PowosHost"]>): Bridge {
       launch: (key, opts) => (opts?.fullScreen ? call("apps.launch", key, { fullScreen: true }) : call("apps.launch", key)),
       info: (key) => call("apps.info", key),
       uninstall: (key) => call("apps.uninstall", key),
+      iconDiagnostics: () => call<string>("apps.iconDiagnostics"),
       running: () => call<Record<string, RunState>>("apps.running"),
       local: () => call("apps.local"),
       getLinux: () => call("apps.getLinux"),

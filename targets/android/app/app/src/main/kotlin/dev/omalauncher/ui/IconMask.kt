@@ -10,6 +10,7 @@ import android.graphics.Rect
 import android.graphics.drawable.AdaptiveIconDrawable
 import android.graphics.drawable.Drawable
 import android.os.Build
+import org.json.JSONObject
 
 /**
  * An app icon as an alpha-only silhouette, for tinting in one color (monochrome icons).
@@ -47,16 +48,20 @@ const val ICON_RADIUS = 0.22f
  * PowOS's one shape ([ICON_RADIUS]) rather than the system's mask, so every app's icon has the same silhouette on every
  * surface (the shell's ui/iconshape.ts fits the rest to it); any other drawable as it is. A tile inside a tile (a legacy
  * icon the system wrapped on a plain plate, or a picture with a second rounded square inside its own - [IconFrame])
- * draws only the inner tile, filling the shape: one edge, never two (the S25's "double border").
+ * draws only the inner tile, filling the shape: one edge, never two (the S25's "double border"). [trace] (the icon
+ * diagnostics, IconDiagnostics.kt) gets which path ran, the tile boxes and why a path bailed; drawing is the same without it.
  */
 fun drawShapedIcon(
     drawable: Drawable,
     canvas: Canvas,
     size: Int,
+    trace: JSONObject? = null,
 ) {
     val adaptive = drawable as? AdaptiveIconDrawable
     if (adaptive == null) {
-        val framed = runCatching { IconFrame.framedPicture(pixels(drawable, 0), FRAME_N) }.getOrNull()
+        val framedR = runCatching { IconFrame.framedPicture(pixels(drawable, 0), FRAME_N) }
+        val framed = framedR.getOrNull()
+        trace?.put("path", if (framed == null) "plain" else "framedPicture")?.put("box", box(framed))?.put("error", framedR.exceptionOrNull()?.toString())
         if (framed == null) {
             drawable.setBounds(0, 0, size, size)
             drawable.draw(canvas)
@@ -68,7 +73,31 @@ fun drawShapedIcon(
         }
         return
     }
-    if (!drawFlat(adaptive, canvas, size)) drawAdaptive(adaptive, canvas, size)
+    if (!drawFlat(adaptive, canvas, size, trace)) drawAdaptive(adaptive, canvas, size, trace)
+}
+
+/** [b] as {x, y, w, h} in [FRAME_N] analysis px, or null (the icon diagnostics' trace). */
+private fun box(b: IconFrame.Box?): Any = b?.let { JSONObject().put("x", it.x).put("y", it.y).put("w", it.w).put("h", it.h).put("n", FRAME_N) } ?: JSONObject.NULL
+
+/**
+ * Why [IconFrame.wrappedTile] said what it did, for the icon diagnostics (IconDiagnostics.kt): the background's ground
+ * (null: not one colour), the visible (alpha > 24) and opaque (alpha > 200) tiles, and the side range it accepts.
+ */
+private fun tileWhy(
+    fg: IntArray,
+    bgPx: IntArray?,
+): JSONObject {
+    val n = FRAME_N
+    val seen = runCatching { IconFrame.tile(BooleanArray(n * n) { (fg[it] ushr 24) > 24 }, n) }.getOrNull()
+    val body = runCatching { IconFrame.tile(BooleanArray(n * n) { (fg[it] ushr 24) > 200 }, n) }.getOrNull()
+    val ground = runCatching { IconFrame.groundOf(bgPx, n) }.getOrNull()
+    return JSONObject()
+        .put("backgroundLayer", bgPx != null)
+        .put("ground", ground?.let { String.format("#%08x", it) } ?: JSONObject.NULL)
+        .put("visibleTile", box(seen))
+        .put("opaqueTile", box(body))
+        .put("bodyCountsAsTile", body != null && seen != null && body.side >= 0.75f * seen.side)
+        .put("sideRange", "${(0.45f * n).toInt()}..${(0.995f * n).toInt()}")
 }
 
 /**
@@ -80,14 +109,34 @@ private fun drawFlat(
     adaptive: AdaptiveIconDrawable,
     canvas: Canvas,
     size: Int,
+    trace: JSONObject? = null,
 ): Boolean {
-    val fg = adaptive.foreground ?: return false
-    val bgPx = adaptive.background?.let { runCatching { pixels(it, FRAME_N / 4) }.getOrNull() }
-    val tile = runCatching { IconFrame.wrappedTile(pixels(fg, FRAME_N / 4), bgPx, FRAME_N) }.getOrNull() ?: return false
-    val base = IconFrame.groundOf(bgPx, FRAME_N) ?: return false
-    val flat = runCatching { IconFrame.flatten(rendered(fg, scaledBounds(tile, FRAME_N / 4, size), size), base, size) }.getOrNull() ?: return false
+    val (flat, why) = flatPixels(adaptive, size, trace)
+    trace?.put("flat", why)
+    if (flat == null) return false
+    trace?.put("path", "flat")
     masked(canvas, size) { canvas.drawBitmap(Bitmap.createBitmap(flat, size, size, Bitmap.Config.ARGB_8888), 0f, 0f, null) }
     return true
+}
+
+/** [drawFlat]'s face, [size] px square ARGB, or null; and why (for [trace]: "ok", or the step that bailed). */
+private fun flatPixels(
+    adaptive: AdaptiveIconDrawable,
+    size: Int,
+    trace: JSONObject?,
+): Pair<IntArray?, String> {
+    val fg = adaptive.foreground ?: return null to "no foreground layer"
+    val bgPx = adaptive.background?.let { runCatching { pixels(it, FRAME_N / 4) }.getOrNull() }
+    val fgPx = runCatching { pixels(fg, FRAME_N / 4) }.getOrNull() ?: return null to "foreground failed to draw"
+    trace?.put("tileWhy", tileWhy(fgPx, bgPx))
+    val tile = runCatching { IconFrame.wrappedTile(fgPx, bgPx, FRAME_N) }.onFailure { trace?.put("wrappedTileError", it.toString()) }.getOrNull()
+    trace?.put("wrappedTile", box(tile))
+    tile ?: return null to "wrappedTile null: not a tile on a plain layer"
+    val base = IconFrame.groundOf(bgPx, FRAME_N) ?: return null to "groundOf null: background not one colour"
+    val bounds = scaledBounds(tile, FRAME_N / 4, size)
+    trace?.put("tileBounds", bounds.toShortString())
+    val flat = runCatching { IconFrame.flatten(rendered(fg, bounds, size), base, size) }.onFailure { trace?.put("flattenError", it.toString()) }.getOrNull()
+    return flat to if (flat == null) "flatten null: ring < 8 px or the body inside the edge not one colour" else "ok"
 }
 
 /** [adaptive] in PowOS's shape: a tile on a plain layer cropped inside its ring ([IconFrame.wrappedLayer]), else its layers as they are. */
@@ -95,11 +144,15 @@ private fun drawAdaptive(
     adaptive: AdaptiveIconDrawable,
     canvas: Canvas,
     size: Int,
+    trace: JSONObject? = null,
 ) {
     val fg = adaptive.foreground
     val bgPx = adaptive.background?.let { runCatching { pixels(it, FRAME_N / 4) }.getOrNull() }
-    val wrapped = fg?.let { runCatching { IconFrame.wrappedLayer(pixels(it, FRAME_N / 4), bgPx, FRAME_N) }.getOrNull() }
+    val wrappedR = fg?.let { runCatching { IconFrame.wrappedLayer(pixels(it, FRAME_N / 4), bgPx, FRAME_N) } }
+    val wrapped = wrappedR?.getOrNull()
     val base = wrapped?.let { IconFrame.groundOf(bgPx, FRAME_N) }
+    trace?.put("path", if (wrapped != null && base != null) "adaptiveCropped" else "adaptiveLayers")?.put("wrappedLayer", box(wrapped))
+        ?.put("wrappedLayerError", wrappedR?.exceptionOrNull()?.toString())
     masked(canvas, size) {
         if (wrapped != null && base != null) {
             canvas.drawColor(base)

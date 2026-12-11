@@ -486,6 +486,28 @@ function Strip({ children, picked }: { children: ComponentChildren; picked: stri
   );
 }
 
+/**
+ * Style > icons > "send icon diagnostics" (Android: ui/IconDiagnostics.kt): every app's raw icon, its adaptive layers
+ * and PowOS's bake, zipped and uploaded to the Mac, so icon fixes start from the real drawables (the S25 has no adb).
+ * Its result stays on screen under the row: "sending…", then "Sent 87 icons (3.1 MB)" or the error.
+ */
+function IconDiagnosticsAction() {
+  const [line, setLine] = useState<{ text: string; tone: "accent" | "muted" | "danger" } | null>(null);
+  const send = () => {
+    setLine({ text: "sending icon diagnostics…", tone: "accent" });
+    powos.apps.iconDiagnostics!().then(
+      (text) => setLine({ text, tone: "muted" }),
+      (e: unknown) => setLine({ text: `couldn't send: ${e instanceof Error ? e.message : String(e)}`, tone: "danger" }),
+    );
+  };
+  return (
+    <>
+      <Action icon="shareVariantOutline" label="send icon diagnostics" disabled={line?.tone === "accent"} onClick={send} />
+      {line && <div class={`scr-note ${line.tone}`}>{line.text}</div>}
+    </>
+  );
+}
+
 function StyleScreen() {
   const s = useScreen<StyleState>("style");
   const [url, setUrl] = useState<string | null>(null);
@@ -655,6 +677,7 @@ function StyleScreen() {
             <Segmented options={[f.on, f.off]} picked={f.value ? 0 : 1} onPick={(i) => act("style", "flag", [f.key, i === 0])} />
           </Option>
         ))}
+        {powos.apps.iconDiagnostics && <IconDiagnosticsAction />}
       </Section>
       {/* Tried out before they're defaults: each off until turned on here (search: "experimental"). */}
       <Section icon="tuneVariant" title="experimental">

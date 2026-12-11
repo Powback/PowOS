@@ -839,6 +839,8 @@ export interface Bridge {
     launch(key: string, opts?: { fullScreen?: boolean }): Promise<void>;
     info(key: string): Promise<void>;
     uninstall(key: string): Promise<void>;
+    /** Settings > style > icons: every Android app's raw icon, layers and PowOS's bake, zipped and uploaded; the line to show ("Sent 87 icons"). Android only. */
+    iconDiagnostics?(): Promise<string>;
     /**
      * Which apps run, app key -> "running" | "frozen" (only those that do); "apps.running" carries it again on every
      * change. Android: an app with a task in recents; Linux, Steam and its games: a window, frozen by powos-sleep-gui.
