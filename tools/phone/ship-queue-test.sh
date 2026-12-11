@@ -135,7 +135,9 @@ mkdir -p targets/android/rooted targets/android/session; echo 0 > targets/androi
 printf '#!/bin/bash\necho "ROOTED $(git rev-parse HEAD) svc=${POWOS_SHIP_SERVICE:-} $*" >> "$LOG"\n' > targets/android/rooted/rooted.sh
 # units_gate's checks (the real ones read this repo's units/): pass here - the rooted deploy itself is what's tested.
 mkdir -p test/tier1; for t in test-units-registry.py test-powos-dispatch.py; do echo 'print("ok")' > "test/tier1/$t"; done
-chmod +x tools/phone/*.sh shell/dev/gate.sh shell/push.sh apps/*.sh targets/android/rooted/rooted.sh
+# publish-shell stub: the pull phones' shell bundle (offline_shell_publish) - records its tip.
+printf '#!/bin/bash\necho "PULLSHELL $(git rev-parse HEAD)" >> "$LOG"\n' > targets/android/publish-shell.sh
+chmod +x tools/phone/*.sh shell/dev/gate.sh shell/push.sh apps/*.sh targets/android/rooted/rooted.sh targets/android/publish-shell.sh
 git add -A; git commit -qm base; git push -q origin main 2>/dev/null
 git rev-parse HEAD > "$HOME/.cache/powos-installed-commit"   # the phone runs base's APK
 git clone -q -b main "$T/origin.git" "$T/B" 2>/dev/null
@@ -451,12 +453,13 @@ grep -q "${t16e:0:9}: shell waits for the phone (offline)" "$Q/runner.log" && [ 
   [ "$(grep -l "^published=$t16e" "$Q"/*.req | wc -l | tr -d ' ')" = 1 ] && [ "$(ls "$Q"/*.req | wc -l | tr -d ' ')" = 2 ] &&
   ok "VPN offline, shell + APK inputs (separate commits): shell waits, APK published to PowApps (its request published=TIP, both kept pending)" || { bad "offline shell+APK publish"; cat "$LOG"; tail -8 "$Q/runner.log"; }
 # 16f. Still offline, a pure shell tip on top: it waits for the phone, and nothing is published again (PowApps' APK
-#      already serves it - no APK input changed since).
+#      already serves it - no APK input changed since) - but its shell is, once, as the pull phones' bundle (12-11:
+#      eb376133's launcher fix never reached the S25 while the OnePlus was offline).
 land shell/ui/b.tsx 'export const b = 16' "b16f"; req --note "sixteen f shell"; t16f=$(tip)
-for _ in $(seq 100); do grep -q "${t16f:0:9}: shell waits for the phone (offline)" "$Q/runner.log" && break; sleep 0.2; done; sleep 3
+for _ in $(seq 100); do grep -q "${t16f:0:9}: shell published to PowApps" "$Q/runner.log" && break; sleep 0.2; done; sleep 3
 grep -q "${t16f:0:9}: shell waits for the phone (offline)" "$Q/runner.log" && [ "$(grep -c '^APKPUBLISH' "$LOG")" = 1 ] && ! grep -q '^PUSH' "$LOG" &&
-  [ "$(cat "$Q/apk-published" 2>/dev/null)" = "$t16e" ] && ! grep -q '^MAIL' "$LOG" &&
-  ok "VPN offline, pure shell tip: the shell waits, no new publish" || { bad "offline pure shell"; cat "$LOG"; tail -8 "$Q/runner.log"; }
+  [ "$(cat "$Q/apk-published" 2>/dev/null)" = "$t16e" ] && ! grep -q '^MAIL' "$LOG" && [ "$(grep -c "^PULLSHELL $t16f" "$LOG")" = 1 ] &&
+  ok "VPN offline, pure shell tip: the shell waits, no new APK publish, its shell published once for the pull phones" || { bad "offline pure shell"; cat "$LOG"; tail -8 "$Q/runner.log"; }
 rm -f "$HOME/phone-offline"
 drained 60 && grep -q "^APK $t16f" "$LOG" && grep -q 'b = 16' "$PHONE/files/shell/ui/b.tsx" &&
   ok "VPN back: the APK installs and the shell goes live" || { bad "VPN back after 16e/f"; cat "$LOG"; tail -8 "$Q/runner.log"; }

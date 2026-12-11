@@ -335,6 +335,19 @@ run)
     if [ "$1" = APK ] && on_powapps "$T"; then
       echo "$(date +%T) ${T:0:9}: APK published to PowApps; the OnePlus install waits for the phone (offline) - kept pending, it goes once the phone is back"
     else echo "$(date +%T) ${T:0:9}: $1 waits for the phone (offline) - kept pending, it goes once the phone is back"; fi; }
+  # offline_shell_publish: the phone is offline, so its shell push waits - but the pull phones (S25, razr) still get
+  # this tip's shell from PowApps (publish-shell.sh), gated first as ship-apk gates its build (boot scope), once per tip
+  # ($Q/shell-offline-published). 12-11: a shell-only fix (eb376133, launcher search) sat unpublished while the OnePlus
+  # was off the VPN - publish-shell ran only after a push to the phone, and on_powapps skips the APK for shell changes.
+  offline_shell_publish() {
+    grep -qxF "$T" "$Q/shell-offline-published" 2>/dev/null && return 0
+    local log rc=0; log=$Q/done/$(date +%Y%m%d-%H%M%S)-${T:0:9}-pull-shell.log
+    GATE_SCOPE=boot GATE_PRIORITY=ship bash shell/dev/gate.sh > "$log" 2>&1 || rc=$?
+    [ $rc != "$GATE_NV" ] || { gate_deferred shell "$T"; return 0; }
+    echo "$T" >> "$Q/shell-offline-published"
+    if [ $rc != 0 ]; then echo "$(date +%T) ${T:0:9}: pull shell NOT published - its gate failed rc $rc (log $log)"
+    elif targets/android/publish-shell.sh >> "$log" 2>&1; then echo "$(date +%T) ${T:0:9}: shell published to PowApps for the pull phones (log $log)"
+    else echo "$(date +%T) ${T:0:9}: pull update: publish-shell failed (log $log)"; fi; }
   # NO GATE VERDICT (11-10): shell/dev/gate.sh exits 75 (only) when its job machine (POW_JOB_CONTEXT, default pow58 = .58)
   # didn't answer within GATE_JOB_WAIT_S - the hub can't pass the full gate, so there is no verdict (its exit 2, a
   # usage/environment error, stays a refusal: never deferred here); push.sh,
@@ -1128,7 +1141,7 @@ run)
       # The phone OFFLINE: its shell push waits (kept pending), and the loop goes ON to step 2 - an APK this tip needs is
       # still published to PowApps for the pull phones (12-11: a `continue` here skipped step 2, so a tip with a shell
       # change since the last push never published its APK while the OnePlus was off the VPN - fa4be128/3d4bacd5).
-      if [ -n "$sgo" ] && phone_offline; then offline_wait shell
+      if [ -n "$sgo" ] && phone_offline; then offline_wait shell; offline_shell_publish
       elif [ -n "$sgo" ]; then
         # Never inside a verify window. The phone is taken with $SL/phone while our own APK ship holds the ship
         # lock (ship-apk takes it for its install), else with the ship lock itself (a --direct ship).
