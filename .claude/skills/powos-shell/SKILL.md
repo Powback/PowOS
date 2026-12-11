@@ -362,6 +362,11 @@ WindowBlur.kt, WallpaperBackdrop.kt, LiquidGlass.kt; page side shell/ui/nativegl
   plain background layer - how a system wraps legacy icons, One UI yes, OxygenOS no -, or a plain picture with a second
   tile inside its plain rim) draws only the inner tile, filling the shape (S25 "double border", 2026-11-23). Generic,
   no vendor check; JVM tests IconFrameTest (tools/agents/jvm-offload.sh :app:testDebugUnitTest --tests '*IconFrame*').
+  12-11 (S25, One UI themed icons, two shell-only fixes changed nothing - the shell only sees what drawShapedIcon
+  drew): the tile is the foreground's OPAQUE body (alpha > 200; a translucent ring/shadow is not it), a rounder tile
+  (One UI's squircle, superellipse n ~2.8, ~0.86 solid) counts when its sides are straight, and IconFrame.fitted crops
+  the box until PowOS's rounded square lies on the body all round (no plate/ring/outline at the corners); FRAME_N 192.
+  Icon fixes on Android are Kotlin (APK), not iconshape.ts. Tests IconFrameOneUiTest (pixels from the screenshots).
   12-01 "still has like a border around all icons" (S25): the inner tile may now be up to all but a pixel of the plate
   (MAX_INNER 0.94 left a thin plate rim), and the shell trims any frame band itself: iconshape.ts rimOf - a fill icon
   whose straight sides carry one plain colour band <= 7% deep with something else inside on all four sides is measured

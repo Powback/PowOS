@@ -87,8 +87,8 @@ fun drawShapedIcon(
     }
 }
 
-/** The analysis size for [IconFrame]: enough to find a frame's edge to ~1%. */
-private const val FRAME_N = 96
+/** The analysis size for [IconFrame]: a frame's edge to ~0.5%, a thin ring or outline (~2% on One UI) >= 3 px. */
+private const val FRAME_N = 192
 
 /** [draw] on [canvas], then everything outside PowOS's rounded square cleared (anti-aliased; a clipPath is jagged). */
 private inline fun masked(
