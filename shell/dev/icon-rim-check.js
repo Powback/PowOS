@@ -6,10 +6,11 @@
  * - the measure (ui/iconshape.ts shapeOfPixels) trims a frame band - a thin plain line or plate rim round a tile, of
  *   one colour, something else inside it on every side - and leaves a plain tile with a glyph (its ground runs deep),
  *   a gradient and an un-rimmed squircle as they are;
- * - a tile in a soft ring (the user, 12-11 on the S25: "the s25 still has like a border around the icons"): One UI's
- *   theme-pack icon, a dark squircle (29,33,36) with a white glyph ringed by ~7 px of black at ~55%, its pixels as the
- *   screenshot's - measured as a fill of its opaque body, cropped inside it, never put on the plate (before: a plate,
- *   a ring inside the plate's frame);
+ * - a tile in any surround (the user, 12-11 on the S25: "the s25 still has like a border around the icons"): One UI's
+ *   theme-pack icon as the screenshots' pixels (a squircle rounder than a 0.88-solid tile, ringed by ~7 px of black at
+ *   ~55%), an adaptive canvas's tile at 68% with a soft shadow, a tile in an 18% clear margin and a translucent ring, a
+ *   tile in an opaque 2.5% outline - each a fill whose face outline, corners too, lies on the body (no ring, shadow,
+ *   band, clear or plate shows); a circle, a shadowed circle and a clear glyph stay on the plate;
  * - live, at the page's size: an app whose picture wears a white rim and one with a 1 px grey outline are placed so
  *   the face's clip cuts the band off (the img overflows the face by at least the band), and no rendered
  *   .app/.app-icon/.app-icon-face/img in the dock or the launcher has a border, outline or box-shadow, nor a fill face
@@ -51,39 +52,85 @@ function rainbow(g) {
   return lg;
 }
 
-/** A superellipse (|x|^4 + |y|^4 = 1, One UI's squircle) centred in the canvas, side [s], as points. */
-function squircle(s) {
+/** A superellipse |x|^n + |y|^n = 1 centred in the canvas, side [s], as points (One UI's squircle: n ~2.8, measured). */
+function squircle(s, n = 2.8) {
   const pts = [];
   for (let i = 0; i < 256; i++) {
     const a = (i / 256) * 2 * Math.PI;
     const c = Math.cos(a);
-    const n = Math.sin(a);
-    pts.push([N / 2 + (s / 2) * Math.sign(c) * Math.abs(c) ** 0.5, N / 2 + (s / 2) * Math.sign(n) * Math.abs(n) ** 0.5]);
+    const k = Math.sin(a);
+    pts.push([N / 2 + (s / 2) * Math.sign(c) * Math.abs(c) ** (2 / n), N / 2 + (s / 2) * Math.sign(k) * Math.abs(k) ** (2 / n)]);
   }
   return pts;
 }
 
-/** The S25 12-11 ring icon: body side 150 (21..171) in a 7 px ring of black at 55% (14..178), a white glyph circle. */
+/**
+ * The S25 12-11 ring icon, from the screenshots' pixels: a squircle body (29,33,36; diagonal at 0.39 of its side, so
+ * n ~2.8, ~0.86 of its box) in ~7 px of black at ~55%, a white glyph. Here body side 150 (21..171), ring to 164.
+ */
 const RING = { halo: 164, body: 150, ring: "rgba(0,0,0,0.55)", fill: "#1d2124" };
-function ringed() {
+
+/**
+ * An N x N picture of [layers], each a squircle { s: side, n, style, shadow: [blur, dy, colour] }, the last the body,
+ * and a white glyph ring on top ([glyph] false: none).
+ */
+function drawn(layers, glyph = true) {
   const c = document.createElement("canvas");
   c.width = c.height = N;
   const g = c.getContext("2d", { willReadFrequently: true });
-  for (const [s, style] of [[RING.halo, RING.ring], [RING.body, RING.fill]]) {
+  for (const { s, n, style, shadow } of layers) {
+    g.save();
+    if (shadow) [g.shadowBlur, g.shadowOffsetY, g.shadowColor] = shadow;
     g.beginPath();
-    for (const [x, y] of squircle(s)) g.lineTo(x, y);
+    for (const [x, y] of squircle(s, n)) g.lineTo(x, y);
     g.closePath();
     g.fillStyle = style;
     g.fill();
+    g.restore();
   }
-  g.beginPath();
-  g.arc(N / 2, N / 2, 30, 0, 2 * Math.PI);
-  g.lineWidth = 6;
-  g.strokeStyle = "#ffffff";
-  g.stroke();
+  if (glyph) {
+    g.beginPath();
+    g.arc(N / 2, N / 2, 24, 0, 2 * Math.PI);
+    g.lineWidth = 6;
+    g.strokeStyle = "#ffffff";
+    g.stroke();
+  }
   return c;
 }
 const path = (s) => `M${squircle(s).map(([x, y]) => `${x.toFixed(2)},${y.toFixed(2)}`).join("L")}Z`;
+
+/** Tiles in a surround (12-11 evening: the S25 still showed plate + ring after the soft-ring rule) - each must fill. */
+const SURROUNDED = [
+  ["S25 ring icon (One UI squircle in a 55% black ring)", [{ s: RING.halo, style: RING.ring }, { s: RING.body, style: RING.fill }], RING.fill, RING.body],
+  ["adaptive 108 dp canvas, tile at 68% with a soft shadow", [{ s: 130, style: "#3a6ea5", shadow: [16, 3, "rgba(0,0,0,0.5)"] }], "#3a6ea5", 130],
+  ["tile in an 18% clear margin and a light translucent ring", [{ s: 137, style: "rgba(255,255,255,0.4)" }, { s: 123, style: "#202428" }], "#202428", 123],
+  ["tile with an opaque 2.5% contrasting outline", [{ s: 180, style: "#9a9a9a" }, { s: 170, style: "#202428" }], "#202428", 170],
+  ["One UI squircle, nothing round it", [{ s: 176, style: "#202428" }], "#202428", 176],
+];
+/** Not tiles: stay on the plate. */
+const LOOSE = [
+  ["circle", [{ s: 150, n: 2, style: "#d33" }], false],
+  ["circle with a soft shadow", [{ s: 140, n: 2, style: "#d33", shadow: [14, 3, "rgba(0,0,0,0.5)"] }], false],
+  ["clear glyph, no tile", [], true],
+];
+
+/** The face's outline 2 px inside, mapped onto the picture by measure [m]: offsets of pixels that are not [body]/glyph. */
+function offBody(rgba, m, body) {
+  const [br, bg, bb] = [1, 3, 5].map((i) => parseInt(body.slice(i, i + 2), 16));
+  const bad = [];
+  const r = 0.22;
+  for (const [cx, cy, sx, sy] of [[r, r, -1, -1], [1 - r, r, 1, -1], [r, 1 - r, -1, 1], [1 - r, 1 - r, 1, 1]])
+    for (let i = 0; i <= 16; i++) {
+      const a = (i / 16) * (Math.PI / 2);
+      const side = m.w * N - 4;
+      const x = Math.floor(m.x * N + 2 + (cx + sx * r * Math.cos(a)) * side);
+      const y = Math.floor(m.y * N + 2 + (cy + sy * r * Math.sin(a)) * side);
+      const o = (y * N + x) * 4;
+      const near = Math.max(Math.abs(rgba[o] - br), Math.abs(rgba[o + 1] - bg), Math.abs(rgba[o + 2] - bb)) <= 16;
+      if (rgba[o + 3] < 240 || !near) bad.push(`${x},${y}=${[...rgba.slice(o, o + 4)]}`);
+    }
+  return bad;
+}
 
 const data = (c) => c.getContext("2d").getImageData(0, 0, N, N).data;
 
@@ -102,19 +149,32 @@ async function measures() {
   at("plain tile with a glyph", tile({ fill: "#f67400", glyph: "#ffffff" }), 0);
   at("plain squircle", tile({}), 0);
   at("gradient squircle", tile({ gradient: true }), 0);
-  // The ring: a fill inside the body (21 px in), cropped at most ~6% more (the squircle's corners), never the plate.
-  const r = shapeOfPixels(data(ringed()));
-  const from = (N - RING.body) / 2;
-  const x = r ? r.x * N : -1;
-  if (r?.kind !== "fill" || x < from - 0.5 || x > from + 0.06 * RING.body + 1 || Math.abs(r.x + r.w / 2 - 0.5) > 0.01)
-    fails.push(`IR1 measure S25 ring icon (12-11): ${JSON.stringify(r)} (box from ${x.toFixed(1)} px), want a fill inside the body (${from}..${(from + 0.06 * RING.body + 1).toFixed(1)} px) - else the plate and the ring frame it`);
+  return [...fails, ...surrounded(shapeOfPixels)];
+}
+
+/** [layers]' measure fills the face from [body] (side [side]) with nothing round it showing; else its fail. */
+function onBody(shapeOfPixels, [name, layers, body, side]) {
+  const px = data(drawn(layers));
+  const m = shapeOfPixels(px);
+  const bad = m?.kind === "fill" ? offBody(px, m, body) : ["not a fill"];
+  if (m && m.w * N < 0.8 * side) bad.push(`cropped to ${(m.w * N).toFixed(1)} px of a ${side} px body`);
+  return bad.length ? [`IR1 measure ${name}: ${JSON.stringify(m)} - ${bad.length} misses (${bad.slice(0, 3).join("; ")}): the plate or the surround frames it`] : [];
+}
+
+/** Tiles in a surround: a fill, the face's outline (corners too) all on the body - no ring, shadow, band or clear. */
+function surrounded(shapeOfPixels) {
+  const fails = SURROUNDED.flatMap((c) => onBody(shapeOfPixels, c));
+  for (const [name, layers, glyph] of LOOSE) {
+    const m = shapeOfPixels(data(drawn(layers, glyph)));
+    if (m?.kind !== "plate") fails.push(`IR1 measure ${name}: ${JSON.stringify(m)}, want the plate (no tile of its own)`);
+  }
   return fails;
 }
 
 /** An svg data URL: a white rimmed tile, or a pale tile in a 1 px grey outline. */
 const svg = (b) => "data:image/svg+xml," + encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="192" height="192">${b}</svg>`);
 const RIMMED = svg('<rect width="192" height="192" rx="42" fill="#fff"/><rect x="8" y="8" width="176" height="176" rx="38" fill="#2f6fd8"/>');
-const RINGED = svg(`<path d="${path(RING.halo)}" fill="${RING.ring}"/><path d="${path(RING.body)}" fill="${RING.fill}"/><circle cx="96" cy="96" r="30" fill="none" stroke="#fff" stroke-width="6"/>`);
+const RINGED = svg(`<path d="${path(RING.halo)}" fill="${RING.ring}"/><path d="${path(RING.body)}" fill="${RING.fill}"/><circle cx="96" cy="96" r="24" fill="none" stroke="#fff" stroke-width="6"/>`);
 const OUTLINED = svg('<rect width="192" height="192" rx="42" fill="#8c8c8c"/><rect x="3" y="3" width="186" height="186" rx="40" fill="#f2f2f2"/><circle cx="96" cy="96" r="40" fill="#d33"/>');
 
 export async function iconRim() {

@@ -16,9 +16,11 @@
  *   inside it (a vendor's outline, a legacy icon on a system plate a little bigger than it, a site's bordered tile) -
  *   is measured by what is inside that band, so the face's clip cuts the band off: an icon never shows a border (the
  *   S25, 12-01: "it still has like a border around all icons"). [rimOf].
- * - A tile wearing a soft ring - a translucent shadow/outline round an opaque rounded square (One UI's theme-pack
- *   icons, 12-11) - is measured by its opaque body, cropped so the face's corners cut the ring off as well: it fills
- *   the face. [haloed]. Before, the ring's translucent pixels widened the box past the body, the box read as not
+ * - A tile in any surround - a translucent shadow/ring, padding, an opaque outline round an opaque rounded square or
+ *   squircle (One UI's theme-pack icons, 12-11) - is measured by its opaque body, cropped so the face's outline lies on
+ *   that body everywhere (corners too): it fills the face. [core], [isTile], [fit]. The second S25 screenshot (18:43,
+ *   after shape3) was unchanged: One UI's squircle is rounder than a 0.88-solid tile (~0.86, diagonal at 0.39 of the
+ *   side), so even its opaque body read as no tile. Before, the ring's translucent pixels widened the box past the body, the box read as not
  *   solid (~0.78 < 0.88), and the tile went on the plate at GLYPH: the S25 screenshot 12-11 ("the s25 still has like
  *   a border around the icons") shows exactly that - the plate (39,44,50) round a squircle 160/210 = 0.76 of the face,
  *   ringed by ~7 px of black at ~55% (17,17,17 over the plate), a second frame inside the first.
@@ -31,9 +33,9 @@ const GLYPH = 0.76;
 const N = 192;
 /** Measures kept in localStorage, newest last (an icon that changed leaves its old URL behind). */
 const KEEP = 600;
-// "3": measures since a tile in a soft ring is a fill (12-11); "2" (rims trimmed, 12-01) and the first key's are
-// dropped, every icon measured once more.
-const STORE = "powos.icons.shape3";
+// "4": measures since any rounded tile is a fill whatever surrounds it, cropped to its body (12-11 evening); older keys
+// ("3" soft ring, "2" rims trimmed, the first) are dropped, every icon measured once more.
+const STORE = "powos.icons.shape4";
 
 /** kind, then the picture's box as fractions of its square: x, y, w, h. */
 export type Shape = { kind: "fill" | "plate"; x: number; y: number; w: number; h: number };
@@ -43,7 +45,7 @@ try {
   const saved = JSON.parse(localStorage.getItem(STORE) ?? "[]") as [string, string][];
   for (const [src, v] of saved) shapes.set(src, decode(v));
   localStorage.removeItem("powos.icons.shape");
-  localStorage.removeItem("powos.icons.shape2");
+  for (const old of ["powos.icons.shape2", "powos.icons.shape3"]) localStorage.removeItem(old);
 } catch {
   // No storage (a preview, a private window): measured again this load.
 }
@@ -127,65 +129,110 @@ export function shapeOfPixels(rgba: Uint8ClampedArray): Shape | null {
   for (let i = 0; i < alpha.length; i++) alpha[i] = rgba[i * 4 + 3];
   const b = box(alpha);
   if (!b) return null;
-  if (isTile(alpha, b)) return filled(rgba, b, 0);
-  const core = haloed(alpha, b);
-  if (core) return filled(rgba, core, cornerCrop(alpha, core));
+  if (isTile(alpha, b)) return filled(rgba, b);
+  const body = core(alpha, b);
+  if (body) return filled(rgba, body);
   const [x0, y0, w, h] = b;
   return { kind: "plate", x: x0 / N, y: y0 / N, w: w / N, h: h / N };
 }
 
 /**
- * A shape of its own: about square, and its box nearly all solid (a squircle is ~96%, a rounded square more; a
- * circle ~79% and a monitor, a folder, a glyph less, or not square) - those go on the plate.
+ * A shape of its own: about square, and either its box nearly all solid (a rounded square, a squircle up to ~0.93) or a
+ * rounded tile with straight sides (One UI's squircle is rounder: ~0.86 of its box, its diagonal at 0.39 of the side -
+ * the S25 screenshots 12-11 - and fell to the plate on the 0.88 rule alone). A circle (~0.79, no straight side), a
+ * monitor, a folder, a glyph are not - those go on the plate.
  */
-function isTile(alpha: Uint8Array, [x0, y0, w, h]: [number, number, number, number]): boolean {
+function isTile(alpha: Uint8Array, b: [number, number, number, number]): boolean {
+  const [x0, y0, w, h] = b;
   if (Math.abs(w - h) > 0.06 * Math.max(w, h)) return false;
   let solid = 0;
   for (let y = y0; y < y0 + h; y++) for (let x = x0; x < x0 + w; x++) solid += alpha[y * N + x] > 200 ? 1 : 0;
-  return solid / (w * h) >= 0.88;
+  const share = solid / (w * h);
+  return share >= 0.88 || (share >= 0.8 && straight(alpha, b));
 }
 
-/** A fill measure of the tile in box [b], inside any frame band it wears, cropped [crop] canvas px more each side. */
-function filled(rgba: Uint8ClampedArray, b: [number, number, number, number], crop: number): Shape {
+/** Whether each side's middle half of box [b] is solid 5% in from the edge: a rounded tile's flat side, not a circle's. */
+function straight(alpha: Uint8Array, [x0, y0, w, h]: [number, number, number, number]): boolean {
+  const d = Math.max(1, Math.round(0.05 * Math.max(w, h)));
+  let n = 0;
+  let solid = 0;
+  for (let t = 0.25; t <= 0.75; t += 0.02) {
+    const x = x0 + Math.floor(t * w);
+    const y = y0 + Math.floor(t * h);
+    for (const o of [(y0 + d) * N + x, (y0 + h - 1 - d) * N + x, y * N + x0 + d, y * N + x0 + w - 1 - d]) {
+      n++;
+      solid += alpha[o] > 200 ? 1 : 0;
+    }
+  }
+  return solid >= 0.95 * n;
+}
+
+/**
+ * A fill measure of the tile in box [b]: inside any frame band it wears ([rimOf]), then cropped just enough that the
+ * face's rounded square lies on the tile's body everywhere - a squircle rounder than the face would show what is round
+ * it (a ring, a shadow, the band, clear) at the face's corners otherwise ([fit]).
+ */
+function filled(rgba: Uint8ClampedArray, b: [number, number, number, number]): Shape {
   const [x0, y0, w, h] = b;
-  const d = rimOf(rgba, b) + crop;
+  const d = fit(rgba, b, rimOf(rgba, b));
   return { kind: "fill", x: (x0 + d) / N, y: (y0 + d) / N, w: (w - 2 * d) / N, h: (h - 2 * d) / N };
 }
 
-/** How much of the picture's box a soft ring may take, per side: deeper is a glyph's own shadow or soft art, a plate. */
-const HALO_MAX = 0.1;
-
 /**
- * The opaque body's box (alpha > 200) when the picture is a tile in a soft ring: that body about square and solid (a
- * rounded square / squircle), and the translucent rest only a thin band round it ([HALO_MAX] a side at most). Null for
- * anything else - a circle, a glyph, soft art keep the plate.
+ * The opaque body's box (alpha > 200) when the picture is a tile in a surround of any kind - a soft shadow, a
+ * translucent ring, an adaptive icon's padding (One UI's theme-pack icons, 12-11) -: that body a tile ([isTile]) and
+ * at least half the picture's box (smaller is a detail of soft art). Null for anything else - a circle, a glyph keep
+ * the plate.
  */
-function haloed(alpha: Uint8Array, [, , w, h]: [number, number, number, number]): [number, number, number, number] | null {
-  const core = box(alpha, 200);
-  const thin = core && Math.max(core[2], core[3]) >= (1 - 2 * HALO_MAX) * Math.max(w, h);
-  return thin && isTile(alpha, core) ? core : null;
+function core(alpha: Uint8Array, [, , w, h]: [number, number, number, number]): [number, number, number, number] | null {
+  const c = box(alpha, 200);
+  return c && Math.max(c[2], c[3]) >= 0.5 * Math.max(w, h) && isTile(alpha, c) ? c : null;
 }
 
-/** Where the face's clip (a rounded square, --icon-radius 22%) meets its diagonal, from the centre, per axis. */
-const FACE_CORNER = 0.5 - 0.22 + 0.22 / Math.SQRT2;
+/** The face's clip: a rounded square, corners --icon-radius (22%). */
+const FACE_RADIUS = 0.22;
+/** Points of the face's outline as fractions of its side, corners densely (where a rounder tile falls short). */
+const OUTLINE: [number, number][] = (() => {
+  const pts: [number, number][] = [];
+  const r = FACE_RADIUS;
+  for (const [cx, cy, sx, sy] of [[r, r, -1, -1], [1 - r, r, 1, -1], [r, 1 - r, -1, 1], [1 - r, 1 - r, 1, 1]])
+    for (let i = 0; i <= 12; i++) {
+      const a = (i / 12) * (Math.PI / 2);
+      pts.push([cx + sx * r * Math.cos(a), cy + sy * r * Math.sin(a)]);
+    }
+  for (const t of [0.35, 0.5, 0.65]) pts.push([t, 0], [t, 1], [0, t], [1, t]);
+  return pts;
+})();
 
 /**
- * Canvas px to crop a ringed tile's box [b] by, so the face's corners lie on its opaque body and cut the ring there too:
- * a squircle reaches less far along its diagonal than the face's rounded square, and the ring would show in the gap.
+ * Canvas px to crop tile box [b] by, each side, so the face's outline (1 px inside: its own anti-aliasing) falls on
+ * the tile's body: opaque, and not the frame band's colour [band]. The smallest such, up to 12% of the side; failing
+ * that, the one that leaves least of the outline off the body.
  */
-function cornerCrop(alpha: Uint8Array, [x0, y0, w, h]: [number, number, number, number]): number {
-  const half = Math.min(w, h) / 2;
-  const cx = x0 + w / 2;
-  const cy = y0 + h / 2;
-  let reach = half;
-  for (const [sx, sy] of [[-1, -1], [1, -1], [-1, 1], [1, 1]]) {
-    let t = 0;
-    while (t < half && alpha[Math.floor(cy + sy * (t + 0.5)) * N + Math.floor(cx + sx * (t + 0.5))] > 200) t++;
-    reach = Math.min(reach, t);
+function fit(rgba: Uint8ClampedArray, [x0, y0, w, h]: [number, number, number, number], band: number[] | null): number {
+  const side = Math.min(w, h);
+  const misses = (e: number) => {
+    const s = side - 2 * e - 2;
+    let n = 0;
+    for (const [u, v] of OUTLINE) {
+      const o = (Math.floor(y0 + e + 1 + v * s) * N + Math.floor(x0 + e + 1 + u * s)) * 4;
+      if (rgba[o + 3] < 235 || (band && diff(rgba, o, band) <= SAME)) n++;
+    }
+    return n;
+  };
+  let best = 0;
+  let least = Infinity;
+  for (let e = 0; e <= 0.12 * side; e += 0.5) {
+    const m = misses(e);
+    if (m === 0) return e;
+    if (m < least) [best, least] = [e, m];
   }
-  const q = reach / (2 * half);
-  return Math.min(0.06, Math.max(0, (1 - q / FACE_CORNER) / 2)) * 2 * half;
+  return best;
 }
+
+/** Largest channel difference between the pixel at [o] and colour [c]. */
+const diff = (rgba: Uint8ClampedArray, o: number, c: number[]) =>
+  Math.max(Math.abs(rgba[o] - c[0]), Math.abs(rgba[o + 1] - c[1]), Math.abs(rgba[o + 2] - c[2]));
 
 /** How deep (canvas px) a frame band may be: deeper is the icon's own ground (a plain tile with a glyph), not a rim. */
 const RIM_MAX = 0.07;
@@ -193,42 +240,47 @@ const RIM_MAX = 0.07;
 const SAME = 28;
 
 /**
- * The depth (canvas px) of a frame round a fill picture's box [b]: a band along all four straight sides (the middle
- * halves; the corners are the shape's curve) of one colour, at most [RIM_MAX] of the side deep, with something else
- * just inside it on every side. 0 when there is none - a plain ground that runs deeper is the icon itself (Kate's
- * orange round its K), a picture that differs at once has no band.
+ * The colour of a frame band round a fill picture's box [b], or null: along each side's middle half, the tile's first
+ * opaque pixel in from that side (so it follows a squircle's curve, not the box) is of one colour everywhere, and
+ * [RIM_MAX] of the side further in something else lies on every side. A plain ground that runs deeper is the icon
+ * itself (Kate's orange round its K); a gradient has no one colour. [fit] crops the face inside the band.
  */
-function rimOf(rgba: Uint8ClampedArray, [x0, y0, w, h]: [number, number, number, number]): number {
-  const side = Math.max(w, h);
-  const deepest = Math.max(1, Math.round(side * RIM_MAX));
-  const from = Math.round(side / 4);
-  const to = side - from;
-  // Row/column [d] in from each side's straight middle, as pixel offsets, per side.
-  const band = (d: number) => {
-    const sides: number[][] = [[], [], [], []];
-    for (let i = from; i < to; i++) {
-      sides[0].push(((y0 + d) * N + x0 + Math.min(i, w - 1)) * 4);
-      sides[1].push(((y0 + h - 1 - d) * N + x0 + Math.min(i, w - 1)) * 4);
-      sides[2].push(((y0 + Math.min(i, h - 1)) * N + x0 + d) * 4);
-      sides[3].push(((y0 + Math.min(i, h - 1)) * N + x0 + w - 1 - d) * 4);
-    }
-    return sides;
-  };
-  const near = (o: number, c: number[]) =>
-    rgba[o + 3] > 200 && Math.max(Math.abs(rgba[o] - c[0]), Math.abs(rgba[o + 1] - c[1]), Math.abs(rgba[o + 2] - c[2])) <= SAME;
-  // The band's colour from depth 1 (depth 0 is the anti-aliased edge), the mean of all four sides.
-  const first = band(1).flat();
-  const c = [0, 1, 2].map((k) => first.reduce((s, o) => s + rgba[o + k], 0) / first.length);
-  const share = (offs: number[]) => offs.filter((o) => near(o, c)).length / offs.length;
-  if (share(first) < 0.9) return 0;
-  for (let d = 2; d <= deepest + 1; d++) {
-    const sides = band(d);
-    if (sides.every((s) => share(s) < 0.5)) return d <= deepest ? d : 0;
-    if (share(sides.flat()) < 0.9) return 0;
-  }
-  return 0;
+function rimOf(rgba: Uint8ClampedArray, b: [number, number, number, number]): number[] | null {
+  const deep = Math.max(2, Math.round(Math.max(b[2], b[3]) * RIM_MAX)) + 1;
+  const sides = edges(rgba, b);
+  const outer = sides.flat().map(([o]) => o);
+  if (outer.length < 8) return null;
+  const c = [0, 1, 2].map((k) => outer.reduce((s, o) => s + rgba[o + k], 0) / outer.length);
+  const near = (o: number) => diff(rgba, o, c) <= SAME;
+  if (outer.filter(near).length < 0.9 * outer.length) return null;
+  // Something else inside the band on every side: half its lines at [deep] in differ from the band.
+  const inside = sides.every((lines) => lines.filter(([o, step]) => !near(o + step * deep)).length >= 0.5 * lines.length);
+  return inside ? c : null;
 }
 
+/**
+ * Per side of box [b], for lines across its middle half: the offset of the tile's first opaque pixel in from that side
+ * and the offset step one pixel further in. Lines that meet no opaque pixel within a quarter of the side are left out.
+ */
+function edges(rgba: Uint8ClampedArray, [x0, y0, w, h]: [number, number, number, number]): [number, number][][] {
+  const side = Math.max(w, h);
+  const sides: [number, number][][] = [[], [], [], []];
+  const walk = (s: number, start: number, step: number) => {
+    for (let t = 0; t < side / 4; t++) {
+      const o = start + step * t;
+      if (rgba[o + 3] > 200) return void sides[s].push([o, step]);
+    }
+  };
+  for (let i = Math.round(side / 4); i < side - Math.round(side / 4); i++) {
+    const x = x0 + Math.min(i, w - 1);
+    const y = y0 + Math.min(i, h - 1);
+    walk(0, (y0 * N + x) * 4, N * 4);
+    walk(1, ((y0 + h - 1) * N + x) * 4, -N * 4);
+    walk(2, (y * N + x0) * 4, 4);
+    walk(3, (y * N + x0 + w - 1) * 4, -4);
+  }
+  return sides;
+}
 /** [src] on an N x N canvas as RGBA, contained and centred as the img shows it (object-fit: contain). */
 async function pixelsOf(src: string): Promise<Uint8ClampedArray | null> {
   const img = new Image();
