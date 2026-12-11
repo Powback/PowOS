@@ -346,6 +346,7 @@ export async function launcherSearchInstantCheck() {
     if (!field) return ['launcher-search-instant: no bar field in the launcher'];
     for (const typed of ['w', 'wa', 'wal']) fails.push(...await typedInstantly(field, typed, search));
     fails.push(...walletBottomLeft(wallet));
+    fails.push(...await gridFromFoot(s));
     fails.push(...await prefixFirst(s));
     fails.push(...await powosPagesFound(s));
     fails.push(...await keptOnReopen(s, wallet));
@@ -387,6 +388,40 @@ function readFromBar() {
 function walletBottomLeft(wallet) {
   const read = readFromBar();
   return read[0]?.startsWith(`${wallet.label}@`) ? [] : [`launcher-search-instant: "wal" has ${read[0] ?? 'nothing'} bottom-left, not Wallet (${read.join(' ')})`];
+}
+
+/**
+ * The rows fill from the foot (the user, 12-11: "they should start left and expand to the right starting from the
+ * bottom with the 1st result. Moving right, thwn above it row 2"), read in DOM = rank order, N = the grid's real
+ * columns: result 1 bottom-left (no tile lower, none left of it), result 2 right of it on the same row, result N+1
+ * directly above result 1, the top row the only partial one.
+ */
+async function gridFromFoot(s) {
+  s.query.value = 's';
+  await frame();
+  const grid = document.querySelector('.drawer-list.results .scr-apps');
+  const tiles = instantTiles();
+  const cols = grid ? getComputedStyle(grid).gridTemplateColumns.split(' ').filter(Boolean).length : 0;
+  const fails = cols < 2 || tiles.length <= cols
+    ? [`launcher-search-grid: "s" needs more than one row to check (${tiles.length} tiles, ${cols} columns)`]
+    : gridOrderFails(tiles, cols);
+  s.query.value = 'wal';
+  await frame();
+  return fails;
+}
+
+/** [tiles] in DOM (rank) order on a grid of [cols] columns: the failures of the from-the-foot reading. */
+function gridOrderFails(tiles, cols) {
+  const r = tiles.map((el) => el.getBoundingClientRect());
+  const where = tiles.map((el, i) => `${i + 1}:${tileLabel(el)}@${Math.round(r[i].left)},${Math.round(r[i].top)}`).join(' ');
+  const same = (a, b) => Math.abs(a - b) < 2;
+  const rows = new Set(r.map((x) => Math.round(x.top))).size;
+  return [
+    r.some((x) => x.top > r[0].top + 1 || x.left < r[0].left - 1) && 'result 1 is not the bottom-left tile',
+    (!same(r[1].top, r[0].top) || r[1].left < r[0].right - 1) && 'result 2 is not right of result 1 on its row',
+    (!same(r[cols].left, r[0].left) || r[cols].bottom > r[0].top + 1) && `result ${cols + 1} is not directly above result 1 (${cols} columns)`,
+    rows !== Math.ceil(tiles.length / cols) && `${rows} rows for ${tiles.length} tiles in ${cols} columns`,
+  ].filter(Boolean).map((f) => `launcher-search-grid: ${f} (${where})`);
 }
 
 /** The mock's "te": Telegram, Terminal (prefix) before Kate (substring); "set": Settings before System Settings (word prefix). */

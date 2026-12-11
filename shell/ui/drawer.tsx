@@ -21,7 +21,7 @@ import { PendingDetailSheet, PendingIconBadge } from "./pending.tsx";
 import type { App, FilePlace } from "../types.ts";
 import { powos } from "../bridge.ts";
 import { Icon, type IconName } from "./icons.tsx";
-import { ALL, ALPHABET, appsOfLetter, launcherApps, launcherView, nextLetter, POW, POW_FOLDER, powGroups, rankApps, bottomUpRows, resolveLetter, sortApps, type Group, type LetterEvent, type Sorted } from "./launcherview.ts";
+import { ALL, ALPHABET, appsOfLetter, launcherApps, launcherView, nextLetter, POW, POW_FOLDER, powGroups, rankApps, resolveLetter, sortApps, type Group, type LetterEvent, type Sorted } from "./launcherview.ts";
 
 import { searchResults, searchSections, searchPending, openSearchResult, searchAnswer, searchHints, searchPlaceholders, searchWeb, type SearchGroup, type SearchResult } from "../search.ts";
 import { springFast } from "./spring.ts";
@@ -654,21 +654,19 @@ function SearchResults({ sections, pending }: { sections: Shown; pending: boolea
 
 /**
  * The apps found: their own grid, there in the keystroke's own frame (no arrival fade: the user, 12-09, "they should
- * show instantly"). Bottom-up, the best match is its bottom-left cell, the next to its right, then the rows above.
+ * show instantly"). Bottom-up, the best match is its bottom-left cell, the next to its right, then the rows above (the
+ * user, 12-11: "start left and expand to the right starting from the bottom with the 1st result. Moving right, then
+ * above it row 2"). The DOM stays in rank order (a reader, Tab, a check read the best first); the grid is filled
+ * top-down as usual and drawn flipped (shell.css .scr-apps[data-order]), so no column count is measured in JS - the
+ * measured count (a ResizeObserver signal, default 4) could disagree with the grid's real columns and break the rows.
  */
 function AppTiles({ apps: found, bottomUp }: { apps: SearchResult[]; bottomUp: boolean }) {
-  const cols = appCols.value;
   if (!found.length) return null;
-  const shown = bottomUp ? bottomUpRows(found, cols) : found;
-  // The top row is the partial one: each full row below it starts at the first column (else the grid's auto-placement
-  // would fill the top row and leave the partial one at the foot).
-  const partial = bottomUp ? found.length % cols : 0;
-  const rowStart = (i: number) => i >= partial && (i - partial) % cols === 0;
   return (
     // data-instant: content that answers the keystroke in its own frame (dev/design-lint.js: exempt from §6's pop-in, but
     // it must be in its final place in that frame - no layout jump after).
-    <div class="scr-apps" ref={colsRef} data-cols={cols} data-instant>
-      {shown.map((result, i) => <AppResultRow key={result.id} result={result} rowStart={rowStart(i)} />)}
+    <div class="scr-apps" data-order={bottomUp ? "bottom-up" : "top-down"} data-instant>
+      {found.map((result) => <AppResultRow key={result.id} result={result} />)}
     </div>
   );
 }
@@ -677,7 +675,7 @@ function AppTiles({ apps: found, bottomUp }: { apps: SearchResult[]; bottomUp: b
  * An app among the search results: a tap opens it; held, its menu; held and moved, the launcher's one drag (apps.tsx
  * dragHome - onto home, or over an app into a window, as every launcher tile). Rows that aren't an installed app: a tap.
  */
-function AppResultRow({ result, rowStart = false }: { result: SearchResult; rowStart?: boolean }) {
+function AppResultRow({ result }: { result: SearchResult }) {
   const app = result.id.startsWith("app:") ? byKey.value.get(result.id.slice(4)) : undefined;
   // The click opens it (a tap, Enter, a check's .click()); not the click that ends a hold - that one was the menu's.
   const held = useRef(false);
@@ -692,7 +690,7 @@ function AppResultRow({ result, rowStart = false }: { result: SearchResult; rowS
   const down = press.onPointerDown;
   const open = () => (held.current ? void (held.current = false) : openSearchResult(result));
   return (
-    <button type="button" class="scr-row" data-search-result={result.id} data-key={app?.key} data-row-start={rowStart || undefined} {...press} onPointerDown={(e) => ((held.current = false), down(e))} onClick={open}>
+    <button type="button" class="scr-row" data-search-result={result.id} data-key={app?.key} {...press} onPointerDown={(e) => ((held.current = false), down(e))} onClick={open}>
       <SearchIcon icon={result.icon} label={result.label} />
       <span class="scr-row-text">{result.label}<span class="scr-sub muted">{result.source}</span></span>
     </button>
@@ -705,27 +703,6 @@ function AppResultRow({ result, rowStart = false }: { result: SearchResult; rowS
  * for 21 matches (the user, 12-09: "really slow to show up").
  */
 const ARRIVALS = ".search-group, .search-group-row, .scr-note, .search-answer, .search-web";
-
-/**
- * The app results grid's column count (its CSS auto-fill columns), measured before paint and on resize; kept between
- * searches, so a keystroke's first frame already has it.
- */
-const appCols = signal(4);
-let colsSeen: ResizeObserver | null = null;
-function measureCols(el: Element) {
-  const n = getComputedStyle(el).gridTemplateColumns.split(" ").filter(Boolean).length;
-  if (n > 0 && n !== appCols.peek()) appCols.value = n;
-}
-/** The grid mounted (measured at once, then on resize) or gone. */
-function colsRef(el: HTMLDivElement | null) {
-  colsSeen?.disconnect();
-  colsSeen = null;
-  if (!el) return;
-  measureCols(el);
-  colsSeen = new ResizeObserver(() => measureCols(el));
-  colsSeen.observe(el);
-}
-
 
 function SearchRow({ result }: { result: SearchResult }) {
   const row = (

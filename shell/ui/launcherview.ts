@@ -210,15 +210,3 @@ export function rankApps<T extends Named>(typed: string, apps: readonly T[], rec
     .sort((x, y) => x.r - y.r || use(x.a) - use(y.a) || compare(x.a.label, y.a.label))
     .map(({ a }) => a);
 }
-
-/**
- * [items] (best first) in reading order for a grid of [cols] columns that fills from its FOOT: the best at the bottom-left
- * cell, the next to its right, then the row above (the user, 12-09: "I want the most relevant result on the bottom ...
- * wallet should be the first bottom left"). The top row is the partial one, from the left.
- */
-export function bottomUpRows<T>(items: readonly T[], cols: number): T[] {
-  const c = Math.max(1, Math.floor(cols) || 1);
-  const rows: T[][] = [];
-  for (let i = 0; i < items.length; i += c) rows.push(items.slice(i, i + c));
-  return rows.reverse().flat();
-}

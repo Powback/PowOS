@@ -155,10 +155,3 @@ test("app search: exact > prefix > word prefix > substring > fuzzy, ties by rece
   assert.deepEqual(labels(rankApps("wal", list, [], cmp)), ["Waldo", "Walkie", "Wallet", "Google Wallet", "Kowalski"]);
   assert.deepEqual(labels(rankApps("wal", list, ["a:wallet"], cmp)), ["Wallet", "Waldo", "Walkie", "Google Wallet", "Kowalski"]);
 });
-
-test("bottom-up rows: the best bottom-left, the next to its right, rows going up", async () => {
-  const { bottomUpRows } = await import("../ui/launcherview.ts");
-  assert.deepEqual(bottomUpRows([1, 2, 3, 4, 5, 6], 4), [5, 6, 1, 2, 3, 4]);
-  assert.deepEqual(bottomUpRows([1, 2, 3], 4), [1, 2, 3]);
-  assert.deepEqual(bottomUpRows([1, 2, 3, 4, 5, 6, 7, 8, 9], 3), [7, 8, 9, 4, 5, 6, 1, 2, 3]);
-});

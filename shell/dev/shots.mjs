@@ -616,6 +616,11 @@ const SCENES = [
   ["search-spot-edit", "home", "S.searchTry.value = 'bar'; S.editing.value = true; await sleep(500); const p = document.querySelector('.home > .bar .bar-pill'); const r = p.getBoundingClientRect(); const o = { bubbles: true, pointerId: 9, pointerType: 'touch', clientX: r.left + r.width / 3, clientY: r.top + r.height / 2 }; p.dispatchEvent(new PointerEvent('pointerdown', o)); p.dispatchEvent(new PointerEvent('pointerup', o)); await sleep(500);", "wallpaper"],
   ["send-empty", "home", "S.query.value = ''; await sleep(300);", "wallpaper"],
   ["send-text", "home", "S.query.value = 'weather'; await sleep(300);", "wallpaper"],
+  // The launcher's app results grid (the user 12-11: "they should start left and expand to the right starting from the
+  // bottom with the 1st result ... then above it row 2"): a few results and many, home's launcher and the pull launcher.
+  ["launcher-search-wal", "home", "S.drawer.value = 1; await sleep(400); S.query.value = 'wal'; await sleep(600);", "wallpaper"],
+  ["launcher-search-many", "home", "S.drawer.value = 1; await sleep(400); S.query.value = 's'; await sleep(600);", "wallpaper"],
+  ["pull-search-many", "pull", "E.emit('pull.begin', { kind: 'apps' }); E.emit('pull.end', { open: true }); await sleep(300); S.query.value = 's'; await sleep(600);", "blurred"],
   ["send-launcher", "home", "S.openPanel('apps', { search: true }); await sleep(400); S.query.value = 'weather'; await sleep(300);", "wallpaper"],
   ["send-ai", "home", "S.page.value = -1; await sleep(400); const f = document.querySelector('.ai-compose textarea'); if (f) { f.value = 'what is on tonight'; f.dispatchEvent(new Event('input', { bubbles: true })); } await sleep(300);", "wallpaper"],
   ["ai", "home", "S.page.value = -1;", "wallpaper"],
