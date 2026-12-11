@@ -4080,7 +4080,9 @@ html[data-sideways] .home.dock-right:not(.wide) > .bar { margin-right: var(--sid
    partial row on top from the left (the user, 12-11). Plain flex: no column count measured, no flip transform. */
 .launcher-search-results .scr-apps { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: var(--gap); min-width: 0; width: 100%; }
 .launcher-search-results .scr-apps[data-order="bottom-up"] { flex-wrap: wrap-reverse; }
-.launcher-search-results .scr-apps > .scr-row { flex: 0 0 var(--cell); width: var(--cell); }
+/* As many per row as the home grid's columns (the user, 12-11: "WHY IS IT ONLY 3 IN WIDTH??" - a fixed 76 px cell fit 3
+   on the S25), the tiles sized to share the width. */
+.launcher-search-results .scr-apps > .scr-row { --w: calc((100% - (var(--scols, 4) - 1) * var(--gap)) / var(--scols, 4)); flex: 0 0 var(--w); width: var(--w); }
 .launcher-search-results .scr-row { display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; min-width: 0; }
 .launcher-search-results .scr-row-text { display: block; max-width: 100%; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .launcher-search-results .scr-ico { display: grid; place-items: center; width: var(--icon, 52px); height: var(--icon, 52px); border-radius: 50%; background: var(--soft-fill); font-weight: 600; }

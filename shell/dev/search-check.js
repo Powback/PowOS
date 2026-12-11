@@ -403,9 +403,12 @@ async function gridFromFoot(s) {
   // The real columns: the tiles on result 1's row (the results wrap as a flex row, there is no grid template to read).
   const top = tiles[0]?.getBoundingClientRect().top;
   const cols = tiles.filter((el) => Math.abs(el.getBoundingClientRect().top - top) < 2).length;
+  // As many per row as the home grid's columns (12-11 "WHY IS IT ONLY 3 IN WIDTH??": 76 px cells fit 3 on the S25).
+  const grid = document.querySelector('.drawer-list.results .scr-apps');
+  const want = Number(grid && getComputedStyle(grid).getPropertyValue('--scols')) || 0;
   const fails = cols < 2 || tiles.length <= cols
     ? [`launcher-search-grid: "s" needs more than one row to check (${tiles.length} tiles, ${cols} columns)`]
-    : gridOrderFails(tiles, cols);
+    : [...gridOrderFails(tiles, cols), ...(want && cols !== want ? [`launcher-search-grid: ${cols} per row, not the home grid's ${want} columns`] : [])];
   s.query.value = 'wal';
   await frame();
   return fails;

@@ -14,7 +14,7 @@ import { AppCell, AppIcon, dragHome, usePress } from "./apps.tsx";
 import { ChatView } from "./chat.tsx";
 import { drawerOpen, eventTime, pageDecision, sampleVx } from "./gesture.ts";
 import { PageDots, paintDots } from "./pagedots.tsx";
-import { apps, byKey, chatting, closeDrawer, launch, menu, powFolder, query, recent, stored } from "../state.ts";
+import { apps, byKey, chatting, closeDrawer, home, launch, menu, powFolder, query, recent, stored } from "../state.ts";
 import { library } from "./library.tsx";
 import { pendingApp } from "./appbuild.tsx";
 import { PendingDetailSheet, PendingIconBadge } from "./pending.tsx";
@@ -664,7 +664,7 @@ function AppTiles({ apps: found, bottomUp }: { apps: SearchResult[]; bottomUp: b
   return (
     // data-instant: content that answers the keystroke in its own frame (dev/design-lint.js: exempt from §6's pop-in, but
     // it must be in its final place in that frame - no layout jump after).
-    <div class="scr-apps" data-order={bottomUp ? "bottom-up" : "top-down"} data-instant>
+    <div class="scr-apps" data-order={bottomUp ? "bottom-up" : "top-down"} style={{ "--scols": home.value.columns }} data-instant>
       {found.map((result) => <AppResultRow key={result.id} result={result} />)}
     </div>
   );
