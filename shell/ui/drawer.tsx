@@ -656,9 +656,8 @@ function SearchResults({ sections, pending }: { sections: Shown; pending: boolea
  * The apps found: their own grid, there in the keystroke's own frame (no arrival fade: the user, 12-09, "they should
  * show instantly"). Bottom-up, the best match is its bottom-left cell, the next to its right, then the rows above (the
  * user, 12-11: "start left and expand to the right starting from the bottom with the 1st result. Moving right, then
- * above it row 2"). The DOM stays in rank order (a reader, Tab, a check read the best first); the grid is filled
- * top-down as usual and drawn flipped (shell.css .scr-apps[data-order]), so no column count is measured in JS - the
- * measured count (a ResizeObserver signal, default 4) could disagree with the grid's real columns and break the rows.
+ * above it row 2"). The DOM stays in rank order (a reader, Tab, a check read the best first); shell.css lays the tiles
+ * out as a flex row that wraps upward (.scr-apps[data-order=bottom-up]: wrap-reverse) - no column count measured.
  */
 function AppTiles({ apps: found, bottomUp }: { apps: SearchResult[]; bottomUp: boolean }) {
   if (!found.length) return null;

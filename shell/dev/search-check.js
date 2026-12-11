@@ -392,16 +392,17 @@ function walletBottomLeft(wallet) {
 
 /**
  * The rows fill from the foot (the user, 12-11: "they should start left and expand to the right starting from the
- * bottom with the 1st result. Moving right, thwn above it row 2"), read in DOM = rank order, N = the grid's real
+ * bottom with the 1st result. Moving right, thwn above it row 2"), read in DOM = rank order, N = the real
  * columns: result 1 bottom-left (no tile lower, none left of it), result 2 right of it on the same row, result N+1
  * directly above result 1, the top row the only partial one.
  */
 async function gridFromFoot(s) {
   s.query.value = 's';
   await frame();
-  const grid = document.querySelector('.drawer-list.results .scr-apps');
   const tiles = instantTiles();
-  const cols = grid ? getComputedStyle(grid).gridTemplateColumns.split(' ').filter(Boolean).length : 0;
+  // The real columns: the tiles on result 1's row (the results wrap as a flex row, there is no grid template to read).
+  const top = tiles[0]?.getBoundingClientRect().top;
+  const cols = tiles.filter((el) => Math.abs(el.getBoundingClientRect().top - top) < 2).length;
   const fails = cols < 2 || tiles.length <= cols
     ? [`launcher-search-grid: "s" needs more than one row to check (${tiles.length} tiles, ${cols} columns)`]
     : gridOrderFails(tiles, cols);

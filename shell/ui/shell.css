@@ -4075,12 +4075,12 @@ html[data-sideways] .home.dock-right:not(.wide) > .bar { margin-right: var(--sid
 
 /* Search results as a grid of tiles (an icon letter, the name, its source), like the app grid. */
 .launcher-search-results { display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--cell), 1fr)); gap: var(--gap); width: 100%; align-content: end; }
-/* The apps' tiles: their own grid, the list's columns, in rank order (drawer.tsx AppTiles). Bottom-up (the default), the
-   grid is drawn upside down and each tile upright again: the first row (best match leftmost) at the foot by the bar,
-   the next rows above it, the partial last row on top, from the left. Grid has no row-reverse flow; this keeps the DOM
-   in rank order and the real auto-fill column count (no JS measure). Hit-testing and getBoundingClientRect follow. */
-.launcher-search-results .scr-apps { grid-column: 1 / -1; display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--cell), 1fr)); gap: var(--gap); min-width: 0; }
-.launcher-search-results .scr-apps[data-order="bottom-up"], .launcher-search-results .scr-apps[data-order="bottom-up"] > * { transform: scaleY(-1); }
+/* The apps' tiles, in rank order (drawer.tsx AppTiles): a wrapping row of cell-wide tiles. Bottom-up (the default) it
+   wraps upward (wrap-reverse): the best match bottom-left by the bar, the next to its right, then the rows above, the
+   partial row on top from the left (the user, 12-11). Plain flex: no column count measured, no flip transform. */
+.launcher-search-results .scr-apps { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: var(--gap); min-width: 0; width: 100%; }
+.launcher-search-results .scr-apps[data-order="bottom-up"] { flex-wrap: wrap-reverse; }
+.launcher-search-results .scr-apps > .scr-row { flex: 0 0 var(--cell); width: var(--cell); }
 .launcher-search-results .scr-row { display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; min-width: 0; }
 .launcher-search-results .scr-row-text { display: block; max-width: 100%; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .launcher-search-results .scr-ico { display: grid; place-items: center; width: var(--icon, 52px); height: var(--icon, 52px); border-radius: 50%; background: var(--soft-fill); font-weight: 600; }
