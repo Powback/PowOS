@@ -691,7 +691,7 @@ function AppResultRow({ result }: { result: SearchResult }) {
   return (
     <button type="button" class="scr-row" data-search-result={result.id} data-key={app?.key} {...press} onPointerDown={(e) => ((held.current = false), down(e))} onClick={open}>
       <SearchIcon icon={result.icon} label={result.label} />
-      <span class="scr-row-text">{result.label}<span class="scr-sub muted">{result.source}</span></span>
+      <span class="scr-row-text"><span class="scr-name">{result.label}</span><span class="scr-sub muted">{result.source}</span></span>
     </button>
   );
 }

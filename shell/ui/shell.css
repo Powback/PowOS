@@ -123,11 +123,15 @@
    bar's 48), its last 12 px fading out - what rides past it as the drawer moves goes under nothing. */
 .launcher-clip {
   position: absolute;
-  inset: 0 0 calc(4px - var(--strip-height));
+  inset: 0 0 calc(4px - var(--clip-dock, var(--strip-height)));
   overflow: hidden;
   pointer-events: none;
   mask-image: linear-gradient(black calc(100% - 12px), transparent);
 }
+/* No dock laid out (home.tsx's Dock renders nothing - e.g. the launcher open over the keyboard): the stage already ends
+   at the pill, so the window stops there too. The dock's strip added under it ran the drawer's and the search's bottom
+   row - the best match - under the pill (12-11, S25-size emulator: pill 475-523, results to 531). */
+.home:not(:has(> .dock)) { --clip-dock: 0px; }
 .launcher-clip > .launcher { bottom: 0; }
 /* Where the search bar slides down as the dock gives way (.home > .bar), the window's edge rides with the pill - it is
    always at the pill's top - and the drawer in it is moved back by as much: transforms only, all of them. */
@@ -4085,6 +4089,9 @@ html[data-sideways] .home.dock-right:not(.wide) > .bar { margin-right: var(--sid
 .launcher-search-results .scr-apps > .scr-row { --w: calc((100% - (var(--scols, 4) - 1) * var(--gap)) / var(--scols, 4)); flex: 0 0 var(--w); width: var(--w); }
 .launcher-search-results .scr-row { display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; min-width: 0; }
 .launcher-search-results .scr-row-text { display: block; max-width: 100%; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+/* A tile's name and source: one line each, ellipsized - a narrow tile cut a long name mid-letter ("Messa", "Androi"). */
+.launcher-search-results .scr-apps .scr-row-text { display: block; width: 100%; }
+.launcher-search-results .scr-apps :is(.scr-name, .scr-sub) { display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .launcher-search-results .scr-apps .app-icon { width: min(var(--icon, 52px), 100%); height: auto; aspect-ratio: 1; }
 .launcher-search-results .scr-ico { display: grid; place-items: center; width: min(var(--icon, 52px), 100%); height: auto; aspect-ratio: 1; border-radius: 50%; background: var(--soft-fill); font-weight: 600; }
 .launcher-search-results .scr-note { grid-column: 1 / -1; }
