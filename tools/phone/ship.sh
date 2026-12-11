@@ -329,7 +329,10 @@ run)
   # on_powapps TIP: the APK on PowApps ($Q/apk-published, a --publish-only run's) serves TIP - it is TIP, or an ancestor
   # with no APK input changed since (apk_inputs). Else TIP's APK inputs differ from PowApps' and an offline pass publishes.
   on_powapps() { local p; p=$(cat "$Q/apk-published" 2>/dev/null) && [ -n "$p" ] || return 1
-    [ "$p" = "$1" ] || { git merge-base --is-ancestor "$p" "$1" 2>/dev/null && [ -z "$(apk_inputs "$p" "$1")" ]; }; }
+    # shell/ counts too (12-11): the APK bundles the shell, and PowApps lists APKs - a shell-only fix (eb376133) that
+    # got no new APK never showed as an update there ("powapps doesnt have the updatw").
+    [ "$p" = "$1" ] || { git merge-base --is-ancestor "$p" "$1" 2>/dev/null && [ -z "$(apk_inputs "$p" "$1")" ] &&
+      [ -z "$(git diff --name-only "$p" "$1" -- shell 2>/dev/null)" ]; }; }
   # offline_wait WHAT: logged once per tip and step - the step's requests stay pending, nothing is marked failed.
   offline_wait() { ! grep -qxF "$T $1" "$Q/offline-wait" 2>/dev/null || return 0; echo "$T $1" >> "$Q/offline-wait"
     if [ "$1" = APK ] && on_powapps "$T"; then
@@ -1243,7 +1246,8 @@ run)
         [ ${#sreqs[@]} -gt 0 ] && echo "$(date +%T) ${T:0:9}: nothing differs from what's live - ${#sreqs[@]} request(s) done"
       fi
       # 2. The APK, beside the loop: once origin stayed QUIET s on the tip, one at a time, not again on a tip that failed.
-      if [ ${#areqs[@]} -gt 0 ] && ! apk_out && [ "$age" -ge "$QUIET" ] && [ "$(cat "$Q/failed-apk" 2>/dev/null)" != "$T" ] && gate_ready apk; then
+      # Offline, a tip PowApps' APK doesn't serve (a shell change: on_powapps) is published even with no APK request.
+      if { [ ${#areqs[@]} -gt 0 ] || { [ "${SHIP_PUBLISH_OFFLINE:-1}" = 1 ] && [ -n "$(cat "$Q/apk-published" 2>/dev/null)" ] && ! on_powapps "$T" && phone_offline; }; } && ! apk_out && [ "$age" -ge "$QUIET" ] && [ "$(cat "$Q/failed-apk" 2>/dev/null)" != "$T" ] && gate_ready apk; then
         an=$(joined ${anotes[@]+"${anotes[@]}"})
         if [ -n "$an" ]; then na=(--note "$an"); else na=(--silent); fi
         why="no record of the installed build"; [ -n "$inst" ] && why="APK inputs changed: $(apk_inputs "$inst" "$T" | head -3 | paste -sd' ' -)"

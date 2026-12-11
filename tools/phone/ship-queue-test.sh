@@ -452,14 +452,14 @@ grep -q "${t16e:0:9}: shell waits for the phone (offline)" "$Q/runner.log" && [ 
   ! grep -q '^PUSH' "$LOG" && [ "$(cat "$Q/apk-published" 2>/dev/null)" = "$t16e" ] && [ "$(cat "$Q/published/commit" 2>/dev/null)" = "$t16e" ] &&
   [ "$(grep -l "^published=$t16e" "$Q"/*.req | wc -l | tr -d ' ')" = 1 ] && [ "$(ls "$Q"/*.req | wc -l | tr -d ' ')" = 2 ] &&
   ok "VPN offline, shell + APK inputs (separate commits): shell waits, APK published to PowApps (its request published=TIP, both kept pending)" || { bad "offline shell+APK publish"; cat "$LOG"; tail -8 "$Q/runner.log"; }
-# 16f. Still offline, a pure shell tip on top: it waits for the phone, and nothing is published again (PowApps' APK
-#      already serves it - no APK input changed since) - but its shell is, once, as the pull phones' bundle (12-11:
-#      eb376133's launcher fix never reached the S25 while the OnePlus was offline).
+# 16f. Still offline, a pure shell tip on top: it waits for the phone, and its shell is published once - as the pull
+#      phones' bundle and as an APK of the tip (12-11: eb376133's launcher fix never reached PowApps while the OnePlus
+#      was offline; PowApps lists APKs, so a shell-only fix needs one too).
 land shell/ui/b.tsx 'export const b = 16' "b16f"; req --note "sixteen f shell"; t16f=$(tip)
-for _ in $(seq 100); do grep -q "${t16f:0:9}: shell published to PowApps" "$Q/runner.log" && break; sleep 0.2; done; sleep 3
-grep -q "${t16f:0:9}: shell waits for the phone (offline)" "$Q/runner.log" && [ "$(grep -c '^APKPUBLISH' "$LOG")" = 1 ] && ! grep -q '^PUSH' "$LOG" &&
-  [ "$(cat "$Q/apk-published" 2>/dev/null)" = "$t16e" ] && ! grep -q '^MAIL' "$LOG" && [ "$(grep -c "^PULLSHELL $t16f" "$LOG")" = 1 ] &&
-  ok "VPN offline, pure shell tip: the shell waits, no new APK publish, its shell published once for the pull phones" || { bad "offline pure shell"; cat "$LOG"; tail -8 "$Q/runner.log"; }
+for _ in $(seq 150); do [ "$(cat "$Q/apk-published" 2>/dev/null)" = "$t16f" ] && break; sleep 0.2; done; sleep 3
+grep -q "${t16f:0:9}: shell waits for the phone (offline)" "$Q/runner.log" && [ "$(grep -c "^APKPUBLISH $t16f .*--publish-only" "$LOG")" = 1 ] && ! grep -q '^PUSH' "$LOG" &&
+  [ "$(cat "$Q/apk-published" 2>/dev/null)" = "$t16f" ] && ! grep -q '^MAIL' "$LOG" && [ "$(grep -c "^PULLSHELL $t16f" "$LOG")" = 1 ] &&
+  ok "VPN offline, pure shell tip: the shell waits; its shell bundle and an APK of it (PowApps lists APKs) published once" || { bad "offline pure shell"; cat "$LOG"; tail -8 "$Q/runner.log"; }
 rm -f "$HOME/phone-offline"
 drained 60 && grep -q "^APK $t16f" "$LOG" && grep -q 'b = 16' "$PHONE/files/shell/ui/b.tsx" &&
   ok "VPN back: the APK installs and the shell goes live" || { bad "VPN back after 16e/f"; cat "$LOG"; tail -8 "$Q/runner.log"; }
