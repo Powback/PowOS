@@ -160,82 +160,46 @@ object IconFrame {
         n: Int,
         edge: Int,
     ): IntArray {
-        val out = face.copyOf()
-        // The surround: see-through pixels connected to the square's edge (a hole inside the tile stays as it is).
+        val around = surround(face, n) ?: return face.copyOf()
+        val d = depthFrom(around, n)
+        val seedDepth = 3 * edge
+        val seed = nearestSeeds(d, n, seedDepth)
+        val filled = BooleanArray(n * n) { d[it] < seedDepth && seed[it] >= 0 }
+        val out = IntArray(n * n) { if (filled[it]) face[seed[it]] or (0xff shl 24) else face[it] }
+        // One 3x3 average over the painted pixels only: a nearest-seed fill leaves 1 px steps along a curve.
+        return IntArray(n * n) { if (filled[it]) meanAround(out, filled, n, it) else out[it] }
+    }
+
+    /** The see-through (alpha <= 200) pixels of [face] connected to the square's edge; null when there are none. */
+    private fun surround(
+        face: IntArray,
+        n: Int,
+    ): BooleanArray? {
         val around = BooleanArray(n * n)
         val queue = IntArray(n * n)
-        var head = 0
         var tail = 0
-        fun reach(i: Int) {
+        val reach = { i: Int ->
             if (!around[i] && (face[i] ushr 24) <= 200) {
                 around[i] = true
                 queue[tail++] = i
             }
         }
-        for (t in 0 until n) {
-            reach(t)
-            reach((n - 1) * n + t)
-            reach(t * n)
-            reach(t * n + n - 1)
-        }
+        for (t in 0 until n) for (i in intArrayOf(t, (n - 1) * n + t, t * n, t * n + n - 1)) reach(i)
+        var head = 0
         while (head < tail) {
             val i = queue[head++]
-            val x = i % n
-            if (x > 0) reach(i - 1)
-            if (x < n - 1) reach(i + 1)
-            if (i >= n) reach(i - n)
-            if (i < n * n - n) reach(i + n)
+            for (j in neighbours4(i, n)) reach(j)
         }
-        if (tail == 0) return out
-        val d = depthFrom(around, n)
-        val seedDepth = 3 * edge
-        // Nearest seed (a tile pixel [edge] deep or deeper) for every shallower pixel: sweeps carrying the seed along.
-        val seed = IntArray(n * n) { if (d[it] >= seedDepth) it else -1 }
-        fun dist2(
-            i: Int,
-            s: Int,
-        ): Int {
-            val dx = i % n - s % n
-            val dy = i / n - s / n
-            return dx * dx + dy * dy
-        }
-        fun sweep(
-            order: IntProgression,
-            s: Int,
-        ) {
-            for (i in order) {
-                if (d[i] >= seedDepth) continue
-                val x = i % n
-                val y = i / n
-                for ((dx, dy) in NEIGHBOURS) {
-                    val nx = x - s * dx
-                    val ny = y - s * dy
-                    if (nx !in 0 until n || ny !in 0 until n) continue
-                    val c = seed[ny * n + nx]
-                    if (c >= 0 && (seed[i] < 0 || dist2(i, c) < dist2(i, seed[i]))) seed[i] = c
-                }
-            }
-        }
-        repeat(2) {
-            sweep(0 until n * n, 1)
-            sweep((n * n - 1) downTo 0, -1)
-        }
-        val filled = BooleanArray(n * n) { d[it] < seedDepth && seed[it] >= 0 }
-        for (i in out.indices) if (filled[i]) out[i] = face[seed[i]] or (0xff shl 24)
-        // One 3x3 average over the painted pixels only: a nearest-seed fill leaves 1 px steps along a curve.
-        val smooth = out.copyOf()
-        val px = ArrayList<Int>(9)
-        for (i in out.indices) {
-            if (!filled[i]) continue
-            px.clear()
-            for (dy in -1..1) for (dx in -1..1) {
-                val nx = i % n + dx
-                val ny = i / n + dy
-                if (nx in 0 until n && ny in 0 until n && filled[ny * n + nx]) px += out[ny * n + nx]
-            }
-            smooth[i] = mean(px)
-        }
-        return smooth
+        return around.takeIf { tail > 0 }
+    }
+
+    /** [i]'s up-to-4 straight neighbours in an n x n square. */
+    private fun neighbours4(
+        i: Int,
+        n: Int,
+    ): List<Int> {
+        val x = i % n
+        return listOfNotNull((i - 1).takeIf { x > 0 }, (i + 1).takeIf { x < n - 1 }, (i - n).takeIf { i >= n }, (i + n).takeIf { i < n * n - n })
     }
 
     /** Each pixel's depth (x3, chamfer 3-4) from the [from] pixels; the square's own edge is not one of them. */
@@ -244,34 +208,91 @@ object IconFrame {
         n: Int,
     ): IntArray {
         val d = IntArray(n * n) { if (from[it]) 0 else 1 shl 20 }
-        fun pass(
-            order: IntProgression,
-            s: Int,
-        ) {
-            for (i in order) {
-                if (d[i] == 0) continue
-                val x = i % n
-                val y = i / n
-                var m = d[i]
-                if (x - s in 0 until n) m = minOf(m, d[i - s] + 3)
-                if (y - s in 0 until n) {
-                    val r = i - s * n
-                    m = minOf(m, d[r] + 3)
-                    if (x - 1 >= 0) m = minOf(m, d[r - 1] + 4)
-                    if (x + 1 < n) m = minOf(m, d[r + 1] + 4)
-                }
-                d[i] = m
-            }
-        }
-        pass(0 until n * n, 1)
-        pass((n * n - 1) downTo 0, -1)
+        for (i in 0 until n * n) chamferStep(d, n, i, 1)
+        for (i in n * n - 1 downTo 0) chamferStep(d, n, i, -1)
         return d
+    }
+
+    /** One chamfer (3-4) update of [d] at [i] from the neighbours already passed ([s] 1: forward, -1: back). */
+    private fun chamferStep(
+        d: IntArray,
+        n: Int,
+        i: Int,
+        s: Int,
+    ) {
+        if (d[i] == 0) return
+        val x = i % n
+        val y = i / n
+        var m = d[i]
+        for ((dx, dy) in NEIGHBOURS) {
+            val nx = x - s * dx
+            val ny = y - s * dy
+            if (nx in 0 until n && ny in 0 until n) m = minOf(m, d[ny * n + nx] + if (dx != 0 && dy != 0) 4 else 3)
+        }
+        d[i] = m
+    }
+
+    /** For each pixel shallower than [seedDepth] in [d], the nearest pixel at least that deep (-1: none); deep ones themselves. */
+    private fun nearestSeeds(
+        d: IntArray,
+        n: Int,
+        seedDepth: Int,
+    ): IntArray {
+        val seed = IntArray(n * n) { if (d[it] >= seedDepth) it else -1 }
+        repeat(2) {
+            // A seed's own pixel is its nearest (distance 0): no neighbour replaces it.
+            for (i in 0 until n * n) seedStep(seed, n, i, 1)
+            for (i in n * n - 1 downTo 0) seedStep(seed, n, i, -1)
+        }
+        return seed
+    }
+
+    /** [seed] at [i]: the nearest of its own and its passed neighbours' seeds ([s] 1: forward, -1: back). */
+    private fun seedStep(
+        seed: IntArray,
+        n: Int,
+        i: Int,
+        s: Int,
+    ) {
+        val x = i % n
+        val y = i / n
+        for ((dx, dy) in NEIGHBOURS) {
+            val nx = x - s * dx
+            val ny = y - s * dy
+            val c = if (nx in 0 until n && ny in 0 until n) seed[ny * n + nx] else -1
+            if (c >= 0 && (seed[i] < 0 || dist2(i, c, n) < dist2(i, seed[i], n))) seed[i] = c
+        }
+    }
+
+    private fun dist2(
+        i: Int,
+        j: Int,
+        n: Int,
+    ): Int {
+        val dx = i % n - j % n
+        val dy = i / n - j / n
+        return dx * dx + dy * dy
+    }
+
+    /** The mean of [px] over [i]'s 3x3 neighbourhood, [filled] pixels only. */
+    private fun meanAround(
+        px: IntArray,
+        filled: BooleanArray,
+        n: Int,
+        i: Int,
+    ): Int {
+        val x = i % n
+        val y = i / n
+        val near = (-1..1).flatMap { dy -> (-1..1).map { dx -> (x + dx) to (y + dy) } }
+            .filter { (a, b) -> a in 0 until n && b in 0 until n && filled[b * n + a] }
+            .map { (a, b) -> px[b * n + a] }
+        return mean(near)
     }
 
     /** The tile rim [edgeFilled] paints over in a face [size] px square: its anti-aliased edge, ~1.5%. */
     fun rimFor(size: Int) = max(2, size / 64)
 
-    /** The pixels [edgeFilled]'s sweeps look back at (mirrored going back): left, up-left, up, up-right. */
+    /** The pixels a forward sweep has passed (mirrored going back): left, up-left, up, up-right. */
     private val NEIGHBOURS = listOf(1 to 0, 1 to 1, 0 to 1, -1 to 1)
 
     /** How deep (px) the band of colour [band] runs in from a tile's edge [lines] (up to [reach]), the median. */

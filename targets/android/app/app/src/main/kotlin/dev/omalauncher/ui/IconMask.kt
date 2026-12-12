@@ -65,36 +65,46 @@ fun drawShapedIcon(
         val plan = planR.getOrNull() ?: PlainIconPlan("plain")
         trace?.put("path", plan.path)?.put("box", box(plan.box))?.put("error", planR.exceptionOrNull()?.toString())
         plan.frame?.let { trace?.put("themeFrame", JSONObject().put("depth", it.depth).put("n", it.n).put("tile", plan.tile)) }
-        val face = plan.box
-        if (face == null) {
-            drawable.setBounds(0, 0, size, size)
-            drawable.draw(canvas)
-        } else {
-            masked(canvas, size) {
-                plan.ground?.let { canvas.drawColor(it) }
-                drawable.bounds = scaledBounds(face, 0, size)
-                val clip = plan.clip
-                if (clip != null) {
-                    // The plate inside the theme's outline only: the frame round it gives way to the ground.
-                    val b = drawable.bounds
-                    val k = b.width().toFloat() / FRAME_N
-                    canvas.save()
-                    canvas.clipRect(b.left + clip.x * k, b.top + clip.y * k, b.left + (clip.x + clip.w) * k, b.top + (clip.y + clip.h) * k)
-                    canvas.drawColor(IconFrame.BASE)
-                    drawable.draw(canvas)
-                    canvas.restore()
-                } else if (plan.tile) {
-                    // The app's whole tile fills the face; round it (a rounder squircle's corners) its own edge colour.
-                    val px = IconFrame.edgeFilled(rendered(drawable, drawable.bounds, size), size, IconFrame.rimFor(size))
-                    canvas.drawBitmap(Bitmap.createBitmap(px, size, size, Bitmap.Config.ARGB_8888), 0f, 0f, null)
-                } else {
-                    drawable.draw(canvas)
-                }
-            }
-        }
+        drawPlain(drawable, plan, canvas, size)
         return
     }
     if (!drawFlat(adaptive, canvas, size, trace)) drawAdaptive(adaptive, canvas, size, trace)
+}
+
+/** A plain icon drawn as [plan] says: as it is, or its [PlainIconPlan.box] filling PowOS's face ([planPlainIcon]). */
+private fun drawPlain(
+    drawable: Drawable,
+    plan: PlainIconPlan,
+    canvas: Canvas,
+    size: Int,
+) {
+    val face = plan.box
+    if (face == null) {
+        drawable.setBounds(0, 0, size, size)
+        drawable.draw(canvas)
+        return
+    }
+    masked(canvas, size) {
+        plan.ground?.let { canvas.drawColor(it) }
+        drawable.bounds = scaledBounds(face, 0, size)
+        val clip = plan.clip
+        if (clip != null) {
+            // The plate inside the theme's outline only: the frame round it gives way to the ground.
+            val b = drawable.bounds
+            val k = b.width().toFloat() / FRAME_N
+            canvas.save()
+            canvas.clipRect(b.left + clip.x * k, b.top + clip.y * k, b.left + (clip.x + clip.w) * k, b.top + (clip.y + clip.h) * k)
+            canvas.drawColor(IconFrame.BASE)
+            drawable.draw(canvas)
+            canvas.restore()
+        } else if (plan.tile) {
+            // The app's whole tile fills the face; round it (a rounder squircle's corners) its own edge colour.
+            val px = IconFrame.edgeFilled(rendered(drawable, drawable.bounds, size), size, IconFrame.rimFor(size))
+            canvas.drawBitmap(Bitmap.createBitmap(px, size, size, Bitmap.Config.ARGB_8888), 0f, 0f, null)
+        } else {
+            drawable.draw(canvas)
+        }
+    }
 }
 
 /** [b] as {x, y, w, h} in [FRAME_N] analysis px, or null (the icon diagnostics' trace). */
