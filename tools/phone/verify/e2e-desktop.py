@@ -88,6 +88,15 @@ def pull_path(x, y0, H):
     return y0 - H * 3 // 100, y0 - H * 48 // 100
 
 
+# The page's input events for one tap (capture phase, on window): type, target, y (css px), ms since armed; Kate's
+# search tap (round 304) moved the focus to its row but never launched it - this says whether a click came, and where.
+TAPTRACE_ON = ("(()=>{const T=window.__e2eTap={t0:performance.now(),ev:[]};for(const k of ['pointerdown','pointerup','pointercancel',"
+               "'mousedown','mouseup','click','contextmenu','blur','focus'])addEventListener(k,e=>{const t=e.target,"
+               "n=t&&t.tagName?t.tagName.toLowerCase()+'.'+String(t.className).split(' ')[0]+(t.dataset&&t.dataset.searchResult?"
+               "'['+t.dataset.searchResult+']':''):String(t);if(window.__e2eTap===T&&T.ev.length<40)T.ev.push(k+' '+n+' y'+Math.round("
+               "e.clientY||0)+' +'+Math.round(performance.now()-T.t0))},true);return 'armed'})()")
+TAPTRACE_READ = ("importShim('./state.ts').then(m=>(window.__e2eTap?window.__e2eTap.ev.join(', '):'none')+' | app menu: '+"
+                 "(m.menu.value?m.menu.value.app.key:'none')+', drawer '+m.drawer.value+', query '+JSON.stringify(m.query.value))")
 QJS = 'parseFloat(getComputedStyle(document.querySelector(".notif-panel")).getPropertyValue("--q"))||0'
 EDGE_JS = 'Math.round(document.querySelector(".notif-panel").getBoundingClientRect().bottom*devicePixelRatio)'
 
@@ -123,6 +132,8 @@ class Parts:
         down to 88% (round 250: the user's windows over the whole 20-75% band) -> the drawer open, read after."""
         j = self.j
         p = j.freept(None, 0, 0, ".54", ".2", ".88")
+        if not p and j.clear_home("no empty spot on home to swipe up from"):
+            p = j.freept(None, 0, 0, ".54", ".2", ".88")
         if not p:
             j.fail(f"no empty spot on home to swipe up from (windows on screen: {j.winrects()})")
             return False
@@ -529,9 +540,15 @@ class Part1(Parts):
                 j.back()
                 return j.back()
             j.pass_("Kate in the search results")
+            j.ev(TAPTRACE_ON)
             if not j.tap(p[0], p[1], "Kate in the results"):
                 return
             kt = j.waitwin("l:org.kde.kate", 30)
+            if not kt:
+                # Round 304 (12-12): the tap took the focus to Kate's row (search blur to=button.scr-row) and the
+                # keyboard went down, but no launch followed (no closeDrawer/launch in logcat); the same flow launches
+                # on the emulator. What the page got for the tap says whether its click ever reached the row.
+                j.note(f"the page's input events for the tap: {j.ev(TAPTRACE_READ)}")
             self.floats(kt, "Kate", "search", "kate", "Kate opened from search")
             # 1a988bd5 (the user 12-09): a launch keeps the search KEEP_SEARCH_MS (60 s), reopened selected - "kate" stays.
             q = j.ev('importShim("./state.ts").then(m=>m.query.value)')

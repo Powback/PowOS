@@ -210,6 +210,8 @@ class Journey:
         self.a["android_only"] = self.a["android_only"] or self.emu
         self.restored = self.started = False
         self.full0 = []
+        self.ww0 = []  # the web windows up at the start (the user's)
+        self.min0 = []  # the user's web windows the journey put in the dock to reach home (clear_home), back at the restore
         self.apid0 = ""
         self.page0 = self.topt = None
         self.tasks0 = {}
@@ -643,6 +645,10 @@ class Journey:
             self.touch_at = time.time()
         self.shade_shut("the start")
         self.hemit("system.home")
+        try:
+            self.ww0 = self.hcall("webwindows.list", fn="l=>l.map(w=>w.id)") or []
+        except (CdpError, BridgeError):
+            self.ww0 = []
         self.unfull()
         c.log(f"on: {self.W}x{self.H} @{self.dens} dpi, home page {self.page0}, layout {self.lay0}")
 
@@ -712,6 +718,27 @@ class Journey:
             self.p.shell("am start -W -a android.intent.action.MAIN -c android.intent.category.HOME >/dev/null")
             self.hemit("system.home")
 
+    def clear_home(self, why):
+        """The user's web windows that are on home's page put in the dock for the journey (restored at the restore), so
+        a swipe/hold on empty space has room. Why (round 304, 12-12): unfull put the user's full-screen YouTube back in
+        its window, and an immersive app's window is maximised (FS1: [0,0,2091,2262]) - with their Settings beside it no
+        spot was left, and 01-start/02-drawer FAILed as if the drawer were broken. Never a journey window (only ones
+        listed before the first step). -> the ids put away."""
+        try:
+            ids = self.hcall("webwindows.list", fn="l=>l.filter(w=>{const e=document.querySelector('.webwindow[data-wwid=\"'+w.id+'\"]');"
+                                                     "return w.state==='floating'&&!!e&&(" + WWON + ")(e)}).map(w=>w.id)") or []
+        except (CdpError, BridgeError):
+            return []
+        ids = [i for i in ids if i not in self.min0 and (i in self.full0 or i in self.ww0)]
+        for i in ids:
+            self.hcall("webwindows.minimise", [i], fn="()=>'ok'")
+            self.min0.append(i)
+        if ids:
+            self.until(lambda: self.hcall("webwindows.list", fn="l=>l.filter(w=>" + json.dumps(ids) +
+                                          ".includes(w.id)&&w.state!=='minimised').length"), lambda v: v == 0, 4)
+            self.c.log(f"the user's windows {' '.join(f'w{i}' for i in ids)} put in the dock for the journey ({why}); back at the end")
+        return ids
+
     def restore(self):
         """Everything the journey opened closed, the start state back (also on an abort: a touch, the budget)."""
         if self.restored or not self.started:
@@ -744,6 +771,13 @@ class Journey:
             self.c.log(f"closed linux apps the journey started: {' '.join(new)}")
         self.shade_left = self.shadeup()
         self.shade_shut("the restore")
+        for i in self.min0:  # before the full-screen ones: a window the journey minimised comes back first
+            try:
+                if self.wwhost(i, "gone") != "true":
+                    self.hcall("webwindows.restore", [i], fn="()=>'ok'")
+            except (CdpError, BridgeError) as e:
+                self.c.log(f"w{i} back from the dock: {e}")
+        self.min0 = []
         for i in self.full0:
             try:
                 if self.wwhost(i, "gone") != "true":
