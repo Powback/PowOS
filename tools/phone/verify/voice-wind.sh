@@ -51,7 +51,11 @@ fails=()
 [ "$crash" -eq 0 ] || fails+=("com.powos.app crashed")
 case "$v" in
   *"verdict PASS"*) ;;
-  *"verdict FAIL"*) fails+=("${v#wind-test: verdict }") ;;
+  *"verdict FAIL"*)
+    # A FAIL with a server error is the server's (12-12: VoiceAgent's LLM warm-up held a one-slot pool model, the turn
+    # got 429 -> pipeline_error, no reply): name it, so the log says where to look instead of only "no reply spoken".
+    err=$(grep -o 'wind-test: voice\.error .*' <<<"$log" | tail -1 | sed -E 's/^wind-test: voice\.error //' | cut -c1-200)
+    fails+=("${v#wind-test: verdict }${err:+ - server: $err}") ;;
   *"NO TURN"*) echo "SKIP: voice-wind: the server never started thinking (brain down?) - can't tell"; exit 5 ;;
   "")
     # Say which stage it stopped at: the log stream, the bridge call, the session's start, its connection.
