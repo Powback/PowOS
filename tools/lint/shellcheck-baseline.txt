@@ -454,7 +454,6 @@ tools/phone/verify/window-task-ime.sh SC2034 1
 tools/phone/verify/ww-clamp.sh SC2034 2
 tools/phone/verify/ww-close-min.sh SC2034 2
 tools/phone/verify/ww-composition.sh SC2034 2
-tools/phone/verify/ww-glue.sh SC2034 2
 tools/phone/verify/ww-keyboard.sh SC2034 2
 tools/phone/verify/ww-lib.sh SC1007 3
 tools/phone/verify/ww-lib.sh SC2034 2
