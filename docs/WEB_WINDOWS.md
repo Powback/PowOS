@@ -381,6 +381,15 @@ frame of drag latency; measure it before turning it on for drags (animations fir
   solid surface; LH1), which is every resize of the top window. The size label is a fixed box (`contain: strict`,
   tabular digits): its own 1% layer, once a move its number changes. Gate `ww-resize-cost` asserts both (TB3: bar layers
   <= 6 paints a drag - 113 -> 7 over two drags; label <= moves + edges and <= 2% of the page).
+  WG1 (12-12, ww-glue.sh on b9de1bdc, the first run with RS9/RS10/TB3: "11.71% janky frames (want <= 5)", 39 of 333,
+  p90 16 ms; the same task's 11:36 FAIL was ww-popup-x11, a popup check, not this drag). Down from 24% (12-01, before
+  RS9-TB3) but not attributable: the check printed one process-wide gfxinfo line (home's window together with the
+  status bar, edge handle and verify pill windows) and no trace was taken. Ruled out offline: the 9-slice pieces
+  (gate: 5 paints a pass, all at snap toggles - a longer-sliced, only-shrinking strip changed nothing) and SF
+  composition (the 11-10 RJ3 A/B: square corners gave nothing; the OEM wallpaper is CLIENT anyway). Now ww-glue.sh
+  drags the focused window (was the last in the DOM, not its z), measures each way alone, judges home's own "Window:"
+  block, saves framestats and splits late frames by stage (`gfx-stages.py`: start/ui/sync/render/swap/gpu) and prints
+  the host's LH1 lift / relayout lines - the next FAIL names the stage to fix.
   Page side, 11-08 (RS5, gate `ww-resize-cost`, four windows, the top one's corner dragged; `GATE_PROFILE=1` prints the
   trace's self ms and style invalidations a move): renders read no layout per window (79 -> 11 reads a move); the
   windows under the dragged one no longer re-render for their masks (WebWindowsOn's `cutAll` writes them after the

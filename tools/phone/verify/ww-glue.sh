@@ -19,7 +19,8 @@
 #          such frame = the app's layer a frame's travel behind its page)
 #   host   FrameSync's page-frame lag over the swipes ("pf=a/b/c/d" in the host's "w.f" log, the difference before ->
 #          after): reported as the share applied on the draw that shows its page frame (pf0); informative
-#   resize gfxinfo over the edge drag: janky frames <= 5 % (Android's own frame stats for home's window)
+#   resize gfxinfo over the edge drag: janky frames <= 5 % (Android's own frame stats for home's window - its own
+#          "Window:" block, both ways summed); each way's late frames split by stage (gfx-stages.py), framestats saved
 # Steam (informative): KWin's "also draws override-redirect" lines (0062) - its menus drawn into its window.
 # raf    (informative) home's rAF frame times over the swipes: p50/p95/max dt and missed vsyncs (dt > 1.5 periods).
 # N2 (frame-ahead prediction) was removed 12-09 after this check's 11-10 A/B (docs/WEB_WINDOWS.md N2): no knob left.
@@ -92,18 +93,32 @@ if [ "${1:-}" != --read ]; then
   raf=$(ev "(()=>{window.__wwDtStop=true;const s=[...(window.__wwDt||[])].sort((a,b)=>a-b);if(s.length<10)return 'too few frames ('+s.length+')';const q=p=>s[Math.min(s.length-1,Math.floor(p*s.length))].toFixed(1),per=Math.min(...s.filter(v=>v>4))||16.7,miss=s.filter(v=>v>1.5*per).length;return 'n='+s.length+' dt p50 '+q(0.5)+' p95 '+q(0.95)+' max '+s.at(-1).toFixed(1)+' ms, missed vsyncs '+miss+' (period ~'+per.toFixed(1)+' ms)'})()")
   say "raf: ${raf:-none}"
   # The resize: the top window's bottom-right grab, 300 px out and back, 1.2 s each, with home's frame stats reset.
-  read -r l t r b <<<"$(echo "${rects##*,}")"
-  "$adb" shell "dumpsys gfxinfo $PKG reset" >/dev/null
-  "$adb" shell "input swipe $((r - 4)) $((b - 4)) $((r - 304)) $((b - 204)) 1200"
-  sleep 0.5
-  "$adb" shell "input swipe $((r - 304)) $((b - 204)) $((r - 4)) $((b - 4)) 1200"
-  sleep 1
-  gfx=$("$adb" shell "dumpsys gfxinfo $PKG" | tr -d '\r')
-  total=$(echo "$gfx" | grep -m1 'Total frames rendered' | grep -oE '[0-9]+$')
-  janky=$(echo "$gfx" | grep -m1 'Janky frames:' | sed -E 's/.*Janky frames: ([0-9]+) \(([0-9.]+)%\).*/\1 \2/')
-  p90=$(echo "$gfx" | grep -m1 '90th percentile' | grep -oE '[0-9]+ms')
-  say "resize: ${total:-?} frames, janky ${janky:-?} (count %), p90 ${p90:-?}"
-  pct=${janky##* }
+  # WG1 (12-12: "11.71% janky frames" and nothing else, so the run could not be attributed): the top window is the
+  # focused one (the last in the DOM was taken before - not its z), each way is measured on its own, its framestats
+  # saved and split by window and stage (gfx-stages.py: start/ui/sync/render/swap/gpu), and the host's lift (LH1) and
+  # relayout lines for it printed. Judged: home's own window (HomeShell's block - the process-wide line also counted
+  # the status bar, the edge handle and the verify pill), both ways summed.
+  top=$(ev "(()=>{const d=devicePixelRatio,on=$WWON,l=[...document.querySelectorAll('.webwindow[data-wwid]')].filter(on),e=l.find(e=>e.classList.contains('focused'))||l.at(-1);if(!e)return '';const r=e.getBoundingClientRect();return e.dataset.wwid+' '+[r.left,r.top,r.right,r.bottom].map(v=>Math.round(v*d)).join(' ')})()")
+  read -r wid l t r b <<<"${top:-0 $(echo "${rects##*,}")}"
+  say "resize: window w$wid at $l $t $r $b (the focused one)"
+  OUT=${WWG_OUT:-$HOME/.cache/powos-verify/ww-glue-$(date +%m%d-%H%M)}; mkdir -p "$OUT"
+  rsince=$("$adb" shell 'date +%m-%d\ %H:%M:%S.000' | tr -d '\r')
+  tf=0 tj=0
+  for way in in out; do   # in: smaller (from the corner), out: back to its size
+    if [ $way = in ]; then from="$((r - 4)) $((b - 4))" to="$((r - 304)) $((b - 204))"; else from="$((r - 304)) $((b - 204))" to="$((r - 4)) $((b - 4))"; fi
+    "$adb" shell "dumpsys gfxinfo $PKG reset" >/dev/null
+    "$adb" shell "input swipe $from $to 1200"
+    sleep 0.7
+    "$adb" shell "dumpsys gfxinfo $PKG framestats" | tr -d '\r' >"$OUT/resize-$way.gfx"
+    g=$(python3 "$T/verify/gfx-stages.py" HomeShell <"$OUT/resize-$way.gfx")
+    echo "$g" | grep -v '^gfx-judge' | sed "s/^/resize $way: /"
+    read -r _ _ f j _ <<<"$(echo "$g" | grep '^gfx-judge')"
+    tf=$((tf + ${f:-0})) tj=$((tj + ${j:-0}))
+  done
+  "$adb" shell "logcat -d -T '$rsince' -s PowosWebWindows:I" 2>/dev/null | grep -E "window $wid: (lifted|resize drag over|resize:)" | sed 's/^.*PowosWebWindows[^:]*: /host: /' | head -6
+  pct=$(awk -v f="$tf" -v j="$tj" 'BEGIN{if (f > 0) printf "%.2f", 100 * j / f}')
+  say "resize: ${tf} frames of home's window, janky ${tj} ${pct:-?} (count %); framestats in $OUT"
+  [ -n "$pct" ] || bad "resize: no frame stats for home's window (dumpsys gfxinfo framestats: $OUT)"
   [ -n "$pct" ] && awk -v p="$pct" 'BEGIN{exit !(p > 5)}' && bad "resize: ${pct}% janky frames (want <= 5)"
 fi
 
