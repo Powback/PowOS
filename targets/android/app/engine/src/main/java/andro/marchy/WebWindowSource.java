@@ -651,6 +651,19 @@ public final class WebWindowSource {
             if (h != 0)
                 MAIN.postDelayed(() -> reclaimFocus(h), FOCUS_RECLAIM_DELAY_MS);
         });
+        // Home's WINDOW focus going while the keyboard types into a window takes the keyboard with it (Android hides the
+        // IME of a window that loses the focus): said in the log, so a check can tell that from the keyboard's own state
+        // machine. ww-kb-button 12-12 11:37: "window focus false" after a tap that went to the user's full-screen app
+        // (FF2: an Android window's press makes home non-focusable) read as the keyboard closing by itself.
+        i.getInputView().getViewTreeObserver().addOnWindowFocusChangeListener(has -> {
+            long h;
+            synchronized (IME_LOCK) {
+                h = imeHandle;
+            }
+            if (h != 0)
+                Log.i(TAG, "keyboard for a web window: home's window " + (has ? "has the focus again" : "lost the focus")
+                    + " (" + i.focusNote() + ")");
+        });
         ime = i;
         imeActivity = a;
         return i;
