@@ -83,6 +83,10 @@ fun drawShapedIcon(
                     canvas.drawColor(IconFrame.BASE)
                     drawable.draw(canvas)
                     canvas.restore()
+                } else if (plan.tile) {
+                    // The app's whole tile fills the face; round it (a rounder squircle's corners) its own edge colour.
+                    val px = IconFrame.edgeFilled(rendered(drawable, drawable.bounds, size), size, IconFrame.rimFor(size))
+                    canvas.drawBitmap(Bitmap.createBitmap(px, size, size, Bitmap.Config.ARGB_8888), 0f, 0f, null)
                 } else {
                     drawable.draw(canvas)
                 }

@@ -82,7 +82,20 @@ object IconBakeJvm {
             g.color = Color(IconFrame.BASE, true)
             g.fillRect(0, 0, size, size)
         }
-        g.drawImage(icon, l, t, w, at(FRAME_N, box.cy) - t, null)
+        if (plan.tile) {
+            // IconMask: the app's whole tile, what lies round it painted its edge colour (IconFrame.edgeFilled).
+            val face = BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB)
+            face.createGraphics().run {
+                setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
+                drawImage(icon, l, t, w, at(FRAME_N, box.cy) - t, null)
+                dispose()
+            }
+            val px = IconFrame.edgeFilled(argb(face), size, IconFrame.rimFor(size))
+            face.setRGB(0, 0, size, size, px, 0, size)
+            g.drawImage(face, 0, 0, null)
+        } else {
+            g.drawImage(icon, l, t, w, at(FRAME_N, box.cy) - t, null)
+        }
         g.clip = null
         // Everything outside PowOS's rounded square cleared (IconMask.masked).
         val mask = BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB)

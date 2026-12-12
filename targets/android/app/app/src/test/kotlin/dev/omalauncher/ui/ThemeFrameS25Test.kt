@@ -22,9 +22,12 @@ class ThemeFrameS25Test {
     private val broken = listOf("com.spotify.music", "com.android.settings", "com.twitter.android", "com.samsung.android.dialer", "com.termux",
         "com.sec.android.app.camera", "com.netflix.mediaclient", "com.sec.android.app.clockpackage")
     private val good = listOf("com.whatsapp", "com.google.android.youtube", "com.google.android.gm", "com.android.chrome",
-        "com.google.android.apps.maps", "com.discord", "com.instagram.android", "com.Slack", "com.anthropic.claude", "com.samsung.android.calendar")
+        "com.google.android.apps.maps", "com.discord", "com.instagram.android", "com.Slack", "com.anthropic.claude", "com.samsung.android.calendar",
+        "com.wireguard.android")
 
-    private fun icon(name: String): BufferedImage = ImageIO.read(javaClass.getResource("/icons/s25/$name.png")!!)
+    /** A fixture at the bitmap's own 144 px (a diagnostics raw.png, drawn at 108 dp, shrunk as icon-bake-check does). */
+    private fun icon(name: String): BufferedImage =
+        ImageIO.read(javaClass.getResource("/icons/s25/$name.png")!!).let { if (it.width == 144) it else IconBakeJvm.shrunk(it, 144) }
 
     /** Every fixture, the broken ones interleaved (the order icons arrive in is the drawer's, alphabetical). */
     private val all = (broken + good).sortedBy { it.lowercase() }
@@ -64,6 +67,114 @@ class ThemeFrameS25Test {
         for (name in listOf("com.android.settings", "com.samsung.android.dialer")) {
             assertTrue("$name is a glyph on the plate", !IconBakeJvm.plan(icon(name), frames).tile)
         }
+    }
+
+    /** [img] ([IconBakeJvm.FRAME_N] square) cut to [b] and drawn [size] square: the tile at its true proportion. */
+    private fun tileAt(
+        img: BufferedImage,
+        b: IconFrame.Box,
+        size: Int,
+    ): BufferedImage {
+        val out = BufferedImage(size, size, BufferedImage.TYPE_INT_ARGB)
+        val g = out.createGraphics()
+        // Over the ground the bake draws it on (a translucent tile reads over it).
+        g.color = java.awt.Color(IconFrame.BASE, true)
+        g.fillRect(0, 0, size, size)
+        g.setRenderingHint(java.awt.RenderingHints.KEY_INTERPOLATION, java.awt.RenderingHints.VALUE_INTERPOLATION_BILINEAR)
+        g.drawImage(img, 0, 0, size, size, b.x, b.y, b.x + b.w, b.y + b.h, null)
+        g.dispose()
+        return out
+    }
+
+    /** The app's tile in [icon]: the opaque part of the frame's inside (measured here, not taken from the plan). */
+    private fun tileBox(
+        icon: BufferedImage,
+        frame: ThemeFrame,
+    ): IconFrame.Box {
+        val n = IconBakeJvm.FRAME_N
+        val px = IconBakeJvm.argb(IconBakeJvm.scaled(icon, n))
+        val inner = frame.inner
+        var x0 = n
+        var y0 = n
+        var x1 = -1
+        var y1 = -1
+        for (y in inner.y until inner.y + inner.h) for (x in inner.x until inner.x + inner.w) {
+            if ((px[y * n + x] ushr 24) > 200) {
+                x0 = minOf(x0, x)
+                y0 = minOf(y0, y)
+                x1 = maxOf(x1, x)
+                y1 = maxOf(y1, y)
+            }
+        }
+        return IconFrame.Box(x0, y0, x1 - x0 + 1, y1 - y0 + 1)
+    }
+
+    @Test
+    fun `a tile icon keeps its art at its true size - wireguard's dragon is not zoomed or cut`() {
+        // The user 12-12 (after 8aa015c6): "some icons like wireguard seem zoomed in" - the crop inside the squircle
+        // magnified every tile ~1.19x and cut the dragon's head off.
+        val frames = learned()
+        val img = icon("com.wireguard.android")
+        val plan = IconBakeJvm.plan(img, frames)
+        assertTrue("wireguard is a tile", plan.tile)
+        val size = 195
+        val baked = IconBakeJvm.bake(img, plan, size)
+        val truth = tileAt(IconBakeJvm.scaled(img, IconBakeJvm.FRAME_N), tileBox(img, plan.frame!!), size)
+        // The dragon (white, opaque): its extent as a share of the face vs of the tile.
+        fun art(i: BufferedImage): FloatArray {
+            var x0 = size
+            var y0 = size
+            var x1 = -1
+            var y1 = -1
+            for (y in 0 until size) for (x in 0 until size) {
+                val p = i.getRGB(x, y)
+                if ((p ushr 24) > 200 && ((p shr 16) and 0xff) > 200 && ((p shr 8) and 0xff) > 200 && (p and 0xff) > 200) {
+                    x0 = minOf(x0, x)
+                    y0 = minOf(y0, y)
+                    x1 = maxOf(x1, x)
+                    y1 = maxOf(y1, y)
+                }
+            }
+            return floatArrayOf(x0.toFloat(), y0.toFloat(), (x1 - x0 + 1).toFloat(), (y1 - y0 + 1).toFloat())
+        }
+        val a = art(baked)
+        val t = art(truth)
+        assertTrue("the dragon is inside the face, not cut: ${a.toList()}", a[1] >= 3 && a[0] >= 3)
+        assertEquals("dragon width scale vs the raw tile (${a.toList()} vs ${t.toList()})", 1f, a[2] / t[2], 0.03f)
+        assertEquals("dragon height scale vs the raw tile (${a.toList()} vs ${t.toList()})", 1f, a[3] / t[3], 0.03f)
+        // The tile's corners (its squircle rounder than PowOS's square) are the tile's red, not the theme's plate.
+        val red = truth.getRGB(7, size / 4)
+        // Just inside PowOS's rounded corner, on the diagonal: where the squircle's own corner leaves the plate.
+        val c = Math.round(size * ICON_RADIUS * (1 - 0.7071f)) + 4
+        for ((x, y) in listOf(c to c, size - 1 - c to c, c to size - 1 - c, size - 1 - c to size - 1 - c)) {
+            val p = baked.getRGB(x, y)
+            assertTrue("corner ($x,$y) ${Integer.toHexString(p)} is the tile's edge ${Integer.toHexString(red)}",
+                (p ushr 24) > 235 && IconBakeJvm.distance(p, red) <= 24)
+        }
+    }
+
+    @Test
+    fun `every tile face is its tile at true scale - no crop into it`() {
+        val frames = learned()
+        val size = 195
+        val off = all.mapNotNull { name ->
+            val img = icon(name)
+            val plan = IconBakeJvm.plan(img, frames)
+            if (!plan.tile) return@mapNotNull null
+            val baked = IconBakeJvm.bake(img, plan, size)
+            val truth = tileAt(IconBakeJvm.scaled(img, IconBakeJvm.FRAME_N), tileBox(img, plan.frame!!), size)
+            // The middle (away from the painted corners): the same picture, pixel for pixel, give or take resampling.
+            var sum = 0L
+            var k = 0
+            for (y in size / 6 until size - size / 6) for (x in size / 6 until size - size / 6) {
+                sum += IconBakeJvm.distance(baked.getRGB(x, y), truth.getRGB(x, y))
+                k++
+            }
+            val mean = sum.toFloat() / k
+            // New: 1.1..5.1 (Instagram's busy gradient resamples worst); the 8aa015c6 crop: 15.9..87.9.
+            "$name: mean difference $mean".takeIf { mean > 8f }
+        }
+        assertTrue("tile faces not at the tile's own scale:\n" + off.joinToString("\n"), off.isEmpty())
     }
 
     @Test

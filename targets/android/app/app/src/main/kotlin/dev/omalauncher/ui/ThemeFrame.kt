@@ -48,8 +48,10 @@ class ThemeFrame internal constructor(
 
     /**
      * What of [argb] (an icon wearing this frame) fills PowOS's face: the app's own tile when its picture is one (an
-     * opaque tile filling the frame's inside, cropped by [IconFrame.fitted] until PowOS's rounded square lies on it,
-     * corners included); else a glyph on the theme's plate - the frame's inside ([Face.clip]) at [PLATE_SHARE] of the
+     * opaque tile filling the frame's inside) - its whole box, edge to edge, the art at its true proportion; the corners
+     * its squircle leaves uncovered are the drawer's to paint with the tile's edge colour ([IconFrame.edgeFilled]; a crop
+     * inside the tile, 8aa015c6, magnified every tile ~1.19x: the S25 12-12 "some icons like wireguard seem zoomed in");
+     * else a glyph on the theme's plate - the frame's inside ([Face.clip]) at [PLATE_SHARE] of the
      * face, the glyph keeping its share of the plate, on the plate's colour ([Face.ground]) out to the face's edge, never
      * the outline.
      */
@@ -61,7 +63,7 @@ class ThemeFrame internal constructor(
             x >= box.x && x < box.x + box.w && y >= box.y && y < box.y + box.h && (argb[i] ushr 24) > 200
         }
         val tile = IconFrame.tile(content, n)?.takeIf { it.side >= TILE * box.side }
-        if (tile != null) return Face(IconFrame.fitted(argb, n, tile, IconFrame.Body(emptyList())), true, IconFrame.BASE, null)
+        if (tile != null) return Face(tile, true, IconFrame.BASE, null)
         val side = Math.round(box.side / PLATE_SHARE)
         val face = IconFrame.Box(box.x + box.w / 2 - side / 2, box.y + box.h / 2 - side / 2, side, side)
         // Round the clip the plate's colour as it reads inside it (over BASE): one plate out to the face's edge. This
@@ -78,7 +80,8 @@ class ThemeFrame internal constructor(
     /**
      * The part of an icon that fills PowOS's face ([box], analysis px), drawn over [ground] (opaque) and - when [clip] is
      * set - only within [clip], over [IconFrame.BASE] there (the plate is translucent: drawn over [ground], which is
-     * already the plate's colour, it would read darker than round it); [tile]: it is the app's own tile.
+     * already the plate's colour, it would read darker than round it); [tile]: it is the app's own tile, [box] its whole
+     * box: drawn with what lies round it painted the tile's edge colour ([IconFrame.edgeFilled]).
      */
     data class Face(
         val box: IconFrame.Box,
@@ -288,6 +291,7 @@ data class PlainIconPlan(
     val box: IconFrame.Box? = null,
     val ground: Int? = null,
     val frame: ThemeFrame? = null,
+    /** [box] is the app's own tile, edge to edge: drawn with what lies round the tile painted its edge colour ([IconFrame.edgeFilled]). */
     val tile: Boolean = false,
     /**
      * Draw the icon only within this box (analysis px), over [IconFrame.BASE] there, when set: a themed glyph's plate
