@@ -128,24 +128,29 @@ class ThemeFrame internal constructor(
             n: Int,
         ): ThemeFrame? {
             if (samples.size < 2 || samples.any { it.size != n * n }) return null
-            val need = ceil(COMMON * samples.size).toInt()
             val ref = IntArray(n * n)
+            val depth = commonDepth(samples, n, ref)
+            if (depth < MIN_DEPTH * n || depth >= n / 4) return null
+            return ThemeFrame(n, depth, ref).takeIf { it.isRing() }
+        }
+
+        /**
+         * How many square rings in from the edge (up to n/4) are each [RING] common: [COMMON] of [samples] agree with
+         * their median there; each ring's medians into [ref].
+         */
+        private fun commonDepth(
+            samples: List<IntArray>,
+            n: Int,
+            ref: IntArray,
+        ): Int {
+            val need = ceil(COMMON * samples.size).toInt()
             val chan = IntArray(samples.size)
-            fun median(i: Int): Int {
-                var out = 0
-                for (sh in intArrayOf(24, 16, 8, 0)) {
-                    for (k in samples.indices) chan[k] = (samples[k][i] ushr sh) and 0xff
-                    chan.sort()
-                    out = out or (chan[chan.size / 2] shl sh)
-                }
-                return out
-            }
             var depth = 0
             while (depth < n / 4) {
                 var total = 0
                 var common = 0
                 ring(n, depth) { i ->
-                    val m = median(i)
+                    val m = median(samples, i, chan)
                     ref[i] = m
                     total++
                     if (samples.count { near(it[i], m) } >= need) common++
@@ -153,8 +158,22 @@ class ThemeFrame internal constructor(
                 if (common < RING * total) break
                 depth++
             }
-            if (depth < MIN_DEPTH * n || depth >= n / 4) return null
-            return ThemeFrame(n, depth, ref).takeIf { it.isRing() }
+            return depth
+        }
+
+        /** Pixel [i]'s per-channel median over [samples] ([chan]: scratch, one slot per sample). */
+        private fun median(
+            samples: List<IntArray>,
+            i: Int,
+            chan: IntArray,
+        ): Int {
+            var out = 0
+            for (sh in intArrayOf(24, 16, 8, 0)) {
+                for (k in samples.indices) chan[k] = (samples[k][i] ushr sh) and 0xff
+                chan.sort()
+                out = out or (chan[chan.size / 2] shl sh)
+            }
+            return out
         }
 
         /** Calls [each] with the index of every pixel [d] px in from the square's edge (its ring). */

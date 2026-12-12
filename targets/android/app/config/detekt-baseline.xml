@@ -318,7 +318,6 @@
     <ID>CyclomaticComplexMethod:WindowInput.kt$private fun handleMouse( wm: WindowManager, window: XdgToplevel, event: PointerEvent, previousButtons: Int, ): Int</ID>
     <ID>CyclomaticComplexMethod:XdgShell.kt$XdgPositioner$fun position(): Geometry</ID>
     <ID>CyclomaticComplexMethod:XdgShell.kt$XdgSurface$override fun onCommit()</ID>
-    <ID>LongMethod:AndroidApps.kt$AndroidAppCatalog$private fun reload(evict: String? = null)</ID>
     <ID>LongMethod:Canvas.kt$Painter$private fun DrawScope.draw( n: WNode.Draw, env: Env, )</ID>
     <ID>LongMethod:Compiler.kt$Compiler$private fun program(): Program</ID>
     <ID>LongMethod:Json.kt$Json.Reader$fun value(): Value</ID>
