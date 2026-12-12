@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# tools/android/icon-bake-check ZIP [OUT.png] - re-bake every plain icon of an icon-diagnostics zip (Settings > style >
+# icons > "send icon diagnostics", ui/IconDiagnostics.kt) with THIS checkout's Kotlin (planPlainIcon + the learned theme
+# frame, ui/ThemeFrame.kt) and write a contact sheet: per icon raw | baked on the phone | baked now, the icons the phone
+# drew "plain" first (default OUT /tmp/icon-bake-sheet.png; OUT minus .png + .txt lists each cell's path/box).
+#
+# WHY: icon fixes were guessed from screenshots three times (the S25, 12-11/12); this shows what a change does to every
+# real icon before it ships. Runs IconBakeSheetTest (skipped in normal test runs) on the warm Gradle pool
+# (tools/jobs/gradle-pool.sh, the job machine): the zip goes into the pool's copy of this worktree's build/, which the
+# pool's sync keeps.
+set -euo pipefail
+[ $# -ge 1 ] && [ -f "$1" ] || { sed -n '2,5p' "$0"; exit 2; }
+zip=$1 out=${2:-/tmp/icon-bake-sheet.png}
+HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+top=$(git -C "$HERE" rev-parse --show-toplevel)
+cd "$top"
+. tools/jobs/job.sh
+JOB_NO_FALLBACK=1 JOB_WAIT_S=0 job_context 2>/dev/null
+[ -z "$JOB_ON_HUB" ] || { echo "icon-bake-check: the job machine does not answer" >&2; exit 3; }
+# The pool's directory for this checkout: the same tag gradle-pool.sh run uses.
+tag=$(basename "$top" | tr 'A-Z' 'a-z' | tr -c 'a-z0-9_.\n-' _ | tr -d '\n' | cut -c1-60)
+dir=/work/$tag/targets/android/app/app/build/icon-bake-check
+# The pool up and this worktree synced (a no-op test run), then the zip in, then the sheet.
+tools/jobs/gradle-pool.sh run :app:testDebugUnitTest --tests dev.omalauncher.ui.IconBakeSheetTest >/dev/null
+job_docker exec powos-gradle-pool bash -c "rm -rf '$dir' && mkdir -p '$dir'"
+job_docker cp "$zip" "powos-gradle-pool:$dir/input.zip"
+tools/jobs/gradle-pool.sh run :app:testDebugUnitTest --tests dev.omalauncher.ui.IconBakeSheetTest --rerun
+job_docker cp "powos-gradle-pool:$dir/sheet.png" "$out"
+job_docker cp "powos-gradle-pool:$dir/order.txt" "${out%.png}.txt"
+job_docker exec powos-gradle-pool rm -f "$dir/input.zip"
+echo "icon-bake-check: $out ($(head -1 "${out%.png}.txt"); cells in ${out%.png}.txt)"

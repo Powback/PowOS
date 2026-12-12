@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asAndroidPath
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.PathParser
+import dev.omalauncher.ui.ThemeFrames
 import dev.omalauncher.ui.drawShapedIcon
 import dev.omalauncher.ui.iconMask
 import kotlinx.coroutines.CoroutineScope
@@ -40,6 +41,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.flow.drop
 import androidx.compose.runtime.snapshotFlow
 import dev.omalauncher.ui.IconTheme
@@ -140,6 +142,12 @@ class AndroidAppCatalog(
     @OptIn(ExperimentalCoroutinesApi::class)
     private val iconDispatcher = Dispatchers.IO.limitedParallelism(4)
     private var loading: Job? = null
+
+    /**
+     * The generation of theme frames (ui/ThemeFrame.kt) each icon was baked under, by key (main thread): one baked
+     * before its theme's frame was learned (the first icons of a run teach it) is baked again once a load's icons are drawn.
+     */
+    private val bakedAt = HashMap<String, Int>()
 
     /** Icon edge in px: the drawer's 52dp icon at this screen's density. */
     private val iconPx = (52 * context.resources.displayMetrics.density).toInt().coerceAtLeast(48)
@@ -313,30 +321,34 @@ class AndroidAppCatalog(
                 icons.keys.retainAll(present)
                 originals.keys.retainAll(present)
                 masks.keys.retainAll(present)
-                for ((info, app) in infos) {
-                    if (app.key in icons) continue
+                bakedAt.keys.retainAll(present)
+                suspend fun bake(info: android.content.pm.LauncherActivityInfo, app: AndroidApp) {
                     val palette = iconPalette()
-                    launch {
-                        // Both styles are rendered up front so switching is instant; masks are 1 byte per pixel.
-                        val rendered =
-                            withContext(iconDispatcher) {
-                                runCatching {
-                                    val d = info.getIcon(0)
-                                    val bmp = Bitmap.createBitmap(iconPx, iconPx, Bitmap.Config.ARGB_8888)
-                                    drawShapedIcon(d, Canvas(bmp), iconPx)
-                                    var mask = iconMask(d, iconPx)
-                                    if (app.profile != null) mask = addBadge(bmp, mask, if (app.clone) cloneMark else briefcase)
-                                    Triple(bmp, themed(bmp, palette), mask.asImageBitmap())
-                                }.getOrNull()
-                            }
-                        if (rendered != null) {
-                            originals[app.key] = rendered.first
-                            // The theme may have changed while it rendered.
-                            icons[app.key] = if (iconPalette() == palette) rendered.second else withContext(iconDispatcher) { themed(rendered.first, iconPalette()) }
-                            masks[app.key] = rendered.third
+                    val gen = ThemeFrames.shared.generation
+                    // Both styles are rendered up front so switching is instant; masks are 1 byte per pixel.
+                    val rendered =
+                        withContext(iconDispatcher) {
+                            runCatching {
+                                val d = info.getIcon(0)
+                                val bmp = Bitmap.createBitmap(iconPx, iconPx, Bitmap.Config.ARGB_8888)
+                                drawShapedIcon(d, Canvas(bmp), iconPx)
+                                var mask = iconMask(d, iconPx)
+                                if (app.profile != null) mask = addBadge(bmp, mask, if (app.clone) cloneMark else briefcase)
+                                Triple(bmp, themed(bmp, palette), mask.asImageBitmap())
+                            }.getOrNull()
                         }
+                    if (rendered != null) {
+                        bakedAt[app.key] = gen
+                        originals[app.key] = rendered.first
+                        // The theme may have changed while it rendered.
+                        icons[app.key] = if (iconPalette() == palette) rendered.second else withContext(iconDispatcher) { themed(rendered.first, iconPalette()) }
+                        masks[app.key] = rendered.third
                     }
                 }
+                val baking = infos.filter { it.second.key !in icons }.map { (info, app) -> launch { bake(info, app) } }
+                baking.joinAll()
+                val gen = ThemeFrames.shared.generation
+                infos.filter { (_, app) -> (bakedAt[app.key] ?: gen) < gen }.map { (info, app) -> launch { bake(info, app) } }.joinAll()
             }
     }
 

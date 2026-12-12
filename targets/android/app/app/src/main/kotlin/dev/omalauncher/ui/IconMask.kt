@@ -59,16 +59,33 @@ fun drawShapedIcon(
 ) {
     val adaptive = drawable as? AdaptiveIconDrawable
     if (adaptive == null) {
-        val framedR = runCatching { IconFrame.framedPicture(pixels(drawable, 0), FRAME_N) }
-        val framed = framedR.getOrNull()
-        trace?.put("path", if (framed == null) "plain" else "framedPicture")?.put("box", box(framed))?.put("error", framedR.exceptionOrNull()?.toString())
-        if (framed == null) {
+        // A theme frame (ThemeFrame.kt) is learned from all icons of one intrinsic size: a theme renders them alike.
+        val sig = "${drawable.intrinsicWidth}x${drawable.intrinsicHeight}"
+        val planR = runCatching { planPlainIcon(pixels(drawable, 0), FRAME_N, sig) }
+        val plan = planR.getOrNull() ?: PlainIconPlan("plain")
+        trace?.put("path", plan.path)?.put("box", box(plan.box))?.put("error", planR.exceptionOrNull()?.toString())
+        plan.frame?.let { trace?.put("themeFrame", JSONObject().put("depth", it.depth).put("n", it.n).put("tile", plan.tile)) }
+        val face = plan.box
+        if (face == null) {
             drawable.setBounds(0, 0, size, size)
             drawable.draw(canvas)
         } else {
             masked(canvas, size) {
-                drawable.bounds = scaledBounds(framed, 0, size)
-                drawable.draw(canvas)
+                plan.ground?.let { canvas.drawColor(it) }
+                drawable.bounds = scaledBounds(face, 0, size)
+                val clip = plan.clip
+                if (clip != null) {
+                    // The plate inside the theme's outline only: the frame round it gives way to the ground.
+                    val b = drawable.bounds
+                    val k = b.width().toFloat() / FRAME_N
+                    canvas.save()
+                    canvas.clipRect(b.left + clip.x * k, b.top + clip.y * k, b.left + (clip.x + clip.w) * k, b.top + (clip.y + clip.h) * k)
+                    canvas.drawColor(IconFrame.BASE)
+                    drawable.draw(canvas)
+                    canvas.restore()
+                } else {
+                    drawable.draw(canvas)
+                }
             }
         }
         return
