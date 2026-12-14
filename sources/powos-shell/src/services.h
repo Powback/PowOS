@@ -92,8 +92,12 @@ Q_SIGNALS:
 
 private:
     void watch();
+    /** "changed" only when the theme is another: with no theme yet, the watch sits on an ancestor (~/.local/state)
+     * every other app writes to, and each write re-sent the same null (66 page errors in 3 min on a fresh .58). */
+    void refresh();
     QString m_file;
     QFileSystemWatcher m_watcher;
+    QJsonValue m_last;
 };
 
 /**

@@ -246,9 +246,20 @@ Theme::Theme(QObject *parent)
     , m_file(QStandardPaths::writableLocation(QStandardPaths::GenericStateLocation) + QStringLiteral("/omarchy/current/theme/colors.toml"))
 {
     // omarchy-theme-set swaps the current/theme link: the file, and the folders above it as they come and go.
-    connect(&m_watcher, &QFileSystemWatcher::fileChanged, this, [this] { watch(); Q_EMIT changed(get()); });
-    connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, [this] { watch(); Q_EMIT changed(get()); });
+    connect(&m_watcher, &QFileSystemWatcher::fileChanged, this, &Theme::refresh);
+    connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, &Theme::refresh);
     watch();
+    m_last = get();
+}
+
+void Theme::refresh()
+{
+    watch();
+    const QJsonValue now = get();
+    if (now == m_last)
+        return;
+    m_last = now;
+    Q_EMIT changed(now);
 }
 
 void Theme::watch()

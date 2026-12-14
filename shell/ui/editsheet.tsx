@@ -18,7 +18,7 @@ import { startNewApp } from "./appbuild.tsx";
 import { AppList, findApps } from "./drawer.tsx";
 import { Pill, type MicTarget } from "./bar.tsx";
 import { dropKeyboard } from "./keyboard.ts";
-import type { App, AppWidgetProvider, ThemeChoice } from "../types.ts";
+import type { App, AppWidgetProvider, ThemeChoice, ThemeColors } from "../types.ts";
 
 const themes = signal<ThemeChoice[]>([]);
 const picked = signal<string | null>(null);
@@ -37,7 +37,8 @@ async function addAppWidget(p: AppWidgetProvider) {
   if (r === "failed") note.value = `couldn't add ${p.label}`;
 }
 
-powos.on("theme.changed", (t: { name: string }) => (picked.value = t.name));
+// Null while there is no theme (a desktop host before/without an Omarchy theme, types.ts theme): none picked yet.
+powos.on("theme.changed", (t: ThemeColors | null) => (picked.value = t?.name ?? null));
 
 /** The swatch colors a theme shows: its accents in a row, as ThemeSwatch (Setup.kt). */
 const ACCENTS = ["accent", "red", "yellow", "green", "magenta"];
@@ -275,7 +276,7 @@ export function EditSheet() {
     reopen = false;
     appPicker.value = false;
     powos.theme.list().then((l) => (themes.value = l));
-    powos.theme.get().then((t) => (picked.value = t.name));
+    powos.theme.get().then((t) => (picked.value = t?.name ?? null), () => {});
     powos.agents.default().then((a) => (agent.value = a));
   }, [open]);
   // The picked theme in view, as the Compose strip starts at it.

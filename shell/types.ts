@@ -1691,9 +1691,12 @@ export interface Bridge {
      */
     layer?(up: boolean): Promise<void>;
   };
-  /** The theme: the colors in use ("theme.changed" brings them again), the ones to pick from, picking one. */
+  /**
+   * The theme: the colors in use ("theme.changed" brings them again), the ones to pick from, picking one. Null (and a
+   * null "theme.changed") while there is none: a desktop host without an Omarchy theme set keeps theme.css's defaults.
+   */
   theme: {
-    get(): Promise<ThemeColors>;
+    get(): Promise<ThemeColors | null>;
     list(): Promise<ThemeChoice[]>;
     pick(name: string): Promise<void>;
   };
