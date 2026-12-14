@@ -22,6 +22,14 @@
 Sleep=none,none,Suspend
 _k_friendly_name=Power Management
 
+[ksmserver]
+# Ctrl+Alt+Del LOCKS the session. Plasma's default opens the logout screen, whose
+# "switch user" starts a second Plasma session for the same user that never comes up
+# (see config/xdg/plasma-workspace/env/00-powos-one-session.sh). Meta+L still locks.
+Lock Session=Screensaver\tMeta+L\tCtrl+Alt+Del,Screensaver\tMeta+L,Lock Session
+Log Out=none,Ctrl+Alt+Del,Show Logout Screen
+_k_friendly_name=Session Management
+
 [Screensaver]
 _k_friendly_name=Screensaver
 

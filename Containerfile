@@ -88,6 +88,8 @@ COPY desktop/welcome/powos-install.desktop /usr/share/applications/powos-install
 COPY desktop/apps/powos-ps5.desktop      /usr/share/applications/powos-ps5.desktop
 COPY config/kde/powermanagementprofilesrc /etc/xdg/powermanagementprofilesrc
 COPY config/kde/kglobalshortcutsrc        /etc/xdg/kglobalshortcutsrc
+# One Plasma session per user: a second greeter login switches to the running one.
+COPY config/xdg/plasma-workspace/env/      /etc/xdg/plasma-workspace/env/
 COPY config/kde/kwinrc                    /etc/xdg/kwinrc
 # Dark by default. See the file — this is a default, not an override.
 COPY config/kde/kdeglobals                /etc/xdg/kdeglobals
