@@ -62,6 +62,31 @@ else
     for f in $missing; do bad "$f has no shebang"; done
 fi
 
+# lib/ lands in /usr/lib/powos via `COPY lib/ /usr/lib/powos/`, which also keeps
+# the committed mode. A lib/ file that a unit's Exec*= or a udev
+# IMPORT{program}/RUN{program} runs directly must be 100755 too.
+# 12-14: lib/udev/powos-system-fs went in 100644 (core.fileMode=false in the
+# shared checkout), so udev could not run it and the system disk stayed visible;
+# controller-apply.sh and gkeys/powos-gkeysd.py were the same.
+echo ""
+echo "== lib/ programs run by systemd / udev =="
+lib_bad=0
+while IFS= read -r p; do
+    [[ -n "$p" ]] || continue
+    mode=$(git ls-files -s "lib/$p" | awk '{print $1}')
+    [[ -n "$mode" ]] || continue   # not in the tree: units guard these with ConditionPathExists
+    if [[ "$mode" != "100755" ]]; then
+        bad "lib/$p is committed $mode but is executed directly by a unit or udev rule"
+        lib_bad=1
+    fi
+done < <(git grep -hoE '(Exec[A-Za-z]*=|program\}=")[-@+!:]*/usr/lib/powos/[^ "]+' -- systemd config desktop 2>/dev/null \
+         | sed -E 's#.*/usr/lib/powos/##' | sort -u)
+if [[ $lib_bad -eq 0 ]]; then
+    ok "every lib/ program a unit or udev rule executes is committed executable"
+else
+    echo "         fix: git update-index --chmod=+x <file>"
+fi
+
 echo ""
 echo "== Results: $PASS passed, $FAIL failed =="
 [[ $FAIL -eq 0 ]]
