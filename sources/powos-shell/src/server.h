@@ -16,7 +16,7 @@ QStringList shellRoots();
 /**
  * The desktop home's own wallpaper (it covers Plasma's desktop while it runs): ~/.local/state/powos/desktop-wallpaper.*
  * (dev/phone.sh wallpaper copies Android's still there on the phone), Omarchy's current background, Plasma's
- * configured image. Empty: none (the page keeps the theme's background).
+ * configured image (a file, or a wallpaper package's largest picture). Empty: none (the page keeps the theme's background).
  */
 QString desktopWallpaper();
 

@@ -29,10 +29,12 @@ DESKTOP=${XDG_CONFIG_HOME:-$HOME/.config}/powos/desktop-mode
 PANELS_GONE=${XDG_CONFIG_HOME:-$HOME/.config}/powos/desktop-mode.plasma-panels-removed
 desktop_mode() { [ -e "$DESKTOP" ]; }
 roles() { if [ -n "${POWOS_SHELL_ROLES:-}" ]; then echo "$POWOS_SHELL_ROLES"; elif desktop_mode || [ -e "$TASKBAR" ]; then echo "home panel"; else echo home; fi; }
+# Qt's D-Bus CLI: Fedora/Bazzite images since 12-2026 ship it as qdbus-qt6 only (no qdbus6: desktop on|off did nothing).
+QDBUS=$(command -v qdbus6 || command -v qdbus-qt6 || command -v qdbus || echo qdbus6)
 # plasmashell's layout through its scripting API (evaluateScript), once it's on the bus (it may still be starting).
 plasma_eval() {
-  for _ in $(seq 1 30); do qdbus6 org.kde.plasmashell /PlasmaShell >/dev/null 2>&1 && break; sleep 0.5; done
-  qdbus6 org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.evaluateScript "$1" >/dev/null
+  for _ in $(seq 1 30); do "$QDBUS" org.kde.plasmashell /PlasmaShell >/dev/null 2>&1 && break; sleep 0.5; done
+  "$QDBUS" org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.evaluateScript "$1" >/dev/null
 }
 # Desktop mode's plasmashell: no panels (powos-shell's panel is the bar), its transparent desktop kept.
 plasma_panels_off() {
@@ -50,7 +52,7 @@ meta_key() {
   else
     kwriteconfig6 --file kwinrc --group ModifierOnlyShortcuts --key Meta --delete
   fi
-  qdbus6 org.kde.KWin /KWin reconfigure >/dev/null 2>&1 || true
+  "$QDBUS" org.kde.KWin /KWin reconfigure >/dev/null 2>&1 || true
 }
 # Desktop mode applied to the running session (Plasma's panels, Meta); the shell restarted with its roles.
 desktop_apply() {

@@ -13,6 +13,10 @@
 # - A screen is processed ONCE (per-user, per-screen marker). If the user
 #   deletes the panel we created, we never re-add it.
 # - A screen that already has a panel is marked processed and never touched.
+# - A screen left bare while another screen holds two panels at one edge (Plasma
+#   moved a monitor's panel off while that monitor was missing, e.g. at an
+#   update reboot) gets the newer of the two moved back - every login, since
+#   that is a move, never a re-creation.
 #
 # But showOnlyCurrentScreen IS re-asserted on every icon task manager at EVERY
 # login (not only when a new panel is created). Plasma config rewrites and shell
@@ -56,14 +60,35 @@ done
 
 script_body='
 var seen = [], created = [];
+function panelsOn(s) {
+    var on = [], all = panels();
+    for (var i = 0; i < all.length; i++) if (all[i].screen == s) on.push(all[i]);
+    return on;
+}
+// A panel stacked on another screen at the same edge as one already there (the newer of the two): what Plasma
+// leaves when it moved a monitor panel off while that monitor was gone (.58, 12-14: both bottom panels on
+// screen 0 after an update reboot, the portrait monitor bare) - never a layout anyone sees, the second one hides
+// under the first.
+function strayPanel() {
+    var all = panels();
+    for (var i = 0; i < all.length; i++)
+        for (var j = 0; j < all.length; j++)
+            if (all[j].id > all[i].id && all[j].screen == all[i].screen && all[j].location == all[i].location
+                && all[j].screen >= 0 && all[j].screen < screenCount && panelsOn(all[j].screen).length > 1)
+                return all[j];
+    return null;
+}
 for (var s = 0; s < screenCount; s++) {
     seen.push(s);
-    if (HANDLED.indexOf(s) > -1) continue;
-    var hasPanel = false;
-    for (var i in panels()) {
-        if (panels()[i].screen == s) hasPanel = true;
+    if (panelsOn(s).length > 0) continue;
+    // A bare screen gets its stray panel back (moved, never created: a panel the user deleted stays deleted).
+    var stray = strayPanel();
+    if (stray) {
+        stray.screen = s;
+        print("MOVED:" + stray.id + ">" + s + ";");
+        continue;
     }
-    if (hasPanel) continue;
+    if (HANDLED.indexOf(s) > -1) continue;
     var p = new Panel;
     p.screen = s;
     p.location = "bottom";
@@ -100,6 +125,9 @@ script="var HANDLED = [${handled_csv}];"$'\n'"$script_body"
 
 out=$("$QDBUS" org.kde.plasmashell /PlasmaShell org.kde.PlasmaShell.evaluateScript "$script" 2>/dev/null) || out=""
 out=$(echo "$out" | tr -d '[:space:]')
+# MOVED:<panel>><screen>; lines first (the journal says which panel went back where), SEEN: last.
+[[ "$out" == MOVED:* ]] && echo "powos-panel-multimon: ${out%%SEEN:*}"
+[[ "$out" == *SEEN:* ]] && out="SEEN:${out#*SEEN:}" || out=""
 
 # Mark every screen plasmashell reported this session as processed.
 # On DBus hiccup ($out empty) mark nothing — retry next login.

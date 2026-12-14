@@ -7,10 +7,14 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QIcon>
+#include <QImageReader>
 #include <QMimeDatabase>
+#include <QMutex>
+#include <QPointer>
 #include <QProcess>
 #include <QRegularExpression>
 #include <QStandardPaths>
+#include <QThreadPool>
 #include <QUrlQuery>
 #include <QWebEngineUrlRequestJob>
 
@@ -97,6 +101,32 @@ void ShellServer::appFile(QWebEngineUrlRequestJob *job, const QString &rest)
     job->reply(mimeOf(name), buffer);
 }
 
+/**
+ * Plasma's Image= is a picture or a wallpaper package (a folder: contents/images/<W>x<H>.<ext>, e.g. the stock
+ * /usr/share/wallpapers/Next/): the package's largest picture.
+ */
+static QString plasmaImage(const QString &path)
+{
+    const QFileInfo info(path);
+    if (info.isFile())
+        return info.absoluteFilePath();
+    if (!info.isDir())
+        return {};
+    static const QRegularExpression size(QStringLiteral("^(\\d+)x(\\d+)$"));
+    QString best;
+    qint64 bestArea = -1;
+    const QFileInfoList files = QDir(path + QStringLiteral("/contents/images")).entryInfoList(QDir::Files, QDir::Name);
+    for (const QFileInfo &f : files) {
+        const auto m = size.match(f.completeBaseName());
+        const qint64 area = m.hasMatch() ? m.captured(1).toLongLong() * m.captured(2).toLongLong() : 0;
+        if (area > bestArea) {
+            bestArea = area;
+            best = f.absoluteFilePath();
+        }
+    }
+    return best;
+}
+
 QString desktopWallpaper()
 {
     const QString state = QStandardPaths::writableLocation(QStandardPaths::GenericStateLocation);
@@ -108,25 +138,82 @@ QString desktopWallpaper()
     const QString omarchy = QFileInfo(state + QStringLiteral("/omarchy/current/background")).canonicalFilePath();
     if (!omarchy.isEmpty() && QFileInfo(omarchy).isFile())
         return omarchy;
-    // Plasma's own: the desktop containment's Image= (plasma-org.kde.plasma.desktop-appletsrc), a file or a folder.
+    // Plasma's own: the desktop containment's Image= (plasma-org.kde.plasma.desktop-appletsrc), a file or a package.
     QFile rc(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/plasma-org.kde.plasma.desktop-appletsrc"));
     if (rc.open(QIODevice::ReadOnly)) {
         static const QRegularExpression image(QStringLiteral("^Image=(?:file://)?(.+)$"), QRegularExpression::MultilineOption);
         const auto m = image.match(QString::fromUtf8(rc.readAll()));
-        if (m.hasMatch() && QFileInfo(m.captured(1).trimmed()).isFile())
-            return m.captured(1).trimmed();
+        if (m.hasMatch())
+            return plasmaImage(m.captured(1).trimmed());
     }
     return {};
 }
 
+/** Picture formats the page's Chromium decodes itself: those files go to it as they are. */
+static bool webPicture(const QString &path)
+{
+    static const QStringList web{QStringLiteral("jpg"), QStringLiteral("jpeg"), QStringLiteral("png"), QStringLiteral("webp"),
+                                 QStringLiteral("gif"), QStringLiteral("bmp")};
+    return web.contains(QFileInfo(path).suffix().toLower());
+}
+
+/**
+ * Any other picture Qt reads (its image plugins: KImageFormats' JPEG XL - Bazzite/Fedora's default Plasma wallpaper
+ * is a .jxl -, AVIF, HEIF...) as a JPEG, decoded once per file and mtime. Chromium decodes none of those: the
+ * page's wallpaper layer kept the theme's grey over the whole desktop (the user, 12-14 on .58). Empty: unreadable.
+ */
+static QByteArray transcoded(const QString &path)
+{
+    static QMutex lock;
+    static QString cachedFor;
+    static QByteArray cached;
+    const QString key = path + QLatin1Char('|') + QString::number(QFileInfo(path).lastModified().toMSecsSinceEpoch());
+    QMutexLocker locked(&lock);
+    if (key == cachedFor)
+        return cached;
+    QImageReader reader(path);
+    reader.setAutoTransform(true);
+    QImage picture = reader.read();
+    QByteArray jpeg;
+    if (picture.isNull()) {
+        qWarning("powos-shell wallpaper: can't read %s: %s", qPrintable(path), qPrintable(reader.errorString()));
+    } else {
+        QBuffer out(&jpeg);
+        out.open(QIODevice::WriteOnly);
+        picture.convertToFormat(QImage::Format_RGB888).save(&out, "JPG", 92);
+    }
+    cachedFor = key;
+    cached = jpeg;
+    return jpeg;
+}
+
 void ShellServer::wallpaper(QWebEngineUrlRequestJob *job)
 {
-    QFile file(desktopWallpaper());
-    if (!file.open(QIODevice::ReadOnly))
+    const QString path = desktopWallpaper();
+    if (webPicture(path)) {
+        QFile file(path);
+        if (!file.open(QIODevice::ReadOnly))
+            return job->fail(QWebEngineUrlRequestJob::UrlNotFound);
+        auto *buffer = new QBuffer(job);
+        buffer->setData(file.readAll());
+        return job->reply(mimeOf(file.fileName()), buffer);
+    }
+    if (path.isEmpty())
         return job->fail(QWebEngineUrlRequestJob::UrlNotFound);
-    auto *buffer = new QBuffer(job);
-    buffer->setData(file.readAll());
-    job->reply(mimeOf(file.fileName()), buffer);
+    // Decoding a 5K JPEG XL takes a while: off the UI thread, the reply back on it (the job may be gone by then).
+    QPointer<QWebEngineUrlRequestJob> pending(job);
+    QThreadPool::globalInstance()->start([this, pending, path] {
+        const QByteArray jpeg = transcoded(path);
+        QMetaObject::invokeMethod(this, [pending, jpeg] {
+            if (!pending)
+                return;
+            if (jpeg.isEmpty())
+                return pending->fail(QWebEngineUrlRequestJob::UrlNotFound);
+            auto *buffer = new QBuffer(pending);
+            buffer->setData(jpeg);
+            pending->reply("image/jpeg", buffer);
+        });
+    });
 }
 
 void ShellServer::symbols(QWebEngineUrlRequestJob *job)
