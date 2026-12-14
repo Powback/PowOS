@@ -257,9 +257,20 @@ if [ $committed = 0 ]; then
     { [ -e "$p" ] || [ -L "$p" ] || [ -n "$(git ls-files -- "$p" 2>/dev/null | head -1)" ]; } && addpaths+=("$p")
   done
   [ ${#addpaths[@]} -eq 0 ] || git add -f -- "${addpaths[@]}" || { echo "land.sh: git add failed" >&2; exit 3; }
-  if ! git commit -q -m "$msg" -- "${paths[@]}"; then
-    echo "land.sh: nothing to commit for those paths (already committed?)" >&2; exit 3
+  # Commit from a private index = HEAD + the real index's entries for these paths only. `git commit -- <paths>`
+  # rebuilt those entries from disk, and under core.fileMode=false (the shared checkout) that dropped a staged
+  # `git update-index --chmod=+x`: 12-14 lib/udev/powos-system-fs landed 100644 and udev could not run it.
+  # Other agents' staged entries stay out, as before; a path gone from the real index is recorded as deleted.
+  pidx=$(mktemp); rm -f "$pidx"
+  GIT_INDEX_FILE="$pidx" git read-tree HEAD &&
+    GIT_INDEX_FILE="$pidx" git rm -r -q --cached --ignore-unmatch -- "${paths[@]}" >/dev/null &&
+    git ls-files -s -- "${paths[@]}" | sed 's/^\([0-7]*\) \([0-9a-f]*\) [0-3]\t/\1 \2\t/' | GIT_INDEX_FILE="$pidx" git update-index --index-info ||
+    { rm -f "$pidx"; echo "land.sh: building the commit index failed" >&2; exit 3; }
+  if GIT_INDEX_FILE="$pidx" git diff --cached --quiet HEAD; then
+    rm -f "$pidx"; echo "land.sh: nothing to commit for those paths (already committed?)" >&2; exit 3
   fi
+  GIT_INDEX_FILE="$pidx" git commit -q -m "$msg" || { rm -f "$pidx"; echo "land.sh: git commit failed" >&2; exit 3; }
+  rm -f "$pidx"
   sha=$(git rev-parse --short HEAD)
   echo "land: committed $sha \"$msg\" (${#paths[@]} path(s))"
 fi

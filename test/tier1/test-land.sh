@@ -477,5 +477,19 @@ grep -q '"status": "working"' <<<"$(jrow userD)" && ! grep -q "land: board:" <<<
   && ok "a user task sharing the worktree's name (not made by new) is left alone" || bad "same-name user task kept" "$out | $(jrow userD)"
 
 echo ""
+# == 20. a staged exec bit survives under core.fileMode=false (the shared checkout's setting) ==============
+# 12-14: `git commit -- <paths>` rebuilt the entry from disk and dropped `update-index --chmod=+x`, so
+# lib/udev/powos-system-fs landed 100644, and the leftover staged mode then blocked the rebase.
+WX="$TMP/wx"; new_worktree "$WX"
+git -C "$WX" config core.fileMode false
+git -C "$WX" update-index --chmod=+x tracked.txt
+out=$(cd "$WX" && LAND_AGENTS_CLI="$STUB_CLI" LAND_SHIP="$STUB_SHIP" LAND_QUEUE="$STUB_QUEUE" \
+  "$LAND" "exec bit" -- tracked.txt --no-ship 2>&1); rc=$?
+mode=$(git -C "$BARE" ls-tree "$LAND_BASE" tracked.txt | cut -d' ' -f1)
+[ $rc -eq 0 ] && [ "$mode" = 100755 ] && ok "a staged chmod +x lands (and pushes) under core.fileMode=false" \
+  || bad "a staged chmod +x lands (and pushes) under core.fileMode=false" "rc=$rc mode=$mode $out"
+[ -z "$(git -C "$WX" diff --cached --name-only)" ] && ok "nothing is left staged after the landing" \
+  || bad "nothing is left staged after the landing" "$(git -C "$WX" diff --cached --name-status)"
+
 echo "== Results: $PASS passed, $FAIL failed =="
 [ $FAIL -eq 0 ]
