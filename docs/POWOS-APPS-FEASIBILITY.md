@@ -654,6 +654,18 @@ Both kinds go in the manifest; the shell picks the renderer.
 The desktop runs one SpacetimeDB too, as a systemd unit, the same binary built for x86_64 or aarch64. The same
 `powos_registry` and sync agent pair with the phone (§4).
 
+Built (12-14, after .58's widgets all said "SpacetimeDB: WebSocket error" - the x86 image had no server):
+- The image's base stage installs the official x86_64 2.12.0 binaries, pinned by sha256 (`STDB_VERSION`/`STDB_SHA256`
+  in the Containerfile; bump with the phone's `pkgs/spacetimedb-bin` and `shell/vendor/spacetimedb.js`).
+- `dev.powos.spacetimedb.service` runs `lib/apps/services/spacetimedb.json` through `powos-runtime` as `powos`
+  (MemoryMax = the desktop budget, 1536 MB).
+- The `powos-modules-builder` stage builds the shell's databases (`shell/vendor/VERSIONS` "generated": registry, pet,
+  agents) to `/usr/lib/powos/apps/bundled/<db>.wasm`; `powos-apps-desktop.service` (`powos-noroot-services --desktop`)
+  publishes them when they changed and starts the account sync.
+- Apps go on with the phone's path: `apps/install.sh <app|dir> --ssh powos@<desktop> --note "..."` (the same
+  tarball, then `powos app install` there).
+- The shell backs off (3 s doubling to 60 s) and says "not running on this device" when nothing answers at 3410.
+
 ### 6.4 Lifecycle and budgets
 
 **Widgets:**

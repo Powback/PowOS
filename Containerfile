@@ -193,6 +193,12 @@ COPY systemd/powos-safemode.service       /usr/lib/systemd/system/powos-safemode
 COPY systemd/powos-boot-entries.service   /usr/lib/systemd/system/powos-boot-entries.service
 COPY systemd/powos-firstboot-notice.service /usr/lib/systemd/system/powos-firstboot-notice.service
 COPY systemd/powos-initramfs-slim.service /usr/lib/systemd/system/powos-initramfs-slim.service
+# PowOS apps on the desktop (docs/POWOS-APPS-FEASIBILITY.md section 6.3): the device's SpacetimeDB (its manifest,
+# lib/apps/services/spacetimedb.json, run by powos-runtime) and, after it, the image's shell databases published plus
+# the account sync (lib/apps/powos-noroot-services --desktop). 12-14 (.58): without them every web-shell widget backed
+# by SpacetimeDB said "WebSocket error". Both are ConditionPathExists-gated on the binaries the base stage installs.
+COPY systemd/dev.powos.spacetimedb.service /usr/lib/systemd/system/dev.powos.spacetimedb.service
+COPY systemd/powos-apps-desktop.service   /usr/lib/systemd/system/powos-apps-desktop.service
 
 # LAST in this stage on purpose. .snapshot/ is a `git archive HEAD` extraction,
 # so it differs on every single commit. Anywhere earlier in the list and the
@@ -237,6 +243,34 @@ FROM ${BASE_IMAGE} AS powos-shell-builder
 COPY sources/powos-shell/ /tmp/powos-shell/
 COPY shell/ /tmp/shell/
 RUN bash /tmp/powos-shell/image-build.sh /tmp/powos-shell /tmp/shell /powos-shell-out
+
+# The shell's own SpacetimeDB modules (shell/vendor/VERSIONS "generated" lines: apps/registry, apps/pet, apps/agents),
+# Rust -> wasm, for the desktop's SpacetimeDB (powos-apps-desktop.service publishes them). The same crates and lock
+# files apps/build.sh builds for the phone (its rust:1-bookworm, wasm32-unknown-unknown), here for the image so a
+# desktop needs no toolchain. Out: /usr/lib/powos/apps/bundled/<database>.wasm, and the registry also at
+# /usr/lib/powos/apps/registry/module.wasm (lib/apps/powos-app's REGISTRY_WASM). Only these three modules are copied
+# in, so an edit elsewhere in apps/ keeps this stage cached; a new "generated" line fails the build until it is added.
+FROM docker.io/library/rust:1-bookworm AS powos-modules-builder
+COPY shell/vendor/VERSIONS               /src/VERSIONS
+COPY apps/registry/powos-app.json        /src/registry/powos-app.json
+COPY apps/registry/module/               /src/registry/module/
+COPY apps/pet/powos-app.json             /src/pet/powos-app.json
+COPY apps/pet/module/                    /src/pet/module/
+COPY apps/agents/powos-app.json          /src/agents/powos-app.json
+COPY apps/agents/module/                 /src/agents/module/
+RUN set -eu; \
+    rustup target add wasm32-unknown-unknown; \
+    out=/out/usr/lib/powos/apps; mkdir -p "$out/bundled" "$out/registry"; \
+    for app in $(sed -n 's|^[a-z0-9-]*\.js  *generated  *apps/\([a-z0-9-]*\):.*|\1|p' /src/VERSIONS); do \
+      [ -f "/src/$app/module/Cargo.toml" ] || { echo "BUILD ERROR: shell/vendor/VERSIONS names apps/$app - COPY it into powos-modules-builder" >&2; exit 1; }; \
+      db=$(sed -n 's/.*"database": *"\([^"]*\)".*/\1/p' "/src/$app/powos-app.json" | head -1); \
+      [ -n "$db" ] || { echo "BUILD ERROR: apps/$app/powos-app.json names no module.database" >&2; exit 1; }; \
+      crate=$(sed -n 's/^name = "\(.*\)"/\1/p' "/src/$app/module/Cargo.toml" | head -1 | tr - _); \
+      (cd "/src/$app/module" && CARGO_TARGET_DIR=/tmp/target cargo build --locked --release --target wasm32-unknown-unknown -q); \
+      cp "/tmp/target/wasm32-unknown-unknown/release/$crate.wasm" "$out/bundled/$db.wasm"; \
+      echo "module: apps/$app -> $db.wasm ($(stat -c %s "$out/bundled/$db.wasm") bytes)"; \
+    done; \
+    cp "$out/bundled/powos-registry.wasm" "$out/registry/module.wasm"
 
 FROM ${BASE_IMAGE} AS powos-base
 
@@ -315,6 +349,24 @@ RUN . /etc/os-release; \
     rm -f /tmp/kzones.kwinscript && \
     dnf5 -y clean all && \
     systemctl enable ratbagd.service logid.service
+
+# SpacetimeDB, the device's one server (dev.powos.spacetimedb.service; docs/POWOS-APPS-FEASIBILITY.md section 6.3):
+# the official x86_64 release binaries, unchanged, PINNED by version and sha256 - one version fleet-wide, the same as
+# the phone's targets/android/pkgs/spacetimedb-bin and the shell's vendored client SDK (shell/vendor/VERSIONS); bump
+# all three together, deliberately. Same layout as that package: /usr/lib/spacetimedb/<ver>/, /usr/bin/spacetime
+# (the CLI: publishes, `powos app install`) and /usr/bin/spacetimedb-standalone (the server).
+ARG STDB_VERSION=2.12.0
+ARG STDB_SHA256=154853dd882abe1e6f8b96e169f9ca43a075df006dd33116b85d03c59a912f89
+RUN set -eu; \
+    d=/usr/lib/spacetimedb/${STDB_VERSION}; mkdir -p "$d"; \
+    curl -fsSL "https://github.com/clockworklabs/SpacetimeDB/releases/download/v${STDB_VERSION}/spacetime-x86_64-unknown-linux-gnu.tar.gz" \
+        -o /tmp/stdb.tgz; \
+    echo "${STDB_SHA256}  /tmp/stdb.tgz" | sha256sum -c -; \
+    tar -xzf /tmp/stdb.tgz -C "$d"; rm -f /tmp/stdb.tgz; \
+    chmod 755 "$d/spacetimedb-standalone" "$d/spacetimedb-cli"; \
+    ln -sf "$d/spacetimedb-cli" /usr/bin/spacetime; \
+    ln -sf "$d/spacetimedb-standalone" /usr/bin/spacetimedb-standalone; \
+    /usr/bin/spacetimedb-standalone --version
 
 # tmux session persistence ACROSS REBOOT. The resume picker only ever survived a
 # closed tab, a logout or an SSH drop — the tmux server dies with the kernel, so
@@ -730,6 +782,9 @@ COPY --from=kde-builder /kde-out/ /
 # The desktop web shell's host + shell/ (sources/powos-shell/).
 COPY --from=powos-shell-builder /powos-shell-out/ /
 
+# The shell's SpacetimeDB modules as wasm (powos-modules-builder), published on the desktop by powos-apps-desktop.
+COPY --from=powos-modules-builder /out/ /
+
 # Mask all sleep-related systemd targets — no code path can suspend the box.
 # Must run in the real base stage (not the scratch staging stage, which has no
 # shell). Complements config/etc/systemd/logind.conf.d/50-powos-no-suspend.conf
@@ -829,6 +884,8 @@ RUN chmod +x /usr/bin/powos /usr/bin/pinstall /usr/bin/premove /usr/bin/powos-bo
     systemctl enable powos-boot-entries.service && \
     systemctl enable powos-firstboot-notice.service && \
     systemctl enable powos-initramfs-slim.service && \
+    systemctl enable dev.powos.spacetimedb.service && \
+    systemctl enable powos-apps-desktop.service && \
     # powos-display-manager.conf pins display-manager.service to plasmalogin and
     # re-creates it with 'L+' on EVERY boot. Right on a base shipping
     # plasma-login-manager; catastrophic on one where sddm is the DM and

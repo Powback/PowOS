@@ -15,3 +15,8 @@
 # 80 sorts ahead of 81, so this wins. Paired with a wants-symlink in /usr (see
 # the Containerfile), which no /etc merge can touch.
 enable sshd.service
+
+# PowOS apps on the desktop (Containerfile: dev.powos.spacetimedb + powos-apps-desktop): enabled from /usr so an
+# /etc merge on upgrade cannot drop them.
+enable dev.powos.spacetimedb.service
+enable powos-apps-desktop.service

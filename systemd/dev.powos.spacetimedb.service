@@ -1,0 +1,26 @@
+# The device's one SpacetimeDB on a PowOS desktop (docs/POWOS-APPS-FEASIBILITY.md section 6.3): every PowOS app is a
+# database on it, and the web shell's widgets (islands, the pet, the agents panel) connect to ws://127.0.0.1:3410.
+# The service is lib/apps/services/spacetimedb.json, the same manifest the phone's supervisor runs: powos-runtime
+# reads its exec, data dir and prepare step (the server's JWT keys) - nothing about it is repeated here but the
+# desktop budget's memory (budget.desktop.memMB) as a hard limit and its nofile.
+# 12-14 (.58): the x86 image had no server at all, so every widget said "SpacetimeDB: WebSocket error".
+# User=powos: powos-runtime then neither switches users nor moves itself out of systemd's cgroup (place_in_unit is
+# root-only); systemd makes the data dir (StateDirectory) the user's.
+[Unit]
+Description=PowOS SpacetimeDB (the device's app databases, 127.0.0.1:3410)
+ConditionPathExists=/usr/bin/spacetimedb-standalone
+After=network.target
+
+[Service]
+User=powos
+Group=powos
+StateDirectory=powos/stdb
+StateDirectoryMode=0700
+ExecStart=/usr/bin/python3 /usr/lib/powos/apps/powos-runtime run /usr/lib/powos/apps/services/spacetimedb.json --mode native
+Restart=on-failure
+RestartSec=2
+MemoryMax=1536M
+LimitNOFILE=65536
+
+[Install]
+WantedBy=multi-user.target

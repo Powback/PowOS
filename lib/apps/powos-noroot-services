@@ -21,6 +21,14 @@ user switches through powos-runtime). Real fix: powos-supervisor gets a no-root 
 state under XDG_RUNTIME_DIR) and the launcher runs that instead; then this goes.
 
   powos-noroot-services [BUNDLED_DIR]   BUNDLED_DIR: <database>.wasm files to publish (the APK's apps' modules)
+  powos-noroot-services --desktop [BUNDLED_DIR]
+                                        an x86 desktop image (docs/POWOS-APPS-FEASIBILITY.md section 6.3; unit
+                                        powos-apps-desktop.service, as the user powos): SpacetimeDB is its own systemd
+                                        unit there (dev.powos.spacetimedb.service), so nothing is started but the
+                                        account sync; no phone Agents-view hooks (the desktop's Claude settings are
+                                        the user's); the owner's CLI identity is made without changing the CLI's
+                                        default server. BUNDLED_DIR default /usr/lib/powos/apps/bundled (the image's
+                                        shell databases: registry, pet, agents)
 """
 import hashlib
 import json
@@ -178,15 +186,15 @@ def cli_token():
     return None
 
 
-def identity():
+def identity(default=True):
     """The device owner's CLI identity (~/.config/spacetime/cli.toml), made by THIS server before anything publishes:
     without it the first `spacetime publish` mints an anonymous one, a later `spacetime login` replaces it, and the
     registry's owner is lost for good - every `powos app install` refused (razr ISSUES 11-14). Once: an identity that
     is there is kept. None when there is one, else why not."""
     if cli_token():
         return None
-    subprocess.run(["spacetime", "server", "add", "--url", STDB, SERVER_NAME, "--default", "--no-fingerprint"],
-                   capture_output=True, text=True)  # fails when it's there already: fine, login names it
+    subprocess.run(["spacetime", "server", "add", "--url", STDB, SERVER_NAME, *(["--default"] if default else []),
+                    "--no-fingerprint"], capture_output=True, text=True)  # fails when it's there already: fine, login names it
     r = subprocess.run(["spacetime", "login", "--server-issued-login", SERVER_NAME], capture_output=True, text=True)
     if cli_token():
         return None
@@ -202,7 +210,7 @@ def stdb_data():
         return "/var/lib/powos/stdb"
 
 
-def publish(bundled):
+def publish(bundled, default=True):
     """Each <database>.wasm the APK ships, published when it isn't the one last published from it (its sha), by the
     device owner's identity (identity(): made first, so the owner of the registry is the CLI's)."""
     for _ in range(60):
@@ -211,7 +219,7 @@ def publish(bundled):
         time.sleep(0.5)
     else:
         return ["publish: SpacetimeDB didn't come up"]
-    why = identity()  # also with nothing to publish: `powos app install` then publishes as this owner
+    why = identity(default)  # also with nothing to publish: `powos app install` then publishes as this owner
     if why:
         return [f"publish: not publishing, {why}"]
     if not bundled or not os.path.isdir(bundled):
@@ -292,8 +300,18 @@ def account_sync(bundled):
     return ["account-sync: started"]
 
 
+DESKTOP_BUNDLED = "/usr/lib/powos/apps/bundled"
+
+
 def main():
-    bundled = sys.argv[1] if len(sys.argv) > 1 else ""
+    args = sys.argv[1:]
+    if args[:1] == ["--desktop"]:
+        bundled = args[1] if len(args) > 1 else DESKTOP_BUNDLED
+        # Installed apps' manifests are found where `powos app install` puts them: no bundled-manifests dir here.
+        for line in publish(bundled, default=False) + account_sync(""):
+            print(line, flush=True)
+        return
+    bundled = args[0] if args else ""
     for line in [start(s) for s in WANTED] + agents() + publish(bundled) + account_sync(bundled):
         print(line, flush=True)
 

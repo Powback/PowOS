@@ -1,0 +1,25 @@
+# PowOS apps on a desktop, once SpacetimeDB is up (docs/POWOS-APPS-FEASIBILITY.md section 6.3): the image's shell
+# databases (powos-registry, local-pet, powos-agents: /usr/lib/powos/apps/bundled, built from apps/ by the image's
+# powos-modules-builder stage) published by the device owner's CLI identity when they changed, then the account sync
+# (apps' account-scoped tables, e.g. Lights' pairing, from the owner's other devices). The same program the phone
+# without root runs (lib/apps/powos-noroot-services), in its --desktop mode.
+# Oneshot + RemainAfterExit: the account sync it starts lives in this unit's cgroup until the unit stops.
+[Unit]
+Description=PowOS apps: publish the image's databases, start the account sync
+ConditionPathExists=/usr/bin/spacetime
+Wants=dev.powos.spacetimedb.service
+After=dev.powos.spacetimedb.service network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+User=powos
+Group=powos
+Environment=HOME=/home/powos
+Environment=POWOS_LOGS=/var/log/powos
+LogsDirectory=powos
+ExecStart=/usr/bin/python3 /usr/lib/powos/apps/powos-noroot-services --desktop
+TimeoutStartSec=180
+
+[Install]
+WantedBy=multi-user.target

@@ -1,7 +1,10 @@
 #!/bin/bash
 # Builds (apps/build.sh, its caches reused) and installs a PowOS app on the phone: the app's manifest and build output pushed into PowOS, then
 # `powos app install` there as the user powos (module published to the device's SpacetimeDB, UI in place, registry).
-#   apps/install.sh <app|dir> [install|publish|ui] --note "what changed, for the user" [--direct]
+#   apps/install.sh <app|dir> [install|publish|ui] --note "what changed, for the user" [--direct] [--ssh USER@HOST]
+#                                    --ssh: a PowOS desktop instead of the phone (docs/POWOS-APPS-FEASIBILITY.md section
+#                                    6.3; its SpacetimeDB is dev.powos.spacetimedb.service): the same tarball over ssh,
+#                                    then the same `powos app install` there as that user, e.g. --ssh powos@192.168.50.58
 #                                    publish = only the module (hot swap); ui = only the UI (hot reload). The note is
 #                                    the phone's quiet "update applied" notification (`powos app ... --note`).
 # Runs adb from wherever adb reaches the phone: ADB="docker exec powos-vadb adb" (the VPN), or plain adb.
@@ -12,9 +15,9 @@
 # module/, powos-app.json) is newer than the last build (out/.built, which apps/build.sh writes), naming the newest file.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd)
-NOTE="" ARGS=() FORCE="" DIRECT="" NOBUILD=""
+NOTE="" ARGS=() FORCE="" DIRECT="" NOBUILD="" SSH=""
 while [ $# -gt 0 ]; do
-  case "$1" in --force) FORCE=1; shift ;; --direct) DIRECT=1; shift ;; --no-build) NOBUILD=1; shift ;; --note) NOTE=${2:-}; shift 2 || shift ;; --note=*) NOTE=${1#--note=}; shift ;; *) ARGS+=("$1"); shift ;; esac
+  case "$1" in --ssh) SSH=${2:?--ssh USER@HOST}; shift 2 ;; --ssh=*) SSH=${1#--ssh=}; shift ;; --force) FORCE=1; shift ;; --direct) DIRECT=1; shift ;; --no-build) NOBUILD=1; shift ;; --note) NOTE=${2:-}; shift 2 || shift ;; --note=*) NOTE=${1#--note=}; shift ;; *) ARGS+=("$1"); shift ;; esac
 done
 set -- ${ARGS[@]+"${ARGS[@]}"}
 APP=${1:?usage: apps/install.sh <app> [install|publish|ui] --note "what changed, for the user"}
@@ -100,6 +103,14 @@ T=/data/local/tmp/powos-app-$ID
 STAGE=$(mktemp -d); trap 'rm -rf "$STAGE"' EXIT
 mkdir -p "$STAGE/app" && cp "$D/powos-app.json" "$STAGE/app/" && cp -R "$D/out" "$STAGE/app/out"
 COPYFILE_DISABLE=1 tar -C "$STAGE" -czf "$STAGE/app.tgz" app
+# A desktop: the tarball over ssh into /tmp, unpacked, then `powos app` there as the ssh user (the desktop's owner).
+if [ -n "$SSH" ]; then
+  R=/tmp/powos-app-$ID
+  scp -q "$STAGE/app.tgz" "$SSH:$R.tgz"
+  # shellcheck disable=SC2029 # expanded here on purpose: the paths and the note are this side's
+  ssh "$SSH" "rm -rf $R && mkdir -p $R && tar -xzf $R.tgz -C $R --strip-components=1 && rm -f $R.tgz && POWOS_SHIPPED=${POWOS_SHIP_SERVICE:+1}${DIRECT:+direct} powos app $VERB $R --note-b64 $NOTE64"
+  exit
+fi
 # Through a file the adb side can read (powos-vadb has the Mac's tmp mounted only at /t: copy in there if so).
 if [[ $ADB == docker\ exec* ]]; then
   c=$(echo "$ADB" | awk '{print $3}'); docker cp "$STAGE/app.tgz" "$c:/tmp/powos-app.tgz"; src=/tmp/powos-app.tgz

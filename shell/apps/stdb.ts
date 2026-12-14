@@ -233,6 +233,8 @@ interface Entry extends Db {
   users: number;
   listeners: Set<() => void>;
   drop?: number;
+  /** Failed connects in a row (reset on connect): the retry backs off with it (retryIn). */
+  fails?: number;
 }
 
 const entries = new Map<string, Entry>();
@@ -321,6 +323,22 @@ function guarded(b: any, e: Entry) {
   return b;
 }
 
+/** The wait before connect attempt [fails] + 1: 3 s, doubling, at most a minute. */
+export function retryIn(fails: number): number {
+  return Math.min(60_000, 3000 * 2 ** Math.max(0, fails - 1));
+}
+
+/** Whether the SpacetimeDB server itself doesn't answer (connection refused), as opposed to one database's error. */
+async function serverDown(): Promise<boolean> {
+  try {
+    // no-cors: an answer of any kind (opaque) means a server is there; only a network failure throws.
+    await fetch(`${stdbUri().replace(/^ws/, "http")}v1/ping`, { mode: "no-cors", cache: "no-store" });
+    return false;
+  } catch {
+    return true;
+  }
+}
+
 function connect(e: Entry) {
   let token: string | undefined;
   try {
@@ -339,6 +357,7 @@ function connect(e: Entry) {
       if (!mine(c)) return;
       e.status = "connected";
       e.error = undefined;
+      e.fails = 0;
       changed(e);
     })
     .onConnect((c: unknown, _id: unknown, tok: string) => {
@@ -348,6 +367,7 @@ function connect(e: Entry) {
       } catch {}
       e.status = "connected";
       e.error = undefined;
+      e.fails = 0;
       e.epoch++;
       changed(e);
     })
@@ -367,11 +387,20 @@ function connect(e: Entry) {
       }
       e.status = "error";
       e.error = String(err?.message ?? err);
+      const wait = retryIn((e.fails = (e.fails ?? 0) + 1));
       changed(e);
-      // A first connection isn't retried by the SDK: again in 3 s while anyone still uses it.
+      // Say why in words when nothing answers at all (12-14, .58: a desktop image without SpacetimeDB showed the
+      // SDK's bare "WebSocket error" on every island): the server, not this database.
+      void serverDown().then((down) => {
+        if (!down || !mine(c) || e.status !== "error") return;
+        e.error = `not running on this device (nothing answers at ${stdbUri().replace(/\/$/, "")}) - trying again in ${Math.round(wait / 1000)} s`;
+        changed(e);
+      });
+      // A first connection isn't retried by the SDK: again while anyone still uses it, backing off (3 s doubling to a
+      // minute) - a host without a server was retried every 3 s per database for good.
       window.setTimeout(() => {
         if (entries.get(e.database) === e && e.users > 0 && e.status === "error") connect(e);
-      }, 3000);
+      }, wait);
     })
     .build();
   changed(e);

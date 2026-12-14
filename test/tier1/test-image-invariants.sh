@@ -175,6 +175,17 @@ check "and /etc actually overrides the vendor file" \
        || ! grep -q "metacopy=on" /usr/share/containers/storage.conf \
        || [ -f /etc/containers/storage.conf ]'
 
+# ── PowOS apps on the desktop (docs/POWOS-APPS-FEASIBILITY.md section 6.3) ──
+# 12-14 (.58): the image had no SpacetimeDB, so every web-shell widget backed by it said "WebSocket error".
+check "SpacetimeDB server and CLI run (dev.powos.spacetimedb, powos app install)" \
+      '/usr/bin/spacetimedb-standalone --version && /usr/bin/spacetime --version'
+check "the shell's databases ship as wasm (registry, pet, agents)" \
+      'for d in powos-registry local-pet powos-agents; do [ -s /usr/lib/powos/apps/bundled/$d.wasm ] || exit 1; done
+       [ -s /usr/lib/powos/apps/registry/module.wasm ]'
+check "SpacetimeDB and the apps unit are enabled at boot" \
+      '[ "$(systemctl is-enabled dev.powos.spacetimedb.service)" = enabled ] &&
+       [ "$(systemctl is-enabled powos-apps-desktop.service)" = enabled ]'
+
 echo
 echo "== Results: $PASS passed, $FAIL failed${SKIP:+, $SKIP skipped} =="
 [[ $FAIL -eq 0 ]]
