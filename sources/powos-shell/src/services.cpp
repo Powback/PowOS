@@ -325,15 +325,21 @@ void Ai::add(const QJsonObject &item)
     Q_EMIT changed(chat());
 }
 
-void Ai::finishTool(bool ok, const QString &out)
+// A step's output as the chat shows it opened (manager.py TOOL_IO_MAX): a screenful, not the whole log.
+static constexpr qsizetype ToolIoMax = 8000;
+
+void Ai::finishTool(const QString &id, bool ok, const QString &out)
 {
+    // The call [id] names (parallel calls finish in any order); an older manager sends none: the newest running one.
     for (qsizetype i = m_items.size() - 1; i >= 0; --i) {
         QJsonObject item = m_items.at(i).toObject();
         if (item.value(QStringLiteral("kind")).toString() != QLatin1String("tool") || !item.value(QStringLiteral("ok")).isNull())
             continue;
+        if (!id.isEmpty() && item.value(QStringLiteral("id")).toString() != id)
+            continue;
         item.insert(QStringLiteral("ok"), ok);
         if (!out.isEmpty())
-            item.insert(QStringLiteral("out"), out.left(2000));
+            item.insert(QStringLiteral("out"), out.left(ToolIoMax));
         m_items.replace(i, item);
         Q_EMIT changed(chat());
         return;
@@ -386,10 +392,20 @@ void Ai::line(const QByteArray &l)
         m_answered = true;
         add(QJsonObject{{QStringLiteral("kind"), kind}, {QStringLiteral("text"), ev.value(QStringLiteral("text")).toString()}});
     } else if (kind == QLatin1String("tool_use")) {
-        add(QJsonObject{{QStringLiteral("kind"), QStringLiteral("tool")}, {QStringLiteral("name"), ev.value(QStringLiteral("name")).toString()},
-                        {QStringLiteral("hint"), ev.value(QStringLiteral("hint")).toString()}, {QStringLiteral("ok"), QJsonValue::Null}});
+        // The step as the chat shows it: its title (the call's own description), what it was given, then (finishTool)
+        // what it returned.
+        QJsonObject tool{{QStringLiteral("kind"), QStringLiteral("tool")}, {QStringLiteral("name"), ev.value(QStringLiteral("name")).toString()},
+                         {QStringLiteral("hint"), ev.value(QStringLiteral("hint")).toString()}, {QStringLiteral("ok"), QJsonValue::Null}};
+        for (const auto key : {QStringLiteral("title"), QStringLiteral("input"), QStringLiteral("id")}) {
+            const QString v = ev.value(key).toString();
+            if (!v.isEmpty())
+                tool.insert(key, v.left(ToolIoMax));
+        }
+        if (ev.value(QStringLiteral("sub")).toBool())
+            tool.insert(QStringLiteral("sub"), true);
+        add(tool);
     } else if (kind == QLatin1String("tool_result")) {
-        finishTool(ev.value(QStringLiteral("ok")).toBool(true), ev.value(QStringLiteral("out")).toString());
+        finishTool(ev.value(QStringLiteral("id")).toString(), ev.value(QStringLiteral("ok")).toBool(true), ev.value(QStringLiteral("out")).toString());
     } else if (kind == QLatin1String("inbox")) {
         add(QJsonObject{{QStringLiteral("kind"), QStringLiteral("note")}, {QStringLiteral("text"), ev.value(QStringLiteral("text")).toString()},
                         {QStringLiteral("error"), false}});

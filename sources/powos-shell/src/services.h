@@ -114,7 +114,7 @@ Q_SIGNALS:
 
 private:
     void add(const QJsonObject &item);
-    void finishTool(bool ok, const QString &out);
+    void finishTool(const QString &id, bool ok, const QString &out);
     void line(const QByteArray &line);
     void done(int exit);
     Store *m_store;
