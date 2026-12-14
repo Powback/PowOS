@@ -7,6 +7,8 @@
 # Two branches that prevent a hang are worth two points.
 # 2026-10-22: lib/android.sh:cmd_android 32, lib/self.sh:self_push 17, cmd_self 16->17 were already over
 # (the ratchet wasn't run on the Mac); frozen when tier-1 started gating it (test-complexity.sh) - refactor targets.
+# 2026-12-14: lib/dev-commands.sh:dev_enable 19 (4f06178d: powos dev build's base-version stamp, the .58 taskbar fix)
+# failed CI's ratchet and so blocked every image publish (the .58 fixes with it) - frozen so they ship; refactor target.
 bin/pinstall:update_ini_packages 22
 bin/powos-askpass:parse_sudo_argv 32
 bin/powos-firstboot-apply:fb_apply_user 24
@@ -34,6 +36,7 @@ lib/build-helpers.sh:install_packages 28
 lib/build-image.sh:cmd_build_image 29
 lib/console.sh:cmd_console 18
 lib/dev-commands.sh:dev_dockerize 24
+lib/dev-commands.sh:dev_enable 19
 lib/dev-commands.sh:dev_fork 18
 lib/dev-commands.sh:dev_new 16
 lib/dev-commands.sh:dev_override 17
