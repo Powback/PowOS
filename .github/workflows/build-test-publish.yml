@@ -224,7 +224,17 @@ jobs:
         if: steps.gate.outputs.run == 'true'
         id: kde
         run: |
-          KEY=$( { echo "${{ steps.base.outputs.image }}"; \
+          # The tag alone ("bazzite-nvidia-open:stable") is NOT the input: it moves. Keyed on the tag, the
+          # builder compiled against Plasma 6.7 (libPlasma.so.7) was reused on the 6.8.4 base and every panel
+          # lost its taskbar (12-14). Key on the base's Qt/KF6/Plasma package versions too, so an ABI move
+          # rebuilds while unrelated daily base churn still hits the cache. (The Containerfile also refuses a
+          # mismatched builder: kde-builder.manifest.)
+          BASE="${{ steps.base.outputs.image }}"
+          sudo podman pull -q "$BASE" >/dev/null
+          KDE_PKGS=$(sudo podman run --rm --entrypoint rpm "$BASE" -qa \
+                       'qt6-*' 'kf6-*' 'libplasma*' 'plasma-*' 'kwin*' 'kdecoration*' | sort)
+          [ -n "$KDE_PKGS" ] || { echo "::error::no Qt/KF6/Plasma packages found in $BASE"; exit 1; }
+          KEY=$( { echo "$BASE"; echo "$KDE_PKGS"; \
                    find sources/kde -type f ! -path '*/upstream/*' -print0 \
                      | sort -z | xargs -0 sha256sum; } | sha256sum | cut -c1-16 )
           REF="${{ env.IMAGE }}-kde:${{ matrix.variant }}-$KEY"

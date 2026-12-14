@@ -1140,11 +1140,31 @@ EOF
 # host. ID=_any means "match any OS" — the robust choice for user overlays. The
 # old hardcoded ID=fedora is REFUSED on a host whose os-release ID differs (e.g.
 # Bazzite's ID=bazzite), which silently broke every `dev enable`.
+#
+# A fork/override of an installed package also records that package's version: ID=_any merges it over
+# every later image too, and bin/powos-sysext-guard unmerges it at boot once the base version moved
+# (12-14: a 07-12 plasma-desktop fork, linked to libPlasma.so.7, hid the task manager on the 6.8.4 image).
 _dev_write_extension_release() {
-    local name="$1" output_dir="$2"
+    local name="$1" output_dir="$2" base_pkg="${3:-}" base_ver=""
     local rel_dir="$output_dir/usr/lib/extension-release.d"
     mkdir -p "$rel_dir"
     printf 'ID=_any\n' > "$rel_dir/extension-release.$name"
+    if [[ -n "$base_pkg" ]] && command -v rpm &>/dev/null; then
+        base_ver="$(rpm -q --qf '%{VERSION}-%{RELEASE}' "$base_pkg" 2>/dev/null)" || base_ver=""
+        [[ -n "$base_ver" ]] && printf 'POWOS_BASE_PKG=%s\nPOWOS_BASE_VERSION=%s\n' \
+            "$base_pkg" "$base_ver" >> "$rel_dir/extension-release.$name"
+    fi
+}
+
+# The installed package a project shadows: OVERRIDE_PKG, or the app a `fork kde:<app>` built.
+_dev_base_pkg() {
+    local conf="$1" name="$2" pkg
+    [[ -f "$conf" ]] || return 0
+    pkg="$(_dev_conf_get "$conf" OVERRIDE_PKG)"
+    if [[ -z "$pkg" && "$(_dev_conf_get "$conf" PROJECT_TYPE)" == fork ]]; then
+        pkg="$name"
+    fi
+    printf '%s' "$pkg"
 }
 
 dev_build() {
@@ -1175,7 +1195,7 @@ dev_build() {
     local output_dir="$EXTENSIONS_DIR/$name"
     mkdir -p "$output_dir"
     bash "$build_script" "$output_dir"
-    _dev_write_extension_release "$name" "$output_dir"
+    _dev_write_extension_release "$name" "$output_dir" "$(_dev_base_pkg "$conf" "$name")"
 
     pok "Build complete → $output_dir"
     plog "Enable it:  powos dev enable $name"
@@ -1453,6 +1473,15 @@ dev_enable() {
 
     if command -v systemd-sysext &>/dev/null; then
         sudo systemd-sysext refresh 2>/dev/null || true
+    fi
+
+    # Same check the boot runs: refuse to leave an extension merged that can't load on this base.
+    if command -v powos-sysext-guard &>/dev/null && ! powos-sysext-guard --check >/dev/null 2>&1; then
+        sudo powos-sysext-guard 2>/dev/null || true
+        if [[ ! -L "/var/lib/extensions/$name" ]]; then
+            perr "'$name' doesn't fit this base image (see: journalctl -t powos-sysext-guard); disabled again"
+            return 1
+        fi
     fi
 
     pok "Enabled — '$name' now overrides the system version"

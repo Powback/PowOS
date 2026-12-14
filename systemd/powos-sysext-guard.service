@@ -1,0 +1,19 @@
+[Unit]
+Description=PowOS — unmerge sysext extensions that no longer fit the base image
+Documentation=man:powos(8)
+# /var/lib/extensions outlives every image update and ID=_any extensions merge over any base, so an
+# extension built for the previous image can shadow /usr with files the new one can no longer load
+# (12-14: a 07-12 plasma-desktop fork hid the task manager after the libPlasma.so.8 update). Runs after
+# the merge and before the session starts; inert when no extension is enabled.
+ConditionDirectoryNotEmpty=/var/lib/extensions
+After=systemd-sysext.service local-fs.target
+Before=display-manager.service plasmalogin.service sddm.service graphical.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/bin/powos-sysext-guard
+StandardOutput=journal
+
+[Install]
+WantedBy=multi-user.target

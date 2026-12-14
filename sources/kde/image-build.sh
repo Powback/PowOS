@@ -37,6 +37,56 @@ source "$KDE_DIR/dev.conf"
 dnf5 -y install --setopt=install_weak_deps=False \
     'dnf5-command(builddep)' git-core gcc-c++ cmake ninja-build
 
+KOJI="${KOJI_URL:-https://kojipkgs.fedoraproject.org/packages}"
+
+# Build deps at the BASE's exact versions. The base image lags or leads Fedora's repos: 12-14 the base had
+# Plasma 6.8.4-1 (Qt 6.11) while Fedora's repos only carried plasma-workspace-devel 6.8.4-2 (built for Qt 6.12)
+# and 6.8.3, so builddep either failed on the base's versionlock or downgraded Plasma and built against the
+# wrong libraries. Every -devel whose source package the base already has at some version is taken from Koji
+# at THAT version (Koji keeps every build); only the rest comes from the repos.
+kde_builddep() {
+    local app="$1" ver rel srpm reqs name arch srcrpm sname sver srel url
+    ver="$(rpm -q --qf '%{VERSION}' "$app")"; rel="$(rpm -q --qf '%{RELEASE}' "$app")"
+    srpm="/tmp/kde-srpm/$app-$ver-$rel.src.rpm"
+    mkdir -p /tmp/kde-srpm /tmp/kde-koji
+    curl -fsSL -o "$srpm" "$KOJI/$app/$ver/$rel/src/$app-$ver-$rel.src.rpm"
+    # Source name -> installed version-release, from every installed package's SOURCERPM.
+    declare -A base_src=()
+    while read -r srcrpm; do
+        srcrpm="${srcrpm%.src.rpm}"; srel="${srcrpm##*-}"; srcrpm="${srcrpm%-*}"
+        sver="${srcrpm##*-}"; sname="${srcrpm%-*}"
+        base_src[$sname]="$sver/$srel"
+    done < <(rpm -qa --qf '%{SOURCERPM}\n' | sort -u)
+    # Their -devel packages require further -devel packages, so close over requires until nothing new.
+    local round new reqfiles=("$srpm")
+    for round in 1 2 3 4 5 6; do
+        reqs="$(rpm -qpR "${reqfiles[@]}" | grep -v '^rpmlib(' | sed 's/ .*//' | sort -u | paste -sd, -)"
+        new=()
+        while read -r name arch sname; do
+            [[ -n "${base_src[$sname]:-}" ]] || continue
+            rpm -q "$name" >/dev/null 2>&1 && continue
+            url="$KOJI/$sname/${base_src[$sname]}/$arch/$name-${base_src[$sname]/\//-}.$arch.rpm"
+            [[ -f "/tmp/kde-koji/${url##*/}" ]] && continue
+            if curl -fsSL -o "/tmp/kde-koji/${url##*/}" "$url"; then
+                new+=("/tmp/kde-koji/${url##*/}")
+            else
+                echo "kde-image-build: no Koji build $url, taking $name from the repos"
+            fi
+        done < <(dnf5 -q --setopt='*.exclude=' repoquery --whatprovides "$reqs" --arch x86_64,noarch \
+                     --latest-limit 1 --qf '%{name} %{arch} %{source_name}\n' 2>/dev/null | sort -u)
+        [[ ${#new[@]} -eq 0 ]] && break
+        reqfiles=("${new[@]}")
+    done
+    # A priority-1 repo of those builds, not an install: dnf then picks ONE provider per requirement (installing
+    # every fetched rpm pulled libxml2_2.13-devel next to libxml2-devel), and for any name both offer, the base's
+    # version wins over a newer repo build regardless of version.
+    dnf5 -y install --setopt=install_weak_deps=False createrepo_c
+    createrepo_c -q /tmp/kde-koji
+    dnf5 -y --setopt='*.exclude=' --setopt=skip_broken=False --setopt=skip_unavailable=False \
+        --repofrompath=kde-base-koji,/tmp/kde-koji --setopt=kde-base-koji.priority=1 \
+        --setopt=kde-base-koji.gpgcheck=0 builddep "$srpm"
+}
+
 for appdir in "${appdirs[@]}"; do
     app="$(basename "$appdir")"
     patches=("$appdir"*.patch)
@@ -49,6 +99,12 @@ for appdir in "${appdirs[@]}"; do
         echo "ERROR: '$app' (from patches/$app) is not installed in the base image" >&2
         exit 1
     fi
+    # Manifest the final image checks against (Containerfile, after COPY --from=kde-builder): the base
+    # version this was built for, and every shipped file. A builder image reused across a base update
+    # (12-14: CI keyed it on the ":stable" tag, so a libPlasma.so.7 taskmanager landed on the 6.8.4 base)
+    # fails that build instead of shipping a Plasma whose task manager can't load.
+    mkdir -p "$OUT/usr/share/powos"
+    rpm -q --qf 'pkg %{NAME} %{VERSION}-%{RELEASE}\n' "$app" >> "$OUT/usr/share/powos/kde-builder.manifest"
     category="${KDE_APP_CATEGORIES[$app]:-system}"
     url="${KDE_INVENT_URL:-https://invent.kde.org}/$category/$app.git"
 
@@ -67,8 +123,7 @@ for appdir in "${appdirs[@]}"; do
     # Safe here: kde-builder is a throwaway stage and only /kde-out is COPY'd
     # into the final image, so a relaxed exclude cannot leak Fedora's mesa into
     # the shipped OS.
-    _bd=( dnf5 -y --setopt='*.exclude=' builddep )
-    "${_bd[@]}" "$app" || "${_bd[@]}" --enablerepo='*source*' "$app"
+    kde_builddep "$app"
 
     src="/tmp/kde-build/$app"
     rm -rf "$src"
@@ -106,5 +161,7 @@ for appdir in "${appdirs[@]}"; do
     rm -rf "$src"
 done
 
+find "$OUT" -type f ! -path "$OUT/usr/share/powos/kde-builder.manifest" -printf 'file /%P\n' \
+    >> "$OUT/usr/share/powos/kde-builder.manifest"
 echo "kde-image-build: done — staged artifacts:"
 find "$OUT" -type f

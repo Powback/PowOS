@@ -8,6 +8,21 @@ Format: `- [ ] <friction>` → `- [x] <friction> — fixed in <commit>`
 
 ## Open
 
+- [x] **A Plasma update left every panel without a taskbar ("Could not find requested component:
+  org.kde.plasma.icontasks").** 2026-12-14 on .58 (image 45.20261207, Plasma 6.8.4, libPlasma.so.8): the
+  shipped `org.kde.plasma.taskmanager.so` NEEDED `libPlasma.so.7` - twice over. (1) CI keyed the cached
+  `powos-kde` builder image on the base TAG (`bazzite-nvidia-open:stable`), so the builder compiled against
+  the old Plasma was reused on the 6.8.4 base and COPY'd over the image's own plugin; (2) a 07-12
+  `powos dev fork kde:plasma-desktop` sysext (`ID=_any`) shadowed the same file from /var on every image
+  since. Also the force-close patch no longer applied to v6.8.4, which the stale cache hid. FIXED: CI keys the
+  builder on the base's Qt/KF6/Plasma package versions; image-build.sh writes `kde-builder.manifest` and the
+  Containerfile fails the build when the base version differs or a shipped ELF has a missing library;
+  `powos-sysext-guard.service` unmerges /var sysexts that no longer link (or whose `POWOS_BASE_VERSION`
+  stamp, now written by `powos dev build`, moved) before the session starts; patch rebased on v6.8.4. The
+  builder could not have rebuilt it anyway: Fedora's repos only had Plasma 6.8.4-2 (Qt 6.12) devel packages
+  while the base is 6.8.4-1 (Qt 6.11), so image-build.sh now takes every -devel of a source the base has from
+  Koji at the base's exact version (priority-1 local repo); verified on .58: links libPlasma.so.8.
+
 - [ ] **`powos upgrade` calls an installed bootc system "USB-live" and refuses to
   run.** 2026-08-28: on a box installed to disk, `powos upgrade --check` printed
   `USB not connected — this box boots the USB-live layered model. Reconnect the

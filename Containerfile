@@ -199,6 +199,9 @@ COPY systemd/powos-initramfs-slim.service /usr/lib/systemd/system/powos-initramf
 # by SpacetimeDB said "WebSocket error". Both are ConditionPathExists-gated on the binaries the base stage installs.
 COPY systemd/dev.powos.spacetimedb.service /usr/lib/systemd/system/dev.powos.spacetimedb.service
 COPY systemd/powos-apps-desktop.service   /usr/lib/systemd/system/powos-apps-desktop.service
+# Unmerges /var sysexts that no longer link against this image (bin/powos-sysext-guard). Gated on a
+# non-empty /var/lib/extensions, so a machine without extensions skips it outright.
+COPY systemd/powos-sysext-guard.service   /usr/lib/systemd/system/powos-sysext-guard.service
 
 # LAST in this stage on purpose. .snapshot/ is a `git archive HEAD` extraction,
 # so it differs on every single commit. Anywhere earlier in the list and the
@@ -778,6 +781,21 @@ COPY --from=staging / /
 
 # Version-matched rebuilds of patched KDE apps (sources/kde/patches/).
 COPY --from=kde-builder /kde-out/ /
+# ...and proof they match THIS base: same package version as the builder saw, every shipped ELF resolves all
+# its libraries. 12-14: a builder image reused after Bazzite moved to Plasma 6.8.4 shipped a task manager
+# linked to libPlasma.so.7 (the base has .so.8) - every Plasma panel lost its taskbar. Now that fails here.
+RUN set -eu; m=/usr/share/powos/kde-builder.manifest; bad=0; \
+    [ -f "$m" ] || exit 0; \
+    while read -r kind a b; do \
+      case "$kind" in \
+        pkg) have=$(rpm -q --qf '%{VERSION}-%{RELEASE}' "$a" 2>/dev/null || echo missing); \
+             [ "$have" = "$b" ] || { echo "BUILD ERROR: kde-builder built $a $b, base has $have (stale builder image)" >&2; bad=1; } ;; \
+        file) [ "$(head -c4 "$a" | od -An -c | tr -d ' ')" = '177ELF' ] || continue; \
+              miss=$(ldd "$a" 2>/dev/null | awk '/=> not found/ {print $1}' | tr '\n' ' '); \
+              [ -z "$miss" ] || { echo "BUILD ERROR: $a needs missing $miss(stale kde-builder image)" >&2; bad=1; } ;; \
+      esac; \
+    done < "$m"; \
+    exit "$bad"
 
 # The desktop web shell's host + shell/ (sources/powos-shell/).
 COPY --from=powos-shell-builder /powos-shell-out/ /
@@ -886,6 +904,7 @@ RUN chmod +x /usr/bin/powos /usr/bin/pinstall /usr/bin/premove /usr/bin/powos-bo
     systemctl enable powos-initramfs-slim.service && \
     systemctl enable dev.powos.spacetimedb.service && \
     systemctl enable powos-apps-desktop.service && \
+    systemctl enable powos-sysext-guard.service && \
     # powos-display-manager.conf pins display-manager.service to plasmalogin and
     # re-creates it with 'L+' on EVERY boot. Right on a base shipping
     # plasma-login-manager; catastrophic on one where sddm is the DM and

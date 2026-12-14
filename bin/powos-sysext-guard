@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+# powos-sysext-guard — unmerge systemd-sysext extensions that no longer fit the base image.
+#
+# Why: a sysext in /var/lib/extensions survives every image update (/var is persistent), and ID=_any
+# makes systemd-sysext merge it over ANY base. A `powos dev fork kde:plasma-desktop` build from 07-12
+# shadowed /usr/lib64/qt6/plugins/plasma/applets/org.kde.plasma.taskmanager.so with a plugin linked
+# against libPlasma.so.7; the 12-07 image ships libplasma 6.8.4 (libPlasma.so.8), so after the update
+# plasmashell could not load the task manager and every panel showed "Could not find requested
+# component: org.kde.plasma.icontasks" (the user, 12-14, on .58).
+#
+# What: after systemd-sysext merged, for every enabled extension
+#   1. stamp check — an extension built against a base package (POWOS_BASE_PKG/POWOS_BASE_VERSION in
+#      its extension-release, written by `powos dev build`) is stale once that package's version differs;
+#   2. link check  — every ELF file it ships must resolve all its libraries against the merged /usr.
+# A failing extension is disabled (its /var/lib/extensions link removed; the built tree is kept), the
+# reason is written to /var/lib/powos/state/sysext-disabled/<name>, and sysext is refreshed once.
+# Rebuild + re-enable: powos dev build <name> && powos dev enable <name>.
+#
+# Usage: powos-sysext-guard [--check]   (--check: report only, change nothing; rc 1 if any is stale)
+set -uo pipefail
+
+SYSEXT_DIR="${POWOS_SYSEXT_DIR:-/var/lib/extensions}"
+STATE_DIR="${POWOS_SYSEXT_STATE:-/var/lib/powos/state/sysext-disabled}"
+CHECK_ONLY=0
+[[ "${1:-}" == "--check" ]] && CHECK_ONLY=1
+
+log() { logger -t powos-sysext-guard "$*" 2>/dev/null || true; echo "[sysext-guard] $*"; }
+
+# Field from the extension's extension-release file (empty when absent).
+release_field() {
+    local ext="$1" name="$2" key="$3" f
+    f="$ext/usr/lib/extension-release.d/extension-release.$name"
+    [[ -f "$f" ]] || return 0
+    sed -n "s/^${key}=\"\{0,1\}\([^\"]*\)\"\{0,1\}$/\1/p" "$f" | head -1
+}
+
+# Reason this extension is stale, or nothing when it fits the running base.
+stale_reason() {
+    local ext="$1" name="$2" pkg want have f missing
+    pkg="$(release_field "$ext" "$name" POWOS_BASE_PKG)"
+    want="$(release_field "$ext" "$name" POWOS_BASE_VERSION)"
+    if [[ -n "$pkg" && -n "$want" ]] && command -v rpm >/dev/null 2>&1; then
+        have="$(rpm -q --qf '%{VERSION}-%{RELEASE}' "$pkg" 2>/dev/null || true)"
+        if [[ -n "$have" && "$have" != "$want" ]]; then
+            echo "built against $pkg $want, base now has $have"
+            return 0
+        fi
+    fi
+    while IFS= read -r -d '' f; do
+        [[ "$(head -c4 "$f" 2>/dev/null | od -An -c | tr -d ' ')" == '177ELF' ]] || continue
+        missing="$(ldd "$f" 2>/dev/null | awk '/=> not found/ {print $1}' | sort -u | tr '\n' ' ')"
+        if [[ -n "$missing" ]]; then
+            echo "${f#"$ext"} needs missing ${missing% }"
+            return 0
+        fi
+    done < <(find "$ext/usr" "$ext/opt" -type f \( -perm -u+x -o -name '*.so' -o -name '*.so.*' \) -print0 2>/dev/null)
+}
+
+main() {
+    [[ -d "$SYSEXT_DIR" ]] || exit 0
+    local entry ext name reason disabled=0 stale=0
+    for entry in "$SYSEXT_DIR"/*; do
+        [[ -e "$entry" ]] || continue
+        name="$(basename "$entry")"
+        ext="$(readlink -f "$entry")"
+        [[ -d "$ext/usr" || -d "$ext/opt" ]] || continue
+        reason="$(stale_reason "$ext" "$name")"
+        [[ -z "$reason" ]] && continue
+        stale=$((stale + 1))
+        if [[ $CHECK_ONLY -eq 1 ]]; then
+            log "STALE $name: $reason"
+            continue
+        fi
+        # Only a link is removed; a real directory in /var/lib/extensions is not ours to delete.
+        if [[ -L "$entry" ]] && rm -f "$entry"; then
+            mkdir -p "$STATE_DIR" 2>/dev/null
+            printf '%s\t%s\t%s\n' "$(date -Is)" "$ext" "$reason" > "$STATE_DIR/$name" 2>/dev/null
+            log "disabled $name ($reason); rebuild: powos dev build $name && powos dev enable $name"
+            disabled=$((disabled + 1))
+        else
+            log "STALE $name ($reason) but $entry is not a link; left merged"
+        fi
+    done
+    if [[ $disabled -gt 0 ]]; then
+        systemd-sysext refresh >/dev/null 2>&1 || log "systemd-sysext refresh failed"
+    fi
+    [[ $CHECK_ONLY -eq 1 && $stale -gt 0 ]] && exit 1
+    exit 0
+}
+
+main "$@"

@@ -27,13 +27,14 @@ bad() { echo -e "${RED}✗${NC} $1"; [[ -n "${2:-}" ]] && echo "    $2"; FAIL=$(
 # ships to users: a boot-menu entry, or the guided installer's handoff.
 # A function, not an associative array: the Mac's bash 3.2 has no `declare -A` (the test died there with
 # "powos: unbound variable" - the keys were read as arithmetic).
-REQUIRED_UNITS="powos-installer.service powos-safemode.service powos-firstboot.service powos-variant-retry.service"
+REQUIRED_UNITS="powos-installer.service powos-safemode.service powos-firstboot.service powos-variant-retry.service powos-sysext-guard.service"
 required_reason() {
   case "$1" in
     powos-installer.service) echo "the boot menu's 'Install PowOS to disk' entry (powos.install=1) starts nothing without it" ;;
     powos-safemode.service) echo "the 'Recovery — Safe mode' and 'AI Debug' entries (powos.mode=) do nothing without it" ;;
     powos-firstboot.service) echo "applies the wizard's hostname/user/password/SSH/ramboot/AI/restore choices" ;;
     powos-variant-retry.service) echo "retries a GPU-variant switch that had no network at first boot" ;;
+    powos-sysext-guard.service) echo "unmerges /var sysexts that no longer link against the updated image (12-14: Plasma lost its taskbar)" ;;
   esac
 }
 

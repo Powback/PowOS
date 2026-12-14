@@ -1,18 +1,18 @@
 diff --git a/applets/taskmanager/backend.cpp b/applets/taskmanager/backend.cpp
-index 6516a7e..a8d021f 100644
+index 1005d2a..e63cfae 100644
 --- a/applets/taskmanager/backend.cpp
 +++ b/applets/taskmanager/backend.cpp
-@@ -33,6 +33,8 @@
- #include <QTimer>
- #include <QVersionNumber>
+@@ -39,6 +39,8 @@
+ 
+ #include <mutex>
  
 +#include <signal.h>
 +
  #include <PlasmaActivities/Consumer>
  #include <PlasmaActivities/Stats/Cleaning>
  #include <PlasmaActivities/Stats/ResultSet>
-@@ -518,4 +520,22 @@ qint64 Backend::parentPid(qint64 pid) const
-     return -1;
+@@ -700,4 +702,22 @@ void Backend::dispatchMoveActiveTaskForward()
+     }
  }
  
 +// PowOS: SIGKILL a task's process — used by shift+click on the context
@@ -35,10 +35,10 @@ index 6516a7e..a8d021f 100644
 +
  #include "moc_backend.cpp"
 diff --git a/applets/taskmanager/backend.h b/applets/taskmanager/backend.h
-index c9a30da..62d152c 100644
+index f95faee..081c722 100644
 --- a/applets/taskmanager/backend.h
 +++ b/applets/taskmanager/backend.h
-@@ -59,6 +59,10 @@ public:
+@@ -65,6 +65,10 @@ public:
  
      Q_INVOKABLE qint64 parentPid(qint64 pid) const;
  
@@ -50,10 +50,10 @@ index c9a30da..62d152c 100644
      Q_INVOKABLE static QStringList applicationCategories(const QUrl &launcherUrl);
  
 diff --git a/applets/taskmanager/qml/ContextMenu.qml b/applets/taskmanager/qml/ContextMenu.qml
-index 3d3c08e..49a0f04 100644
+index 60acd17..9625a55 100644
 --- a/applets/taskmanager/qml/ContextMenu.qml
 +++ b/applets/taskmanager/qml/ContextMenu.qml
-@@ -805,7 +805,33 @@ PlasmaExtras.Menu {
+@@ -792,7 +792,33 @@ PlasmaExtras.Menu {
                  tasks.groupDialog.visible = false;
              }
  
