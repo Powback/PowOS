@@ -11,7 +11,11 @@
 # What: after systemd-sysext merged, for every enabled extension
 #   1. stamp check — an extension built against a base package (POWOS_BASE_PKG/POWOS_BASE_VERSION in
 #      its extension-release, written by `powos dev build`) is stale once that package's version differs;
-#   2. link check  — every ELF file it ships must resolve all its libraries against the merged /usr.
+#   2. deployment check — a live hotfix of the running image (POWOS_BASE_DEPLOYMENT=<ostree commit of the
+#      booted deployment>) is stale once another deployment boots: the image update that ships the same fix
+#      (or a rollback) unmerges it, so it never shadows a later image. The rpm stamp can't do this: an image
+#      rebuilt on the same base keeps every package version;
+#   3. link check  — every ELF file it ships must resolve all its libraries against the merged /usr.
 # A failing extension is disabled (its /var/lib/extensions link removed; the built tree is kept), the
 # reason is written to /var/lib/powos/state/sysext-disabled/<name>, and sysext is refreshed once.
 # Rebuild + re-enable: powos dev build <name> && powos dev enable <name>.
@@ -34,9 +38,24 @@ release_field() {
     sed -n "s/^${key}=\"\{0,1\}\([^\"]*\)\"\{0,1\}$/\1/p" "$f" | head -1
 }
 
+# The booted deployment's ostree commit (no daemon needed, so it works this early in boot); empty when unknown.
+booted_deployment() {
+    [[ -n "${POWOS_SYSEXT_DEPLOYMENT:-}" ]] && { echo "$POWOS_SYSEXT_DEPLOYMENT"; return 0; }
+    command -v ostree >/dev/null 2>&1 || return 0
+    ostree admin status 2>/dev/null | awk '$1 == "*" { sub(/\.[0-9]+$/, "", $3); print $3; exit }'
+}
+
 # Reason this extension is stale, or nothing when it fits the running base.
 stale_reason() {
     local ext="$1" name="$2" pkg want have f missing
+    want="$(release_field "$ext" "$name" POWOS_BASE_DEPLOYMENT)"
+    if [[ -n "$want" ]]; then
+        have="$(booted_deployment)"
+        if [[ -n "$have" && "$have" != "$want" ]]; then
+            echo "a hotfix for deployment ${want:0:12}, booted ${have:0:12}"
+            return 0
+        fi
+    fi
     pkg="$(release_field "$ext" "$name" POWOS_BASE_PKG)"
     want="$(release_field "$ext" "$name" POWOS_BASE_VERSION)"
     if [[ -n "$pkg" && -n "$want" ]] && command -v rpm >/dev/null 2>&1; then
