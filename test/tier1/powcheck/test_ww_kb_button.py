@@ -17,10 +17,10 @@ class WwKbButton(CheckRun):
         with open(user, "w") as f:
             f.write("#!/usr/bin/env python3\nimport json,os,sys\nS=os.environ['FAKE_STATE'];s=json.load(open(S));t=open(sys.argv[1]).read()\n"
                     "if 'setsid python3 /tmp/ww-kb-probe.py' in t: s['wins']=[{'id':7,'key':'l:ww-kb-probe'}]\n"
-                    "if 'cat /tmp/wwc-kbb.out' in t and s.get('probe_out') is not None: print(s['probe_out'])\n"
+                    "if 'cat /tmp/wwc-kbb.out' in t and s.get('probe_out') is not None: print(s['probe_out']); print('<eof>')\n"
                     "if 'pkill -f ww-kb-probe.py' in t: s['probe_killed']=True\njson.dump(s,open(S,'w'))\n")
         os.chmod(user, 0o755)
-        dom = {'.webwindow[data-wwid="7"]': [{"rect": [100, 100, 600, 300], "children": {
+        dom = {'.webwindow[data-wwid="7"]': [{"rect": [100, 100, 600, 300], "dataset": {"wwid": "7"}, "children": {
             '.ww-button[aria-label="Keyboard"]': [{"rect": [500, 100, 40, 40]}]}}]}
         self.f.set(dom={"home": dom}, size0="1116x2484", **{"kb_button": True, "kb_button_rect": [500, 100, 40, 40], **state})
         return self.f.run([sys.executable, str(ROOT / "tools/phone/verify/ww-kb-button.py"), os.path.join(self.tmp, "o")],

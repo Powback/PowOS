@@ -284,16 +284,34 @@ const window = {
     }, 5);
   } },
 };
-const els = (sel, from) => ((from || st.dom[page] || {})[sel] || []).map(e => ({ textContent: e.text || "", dataset: e.dataset || {},
-  querySelectorAll: s => els(s, e.children || {}), querySelector: s => els(s, e.children || {})[0] || null,
-  getBoundingClientRect: () => { const [l, t, w, h] = e.rect || [0, 0, 0, 0]; return { left: l, top: t, width: w, height: h }; },
-  scrollIntoView() {} }));
+// One node per DOM entry (same object on every query, so contains() and === hold), its key = the selector it sits
+// under; parent links for closest(). A selector matches a key when the key's base (before '[') is the selector's and
+// every [attr] of the selector is in the key: '.webwindow' matches '.webwindow[data-wwid="7"]'.
+const nodes = new Map();
+const matches = (key, sel) => { const b = sel.split("[")[0], at = sel.slice(b.length).match(/\[[^\]]*\]/g) || [];
+  return key.split("[")[0] === b && at.every(x => key.includes(x)); };
+const node = (e, key, parent) => { if (nodes.has(e)) return nodes.get(e);
+  const n = { textContent: e.text || "", dataset: e.dataset || {}, parentElement: parent,
+    querySelectorAll: s => els(s, e.children || {}, n), querySelector: s => els(s, e.children || {}, n)[0] || null,
+    getBoundingClientRect: () => { const [l, t, w, h] = e.rect || [0, 0, 0, 0]; return { left: l, top: t, width: w, height: h }; },
+    closest: s => { for (let m = n; m; m = m.parentElement) if (matches(m._key, s)) return m; return null; },
+    contains: o => { for (let m = o; m; m = m.parentElement) if (m === n) return true; return false; },
+    scrollIntoView() {}, _key: key };
+  nodes.set(e, n); return n; };
+const els = (sel, from, parent) => ((from || st.dom[page] || {})[sel] || []).map(e => node(e, sel, parent || null));
+// elementFromPoint: the last-listed, deepest element with a rect over (x, y) - children paint over their parent.
+const elementFromPoint = (x, y, from, parent) => { let hit = null;
+  for (const [k, list] of Object.entries(from || st.dom[page] || {})) for (const e of list) {
+    const n = node(e, k, parent || null), [l, t, w, h] = e.rect || [0, 0, 0, 0];
+    const inner = elementFromPoint(x, y, e.children || {}, n);
+    if (inner) hit = inner; else if (e.rect && x >= l && x < l + w && y >= t && y < t + h) hit = n; }
+  return hit; };
 const ls = st.local[page] = st.local[page] || {};
 // requestAnimationFrame: a frame every 16 ms - focus-modes.py's CENTER reads a box once it stood still 2 frames
 // (23ae9437); without it every read was a ReferenceError and "the focus tile isn't shown".
 const ctx = { window, devicePixelRatio: 1, innerWidth: 1116, innerHeight: 2484, JSON, Promise, Math, String, Array, Object, setTimeout,
   requestAnimationFrame: f => setTimeout(() => f(Date.now()), 16),
-  document: { querySelector: s => els(s)[0] || null, querySelectorAll: s => els(s), hidden: !!st.page_hidden, visibilityState: st.page_hidden ? "hidden" : "visible" },
+  document: { querySelector: s => els(s)[0] || null, querySelectorAll: s => els(s), elementFromPoint: (x, y) => elementFromPoint(x, y), hidden: !!st.page_hidden, visibilityState: st.page_hidden ? "hidden" : "visible" },
   localStorage: { getItem: k => (k in ls ? ls[k] : null), setItem: (k, v) => { ls[k] = String(v); save(); }, removeItem: k => { delete ls[k]; save(); } },
   btoa: s => Buffer.from(s, "binary").toString("base64"), atob: s => Buffer.from(s, "base64").toString("binary") };
 Object.assign(window, ctx);
