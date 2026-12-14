@@ -58,9 +58,9 @@ kde_builddep() {
         base_src[$sname]="$sver/$srel"
     done < <(rpm -qa --qf '%{SOURCERPM}\n' | sort -u)
     # Their -devel packages require further -devel packages, so close over requires until nothing new.
-    local round new reqfiles=("$srpm")
-    for round in 1 2 3 4 5 6; do
-        reqs="$(rpm -qpR "${reqfiles[@]}" | grep -v '^rpmlib(' | sed 's/ .*//' | sort -u | paste -sd, -)"
+    local new reqfiles=("$srpm")
+    for _ in 1 2 3 4 5 6; do
+        reqs="$(rpm -qpR "${reqfiles[@]}" | { grep -v "^rpmlib(" || true; } | sed 's/ .*//' | sort -u | paste -sd, -)"
         new=()
         while read -r name arch sname; do
             [[ -n "${base_src[$sname]:-}" ]] || continue
