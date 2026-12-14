@@ -1,21 +1,24 @@
 #!/bin/sh
 # udev IMPORT{program} helper for 61-powos-hide-system-disk.rules.
+#   powos-system-fs <fs-uuid> <devnode>
 #
-# Prints UDISKS_IGNORE=1 when the device's filesystem UUID ($1) is the running
-# system's own filesystem (the one bootc mounted at /sysroot), so udisks and
-# Dolphin never offer to mount it.
+# Prints UDISKS_IGNORE=1 for a member of the running system's own filesystem
+# (the one bootc mounted at /sysroot) that the kernel does NOT report as the
+# mount source -- i.e. the second disk of a multi-device btrfs. The member that
+# IS the mount source stays visible, so Dolphin's Devices panel keeps a real
+# entry with the true size/free space.
 #
-# Why it is needed: on a multi-device btrfs (one filesystem spanning two disks)
-# udisks only sees the member findmnt reports as the mount source as mounted.
-# The other member looks unmounted, and a click on it in Dolphin mounts the
-# filesystem again. The first time, udisks honours the fstab entry, which is
-# bootc's "UUID=... / btrfs subvol=root" -- and mounts the raw btrfs root ON
-# TOP of the composefs root. Every service that sets up a mount namespace
-# afterwards (hostnamed, timedated, ...) then fails with "/etc: No such file or
-# directory". Further clicks stack more copies under /run/media.
-uuid=$1
+# Why: udisks only sees the mount-source member as mounted. The other member
+# looks unmounted, and a click on it in Dolphin mounted the filesystem again --
+# the first time via bootc's fstab entry ("UUID=... / btrfs subvol=root"), ON
+# TOP of the composefs root, which broke every namespaced service
+# (hostnamed, timedated: "/etc: No such file or directory").
+uuid=$1 dev=$2
 [ -n "$uuid" ] || exit 0
 sys=$(findmnt -rn -o UUID --target /sysroot 2>/dev/null | head -n1)
 [ -n "$sys" ] || sys=$(findmnt -rn -o UUID -t btrfs,xfs,ext4 / 2>/dev/null | head -n1)
-[ "$uuid" = "$sys" ] && echo UDISKS_IGNORE=1
+[ "$uuid" = "$sys" ] || exit 0
+# The mounted member: leave it visible.
+[ -n "$dev" ] && findmnt -rn -o SOURCE 2>/dev/null | sed 's/\[.*//' | grep -qx "$dev" && exit 0
+echo UDISKS_IGNORE=1
 exit 0
