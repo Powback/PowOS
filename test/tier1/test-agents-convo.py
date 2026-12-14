@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Tier-1 tests for powos-agentsd's conversation (convo_of): an agent's transcript JSONL folded into the chat's items
 (the Agents view's agent page draws them with PowOS AI's chat) - user turns with pasted blocks apart, system reminders /
-task notifications / tool results / thinking / sidechains hidden, tool calls as whitelisted hints with ok from their
-result - and the spool path: the hook's transcript_path read on each batch, a new turn in it showing up in
+task notifications / thinking / sidechains hidden, tool calls with their title, input and output (secrets cut) and ok
+from their result - and the spool path: the hook's transcript_path read on each batch, a new turn in it showing up in
 events/<agent>.json's "convo" and the mirror bundle. Hermetic: temp dirs only."""
 import importlib.machinery
 import importlib.util
@@ -84,9 +84,21 @@ class ConvoTest(unittest.TestCase):
         self.assertEqual(c[1]["text"], "Looking at **the dock**.")
         self.assertEqual([(i["name"], i["hint"], i["ok"]) for i in c[2:5]],
                          [("Read", "dock.tsx", True), ("Bash", "Run the tests", False), ("Edit", "dock.tsx", None)])
+        # Each step's full data (the user, 2026-12-14): its title, what it was given, what it returned.
+        self.assertEqual([(i.get("title"), i.get("input"), i.get("out")) for i in c[2:5]],
+                         [("Read dock.tsx", "/src/ui/dock.tsx", "lots of output"), ("Run the tests", "npm test", "lots of output"),
+                          ("Edit dock.tsx", "/src/ui/dock.tsx\n\n- x\n+ y", None)])
         blob = json.dumps(c)
-        for never in ("secret thoughts", "lots of output", "be good", "task-notification", "<pasted", "side", "old_string"):
+        for never in ("secret thoughts", "be good", "task-notification", "<pasted", "side", "old_string"):
             self.assertNotIn(never, blob)
+
+    def test_step_secrets_cut_and_capped(self):
+        step = D.step_of("Bash", {"command": "curl -H 'Authorization: Bearer abcdefghijklmnop' x" + "y" * 9000})
+        self.assertNotIn("abcdefghijklmnop", step["input"])
+        self.assertTrue(step["input"].endswith("…"))
+        self.assertNotIn("title", step)
+        self.assertEqual(D.step_of("mcp__x__frob", {"a": 1}), {"input": '{\n "a": 1\n}'})
+        self.assertEqual(D.short({"kind": "tool", "out": "z" * 50}, 10)["out"], "z" * 9 + "…")
 
     def test_tail_and_limit(self):
         self.write([user(f"ask {i}") for i in range(200)])

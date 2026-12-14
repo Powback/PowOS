@@ -26,8 +26,9 @@ HACK: adb is a dev channel, not a transport; real fix = Phase 2 (the phone subsc
 Never stored (§3): tool inputs or outputs, file contents, env, tokens. Hints come from a fixed whitelist and strings
 that look like secrets are cut. The one exception is an agent's conversation (convo_of, the user's ask 11-01 17:10 "show
 the chat properly"): what the user and the agent SAID - the session's transcript (the hook payload's transcript_path),
-its last CONVO_ITEMS items, text only, secrets cut - written beside its events (events/<agent>.json "convo") and in the
-mirror. Tool calls in it are the same whitelisted hints as the ring's, never their input or output.
+its last CONVO_ITEMS items, secrets cut - written beside its events (events/<agent>.json "convo") and in the mirror.
+Since 2026-12-14 (the user: "it shows like full data") its tool calls carry their title, input and output too (step_of,
+capped at CONVO_STEP_CHARS, the mirror's at MIRROR_CONVO_CHARS); the event ring stays whitelisted hints only.
 """
 
 import fcntl
@@ -272,6 +273,9 @@ def _fold_line(r, out, tools):
             it = tools.get(b.get("tool_use_id"))
             if it is not None:
                 it["ok"] = not b.get("is_error")
+                out = _step_text(b.get("content"))
+                if out:
+                    it["out"] = out
         elif kind == "assistant" and t == "text":
             text = scrub(str(b.get("text") or "")).strip()
             if text:
@@ -279,15 +283,76 @@ def _fold_line(r, out, tools):
         elif kind == "assistant" and t == "tool_use":
             name = str(b.get("name") or "")
             it = {"kind": "tool", "name": name, "hint": hint_of(name, b.get("input")), "ok": None}
+            it.update(step_of(name, b.get("input")))
             tools[b.get("id")] = it
             out.append(it)
 
 
+# A step as the chat shows it (the user, 2026-12-14: "instead of just ran a command it shows the title you give it"):
+# its title (the call's own description, else what it touches), its input, its output - secrets cut, each capped. The
+# same shape manager.py's tool_use/tool_result give PowOS AI's chat (tool_title/tool_input there).
+CONVO_STEP_CHARS = 4000
+
+
+def _step_text(v, n=CONVO_STEP_CHARS):
+    if isinstance(v, list):
+        v = "\n".join(str(c.get("text") or "") for c in v if isinstance(c, dict))
+    v = scrub(str(v or "")).strip("\n")
+    return v if len(v) <= n else v[:n] + "\n…"
+
+
+def _edit_lines(e):
+    old = ["- " + x for x in str(e.get("old_string") or "").splitlines()]
+    return "\n".join(old + ["+ " + x for x in str(e.get("new_string") or "").splitlines()])
+
+
+def _step_input(tool, inp):
+    path = str(inp.get("file_path") or inp.get("notebook_path") or "")
+    if tool == "Bash":
+        return str(inp.get("command") or "")
+    if tool in ("Edit", "MultiEdit"):
+        edits = inp.get("edits") if isinstance(inp.get("edits"), list) else [inp]
+        return path + "\n\n" + "\n\n".join(_edit_lines(e) for e in edits if isinstance(e, dict))
+    if tool == "Write":
+        return path + "\n\n" + str(inp.get("content") or "")
+    if path:
+        return path
+    if tool in ("Grep", "Glob"):
+        return str(inp.get("pattern") or "") + (f"\nin {inp['path']}" if inp.get("path") else "")
+    for k in ("prompt", "message", "body", "url", "query", "command"):
+        if isinstance(inp.get(k), str) and inp[k].strip():
+            return inp[k]
+    rest = {k: v for k, v in inp.items() if k != "description"}
+    return json.dumps(rest, ensure_ascii=False, indent=1) if rest else ""
+
+
+_STEP_VERB = {"Read": "Read", "NotebookRead": "Read", "Write": "Write", "Edit": "Edit", "MultiEdit": "Edit",
+              "NotebookEdit": "Edit", "Grep": "Search for", "Glob": "Find", "WebSearch": "Search the web for"}
+
+
+def _step_title(tool, inp):
+    d = inp.get("description")
+    if isinstance(d, str) and d.strip():
+        return clean(d, 120)
+    what = os.path.basename(str(inp.get("file_path") or inp.get("notebook_path") or ""))
+    what = what or str(inp.get("pattern") or inp.get("query") or "")
+    verb = _STEP_VERB.get(tool)
+    return clean(f"{verb} {what}", 120) if verb and what else ""
+
+
+def step_of(tool, inp):
+    """{"title", "input"} of a call (each left out when empty); never an id or a bare tool name as the title."""
+    inp = inp if isinstance(inp, dict) else {}
+    step = {"title": _step_title(tool, inp), "input": _step_text(_step_input(tool, inp))}
+    return {k: v for k, v in step.items() if v.strip()}
+
+
 def convo_of(path, n=CONVO_ITEMS):
     """The session's conversation, the last [n] items, from its transcript's tail: [{"kind": "user", "text", "pasted"?},
-    {"kind": "assistant", "text"}, {"kind": "tool", "name", "hint", "ok"}] - the chat's own items (shell types.ts
-    ChatItem), so the Agents view draws it with PowOS AI's chat. Thinking, tool inputs and outputs, system reminders and
-    subagents' sidechains are never in it. None when there's no transcript to read."""
+    {"kind": "assistant", "text"}, {"kind": "tool", "name", "hint", "ok", "title"?, "input"?, "out"?}] - the chat's own
+    items (shell types.ts ChatItem), so the Agents view draws it with PowOS AI's chat, each step with its title, input and
+    output (step_of; secrets cut, capped). Thinking, system reminders and subagents' sidechains are never in it. None
+    when there's no transcript to read."""
     try:
         with open(path, "rb") as f:
             f.seek(0, os.SEEK_END)
@@ -986,6 +1051,9 @@ def short(item, n):
         out["text"] = out["text"][: n - 1] + "…"
     if out.get("pasted"):
         out["pasted"] = [p[:n] for p in out["pasted"]]
+    for k in ("input", "out"):
+        if isinstance(out.get(k), str) and len(out[k]) > n:
+            out[k] = out[k][: n - 1] + "…"
     return out
 
 
