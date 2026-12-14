@@ -113,6 +113,122 @@ HANDOFF_ITEMS = 8
 HANDOFF_CHARS = 3000
 
 
+# ---- a step as the chats show it ------------------------------------------------------------------------------------
+# tool_use carries the step's title and its input, tool_result its output (the user, 2026-12-14: "instead of just ran
+# a command it shows the title you give it, data is there we just not using it"). The title is the call's own
+# description (a Bash call's "Check failed units"), else one made from what it touches ("Read rich.tsx") - never a
+# bare internal tool name or an id; "" when there's nothing better (a chat then says what kind of step it was).
+TOOL_IO_MAX = 8000
+_ID_LIKE = re.compile(r"^(?:[0-9a-f]{7,}|[0-9a-f-]{20,})$", re.I)
+
+
+def _short(s, n=80):
+    s = " ".join(str(s or "").split())
+    return s if len(s) <= n else s[: n - 1] + "…"
+
+
+def _capped(s, n=TOOL_IO_MAX):
+    s = str(s or "").strip("\n")
+    return s if len(s) <= n else s[:n] + "\n…"
+
+
+def _file_of(inp):
+    return str(inp.get("file_path") or inp.get("notebook_path") or inp.get("path") or "")
+
+
+def _named(verb, what):
+    return f"{verb} {what}" if what else ""
+
+
+def _to_whom(inp):
+    to = _short(inp.get("to") or inp.get("recipient") or "", 40)
+    return "Message " + to if to and not _ID_LIKE.match(to) else "Message an agent"
+
+
+def _host_of(url):
+    from urllib.parse import urlparse
+    try:
+        return urlparse(str(url)).netloc
+    except ValueError:
+        return ""
+
+
+_TITLES = {
+    "Read": lambda i: _named("Read", os.path.basename(_file_of(i))),
+    "Write": lambda i: _named("Write", os.path.basename(_file_of(i))),
+    "Edit": lambda i: _named("Edit", os.path.basename(_file_of(i))),
+    "MultiEdit": lambda i: _named("Edit", os.path.basename(_file_of(i))),
+    "NotebookEdit": lambda i: _named("Edit", os.path.basename(_file_of(i))),
+    "Grep": lambda i: _named("Search for", _short(i.get("pattern"), 60)),
+    "Glob": lambda i: _named("Find", _short(i.get("pattern"), 60)),
+    "WebFetch": lambda i: _named("Read", _host_of(i.get("url"))),
+    "WebSearch": lambda i: _named("Search the web for", _short(i.get("query"), 60)),
+    "SendMessage": _to_whom,
+    "send_message": _to_whom,
+    "TodoWrite": lambda i: "Update the plan",
+}
+
+
+def tool_title(name, inp):
+    """What a step is called: its own description, else one made from what it touches, else ""."""
+    inp = inp if isinstance(inp, dict) else {}
+    d = inp.get("description")
+    if isinstance(d, str) and d.strip():
+        return _short(d, 120)
+    make = _TITLES.get(str(name).rsplit("__", 1)[-1])
+    t = make(inp) if make else ""
+    for k in ("title", "subject", "summary", "query"):
+        if not t and isinstance(inp.get(k), str):
+            t = inp[k]
+    return _short(t, 120)
+
+
+def _edit_lines(old, new):
+    return "\n".join(["- " + x for x in str(old or "").splitlines()] + ["+ " + x for x in str(new or "").splitlines()])
+
+
+def _edit_input(inp):
+    edits = inp.get("edits") if isinstance(inp.get("edits"), list) else [inp]
+    body = "\n\n".join(_edit_lines(e.get("old_string"), e.get("new_string")) for e in edits if isinstance(e, dict))
+    return _file_of(inp) + ("\n\n" + body if body.strip() else "")
+
+
+def _search_input(inp):
+    where = inp.get("path") or ""
+    glob = inp.get("glob") or inp.get("type") or ""
+    return str(inp.get("pattern") or "") + (f"\nin {where}" if where else "") + (f"\nfiles {glob}" if glob else "")
+
+
+_INPUTS = {
+    "Bash": lambda i: str(i.get("command") or ""),
+    "Read": _file_of,
+    "Write": lambda i: _file_of(i) + "\n\n" + str(i.get("content") or ""),
+    "Edit": _edit_input,
+    "MultiEdit": _edit_input,
+    "NotebookEdit": lambda i: _file_of(i) + "\n\n" + str(i.get("new_source") or ""),
+    "Grep": _search_input,
+    "Glob": _search_input,
+    "WebFetch": lambda i: str(i.get("url") or "") + ("\n\n" + str(i["prompt"]) if i.get("prompt") else ""),
+    "WebSearch": lambda i: str(i.get("query") or ""),
+    "Agent": lambda i: str(i.get("prompt") or ""),
+    "Task": lambda i: str(i.get("prompt") or ""),
+}
+
+
+def tool_input(name, inp):
+    """What a step was given, whole (lines kept, capped at TOOL_IO_MAX): Bash's command, a file tool's path (an edit's
+    lines, a write's content under it), a search's pattern, an agent's prompt; else its arguments as JSON."""
+    inp = inp if isinstance(inp, dict) else {}
+    make = _INPUTS.get(str(name).rsplit("__", 1)[-1])
+    if make:
+        return _capped(make(inp))
+    for k in ("command", "message", "body", "prompt", "text", "url"):
+        if isinstance(inp.get(k), str) and inp[k].strip():
+            return _capped(inp[k])
+    rest = {k: v for k, v in inp.items() if k != "description"}
+    return _capped(json.dumps(rest, ensure_ascii=False, indent=1)) if rest else ""
+
+
 def _ctx_tokens(usage):
     if not isinstance(usage, dict):
         return 0
@@ -320,7 +436,8 @@ class Manager:
             print(BOLD(CYAN("\nmanager")) + DIM(" ▸ ") + ev["text"].strip())
         elif k == "tool_use":
             hint = ev.get("hint", "")
-            print(YELLOW(f"\n  ⚙ {ev['name']}") + (DIM(f"  {hint}") if hint else ""))
+            title = ev.get("title") or ev["name"]
+            print(YELLOW(f"\n  ⚙ {title}") + (DIM(f"  {hint}") if hint else ""))
         elif k == "tool_result":
             tag = DIM("  ↳ ") + (GREEN("ok") if ev.get("ok") else RED("err"))
             print(tag + DIM(f"  {ev.get('text','')}"))
@@ -466,15 +583,19 @@ class Manager:
                     self._emit({"kind": "assistant", "text": b["text"].strip()})
                 elif b.get("type") == "tool_use":
                     inp = b.get("input", {}) or {}
-                    self._emit({"kind": "tool_use", "name": b.get("name", "?"),
-                                "hint": self._tool_hint(inp)})
+                    name = b.get("name", "?")
+                    use = {"kind": "tool_use", "name": name, "hint": self._tool_hint(inp),
+                           "title": tool_title(name, inp), "input": tool_input(name, inp), "id": b.get("id") or ""}
+                    if ev.get("parent_tool_use_id"):   # a subagent's own step, inside the Agent call that started it
+                        use["sub"] = True
+                    self._emit(use)
                     shown = self._rich_block(b.get("name", ""), inp)
                     if shown:
                         self._emit({"kind": "assistant", "text": shown})
         elif t == "user":
             for b in ev["message"].get("content", []):
                 if b.get("type") == "tool_result":
-                    self._emit({"kind": "tool_result",
+                    self._emit({"kind": "tool_result", "id": b.get("tool_use_id") or "",
                                 "ok": not b.get("is_error"),
                                 "text": self._result_text(b.get("content", "")),
                                 "out": self._result_out(b.get("content", ""))})
@@ -592,7 +713,7 @@ class Manager:
         return None
 
     @staticmethod
-    def _result_out(content, limit=2000):
+    def _result_out(content, limit=TOOL_IO_MAX):
         """A tool's output as a chat shows it expanded: lines kept, the head of it."""
         if isinstance(content, list):
             content = "\n".join(c.get("text", "") for c in content if isinstance(c, dict))

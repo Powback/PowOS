@@ -454,7 +454,46 @@ class RichBlockTests(unittest.TestCase):
 
     def test_result_out_keeps_lines(self):
         self.assertEqual(self.M._result_out([{"type": "text", "text": "a\nb"}]), "a\nb")
-        self.assertTrue(self.M._result_out("x" * 3000).endswith("…"))
+        self.assertTrue(self.M._result_out("x" * 9000).endswith("…"))
+
+    def test_result_out_holds_a_screenful(self):
+        self.assertEqual(len(self.M._result_out("x" * 5000)), 5000)
+
+
+class ToolStepTests(unittest.TestCase):
+    """tool_use's title + input: what the chats show for a step (the user, 2026-12-14: "instead of just ran a command
+    it shows the title you give it")."""
+
+    @classmethod
+    def setUpClass(cls):
+        RichBlockTests.setUpClass.__func__(cls)
+        cls.mod = cls.m
+
+    def test_the_calls_own_description_is_the_title(self):
+        self.assertEqual(self.mod.tool_title("Bash", {"command": "systemctl --failed", "description": "Check failed units"}),
+                         "Check failed units")
+        self.assertEqual(self.mod.tool_input("Bash", {"command": "a\nb | c", "description": "x"}), "a\nb | c")
+
+    def test_tools_without_one_are_named_by_what_they_touch(self):
+        t, i = self.mod.tool_title, self.mod.tool_input
+        self.assertEqual(t("Read", {"file_path": "/s/shell/ui/rich.tsx"}), "Read rich.tsx")
+        self.assertEqual(i("Read", {"file_path": "/s/shell/ui/rich.tsx"}), "/s/shell/ui/rich.tsx")
+        self.assertEqual(t("Grep", {"pattern": "tool_use"}), "Search for tool_use")
+        self.assertEqual(i("Grep", {"pattern": "tool_use", "path": "lib"}), "tool_use\nin lib")
+        self.assertEqual(i("Edit", {"file_path": "/a.py", "old_string": "x", "new_string": "y"}), "/a.py\n\n- x\n+ y")
+        self.assertEqual(t("Agent", {"description": "Map the chat", "prompt": "long"}), "Map the chat")
+        self.assertEqual(i("Agent", {"description": "Map the chat", "prompt": "long"}), "long")
+
+    def test_never_an_id_or_a_bare_tool_name(self):
+        self.assertEqual(self.mod.tool_title("SendMessage", {"to": "a06c1853f00d", "message": "hi"}), "Message an agent")
+        self.assertEqual(self.mod.tool_title("mcp__x__frob", {"a": 1}), "")
+        self.assertEqual(self.mod.tool_input("mcp__x__frob", {"a": 1, "description": "d"}), '{\n "a": 1\n}')
+
+    def test_input_is_capped(self):
+        out = self.mod.tool_input("Bash", {"command": "x" * 20000})
+        self.assertEqual(len(out), self.mod.TOOL_IO_MAX + 2)
+        self.assertTrue(out.endswith("…"))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
