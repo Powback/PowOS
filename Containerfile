@@ -86,6 +86,9 @@ COPY desktop/autostart/                   /etc/xdg/autostart/
 COPY desktop/welcome/powos-install.desktop /usr/share/applications/powos-install.desktop
 # "PS5" in the launcher: Remote Play through chiaki-ng, installed on first open (docs/PS-REMOTE.md).
 COPY desktop/apps/powos-ps5.desktop      /usr/share/applications/powos-ps5.desktop
+# Hide the system's own filesystem from udisks/Dolphin on every disk it spans: a
+# Dolphin click on a 2nd btrfs member mounted the raw root over / (helper: lib/udev/).
+COPY config/udev/61-powos-hide-system-disk.rules /usr/lib/udev/rules.d/61-powos-hide-system-disk.rules
 COPY config/kde/powermanagementprofilesrc /etc/xdg/powermanagementprofilesrc
 COPY config/kde/kglobalshortcutsrc        /etc/xdg/kglobalshortcutsrc
 # One Plasma session per user: a second greeter login switches to the running one.

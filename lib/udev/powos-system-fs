@@ -1,0 +1,21 @@
+#!/bin/sh
+# udev IMPORT{program} helper for 61-powos-hide-system-disk.rules.
+#
+# Prints UDISKS_IGNORE=1 when the device's filesystem UUID ($1) is the running
+# system's own filesystem (the one bootc mounted at /sysroot), so udisks and
+# Dolphin never offer to mount it.
+#
+# Why it is needed: on a multi-device btrfs (one filesystem spanning two disks)
+# udisks only sees the member findmnt reports as the mount source as mounted.
+# The other member looks unmounted, and a click on it in Dolphin mounts the
+# filesystem again. The first time, udisks honours the fstab entry, which is
+# bootc's "UUID=... / btrfs subvol=root" -- and mounts the raw btrfs root ON
+# TOP of the composefs root. Every service that sets up a mount namespace
+# afterwards (hostnamed, timedated, ...) then fails with "/etc: No such file or
+# directory". Further clicks stack more copies under /run/media.
+uuid=$1
+[ -n "$uuid" ] || exit 0
+sys=$(findmnt -rn -o UUID --target /sysroot 2>/dev/null | head -n1)
+[ -n "$sys" ] || sys=$(findmnt -rn -o UUID -t btrfs,xfs,ext4 / 2>/dev/null | head -n1)
+[ "$uuid" = "$sys" ] && echo UDISKS_IGNORE=1
+exit 0

@@ -1,0 +1,5 @@
+# Hide the running system's own filesystem from udisks (and so from Dolphin's
+# Devices panel), on EVERY disk it spans. See /usr/lib/powos/udev/powos-system-fs
+# for why: mounting a second member of the system btrfs from Dolphin stacked the
+# raw btrfs root over the composefs root and broke namespaced services.
+SUBSYSTEM=="block", ACTION!="remove", ENV{ID_FS_UUID}=="?*", IMPORT{program}="/usr/lib/powos/udev/powos-system-fs $env{ID_FS_UUID}"
