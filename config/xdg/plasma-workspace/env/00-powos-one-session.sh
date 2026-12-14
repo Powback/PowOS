@@ -10,6 +10,7 @@
 # this one. Sourced by startplasma-wayland before KWin, so nothing of this session
 # has started yet.
 [ -n "$XDG_SESSION_ID" ] || return 0 2>/dev/null || exit 0
+# shellcheck disable=SC2154 # S_Type/S_Desktop/S_Seat/S_State are assigned by the loop's eval
 for s in $(loginctl list-sessions --no-legend 2>/dev/null | awk -v me="$XDG_SESSION_ID" -v u="$(id -un)" '$3==u && $1!=me {print $1}'); do
     eval "$(loginctl show-session "$s" -p Type -p State -p Desktop -p Seat 2>/dev/null | sed 's/^/S_/')"
     [ "$S_Type" = wayland ] && [ "$S_Desktop" = KDE ] && [ "$S_Seat" = seat0 ] || continue
