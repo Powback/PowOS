@@ -7,15 +7,11 @@ import json, statistics as st, sys
 
 
 def judge(d, emu=False):
-    s, main = d.get("summary") or {}, d.get("main")
+    s = d.get("summary") or {}
     dur = s.get("durationMs", 0)
-    dt = (main or d).get("frameDeltas") or []
-    t = [] if main else d.get("frameTimes") or []
-    if len(t) != len(dt):  # home's frames carry no times: their own sum
-        t, at = [], 0
-        for x in dt:
-            at += x
-            t.append(at)
+    # The bar's own loop: a frame every vsync all through a recording. Not d["main"]: an idle home draws nothing (3 frames
+    # in 2 min on the emulator, 12-23), so its frames can't say whether the screen got slower.
+    t, dt = d.get("frameTimes") or [], d.get("frameDeltas") or []
     by = {}
     for a, x in zip(t, dt):
         by.setdefault(int(a // 10000) * 10, []).append(x)
