@@ -28,11 +28,23 @@ code=$(( $(date +%s) / 60 ))
 export VERSION_CODE=$code VERSION_NAME=$(date +%Y.%m.%d-%H%M)
 echo "apk-job: building on $JOB_CTX (version code $code)"
 # `up`, not `run`: the service's container stays after it exits, so `compose cp` can take the APK out of it.
-set +e
-job_dc up --no-deps --no-log-prefix --abort-on-container-exit --exit-code-from apk apk < /dev/null 2>&1 |
-  grep -v -E '^ *(Container|Network|Volume|Attaching|apk-1 exited)|level=warning msg="volume'
-rc=${PIPESTATUS[0]}
-set -e
+# Detached and asked every 5 s on a fresh connection, not attached: `up` attached missed the container's end when its ssh
+# stream stalled and hung for good after a good build (12-23, 06:37, no APK reached the phone until it was killed).
+job_dc up -d --no-deps apk < /dev/null > /dev/null 2>&1 || { echo "apk-job: the build did not start on $JOB_CTX" >&2; exit 1; }
+cid=$(job_dc ps -aq apk)
+[ -n "$cid" ] || { echo "apk-job: no build container on $JOB_CTX" >&2; exit 1; }
+lost=0 rc=''
+while [ -z "$rc" ]; do
+  sleep 5
+  if st=$(job_docker inspect -f '{{.State.Status}} {{.State.ExitCode}}' "$cid" 2>/dev/null); then
+    lost=0
+    case $st in exited*|dead*) rc=${st##* } ;; esac
+  else
+    lost=$((lost + 1))
+    [ $lost -lt 60 ] || { echo "apk-job: $JOB_CTX did not answer for 5 min during the build" >&2; exit 1; }
+  fi
+done
+job_docker logs "$cid" 2>&1 || true
 [ "$rc" = 0 ] || { echo "apk-job: the build failed on $JOB_CTX (exit $rc)" >&2; exit 1; }
 tb=$(date +%s)
 rm -f "$OUT/.powos-unsigned.apk"
