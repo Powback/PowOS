@@ -205,6 +205,29 @@ check "wrapper sets STEAM_COMPAT_DATA_PATH" 'grep -q STEAM_COMPAT_DATA_PATH "$VU
 check "wrapper passes -gamepath"       'grep -q -- "-gamepath" "$VU_WRAPPER"'
 check "wrapper handles dev branch"     'grep -q -- "-updateBranch dev" "$VU_WRAPPER"'
 
+_ARM="$TMP/common/Proton ARM"; mkdir -p "$_ARM/files/lib/wine/aarch64-windows"
+printf '#!/bin/bash\n' > "$_ARM/proton"; chmod +x "$_ARM/proton"
+_play() { _arch="$1"; (uname() { echo "$_arch"; }; VU_STEAM_COMMON="$TMP/common" vu_play_proton); }
+check "ARM runs the client on ARM64 Proton" '[[ "$(_play aarch64)" == "$_ARM/proton" ]]'
+check "x86 keeps GE-Proton"            '[[ "$(_play x86_64)" == *GE-Proton*/proton ]]'
+rm -rf "$_ARM"
+check "ARM without it falls back to GE" '[[ "$(_play aarch64)" == *GE-Proton*/proton ]]'
+check "prefix=/path is used as is"     '[[ "$(VU_STEAM_PREFIX=/my/pfx; vu_apply_prefix_choice >/dev/null; echo "$VU_PREFIX")" == /my/pfx ]]'
+
+# An installed client is replaced when VU's zip changed (an old one can crash before it updates itself).
+_fetch() { ( VU_CLIENT_DIR="$TMP/fc"; _t="$1"; vu_zip_tag() { echo "$_t"; }
+    pgrep() { [[ "${_RUN:-0}" == 1 ]]; }; command() { return 0; }
+    curl() { : > "${@: -1}"; }; unzip() { [[ "$1" == -tq ]] || { echo got >> "$TMP/fc.log"; touch "$TMP/fc/vu.exe"; }; }
+    vu_fetch_client >/dev/null 2>&1 ); }
+rm -rf "$TMP/fc" "$TMP/fc.log"; _fetch A
+check "fresh client is fetched, tag kept" '[[ "$(wc -l < "$TMP/fc.log")" -eq 1 && "$(cat "$TMP/fc/.powos-zip")" == A ]]'
+_fetch A; _fetch ""
+check "same zip or offline: kept"      '[[ "$(wc -l < "$TMP/fc.log")" -eq 1 ]]'
+_RUN=1 _fetch B
+check "a running client is not replaced" '[[ "$(wc -l < "$TMP/fc.log")" -eq 1 ]]'
+_fetch B
+check "a newer zip replaces the client" '[[ "$(wc -l < "$TMP/fc.log")" -eq 2 && "$(cat "$TMP/fc/.powos-zip")" == B ]]'
+
 vu_write_desktop >/dev/null 2>&1
 check "desktop entry written"          '[[ -f "$VU_DESKTOP" ]]'
 check "desktop Exec resolves via play" 'grep -qx "Exec=powos mods vu play" "$VU_DESKTOP"'
@@ -269,6 +292,7 @@ export VU_ACTIVATE_LOG="$TMP/vu/logs/activate.log" VU_EA_WAIT=40
 _SPFX="$_SL/compatdata/1238820/pfx"
 _EA="$_SPFX/drive_c/Program Files/Electronic Arts/EA Desktop/13.1.0/EA Desktop/EADesktop.exe"
 mkdir -p "$(dirname "$_EA")"; touch "$_EA"
+mkdir -p "$(dirname "$_EA")/zz/compatibility32"; touch "$(dirname "$_EA")/zz/compatibility32/EADesktop.exe"   # the stub
 rm -f "$VU_CONF"; vu_conf_set gamepath "$_SL/common/Battlefield 3"
 _REAL_LSX_UP="$(declare -f vu_lsx_up)"
 vu_lsx_up() { command sleep 0.1; [[ -f "$MOCK_DIR/ea.started" || "${MOCK_EA_RUNNING:-0}" == 1 ]]; }

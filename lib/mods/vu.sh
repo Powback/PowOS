@@ -141,6 +141,19 @@ vu_wine() {
     [[ -n "$d" && -x "$d/files/bin/wine" ]] && printf '%s' "$d/files/bin/wine"
 }
 
+# The Proton that RUNS the client. On ARM that is Valve's ARM64 Proton (found by what it is: an aarch64 Wine), which
+# only emulates the game itself; GE-Proton there means a whole x86 Wine under FEX. Elsewhere GE-Proton.
+vu_play_proton() {
+    local w
+    if [[ "$(uname -m)" == aarch64 ]]; then
+        for w in "${VU_STEAM_COMMON:-$HOME/.local/share/Steam/steamapps/common}"/*/files/lib/wine/aarch64-windows; do
+            [[ -d "$w" && -x "${w%/files/lib/wine/aarch64-windows}/proton" ]] || continue
+            printf '%s/proton' "${w%/files/lib/wine/aarch64-windows}"; return 0
+        done
+    fi
+    vu_proton
+}
+
 vu_wineprefix() { printf '%s' "$VU_PREFIX/pfx"; }
 
 # ── Prefix choice: VU's own prefix vs BF3's Steam prefix (vu-proton style) ─────
@@ -179,6 +192,7 @@ vu_steam_prefix() {
 vu_apply_prefix_choice() {
     local mode="${VU_STEAM_PREFIX:-$(vu_conf_get prefix 2>/dev/null || true)}"
     case "$mode" in
+        /*) VU_PREFIX="$mode" ;;          # vu.conf prefix=/path: a prefix of the user's choice
         steam|1)
             local sp; sp="$(vu_steam_prefix 2>/dev/null || true)"
             if [[ -n "$sp" ]]; then
@@ -308,10 +322,24 @@ vu_status_cmd() {
 
 # ── Install ───────────────────────────────────────────────────────────────────
 
+# What identifies the current vu.zip (its ETag); empty when offline.
+vu_zip_tag() {
+    curl -fsSIL --max-time 10 "$VU_ZIP_URL" 2>/dev/null | tr -d '\r' | sed -n 's/^[Ee][Tt][Aa][Gg]: *//p' | tail -1
+}
+
 vu_fetch_client() {
+    # VU updates itself, but only once it starts: a client a few months old can crash before that (the August build on
+    # the phone, 12-23). So an existing client is replaced when VU's zip changed since the one it came from.
+    local tag have p; tag="$(vu_zip_tag)"; have="$(cat "$VU_CLIENT_DIR/.powos-zip" 2>/dev/null || true)"
     if vu_installed; then
-        pok "VU client already present at $VU_CLIENT_DIR."
-        return 0
+        if [[ -z "$tag" || "$tag" == "$have" || "$(vu_conf_get branch 2>/dev/null || true)" == dev ]]; then
+            pok "VU client already present at $VU_CLIENT_DIR."   # dev: the zip is prod, VU fetches dev itself
+            return 0
+        fi
+        for p in vu.exe vu.com; do
+            pgrep -x "$p" >/dev/null 2>&1 && { pwarn "A newer VU client is out; close VU and run install again."; return 0; }
+        done
+        plog "The VU client is older than the current release."
     fi
     command -v unzip >/dev/null || { perr "unzip is required."; return 1; }
 
@@ -322,9 +350,10 @@ vu_fetch_client() {
         perr "Download failed: $VU_ZIP_URL"; rm -rf "$tmp"; return 1
     fi
     plog "Extracting to $VU_CLIENT_DIR…"
-    if ! unzip -q -o "$tmp/vu.zip" -d "$VU_CLIENT_DIR"; then
+    if ! unzip -tq "$tmp/vu.zip" >/dev/null || ! unzip -q -o "$tmp/vu.zip" -d "$VU_CLIENT_DIR"; then
         perr "Extraction failed."; rm -rf "$tmp"; return 1
     fi
+    [[ -n "$tag" ]] && printf '%s\n' "$tag" > "$VU_CLIENT_DIR/.powos-zip"
     rm -rf "$tmp"
     vu_installed || { perr "vu.com/vu.exe missing after extract."; return 1; }
     pok "VU client extracted."
@@ -436,18 +465,17 @@ vu_write_wrapper() {
     mkdir -p "$(dirname "$VU_WRAPPER")"
     cat > "$VU_WRAPPER" <<EOF
 #!/bin/bash
-# powos: Venice Unleashed launcher — runs vu.exe under GE-Proton (no Bottles).
+# powos: Venice Unleashed launcher — runs vu.exe under Proton (no Bottles).
 set -uo pipefail
 VU_CLIENT_DIR="${VU_CLIENT_DIR}"
 VU_PREFIX="${VU_PREFIX}"
 VU_CONF="${VU_CONF}"
 GAMEPATH="$(vu_detect_bf3 || true)"
-COMPAT="${MODLIST_COMPAT_DIR:-$HOME/.steam/root/compatibilitytools.d}"
+PROTON="$(vu_play_proton || true)"
 EOF
     cat >> "$VU_WRAPPER" <<'EOF'
-PROTON="$(find "$COMPAT" -maxdepth 1 -type d -name 'GE-Proton*' 2>/dev/null | sort -V | tail -1)/proton"
 if [[ ! -x "$PROTON" ]]; then
-    echo "venice-unleashed: no GE-Proton in $COMPAT. Run: powos mods modlist proton" >&2
+    echo "venice-unleashed: no Proton found. Run: powos mods modlist proton" >&2
     exit 1
 fi
 
@@ -606,8 +634,10 @@ _vu_wine_env() {
 }
 
 # EADesktop.exe inside prefix $1 ("EA Desktop/<ver>/EA Desktop/EADesktop.exe"), newest version.
+# compatibility32/ holds an 89 KB stub of the same name that starts nothing.
 vu_ea_exe() {
-    find "$1/drive_c" -maxdepth 7 -type f -name EADesktop.exe -path '*EA Desktop*' 2>/dev/null | sort -V | tail -1
+    find "$1/drive_c" -maxdepth 7 -type f -name EADesktop.exe -path '*EA Desktop*' \
+        ! -path '*/compatibility32/*' 2>/dev/null | sort -V | tail -1
 }
 vu_ea_running() { pgrep -f 'EADesktop\.exe' >/dev/null 2>&1; }
 vu_lsx_up() {
@@ -752,7 +782,8 @@ vu_activate_token() {
 }
 
 vu_activate_lsx() {
-    local sp; sp="$(vu_steam_prefix 2>/dev/null || true)"
+    local sp; sp="$(vu_conf_get prefix 2>/dev/null || true)"
+    [[ "$sp" == /* ]] || sp="$(vu_steam_prefix 2>/dev/null || true)"    # the licence belongs to the prefix VU runs in
     [[ -n "$sp" && -d "$sp/pfx" ]] || {
         perr "BF3's Steam prefix was not found${sp:+ ($sp/pfx)}. Start Battlefield 3 once from Steam, then re-run."
         return 1
@@ -1683,7 +1714,9 @@ BF3 game files and an EA account that owns Battlefield 3.
 Setup:
   powos mods vu install [--gamepath DIR] [--branch prod|dev]
                         [--steam-prefix | --own-prefix]
-                                  Download the client, install GE-Proton and
+                                  Download the client (or replace an older one),
+                                    install GE-Proton (ARM: the client runs on
+                                    Steam's Proton ARM64 when it is there) and
                                     the native d3dcompiler_47, write launcher
                                     + KDE menu entry. Re-run with --gamepath
                                     to repoint at your BF3 files.
