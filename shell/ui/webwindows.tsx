@@ -3073,11 +3073,50 @@ function rootTokens(): { inset: number; surface: string } {
   return { inset: parseFloat(cs.getPropertyValue("--inset-top")) || 0, surface: cs.getPropertyValue("--color-surface").trim() };
 }
 
+/**
+ * RS11 (12-23, the kate-edge-in trace: ~42 rects and computed styles a frame, 2.5 of the main thread's 7.2 ms): through
+ * a resize drag only the dragged window changes. What the others' entries and the shared ancestors read is kept from
+ * frame to frame until something touches it ([dragTouched]: a style, class or child change on a window or around it;
+ * a transition; a scroll or viewport change; webWins, the tiles, the stacks): then read again. Null outside a drag.
+ */
+interface Kept {
+  ancestors: Map<HTMLElement, Ancestor>;
+  tokens: { inset: number; surface: string } | null;
+  entries: Map<number, { w: WebWin; e: string | null }>;
+  /** The windows' order and the slid-in bar: what an entry reads of the others ([maximisedWord]). */
+  key: string;
+}
+let dragKept: Kept | null = null;
+function dragKeep(): Kept | null {
+  if (!resizing.size || running.size) return (dragKept = null);
+  const key = `${webWins.peek().map((w) => w.id)} ${barReveal.peek()}`;
+  if (dragKept?.key !== key) dragKept = { ancestors: new Map(), tokens: null, entries: new Map(), key };
+  return dragKept;
+}
+/** [w]'s entry: a drag's kept one, unless [w] is the one dragged or changed. */
+function keptEntry(w: WebWin): string | null {
+  if (!dragKept || resizing.has(w.id)) return entry(w);
+  const k = dragKept.entries.get(w.id);
+  if (k?.w === w) return k.e;
+  const e = entry(w);
+  dragKept.entries.set(w.id, { w, e });
+  return e;
+}
+/** The document changed at [t] during a drag: a window's own part drops its entry, anything holding a window drops all. */
+function dragTouched(t: Node) {
+  if (!dragKept || !aroundWindow(t)) return;
+  const own = (t as Element).closest<HTMLElement>(".webwindow");
+  if (own) dragKept.entries.delete(Number(own.dataset.wwid));
+  else dragKept = null;
+}
+
 /** "<dpr> <n> <entries...>": every window the page shows, bottom first (DOM order = z-order). */
 export function geometry(): string {
   const parts: string[] = [];
-  ancestorsSeen = new Map();
-  tokensSeen = rootTokens();
+  const kept = dragKeep();
+  ancestorsSeen = kept?.ancestors ?? new Map();
+  tokensSeen = kept?.tokens ?? rootTokens();
+  if (kept) kept.tokens = tokensSeen;
   try {
     for (const w of webWins.value) entriesOf(w, parts);
   } finally {
@@ -3089,7 +3128,7 @@ export function geometry(): string {
 
 /** Window [w]'s entry into [parts], its stack's hidden tabs first (none: it isn't shown). */
 function entriesOf(w: WebWin, parts: string[]) {
-  const e = w.pending || hiddenTab(w.id) ? null : entry(w);
+  const e = w.pending || hiddenTab(w.id) ? null : keptEntry(w);
   if (!e) return;
   for (const t of stackOf(w.id)?.ids ?? []) if (t !== w.id) parts.push(hiddenEntry(e, t));
   parts.push(e);
@@ -3312,10 +3351,14 @@ function markDirty(e?: Event | string) {
 }
 
 new MutationObserver((records) => {
+  if (dragKept) for (const r of records) dragTouched(r.target);
   if (dirty || !winEls.length) return;
   for (const r of records) if (aroundWindow(r.target)) return markDirty(`mutation ${r.type} ${r.attributeName ?? ""} ${(r.target as Element).className}`);
 }).observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ["style", "class", "hidden", "data-z"] });
-const sizes = new ResizeObserver(() => markDirty("size"));
+const sizes = new ResizeObserver((es) => {
+  for (const e of es) dragTouched(e.target);
+  markDirty("size");
+});
 new MutationObserver(() => {
   sizes.disconnect();
   for (let i = 0; i < winEls.length; i++) sizes.observe(winEls[i]);
@@ -3333,8 +3376,8 @@ for (const type of ["transitionend", "transitioncancel", "animationend", "animat
   addEventListener(type, (e) => {
     if (e.target && running.delete(e.target)) kick();
   }, true);
-for (const type of ["resize", "scroll", "pointerup", "pointercancel"] as const) addEventListener(type, markDirty, true);
-visualViewport?.addEventListener("resize", markDirty);
+for (const type of ["resize", "scroll", "pointerup", "pointercancel"] as const) addEventListener(type, (e) => ((dragKept = null), markDirty(e)), true);
+visualViewport?.addEventListener("resize", (e) => ((dragKept = null), markDirty(e)));
 
 /**
  * Fix plan 1.5: document.getAnimations() at most once per [send] ([glueFrame], N1's off-thread check); null outside a
@@ -3414,8 +3457,7 @@ document.addEventListener("visibilitychange", () => {
   if (!document.hidden) resendNow();
 });
 webWins.subscribe(kick);
-tilings.subscribe(kick);
-stacks.subscribe(kick);
+for (const s of [tilings, stacks]) s.subscribe(() => ((dragKept = null), kick()));
 // A new port (the page reloaded or the host came back): its layers know nothing yet.
 native.subscribe((port) => {
   lastGeometry = "";

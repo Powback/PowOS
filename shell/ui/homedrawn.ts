@@ -92,7 +92,7 @@ export function watchHomeDrawn() {
   (window as unknown as { __powosHomeBlank?: () => string }).__powosHomeBlank = homeBlank;
   (window as unknown as { __powosHomeState?: () => ReturnType<typeof homeState> }).__powosHomeState = homeState;
   let prev = "", told = "", last = 0;
-  setInterval(() => {
+  const look = () => {
     const why = homeBlank(), now = performance.now();
     if (!inARow(last, now)) prev = "";
     last = now;
@@ -104,5 +104,10 @@ export function watchHomeDrawn() {
     }
     if (!why) told = "";
     prev = why;
-  }, EVERY_MS);
+  };
+  // Between a frame's layout and its paint (a new observation always reports once): from the timer itself its reads
+  // forced a layout in the middle of a drag's frame (12-23, gate ww-resize-cost RS10). No frame while hidden: home
+  // isn't judged then anyway.
+  const laid = new ResizeObserver(() => (laid.disconnect(), look()));
+  setInterval(() => laid.observe(document.documentElement), EVERY_MS);
 }

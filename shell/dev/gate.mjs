@@ -9857,6 +9857,9 @@ async function rs6Capture(r, name = "ww-resize-cost RS6", judgeOf = rs6Fails) {
   };
 }
 
+/** RS11: the reads after the frame's layout ([post], the median move; four windows): the dragged window's own only (41 before 12-23, 7 after). */
+const RS11_READS = 14;
+const rs11Fails = (post) => (post > RS11_READS ? [`RS11: ${post} rects and computed styles read a resize move after its layout (want <= ${RS11_READS}): the windows that don't change are measured again (webwindows.tsx dragKeep)`] : []);
 /** RS5's read budget: [reads] (the glass-off pass's most a move) over [RS5_READS] fails. */
 const rs5ReadFails = (reads) => (reads > RS5_READS ? [`RS5: ${reads} layout reads (rects, computed styles) in one resize move's handler and its renders (want <= ${RS5_READS}): a move reads layout again (RS9: webwindows.tsx holdLayout)`] : []);
 /**
@@ -17647,11 +17650,17 @@ try {
           // move, and the elements restyled): where a move's ms go.
           // RS10: the layout-read probe at the document's start (before the modules make their observers).
           await r.page.evaluateOnNewDocument(rs10Probe);
+          // A screen the size of the page, as the phone's: against headless Chrome's 800x600 homedrawn.ts reported home
+          // blank once, and that report's own reads were the drag's one forced layout.
+          await r.page.evaluateOnNewDocument(() => {
+            Object.defineProperty(screen, "width", { get: () => innerWidth });
+            Object.defineProperty(screen, "height", { get: () => innerHeight });
+          });
           await r.page.reload();
           await r.page.waitForFunction(() => window.__powosAlive === true, { timeout: READY_MS, polling: 50 });
           const paints = await rs6Capture(r);
           await r.page.evaluate(`window.wwResizeCostIn = ${wwResizeCostIn}; window.__rs5 = { glass: ${rs5Glass}, moves: ${rs5Moves}, glassMs: ${rs5GlassMs}, summary: ${rs5Summary} }`);
-          let reads = 0, forced = 0, glassMeasured = 0;
+          let reads = 0, forced = 0, glassMeasured = 0, post = 0;
           for (const [glass, how] of [[false, ""], [true, ""], ...(process.env.GATE_PROFILE ? [[true, "trace"]] : [])]) {
             const out = await rs5Pass(r, m, glass, how);
             if (out.error) return [`RS5: ${out.error}`];
@@ -17659,11 +17668,12 @@ try {
             // on the phone (108 layout updates a frame in the 12-01 trace) for regions a drag never sends.
             reads = Math.max(reads, out.readsMax);
             forced = Math.max(forced, out.forcedSum);
+            post = Math.max(post, out.postP50);
             glassMeasured = Math.max(glassMeasured, out.glassMeasured ?? 0);
           }
           // 11-08, before the fix: 79 layout reads a move (each window's SwapHint and Handles reading the page's rects and
           // computed styles mid-render, after the window before it wrote its style: a forced layout each); after: 11.
-          return [...rs5ReadFails(reads), ...rs10Fails(forced, glassMeasured), ...(await paints.judge())];
+          return [...rs5ReadFails(reads), ...rs10Fails(forced, glassMeasured), ...rs11Fails(post), ...(await paints.judge())];
         }),
       ),
     );
