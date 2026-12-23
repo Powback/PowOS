@@ -92,6 +92,7 @@ VU_VUICC_BIN="${VU_VUICC_BIN:-${XDG_CACHE_HOME:-$HOME/.cache}/powos/vuicc.exe}"
 
 # The phone's keyboard for VU's own text fields: tells the PowOS app when one has the focus.
 VU_TEXTFIELD_PY="${VU_TEXTFIELD_PY:-$VU_LIB_DIR/vu-textfield.py}"
+VU_APP_RUN="${VU_APP_RUN:-/run/powos-app}"  # there on a PowOS phone only
 
 # WebUI remote debugging (CDP). The client with -dwebui exposes a Chrome
 # DevTools endpoint; vu-cdp.py reads the console, evaluates JS, clicks, and
@@ -599,6 +600,9 @@ vu_write_desktop() {
     mkdir -p "$(dirname "$VU_DESKTOP")"
     local icon="applications-games"
     vu_install_icon && icon="$VU_ICON_NAME"
+    # On a PowOS phone the launcher names the window (SteamGameId=0): PowOS finds it by this and gives it its own task.
+    local wmclass=""
+    [[ -d "$VU_APP_RUN" ]] && wmclass=$'\nStartupWMClass=steam_app_0'
     cat > "$VU_DESKTOP" <<EOF
 [Desktop Entry]
 Type=Application
@@ -608,7 +612,7 @@ Exec=powos mods vu play
 Icon=$icon
 Terminal=false
 Categories=Game;ActionGame;
-Keywords=battlefield;bf3;vu;venice;
+Keywords=battlefield;bf3;vu;venice;${wmclass}
 EOF
     update-desktop-database "$(dirname "$VU_DESKTOP")" 2>/dev/null || true
     # KDE: the running window shares the generic steam_proton class — give it the

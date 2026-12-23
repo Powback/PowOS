@@ -36,7 +36,7 @@ def _split(hostport, default_port):
 def http_targets(hostport):
     host, port = _split(hostport, 8884)
     with urllib.request.urlopen("http://%s:%d/json" % (host, port), timeout=5) as r:
-        return json.load(r)
+        return json.load(r) or []  # VU answers "null" while its interface starts
 
 
 def pick_page(hostport, match=None):

@@ -50,6 +50,14 @@ class SlowStart(unittest.TestCase):
         watch = src[src.index("    def watch_child("):src.index("    def kwin(")]
         self.assertIn('finish(f"failed: exited', watch)
 
+    def test_a_proton_app_of_none_of_steams_waits_like_a_game(self):
+        # Venice Unleashed (steam_app_0): its window after ~35 s, past WAIT_S, went to the Plasma desktop (12-23).
+        with tempfile.TemporaryDirectory() as run:
+            mod = load(run)
+            self.assertIsNone(mod.STEAM_GAME.search(mod.PROTON_APP), "not a game of Steam's to resume or record")
+            self.assertEqual(mod.STEAM_GAME.search("steam_app_10").group(2), "10")
+        self.assertIn("WAIT_GAME_S if game or PROTON_APP in ids", SOURCE.read_text())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -96,7 +96,8 @@ SHOW_RETRY_MS = 500
 # KWin running this long without org.kde.KWin on our session bus: the bus restarted under it, not a KWin starting up.
 KWIN_BUS_S = 30
 STEAM_DIALOG = "Steam Dialog"  # the caption of Steam's modal dialogs (its web UI's popups)
-STEAM_GAME = re.compile(r"steam://rungameid/(\d+)|^steam_app_(\d+)$")
+STEAM_GAME = re.compile(r"steam://rungameid/(\d+)|^steam_app_([1-9]\d*)$")
+PROTON_APP = "steam_app_0"  # a Windows game its own launcher runs in Proton (VU): none of Steam's, but as slow to start
 # A dialog shown this long before it closed was a question the user answered: its time isn't the launch's.
 ASKED_S = 5
 # A nameless Steam dialog during a launch is a question only once Steam holds the launch on the user this long (held_ask):
@@ -579,7 +580,7 @@ def main():
     if game:
         ids.add(f"steam_app_{game}")
     steam_client = not game and os.path.basename(command.split()[0]) == "steam"
-    wait_s = WAIT_GAME_S if game else WAIT_STEAM_S if steam_client else WAIT_S
+    wait_s = WAIT_GAME_S if game or PROTON_APP in ids else WAIT_STEAM_S if steam_client else WAIT_S
 
     from PySide6.QtCore import ClassInfo, QCoreApplication, QObject, QTimer, Slot
     from PySide6.QtDBus import QDBus, QDBusConnection, QDBusMessage

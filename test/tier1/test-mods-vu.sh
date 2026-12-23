@@ -244,6 +244,8 @@ check "a newer zip replaces the client" '[[ "$(wc -l < "$TMP/fc.log")" -eq 2 && 
 vu_write_desktop >/dev/null 2>&1
 check "desktop entry written"          '[[ -f "$VU_DESKTOP" ]]'
 check "desktop Exec resolves via play" 'grep -qx "Exec=powos mods vu play" "$VU_DESKTOP"'
+VU_APP_RUN="$TMP" vu_write_desktop >/dev/null 2>&1
+check "phone: desktop names VU's window" 'grep -qx "StartupWMClass=steam_app_0" "$VU_DESKTOP"'
 check "desktop is a Game"              'grep -q "Categories=Game" "$VU_DESKTOP"'
 
 echo

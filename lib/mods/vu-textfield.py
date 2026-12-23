@@ -10,6 +10,7 @@ Ends with VU, removing the file. No text or values are read, only whether a fiel
 HACK: polling a debug endpoint. Real fix: VU telling Windows about its fields (CEF's OnVirtualKeyboardRequested ->
 the touch keyboard / IMM), which Wine could pass on.
 """
+import http.client
 import importlib.util
 import os
 import sys
@@ -53,7 +54,7 @@ def watch(connect, out=write, sleep=time.sleep, now=time.monotonic):
             page = page or connect()
             on = page.evaluate(FOCUSED) is True
             seen, failed = True, 0
-        except (OSError, ValueError, KeyError):
+        except (OSError, ValueError, KeyError, http.client.HTTPException):
             if page:
                 page.close()
             page, on, failed = None, False, failed + 1
