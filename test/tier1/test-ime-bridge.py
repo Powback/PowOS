@@ -62,6 +62,18 @@ spec = importlib.util.spec_from_loader("bridge", loader)
 mod = importlib.util.module_from_spec(spec)
 loader.exec_module(mod)
 
+# The focused X11 window's class, and what was typed as key presses: no real xdotool.
+focus, typed = [""], []
+
+
+def xdotool(*args):
+    if args[0] == "type":
+        typed.append(args[-1])
+        return ""
+    return focus[0]
+
+
+mod.xdotool = xdotool
 b = mod.Bridge()
 b.listen_kwin()
 assert len(subs) == 1, subs
@@ -76,3 +88,12 @@ for text in ("@", "æøå", "\"", "€😀"):
     cb(None, ":1.5", path, iface, member, Variant("(s)", (text,)))
 assert committed == [("IBusText", t) for t in ("@", "æøå", "\"", "€😀")], committed
 print("ok - X11Commit text goes to IBus's focused context as text (@, æøå, \", emoji)")
+
+assert typed == [], "an app's field gets text, never key presses"
+
+# A Proton game reads keys only (VU's login, 12-23): key presses, and IBus for what no key has.
+committed.clear()
+focus[0] = "steam_app_0"
+cb(None, ":1.5", path, iface, member, Variant("(s)", ("Pøw@2",)))
+assert typed == ["P", "w@2"] and committed == [("IBusText", "ø")], (typed, committed)
+print("ok - a game's window gets key presses, the rest as text")

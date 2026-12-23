@@ -11,6 +11,7 @@
 # character reaches the app whatever its keyboard layout (key events made from KWin's layout typed @ as " in Wine).
 #
 # Started by the session's autostart (/etc/xdg/autostart/ibus.desktop, ours). Log: $XDG_RUNTIME_DIR/powos-ime-bridge.log
+import re
 import signal
 import subprocess
 import sys
@@ -25,10 +26,29 @@ from gi.repository import Gio, GLib, IBus  # noqa: E402
 FAKE_CONTEXT = "/org/freedesktop/IBus/InputContext_1"
 # A field-to-field move is a focus-out then a focus-in: hide only after this, or the keyboard would flicker.
 BLUR_MS = 150
+# HACK: a Proton game gets what a keyboard can type as key presses. Its interface is drawn by the game (VU's web
+# interface, Frostbite's menus), which reads WM_KEYDOWN/WM_CHAR and ignores the input method messages Wine makes of an
+# IBus commit: the phone's keyboard typed nothing into VU's login (12-23). Real fix: Wine posting an XIM commit as
+# WM_CHAR to a window that doesn't handle WM_IME_COMPOSITION, as Windows' own default handling does.
+GAME_CLASS = re.compile(r"steam_app_\d+")
+TYPED = re.compile(r"[ -~]+")  # what every layout's keys have; the rest (æøå, emoji) has only IBus
 
 
 def log(*a):
     print("powos-ime-bridge:", *a, file=sys.stderr, flush=True)
+
+
+def xdotool(*args):
+    """Its output, None when it failed (not installed, no window has the focus)."""
+    try:
+        p = subprocess.run(["xdotool", *args], capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return p.stdout.strip() if p.returncode == 0 else None
+
+
+def game_focused():
+    return GAME_CLASS.fullmatch(xdotool("getactivewindow", "getwindowclassname") or "") is not None
 
 
 class Bridge:
@@ -75,8 +95,13 @@ class Bridge:
         return False
 
     def x11_commit(self, _conn, _sender, _path, _iface, _member, params):
-        if self.panel:
-            self.panel.commit_text(IBus.Text.new_from_string(params.unpack()[0]))
+        text = params.unpack()[0]
+        keys = game_focused()
+        for run in re.findall(r"[ -~]+|[^ -~]+", text) if keys else [text]:
+            if keys and TYPED.fullmatch(run) and xdotool("type", "--delay", "8", "--", run) is not None:
+                continue
+            if self.panel:
+                self.panel.commit_text(IBus.Text.new_from_string(run))
 
     def listen_kwin(self):
         self.session.signal_subscribe(
