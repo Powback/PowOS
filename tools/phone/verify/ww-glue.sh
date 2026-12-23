@@ -27,6 +27,7 @@
 set -uo pipefail
 T=$(cd "$(dirname "$0")/.." && pwd)
 . "$T/verify/ww-lib.sh"
+ww_nogame
 # KWin's log length at the start: the Steam lines below are this run's only. 11-10 (jobs 034944, 025644): "window task
 # 38 also draws override-redirect ... ww-popup-probe.py popup" read as a probe popup left drawn - it was `tail -3` of
 # the whole log, ww-popup-x11's 06:28 run (that probe had quit; its menu was gone).

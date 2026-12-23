@@ -297,6 +297,9 @@ def main():
         return p.left() or 1e9
 
     c.step("where it runs: the inner screen, home in front, nobody's game up")
+    busy = subprocess.run([os.path.join(HERE, "..", "user.sh"), os.path.join(HERE, "lib", "game-busy.sh")], capture_output=True, text=True).stdout
+    if "game: " in busy:
+        c.notnow(f"a game is running ({busy.split('game: ')[1].strip()}) - not judged")
     _, scr = p.idle()
     if "Awake" not in scr:
         c.notnow(f"screen not on ({scr}) - not judged")

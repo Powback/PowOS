@@ -10,6 +10,7 @@
 # body a picture or that icon - never the blank placeholder; the console's must be its picture (ThumbCache's blank check
 # no longer averages dark text away). Shot: $OUT/switcher.png. Never Steam, Wine or a game. Exit 0 PASS, 1 FAIL, 3 not now.
 set -uo pipefail
+# (-name too: KWin names a window by its instance, and xterm's own has a desktop entry - 12-23, both cards said XTerm.)
 # shellcheck disable=SC2034 # NAME is wwc-lib.sh's (its OUT dir)
 NAME=switcher-x11-cards; . "$(dirname "$0")/wwc-lib.sh"
 CON='Z:\home\powos\Games\VeniceUnleashed\client\vu.com'
@@ -20,11 +21,12 @@ wwc_ses "tr -d '\\000' < /usr/lib/libkwin.so.6 | grep -aq window-icons && echo y
 recents() { CDP_TIMEOUT_S=10 ev '!!document.querySelector(".recents.open")'; }
 wwc_extra() {
   [ "$(recents)" = true ] && sh_ "input keyevent KEYCODE_BACK"
-  wwc_ses "pkill -f 'xterm -class vu.com'; pkill -f 'xterm -class powos-activation'; true" >/dev/null; }
+  wwc_ses "pkill -f 'xterm -name vu.com'; pkill -f 'xterm -name powos-activation'; true" >/dev/null; }
+ww_nogame
 wwc_start
 before=$(wwids "l:")
-wwc_ses "LANG=C.UTF-8 setsid env -u WAYLAND_DISPLAY xterm -class vu.com -T '$CON' -bg black -fg grey -e bash -c 'echo Venice Unleashed client; echo Loading...; sleep 300' >/dev/null 2>&1 &" >/dev/null
-wwc_ses "LANG=C.UTF-8 setsid env -u WAYLAND_DISPLAY xterm -class powos-activation -T '$ACT' -bg '#d4d0c8' -fg black -geometry 60x8 -e bash -c 'echo Please activate your copy; sleep 300' >/dev/null 2>&1 &" >/dev/null
+wwc_ses "LANG=C.UTF-8 setsid env -u WAYLAND_DISPLAY xterm -name vu.com -class vu.com -T '$CON' -bg black -fg grey -e bash -c 'echo Venice Unleashed client; echo Loading...; sleep 300' >/dev/null 2>&1 &" >/dev/null
+wwc_ses "LANG=C.UTF-8 setsid env -u WAYLAND_DISPLAY xterm -name powos-activation -class powos-activation -T '$ACT' -bg '#d4d0c8' -fg black -geometry 60x8 -e bash -c 'echo Please activate your copy; sleep 300' >/dev/null 2>&1 &" >/dev/null
 for _ in $(seq 30); do sleep 1; n=$(comm -13 <(echo "$before" | tr ' ' '\n' | sort) <(wwids "l:" | tr ' ' '\n' | sort) | grep -c .); [ "$n" -ge 2 ] && break; done
 [ "${n:-0}" -ge 2 ] || bad "the two X11 windows didn't both become web windows in 30 s (new: ${n:-0})"
 MINE_W=$(comm -13 <(echo "$before" | tr ' ' '\n' | sort) <(wwids "l:" | tr ' ' '\n' | sort) | xargs)

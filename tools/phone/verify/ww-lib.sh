@@ -58,6 +58,8 @@ wwtop() { local ids; ids=$(printf "%s," "${@#w}")
 # (Android: state.ts launch; Linux: apps.launch) and closes only what it opened.
 # ww_us <script text>: run it in the PowOS session as the session user (user.sh), output back.
 ww_us() { local f; f=$(mktemp "${TMPDIR:-/tmp}/wwus.XXXXXX"); printf '%s\n' "$1" > "$f"; "$T/user.sh" "$f" 2>/dev/null | grep -v "file pushed" | tr -d '\r'; rm -f "$f"; }
+# ww_nogame: "not now" (rc 3, at once: the queue tries later) while a Windows game works on the phone.
+ww_nogame() { local g; g=$("$T/user.sh" "$T/verify/lib/game-busy.sh" 2>/dev/null | grep '^game: '); [ -z "$g" ] || { echo "SKIP a game is running (${g#game: }) - not now"; exit 3; }; }
 # ww_ready: home shows web windows here (unfolded, the host has the list) - else nothing a check can open.
 ww_ready() { [ "$(hcall webwindows.list "[]" "l=>'ok'")" = ok ]; }
 # ww_running <proc>: true when that process runs in the session (the user's app - never opened over, never closed).
