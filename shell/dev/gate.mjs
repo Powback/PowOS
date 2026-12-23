@@ -16883,8 +16883,10 @@ const MUST = {
  * dots moved by paint), 28 ms; now ~70 (each layer ~2 per swipe: the pages' and the bar's own changes on arrival), ~10
  * ms. Its ~10 Paint/s left are one empty Paint per move (no layer painted, ~0.3 ms): the bar's counter is a `translate`,
  * which Chrome doesn't update directly the way it does home's `transform`.
+ * glassMeasures 2: one as the swipe starts, and one when a tile of the page changes by itself meanwhile (at 1 it was
+ * flaky since 12-05; per frame, what it guards against, is ~48).
  */
-const HOME_PAINTS = { idle: 1, swipes: 15, ai: 12, aiLayers: 110, glassMeasures: 1 };
+const HOME_PAINTS = { idle: 1, swipes: 15, ai: 12, aiLayers: 110, glassMeasures: 2 };
 
 /**
  * This page's paints while [act] runs and [ms] pass: the main thread's Paint events of its frame (a devtools trace, as

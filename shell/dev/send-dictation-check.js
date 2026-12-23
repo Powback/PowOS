@@ -22,9 +22,12 @@ export async function sendDictationStart(form) {
   const mic = el.querySelector(".mic");
   const send = () => el.querySelector(".send");
   const FINAL = "how much battery is left";
+  const asked = () => (S.chat.value.items ?? []).filter((i) => i.kind === "user").map((i) => i.text.split("\n\n")[0]);
   // The assist talks when summoned (assistvoice.tsx, dev/assist-talk-check.js): this checks its dictation, so talking off
   // and the boot's talk ended (its turn lands before the count starts).
+  // Its own sentence is waited for first: talking turned off before it began let it start later, over this dictation.
   if (form === ".assist-ask") {
+    await until(() => asked().length > 0, 5000);
     const V = await importShim("./ui/assistvoice.tsx");
     V.talkMode.value = "off";
     V.stopTalk();
@@ -32,7 +35,6 @@ export async function sendDictationStart(form) {
   // The assist's summoning dictates (and sends) by itself as it opens: that one ends first.
   await wait("the summoning's dictation to end", () => !mic.classList.contains("on"), 5000);
   await sleep(400);
-  const asked = () => (S.chat.value.items ?? []).filter((i) => i.kind === "user").map((i) => i.text.split("\n\n")[0]);
   const before = asked().length;
   const sp = powos.speech;
   const orig = { start: sp.start, stop: sp.stop, capture: Element.prototype.setPointerCapture };
@@ -129,9 +131,12 @@ export async function sendTypedCheck(form, how) {
   const el = document.querySelector(`form${form}`);
   if (!el) return [`${form}: no such form`];
   const mic = el.querySelector(".mic");
+  const asked = () => (S.chat.value.items ?? []).filter((i) => i.kind === "user").map((i) => i.text.split("\n\n")[0]);
+  // The assistant listens by itself as it opens, and the mock host says a sentence: that one is asked first - under
+  // load it came after the mic was looked at, and counted as this check's (flaky since 12-05).
+  if (form === ".assist-ask") await until(() => asked().length > 0, 5000);
   await until(() => !mic.classList.contains("on"), 5000);
   await until(() => false, 400);
-  const asked = () => (S.chat.value.items ?? []).filter((i) => i.kind === "user").map((i) => i.text.split("\n\n")[0]);
   const before = asked().length;
   const field = el.querySelector("textarea");
   const TEXT = `typed ${how} question`;
