@@ -120,14 +120,18 @@ function clipHistory(call: <T = unknown>(method: string, ...args: unknown[]) => 
   return { history: () => call<Clip[]>("clipboard.history") };
 }
 
+/** The open host calls, for the boot guard's report of a start that doesn't finish: it names them (index.html). */
+function tellBootWaiting(waiting: () => string[]) {
+  const boot = (window as unknown as { __powosBoot?: { waiting?: () => string[] } }).__powosBoot;
+  if (boot) boot.waiting = waiting;
+}
+
 function native(host: NonNullable<Window["PowosHost"]>): Bridge {
   const send = host.call
     ? (id: number, method: string, args: string) => host.call!(id, method, args)
     : (id: number, method: string, args: string) => host.postMessage!(JSON.stringify([id, method, args]));
   const pending = new Map<number, [(v: any) => void, (e: Error) => void, string]>();
-  // What a start that doesn't finish waits for: the boot guard's slow report names it (index.html).
-  const boot = (window as unknown as { __powosBoot?: { waiting?: () => string[] } }).__powosBoot;
-  if (boot) boot.waiting = () => [...pending.values()].map((p) => p[2]);
+  tellBootWaiting(() => [...pending.values()].map((p) => p[2]));
   const events = new Events();
   let next = 1;
   window.__powosHost = {
