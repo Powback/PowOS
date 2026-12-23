@@ -1680,6 +1680,14 @@ input.folder-title:focus { background: var(--soft-fill); }
   transform: translateY(calc((1 - var(--r)) * -1 * (24px + min(var(--i, 0), 8) * 5px)));
   opacity: var(--r);
 }
+/*
+ * The pull's pieces on layers of their own while the shade is up (its rows while they cascade): without them each frame
+ * of a pull repainted twice the screen (12-23, gate shade-pull-cost SH4: every frame of a pull). The panel names only
+ * transform: will-change: opacity would make it the root its cards' CSS glass blurs up to.
+ */
+.notif-scrim.shown { will-change: opacity; }
+.notif-panel.shown, .notif-panel.shown > .panel-body { will-change: transform; }
+.notif-panel.riding :is(.cascade, .panel-body > .notif-bar) { will-change: transform, opacity; }
 .notif-list:has(> .notif-items > .notif-empty) .notif-items { flex: 1; justify-content: center; }
 .notif { padding: 9px 12px; touch-action: pan-y; user-select: none; flex: none; }
 .notif-head { display: flex; align-items: center; min-height: 18px; gap: 6px; font-size: var(--text-small); }

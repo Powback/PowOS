@@ -4098,9 +4098,14 @@ async function swipeHomeCostPass(r, m, how) {
  * the switcher's cards, row and dim move by the compositor - a layer that repaints its content more than four times a pass
  * ([by] layer: rs6Capture; masks and specks under 2% of the page left out) is re-rastered under the finger.
  */
-function sh3Fails(by, vw, passes) {
-  const bad = [...by].filter(([, v]) => !v.mask && v.n > 4 * passes && v.max > vw * 0.02);
-  return bad.length ? [`SH3: a swipe repaints ${bad.map(([k, v]) => `${k} ${v.n}x (max ${Math.round((v.max / vw) * 100)}% of the page)`).join(", ")} over ${passes} swipes of ${SH2_FRAMES} frames (want <= 4 each: transforms and opacity on layers of their own, shell.css .recents)`] : [];
+const sh3Fails = repaintFails("SH3: a swipe home", ".recents");
+/** A verdict for rs6Capture: [what]'s layers that repainted per frame; [css]: where their layers are declared. */
+function repaintFails(what, css) {
+  return (by, vw, passes) => {
+    const bad = [...by].filter(([, v]) => !v.mask && v.n > 4 * passes && v.max > vw * 0.02);
+    const list = bad.map(([k, v]) => `${k} ${v.n}x (max ${Math.round((v.max / vw) * 100)}% of the page)`).join(", ");
+    return bad.length ? [`${what} repaints ${list} over ${passes} passes (want <= 4 each: transforms and opacity on layers of their own, shell.css ${css})`] : [];
+  };
 }
 /** SH2's and SH3's scene, over an app and over home; GATE_PROFILE=1: also with the JS sampler the fps meter arms, and traced. */
 async function swipeHomeCostScene(r) {
@@ -4117,6 +4122,37 @@ async function swipeHomeCostScene(r) {
     else if (how !== "over home" && out.measures > 3) fails.push(`SH2: home's glass was measured ${out.measures}x in a ${SH2_FRAMES}-frame swipe home (want <= 3: home doesn't move) - ${out.kicks.join("; ")}`);
   }
   return [...fails, ...(await paints.judge())];
+}
+
+/**
+ * In the page (?mode=shade), SH4: the shade pulled down and pushed back by the host's "shade.drag" ([n] frames each
+ * way), opened, closed - what a finger on the status bar does. The repaints are counted while the finger moves.
+ */
+async function shadePullCostIn(n) {
+  const S = await window.__gw.mod("./state.ts");
+  S.notif.value = false;
+  const rest = () => new Promise((ok) => setTimeout(ok, 700));
+  const to = (q) => (window.__mockEvents.emit("shade.drag", { q }), new Promise((ok) => requestAnimationFrame(() => ok())));
+  const pull = async (mark) => {
+    for (let i = 1; i <= 3; i++) await to(i / n);
+    mark("start");
+    for (let i = 4; i <= n; i++) await to(i / n);
+    for (let i = n - 1; i > 3; i--) await to(i / n);
+    mark("end");
+    window.__mockEvents.emit("shade.settle", { open: false });
+    await rest();
+  };
+  await rest();
+  // The first pull's mounts and first paints aren't the finger's.
+  await pull(() => {});
+  await pull(window.__rs5Mark);
+  await pull(window.__rs5Mark);
+}
+/** SH4: the shade's pieces move by the compositor under the finger (sh3Fails' limit). */
+async function shadePullCostScene(r) {
+  const paints = await rs6Capture(r, "shade-pull-cost SH4", repaintFails("SH4: a shade pull", ".notif-panel"));
+  await r.page.evaluate(`(${shadePullCostIn})(45)`);
+  return paints.judge();
 }
 
 async function homeReturnCheck() {
@@ -18801,6 +18837,10 @@ try {
         return { ...r, ready: true, ms: Date.now() - r.started };
       }),
     );
+  // SH4: a shade pull moves layers, it repaints none per frame (shade-pull-cost).
+  if (process.env.SHELL_PAGES !== "0")
+    for (const [label, viewport] of [["folded", { width: 404, height: 900 }], ["unfolded", { width: 821, height: 883 }]])
+      runs.push(open(browser, `${ORIGIN}/index.html?mode=shade`, `shade-pull-cost-${label}`, viewport).then((r) => whenReady(r, () => shadePullCostScene(r))));
   // The shade's privacy row (ui/privacy.tsx) under the control center, folded and unfolded, from a mocked AppOps feed.
   if (process.env.SHELL_PAGES !== "0")
     for (const [label, viewport] of [["folded", { width: 404, height: 900 }], ["unfolded", { width: 821, height: 883 }]])
