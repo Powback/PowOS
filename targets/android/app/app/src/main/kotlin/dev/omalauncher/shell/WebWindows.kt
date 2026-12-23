@@ -3820,6 +3820,7 @@ class WebWindows(
     /** The page: window [id] pressed (its bar or body), -1: home pressed outside every window. */
     fun focus(id: Int): Boolean {
         focused = id
+        andro.marchy.WebWindowSource.pressed(wins[id]?.linux?.handle ?: 0L)
         wins[id]?.takeIf { it.fullHeld }?.let { w ->
             main.post {
                 if (!w.fullHeld || w.closed) return@post

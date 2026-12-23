@@ -20,6 +20,12 @@ class HomeWebView(context: Context) : WebView(context) {
     private var touching = false
     private var deferredFocusLoss = false
 
+    /** Refused while the keyboard types into a Linux window: its letters would go to the page ([WebWindowSource.keepsFocus]). */
+    override fun requestFocus(
+        direction: Int,
+        previouslyFocusedRect: android.graphics.Rect?,
+    ): Boolean = !andro.marchy.WebWindowSource.keepsFocus(this) && super.requestFocus(direction, previouslyFocusedRect)
+
     /**
      * Sees every touch first (WebWindows watches them: a Linux window's body the page pressed gets the whole gesture,
      * docs/WEB_WINDOWS.md "Element model"): true = the rest of this gesture is the host's. A gesture the page already saw

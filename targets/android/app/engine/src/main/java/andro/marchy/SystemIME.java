@@ -518,6 +518,15 @@ public final class SystemIME {
         return true;
     }
 
+    /**
+     * Whether home's page may not take the view focus now ([WebWindowSource.keepsFocus]): the keyboard types into a
+     * window ([bound]) from the focused hidden input ([focusedHere]) and the user has not pressed home itself since
+     * ([homePressed]). Pure: SystemIMEFocusTest.
+     */
+    static boolean keepsFocus(boolean bound, boolean focusedHere, boolean homePressed) {
+        return bound && focusedHere && !homePressed;
+    }
+
     /** The view the IME's text goes to now: the window's focused view when IMM serves it, else null. */
     View servedView() {
         View focused = activity.getCurrentFocus();

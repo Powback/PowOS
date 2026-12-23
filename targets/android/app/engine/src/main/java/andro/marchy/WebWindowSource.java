@@ -417,6 +417,48 @@ public final class WebWindowSource {
     /** Consumers between [start] and [stop] (IME_LOCK): a show that arrives late never binds a stopped one. */
     private static final Set<Long> liveHandles = new java.util.HashSet<>();
 
+    /** The user's last press while the keyboard types into a window was on home or another window: main thread. */
+    private static boolean homePressed;
+    /** Home's page view refused the focus by [keepsFocus]: it gets it when the user presses home ([pressed]). */
+    private static WeakReference<android.view.View> refused;
+
+    /**
+     * Main thread: the keyboard types into a Linux window, so home's WebView may not take the view focus
+     * ([page], HomeWebView.requestFocus). Chromium asks for it on every tap and again from its renderer's later answer;
+     * [reclaimFocus] lost that race and the keyboard then typed into nothing (ww-kb-button 12-23, "focus HomeWebView,
+     * not served"). A press on home or a field of its own lifts it ([pressed], [homeTypes]).
+     */
+    public static boolean keepsFocus(android.view.View page) {
+        boolean bound;
+        synchronized (IME_LOCK) {
+            bound = imeHandle != 0;
+        }
+        SystemIME i = ime;
+        boolean keep = i != null && SystemIME.keepsFocus(bound, i.ownsKeyboard(), homePressed);
+        if (keep)
+            refused = new WeakReference<>(page);
+        return keep;
+    }
+
+    /** Any thread: the user pressed the window of consumer [handle] (0: home, or no Linux window). */
+    public static void pressed(long handle) {
+        MAIN.post(() -> {
+            synchronized (IME_LOCK) {
+                homePressed = imeHandle != handle;
+            }
+            android.view.View page = refused == null ? null : refused.get();
+            refused = null;
+            // A tap on a field of the page asked before this press was known. No field: [reclaimFocus] takes it back.
+            if (homePressed && page != null)
+                page.requestFocus();
+        });
+    }
+
+    /** Main thread: a text field of home's own page asks for the keyboard - its WebView may take the focus. */
+    public static void homeTypes() {
+        homePressed = true;
+    }
+
     /** Home's bridge: [home] hosts Linux web windows' keyboard ([nativeKeyboard]). null when it goes. */
     public static void hostIme(Activity home) {
         imeHome = home == null ? null : new WeakReference<>(home);
@@ -592,6 +634,7 @@ public final class WebWindowSource {
                 return;
             imeHandle = handle;
         }
+        homePressed = false;
         Log.i(TAG, "keyboard up for a web window (its consumer types)");
         i.showKeyboard();
     }
@@ -767,6 +810,7 @@ public final class WebWindowSource {
         if (masked == MotionEvent.ACTION_UP || masked == MotionEvent.ACTION_CANCEL)
             MAIN.post(() -> reclaimFocus(handle));
         if (masked == MotionEvent.ACTION_DOWN) {
+            pressed(handle);
             t.down(now, e.getX(), e.getY());
         } else if (masked == MotionEvent.ACTION_UP && t.up(now, e.getX(), e.getY())) {
             MAIN.postDelayed(() -> {

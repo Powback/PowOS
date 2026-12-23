@@ -2176,6 +2176,7 @@ class ShellBridge(
         // Home is non-focusable while desktop windows show (FreeformTasks.homeFocusable): a text field lifts that.
         dev.omalauncher.system.FreeformTasks.homeTyping(context, show)
         if (show) {
+            andro.marchy.WebWindowSource.homeTypes()
             web.requestFocus()
             if (web.hasWindowFocus()) {
                 imm.showSoftInput(web, 0)
