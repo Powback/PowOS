@@ -508,6 +508,10 @@ if [[ -d /run/powos-app ]]; then
     # Proton names the window steam_app_<id>, which is how PowOS knows a game (full screen, its controls, 120 Hz); 0: not
     # one of Steam's, so nothing of Steam's own BF3 entry applies.
     export SteamAppId="${SteamAppId:-0}" SteamGameId="${SteamGameId:-0}"
+    # The on-screen controls are a Steam Deck controller, which only Steam translates for games: powos-padd makes an Xbox
+    # pad while this process (Proton, after exec) runs, and VU is not shown the Deck one.
+    echo "$$" > /run/powos-app/pad-xbox 2>/dev/null
+    export SDL_GAMECONTROLLER_IGNORE_DEVICES="0x28de/0x12f0" SDL_JOYSTICK_HIDAPI_STEAMDECK=0
 fi
 if [[ -d /run/powos-app && -f "$TEXTFIELD" ]] && grep -qw 8884 /run/powos-ports 2>/dev/null; then
     args+=( -dwebui )

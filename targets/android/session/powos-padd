@@ -14,6 +14,10 @@ Two backends, one at a time (two would show Steam two controllers):
                    SDL's steam/controller_structs.h.
   xbox           - a uinput Xbox 360 pad (POWOS_PADD_MODE=xbox, or when uhid is unavailable): sticks, triggers,
                    buttons and d-pad only.
+A game that Steam doesn't run (Venice Unleashed) gets nothing from the Deck controller: only Steam Input turns it into
+the Xbox pad games read. Its launcher writes its pid to $XDG_RUNTIME_DIR/pad-xbox; while that process runs, there is an
+Xbox 360 pad beside the Deck one and the controls go to it (GamePads).
+
 Steam has no udev hotplug here: the device must exist before Steam starts (the session starts this first).
 
 Wire format (little endian; the app sends on change, every packet is applied in order):
@@ -33,6 +37,8 @@ RUN = os.environ.get("XDG_RUNTIME_DIR", "/run/powos-app")
 # file permission, so who connects is checked instead (trusted()).
 SOCK = "\0powos.padd"
 USER = "powos"
+XBOX_FOR = os.path.join(RUN, "pad-xbox")
+XBOX_POLL_S = 0.5  # Wine looks for controllers a few seconds into a game's start
 PAD1 = struct.Struct("<4sIhhhhBBxx")
 PAD2 = struct.Struct("<4sIhhhhBBxx10h")
 NEUTRAL = (0, 0, 0, 0, 0, 0, 0) + (0,) * 10
@@ -130,6 +136,9 @@ class XboxPad:
 
     def interval(self):
         return None
+
+    def close(self):
+        os.close(self.ufd)
 
 
 # ---------------------------------------------------------------------------------------------------------- deck
@@ -297,6 +306,56 @@ def make_pad():
     return XboxPad()
 
 
+def xbox_wanted(path=XBOX_FOR):
+    """Whether the game that asked for an Xbox pad (its launcher's pid in [path]) still runs."""
+    try:
+        with open(path) as f:
+            return os.path.exists(f"/proc/{int(f.read(16))}")
+    except (OSError, ValueError):
+        return False
+
+
+class GamePads:
+    """The session's pad, and an Xbox pad in its place for as long as a game asks for one (xbox_wanted)."""
+
+    def __init__(self, base, wanted=xbox_wanted, make=XboxPad):
+        self.base, self.wanted, self.make = base, wanted, make
+        self.xbox, self.next = None, 0
+
+    @property
+    def fd(self):
+        return self.base.fd
+
+    def apply(self, state):
+        (self.xbox or self.base).apply(state)
+
+    def on_readable(self):
+        self.base.on_readable()
+
+    def tick(self):
+        self.base.tick()
+        if time.monotonic() < self.next or isinstance(self.base, XboxPad):
+            return
+        self.next = time.monotonic() + XBOX_POLL_S
+        if self.wanted() == (self.xbox is not None):
+            return
+        self.apply(NEUTRAL)  # nothing stays held on the pad the controls leave
+        if self.xbox:
+            self.xbox.close()
+            self.xbox = None
+            log("xbox pad gone: its game ended")
+            return
+        try:
+            self.xbox = self.make()
+        except OSError as e:
+            self.next += 30
+            log("no xbox pad for the game:", e)
+
+    def interval(self):
+        i = self.base.interval()
+        return XBOX_POLL_S if i is None else min(i, XBOX_POLL_S)
+
+
 def take_over():
     """One daemon only: a second one would add a second controller to Steam. A new start replaces the old one
     (a session restart, or a manual restart while the session's copy still runs)."""
@@ -325,7 +384,7 @@ def trusted(conn):
 
 def main():
     take_over()
-    pad = make_pad()
+    pad = GamePads(make_pad())
     try:
         os.unlink(os.path.join(RUN, "powos-padd.sock"))  # the socket file of versions before the abstract one
     except OSError:
