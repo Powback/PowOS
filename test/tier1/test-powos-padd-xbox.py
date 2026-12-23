@@ -14,6 +14,10 @@ mod = importlib.util.module_from_spec(importlib.util.spec_from_loader("powos_pad
 loader.exec_module(mod)
 
 
+def split(data):
+    return [data[i:i + mod.EVENT.size] for i in range(0, len(data), mod.EVENT.size)]
+
+
 class Pad:
     fd = 7
 
@@ -49,6 +53,42 @@ class Xbox(unittest.TestCase):
         self.assertTrue(xbox.closed)
         self.assertEqual((base.got, xbox.got), (["a", mod.NEUTRAL, "c"], ["b", mod.NEUTRAL]))
         self.assertLessEqual(pads.interval(), mod.XBOX_POLL_S)
+
+    def test_one_pad_steams_when_it_has_one(self):
+        """A second pad of ours came after Steam's silent one, and a game that reads only controller 1 got nothing."""
+        with tempfile.TemporaryDirectory() as d:
+            for n, (name, vendor, product) in enumerate([("Microsoft X-Box 360 pad", "045e", "028e"),
+                                                         ("Microsoft X-Box 360 pad 1", "28de", "11ff"),
+                                                         ("Microsoft X-Box 360 pad 0", "28de", "11ff")]):
+                dev = pathlib.Path(d, f"event{n}", "device")
+                (dev / "id").mkdir(parents=True)
+                (dev / "name").write_text(name + "\n")
+                (dev / "id/vendor").write_text(vendor + "\n")
+                (dev / "id/product").write_text(product + "\n")
+            self.assertEqual(mod.steam_pads(d), ["/dev/input/event2", "/dev/input/event1"])
+        with tempfile.NamedTemporaryFile() as node:
+            pad = mod.SteamPad(node.name)
+            pad.apply((1, 0, -32768, 0, 0, 0, 255))
+            events = [mod.EVENT.unpack(e)[2:] for e in split(node.read())]
+            pad.close()
+        self.assertIn((mod.EV_KEY, 0x130, 1), events)
+        self.assertIn((mod.EV_ABS, mod.ABS_Y, -32768), events)
+        self.assertIn((mod.EV_ABS, mod.ABS_RZ, 255), events)
+        self.assertEqual(events[-1], (mod.EV_SYN, 0, 0))
+
+    def test_steam_quitting_mid_game_gets_the_game_another_pad(self):
+        class Gone(Pad):
+            def apply(self, s):
+                raise OSError(19, "No such device")
+        made = [Gone(), Pad()]
+        first, second = made
+        pads = mod.GamePads(Pad(), lambda: True, lambda: made.pop(0))
+        pads.tick()
+        pads.apply("a")
+        self.assertTrue(first.closed)
+        pads.tick()
+        pads.apply("b")
+        self.assertEqual(second.got, ["b"])
 
     @unittest.skipUnless(os.path.isdir("/proc/self"), "needs Linux /proc")
     def test_wanted_while_the_launcher_runs(self):

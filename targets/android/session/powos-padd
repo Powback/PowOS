@@ -15,8 +15,9 @@ Two backends, one at a time (two would show Steam two controllers):
   xbox           - a uinput Xbox 360 pad (POWOS_PADD_MODE=xbox, or when uhid is unavailable): sticks, triggers,
                    buttons and d-pad only.
 A game that Steam doesn't run (Venice Unleashed) gets nothing from the Deck controller: only Steam Input turns it into
-the Xbox pad games read. Its launcher writes its pid to $XDG_RUNTIME_DIR/pad-xbox; while that process runs, there is an
-Xbox 360 pad beside the Deck one and the controls go to it (GamePads).
+the Xbox pad games read, and only for Steam's own games. Its launcher writes its pid to $XDG_RUNTIME_DIR/pad-xbox; while
+that process runs, the controls go to an Xbox pad (GamePads): the one Steam already has out (SteamPad), else our own.
+Never both: a game that reads only controller 1 got Steam's silent one, ours was controller 2 (VU, 12-23).
 
 Steam has no udev hotplug here: the device must exist before Steam starts (the session starts this first).
 
@@ -78,9 +79,73 @@ UI_GET_SYSNAME = lambda n: 0x80000000 | (n << 16) | (ord("U") << 8) | 44
 EVENT = struct.Struct("<qqHHi")  # struct input_event on 64-bit
 
 
-class XboxPad:
+class EvdevPad:
+    """An Xbox 360 pad's state written as input events to [ufd]."""
     fd = None  # nothing to read back
+    ufd = state = None
 
+    def apply(self, s):
+        buttons, lx, ly, rx, ry, lt, rt = s[:7]
+        new = {(EV_KEY, c): (buttons >> bit) & 1 for bit, c in enumerate(XBOX_BUTTONS)}
+        up, down, left, right = ((buttons >> b) & 1 for b in (11, 12, 13, 14))
+        new.update({(EV_ABS, ABS_HAT0X): right - left, (EV_ABS, ABS_HAT0Y): down - up,
+                    (EV_ABS, ABS_X): lx, (EV_ABS, ABS_Y): ly, (EV_ABS, ABS_RX): rx, (EV_ABS, ABS_RY): ry,
+                    (EV_ABS, ABS_Z): lt, (EV_ABS, ABS_RZ): rt})
+        old = self.state or {}
+        changed = [(t, c, v) for (t, c), v in new.items() if old.get((t, c)) != v]
+        if changed:
+            now = time.time()
+            sec, usec = int(now), int((now % 1) * 1e6)
+            os.write(self.ufd, b"".join(EVENT.pack(sec, usec, t, c, v) for t, c, v in changed)
+                     + EVENT.pack(sec, usec, EV_SYN, 0, 0))
+        self.state = new
+
+    def on_readable(self):
+        pass
+
+    def tick(self):
+        pass
+
+    def interval(self):
+        return None
+
+    def close(self):
+        os.close(self.ufd)
+
+
+def steam_pads(root="/sys/class/input"):
+    """The event nodes of the Xbox pads Steam has out (28de:11ff, "Microsoft X-Box 360 pad 0"), controller 1 first."""
+    out = []
+    for d in glob.glob(root + "/event*"):
+        try:
+            ids = [open(f"{d}/device/id/{k}").read().strip() for k in ("vendor", "product")]
+            if ids == ["28de", "11ff"]:
+                out.append((open(d + "/device/name").read().strip(), "/dev/input/" + os.path.basename(d)))
+        except OSError:
+            pass
+    return [node for _, node in sorted(out)]
+
+
+class SteamPad(EvdevPad):
+    """Steam's own Xbox pad, written to directly.
+
+    HACK: Steam makes this pad from our Deck controller and every game sees it, but Steam sends it nothing while a game
+    it didn't start is in front; the controls are written into it here, past Steam. A second pad of ours is what the
+    game would list after it. Real fix: Steam Input serving a game by its window (a shortcut Steam runs), or games
+    reading every pad."""
+
+    def __init__(self, node):
+        self.ufd = os.open(node, os.O_WRONLY | os.O_NONBLOCK)
+        log("the controls go to steam's xbox pad:", node)
+
+
+def game_pad():
+    """The one Xbox pad a game that Steam doesn't run reads."""
+    nodes = steam_pads()
+    return SteamPad(nodes[0]) if nodes else XboxPad()
+
+
+class XboxPad(EvdevPad):
     def __init__(self):
         self.ufd = os.open("/dev/uinput", os.O_WRONLY | os.O_NONBLOCK)
         for ev in (EV_KEY, EV_ABS):
@@ -111,34 +176,6 @@ class XboxPad:
         for n in nodes:
             give(f"/dev/input/{n}")
         log("xbox pad:", ", ".join(nodes))
-
-    def apply(self, s):
-        buttons, lx, ly, rx, ry, lt, rt = s[:7]
-        new = {(EV_KEY, c): (buttons >> bit) & 1 for bit, c in enumerate(XBOX_BUTTONS)}
-        up, down, left, right = ((buttons >> b) & 1 for b in (11, 12, 13, 14))
-        new.update({(EV_ABS, ABS_HAT0X): right - left, (EV_ABS, ABS_HAT0Y): down - up,
-                    (EV_ABS, ABS_X): lx, (EV_ABS, ABS_Y): ly, (EV_ABS, ABS_RX): rx, (EV_ABS, ABS_RY): ry,
-                    (EV_ABS, ABS_Z): lt, (EV_ABS, ABS_RZ): rt})
-        old = self.state or {}
-        changed = [(t, c, v) for (t, c), v in new.items() if old.get((t, c)) != v]
-        if changed:
-            now = time.time()
-            sec, usec = int(now), int((now % 1) * 1e6)
-            os.write(self.ufd, b"".join(EVENT.pack(sec, usec, t, c, v) for t, c, v in changed)
-                     + EVENT.pack(sec, usec, EV_SYN, 0, 0))
-        self.state = new
-
-    def on_readable(self):
-        pass
-
-    def tick(self):
-        pass
-
-    def interval(self):
-        return None
-
-    def close(self):
-        os.close(self.ufd)
 
 
 # ---------------------------------------------------------------------------------------------------------- deck
@@ -318,7 +355,7 @@ def xbox_wanted(path=XBOX_FOR):
 class GamePads:
     """The session's pad, and an Xbox pad in its place for as long as a game asks for one (xbox_wanted)."""
 
-    def __init__(self, base, wanted=xbox_wanted, make=XboxPad):
+    def __init__(self, base, wanted=xbox_wanted, make=game_pad):
         self.base, self.wanted, self.make = base, wanted, make
         self.xbox, self.next = None, 0
 
@@ -327,7 +364,14 @@ class GamePads:
         return self.base.fd
 
     def apply(self, state):
-        (self.xbox or self.base).apply(state)
+        if not self.xbox:
+            return self.base.apply(state)
+        try:
+            self.xbox.apply(state)
+        except OSError as e:  # Steam quit and took its pad with it: the next tick finds or makes another
+            log("the game's xbox pad is gone:", e)
+            self.xbox.close()
+            self.xbox, self.next = None, 0
 
     def on_readable(self):
         self.base.on_readable()
