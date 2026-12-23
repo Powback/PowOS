@@ -229,9 +229,9 @@ _sweep_run() { VU_SWEEP_S=0.3 bash "$_S/run" "$TMP/pfxA"; }
 WINEPREFIX="$TMP/pfxA/pfx/" "$_S/winedevice.exe" & _A=$!
 WINEPREFIX="$TMP/pfxB/pfx/" "$_S/winedevice.exe" & _B=$!
 WINEPREFIX="$TMP/pfxA/pfx/" "$_S/wineserver" & _W=$!
-sleep 0.5; _sweep_run; sleep 2
+/bin/sleep 0.5; _sweep_run; /bin/sleep 2
 check "a run's Wine helpers stay while its server runs" 'kill -0 $_A'
-kill $_W; wait $_W 2>/dev/null; sleep 2.5
+kill $_W; wait $_W 2>/dev/null; /bin/sleep 2.5
 check "they are ended once the server is gone" '! kill -0 $_A 2>/dev/null'
 check "another prefix's are left alone" 'kill -0 $_B'
 kill -9 $_B 2>/dev/null; wait $_A $_B 2>/dev/null
