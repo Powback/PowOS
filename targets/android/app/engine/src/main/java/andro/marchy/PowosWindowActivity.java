@@ -749,6 +749,7 @@ public class PowosWindowActivity extends Activity implements SurfaceHolder.Callb
         if (id > 0)
             WebWindowSource.ownTaskKeyboard(this, id, h);
         // As a web window's: Wine's always-on ask never raises it over a game, the game's own field does (GameTextField).
+        String app = getIntent().getStringExtra(EXTRA_APP_ID);
         java.util.function.Predicate<String> games = isGame;
         WebWindowSource.gameKeyboard(h, app != null && games != null && games.test(app));
         dropSplash();
