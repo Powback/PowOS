@@ -129,9 +129,11 @@ else
 gate_head "${READY_MS:-30000}" || grc=$?
 [ $grc != 75 ] || nv_exit "$(grep -m1 '^gate: NO VERDICT' "$glog" | cut -c1-160)"
 [ $grc != 2 ] || gate_err
-if [ $grc -ne 0 ] && grep -q '^FAIL' "$glog" && ! grep '^FAIL' "$glog" | grep -qv 'not ready'; then
-  echo "ship-apk: only boot timeouts - the Mac is busy? gating once more with READY_MS=90000" >&2
-  grc=0; gate_head 90000 || grc=$?
+# The retry runs on the hub: 12-23 .58 stood at load 180 (other projects' builds), 12 of 14 pages timed out and the APK
+# was refused; the hub passed the same tree's 14 pages in 25 s (the boot scope only - the full gate stays on .58).
+if [ $grc -ne 0 ] && grep -q '^FAIL' "$glog" && ! grep '^FAIL' "$glog" | grep -qvE 'not ready|scene timeout'; then
+  echo "ship-apk: only timeouts - the gate's machine is busy? gating once more on the hub with READY_MS=90000" >&2
+  grc=0; POW_JOB_CONTEXT=hub gate_head 90000 || grc=$?
   [ $grc != 75 ] || nv_exit "the boot-timeout retry"
   [ $grc != 2 ] || gate_err
 fi
