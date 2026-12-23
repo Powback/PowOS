@@ -218,6 +218,23 @@ class Page:
 t.watch(Page, got.append, lambda d: clock.__setitem__(0, clock[0] + d), lambda: clock[0])
 assert got[:3] == [False, True, False], got
 PY'
+# What Wine leaves of a run is ended once its server is gone - its own prefix's only, and never while a server runs
+# (a new run). Leftovers ignore TERM, as the real ones do.
+_S="$TMP/sweep"; mkdir -p "$_S"
+for _n in winedevice.exe wineserver; do
+    printf '#!/bin/bash\n[[ "${0##*/}" == winedevice.exe ]] && trap "" TERM\nwhile :; do sleep 0.2; done\n' > "$_S/$_n"; chmod +x "$_S/$_n"
+done
+{ echo 'VU_PREFIX=$1'; sed -n '/^    vu_prefix_pids()/,/^    ) >/p' "$VU_WRAPPER"; } > "$_S/run"
+_sweep_run() { VU_SWEEP_S=0.3 bash "$_S/run" "$TMP/pfxA"; }
+WINEPREFIX="$TMP/pfxA/pfx/" "$_S/winedevice.exe" & _A=$!
+WINEPREFIX="$TMP/pfxB/pfx/" "$_S/winedevice.exe" & _B=$!
+WINEPREFIX="$TMP/pfxA/pfx/" "$_S/wineserver" & _W=$!
+sleep 0.5; _sweep_run; sleep 2
+check "a run's Wine helpers stay while its server runs" 'kill -0 $_A'
+kill $_W; wait $_W 2>/dev/null; sleep 2.5
+check "they are ended once the server is gone" '! kill -0 $_A 2>/dev/null'
+check "another prefix's are left alone" 'kill -0 $_B'
+kill -9 $_B 2>/dev/null; wait $_A $_B 2>/dev/null
 _ARM="$TMP/common/Proton ARM"; mkdir -p "$_ARM/files/lib/wine/aarch64-windows"
 printf '#!/bin/bash\n' > "$_ARM/proton"; chmod +x "$_ARM/proton"
 _play() { _arch="$1"; (uname() { echo "$_arch"; }; VU_STEAM_COMMON="$TMP/common" vu_play_proton); }

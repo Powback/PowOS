@@ -512,6 +512,26 @@ if [[ -d /run/powos-app ]]; then
     # pad while this process (Proton, after exec) runs, and VU is not shown the Deck one.
     echo "$$" > /run/powos-app/pad-xbox 2>/dev/null
     export SDL_GAMECONTROLLER_IGNORE_DEVICES="0x28de/0x12f0" SDL_JOYSTICK_HIDAPI_STEAMDECK=0
+    # HACK: each run left a winedevice.exe behind (Wine's gamepad and USB threads don't notice that its server is gone,
+    # and poll on at ~5 % of a core for hours; 18 of them on 12-23 took the phone's memory with them). They ignore TERM.
+    # Once this run (this process, Proton after exec) and the prefix's wineserver are gone, what is left of the prefix
+    # is ended. Real fix: Wine's winebus ends its threads when the server connection closes.
+    vu_prefix_pids() { # <comm regex>: this user's processes of this prefix by that name
+        local d
+        for d in /proc/[0-9]*; do
+            [[ -O "$d" && "$(cat "$d/comm" 2>/dev/null)" =~ ^($1)$ ]] || continue
+            tr '\0' '\n' 2>/dev/null < "$d/environ" | grep -qE "^WINEPREFIX=$VU_PREFIX/pfx/?$" && echo "${d##*/}"
+        done
+    }
+    (
+        while kill -0 "$$" 2>/dev/null || [[ -n "$(vu_prefix_pids 'wineserver.*')" ]]; do sleep "${VU_SWEEP_S:-3}"; done
+        for sig in TERM KILL; do
+            # A new run has a server again: its processes are its own.
+            [[ -n "$(vu_prefix_pids 'wineserver.*')" ]] && break
+            for p in $(vu_prefix_pids 'winedevice\.exe|vu\.exe'); do kill -"$sig" "$p" 2>/dev/null; done
+            sleep "${VU_SWEEP_S:-3}"
+        done
+    ) >/dev/null 2>&1 </dev/null &
 fi
 if [[ -d /run/powos-app && -f "$TEXTFIELD" ]] && grep -qw 8884 /run/powos-ports 2>/dev/null; then
     args+=( -dwebui )
