@@ -51,9 +51,12 @@ if [ "${1:-}" = "--wait" ]; then
   if ! "$here/adb.sh" --vpn-state >/dev/null; then off=offline; sleep $(( left < 30 ? left : 30 )); continue; fi; off=
   # (Re)starts the touch watcher before every held connection, not once: a connection dropped by a phone reboot comes
   # back to a phone whose watcher is gone (11-02 21:57 reboot: nothing restarted it and idle read 0 until 00:46).
-  "$0" >/dev/null
+  # The runner paused / nothing to run (GO_ONLY) judges no touch: no watcher, no su call a minute (12-23: the phone felt slow).
+  [ "$only" = 1 ] || "$0" >/dev/null
   out=$("$here/adb.sh" shell "end=\$(( \$(date +%s) + $left )); on=0; [ -n '$st' ] && printf %s '$st' > $hb
     while [ \$(date +%s) -lt \$end ]; do
+      # Only the go flag counts (GO_ONLY): one file test every 5 s, the phone's state read once it is there.
+      [ $only = 1 ] && [ ! -s /data/powos/root/tmp/powos-verify-go ] && { [ -n '$st' ] && touch $hb; sleep 5; continue; }
       touch /data/local/tmp/powos-touchmon.ask; [ -n '$st' ] && touch $hb
       w=\$(dumpsys power | grep -m1 mWakefulness= | cut -d= -f2)
       # An empty/missing/garbled lasttouch is NOT \"touched now\" (an empty file read as 0 s idle forever, 11-02): this
