@@ -109,10 +109,13 @@ function homeLine(home: (NonNullable<Parameters<typeof attribution>[0]> & { miss
 /**
  * The host's main-thread blocks (perf.native) on the recording's clock: `start` ms from the settle point like every other
  * time here (the host gives epoch ms). The UI thread is the WebView's draw thread, so these are the stalls with no script.
+ * The settle point's wall-clock time is read back from now, not from performance.timeOrigin: performance.now() stands
+ * still while the phone is suspended, so timeOrigin + now() falls behind the host's clock by all the sleep since the
+ * page loaded (perf-1796845416594: the lock screen's stall at 30 s was filed at 1310 s of a 120 s recording).
  */
-function nativeSection(n: NativePerf | true | null | undefined, from: number) {
+export function nativeSection(n: NativePerf | true | null | undefined, from: number) {
   if (!n || n === true) return undefined;
-  const zero = performance.timeOrigin + from, rel = (at: number) => Math.round(at - zero);
+  const zero = Date.now() - (performance.now() - from), rel = (at: number) => Math.round(at - zero);
   return {
     thresholdMs: n.thresholdMs, chromeTrace: n.chromeTrace, blocks: n.blocks.map((b) => ({ start: rel(b.at), ...b })), frameGaps: n.frameGaps.map((g) => ({ start: rel(g.at), ...g })),
     frames: n.frames && { count: n.frames.count, missed: n.frames.missed, slow: n.frames.slow.map((f) => ({ start: rel(f.at), ...f })) },

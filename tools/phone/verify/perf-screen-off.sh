@@ -20,13 +20,16 @@
 # bar's. The 12-09 emulator run (p50 59.9 fps) failed only on its label and one 883 ms frame with the screen still on.
 # The emulator is woken again at the end; the phone is left asleep (never woken by key events - rule; it is the user's
 # idle phone, it would sleep anyway).
-#   perf-screen-off.sh [--round R]
+# --stay-on: the other half - a full 2 min recording (the meter's own 120 s stop) with the screen left on must NOT decay
+# (perf-decay.py: the median frame of its last 30 s against its first 30 s). Journey "perf-screen-on".
+#   perf-screen-off.sh [--stay-on] [--round R]
 set -u
 here=$(cd "$(dirname "$0")" && pwd)
 . "$here/e2e-lib.sh"
 SCREEN_ON_S=${SCREEN_ON_S:-10}
+STAY=; [ "${1:-}" = --stay-on ] && { STAY=1; shift; }
 e2e_args "$@"
-e2e_init perf-screen-off
+e2e_init "perf-screen-$([ -n "$STAY" ] && echo on || echo off)"
 PDIRF=/data/data/com.powos.app/files/run/powos-ai-shared
 newest() { sh_ "ls -t $PDIRF 2>/dev/null | grep -m1 '^perf-[0-9]*\.json$'"; }
 METER0=
@@ -38,13 +41,29 @@ log "perf.meter at start: ${METER0:-unreadable}"
 ev "importShim('./bridge.ts').then(b=>b.powos.store.set('perf.meter',{on:true})).then(()=>'ok')" >/dev/null
 for _ in 1 2 3 4 5 6 7 8 9 10; do [ "$(ev "!!document.querySelector('.fps-meter') && !document.querySelector('.fps-meter').hidden" statusbar)" = true ] && break; sleep 0.5; done
 
-step record "the fps meter records, ${SCREEN_ON_S} s with the screen on, then the screen goes off"
+step record "the fps meter records, $([ -n "$STAY" ] && echo "2 min with the screen left on" || echo "${SCREEN_ON_S} s with the screen on, then the screen goes off")"
 BEFORE=$(newest)
 REC_AT=$SECONDS
 ev "(window.__perfSource='verify',document.querySelector('.fps-meter').click(),'ok')" statusbar >/dev/null
 for _ in 1 2 3 4 5 6 7 8 9 10; do sleep 0.4; [ "$(ev "document.querySelector('.fps-meter').classList.contains('rec')" statusbar)" = true ] && break; done
 [ "$(ev "document.querySelector('.fps-meter').classList.contains('rec')" statusbar)" = true ] || { fail "the meter didn't start recording"; meter_back; e2e_finish; exit 1; }
 pass "recording"
+if [ -n "$STAY" ]; then
+  f=
+  while [ $((SECONDS - REC_AT)) -lt 140 ]; do sleep 5; chk record; f=$(newest); [ -n "$f" ] && [ "$f" != "$BEFORE" ] && break; f=; done
+  step trace "two minutes with the screen on: the frames don't get slower"
+  if [ -z "$f" ]; then fail "no new perf trace in $((SECONDS - REC_AT)) s of recording"
+  else
+    "$A" exec-out "su -c 'cat $PDIRF/$f'" 2>/dev/null > "$OUT/rec.json"
+    log "trace $f -> $OUT/rec.json"
+    v=$(python3 -I "$here/perf-decay.py" "$OUT/rec.json" "${POWOS_DEVICE:-phone}")
+    echo "RESULT: $v" | tee -a "$OUT/log.txt"
+    case $v in PASS*) pass "${v#PASS }" ;; *) fail "${v#FAIL }" ;; esac
+  fi
+  meter_back
+  e2e_finish
+  exit
+fi
 sleep "$SCREEN_ON_S"
 chk sleep
 sh_ "echo \$(( \$(date +%s) + 8 )) > /data/local/tmp/powos-selfinput; input keyevent KEYCODE_SLEEP" >/dev/null

@@ -100,6 +100,18 @@ Memo'd (renders only on a content change): `Icon` (44 of 50 needless here; 208 o
 The 11-06 traces' big frames (touchend 72 ms forced 64 ms) were the page swipe's forced layout, fixed by HP4
 (2d40ba55, gate `page-swipe-perf`) after those traces; there is no user trace since (newest on the phone: 11-06 14:09).
 
+## "Slows to ~1 fps and keeps getting worse" (perf-1796845416594, 12-09): the screen was off
+
+- Frames 16.7 ms until 29.9 s, then 83 ms (30-40 s), 346, 428 ... 757 ms (110 s). At 30.0 s the native section has
+  `PowosLockActivity.onResume`: the screen went off.
+- Nothing grows in the Chrome trace, per 10 s before -> at 110 s: `DrawFn_DrawGL` / `SwapBuffers` 104 -> 0 (all pages, from
+  40 s on), `SendBeginFrame_skipped` 0 -> ~590, main thread busy 1.7 s -> 0.5 s, rasters 106 -> 14, timers ~110 flat, GC
+  only in the first 20 s. (No heap or node counters in the trace.) Chromium backs off the BeginFrames of a WebView that never draws.
+- Same curve on the emulator with the old build and a sleep key (12-09 21:18: 249 -> 815 ms). Fixed in 0338472b: a
+  recording ends at the screen off and the bar's page is paused. Checks: `perf-screen-off.sh`, `--stay-on` for 2 min.
+- Native stalls' `start` in traces from before 12-23 is late by the phone's sleep since the page loaded (1281 s here):
+  use their `at` (epoch ms) against `when` minus `durationMs` (`when` is up to ~3 s after the end).
+
 ## Open
 
 - The `not-js` frames (UI thread 35-37 ms per Choreographer frame while swiping, FrameMetrics `delay` 130 ms) need a

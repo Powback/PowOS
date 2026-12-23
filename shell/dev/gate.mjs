@@ -2501,6 +2501,7 @@ async function surfaceRenderScan(surface) {
  * f428: a recording a check started (perf-scenarios.sh sets window.__perfSource = "verify" with its click on the meter)
  * is saved with source "verify" (ShellBridge's perf.save then mails no one: PerfTrace.kt) and sent to PowOS AI as no
  * ask; a user's own tap (no mark) is saved with source "user" and sent as the "Perf trace (fps meter ..." ask, as before.
+ * Also: the host's stalls (epoch ms) land on the recording's clock after the phone slept (timeOrigin behind by the sleep).
  */
 async function perfSourceCheck() {
   const G = window.__gw;
@@ -2514,7 +2515,10 @@ async function perfSourceCheck() {
     await M.saveAndSend({ summary: { fps: 1 } }, { fps: 1 }, a);
     const checkAsked = asked.length;
     await M.saveAndSend({ summary: { fps: 2 } }, { fps: 2 }, b);
+    Object.defineProperty(performance, "timeOrigin", { configurable: true, value: performance.timeOrigin - 1_281_000 }); // 21 min asleep
+    const gapAt = M.nativeSection({ thresholdMs: 33, blocks: [], frameGaps: [{ at: Date.now() - 500, ms: 74 }] }, performance.now() - 2000).frameGaps[0].start;
     return [
+      [Math.abs(gapAt - 1500) < 50, `a native stall 1.5 s into the recording filed at ${gapAt} ms (the phone's sleep counted in)`],
       [a === "verify", `a check's mark read as "${a}"`],
       [cleared, "the check's mark not cleared at the record's start (the next user tap would be a check's)"],
       [b === "user", `no mark read as "${b}", not a user's recording`],
@@ -2523,7 +2527,7 @@ async function perfSourceCheck() {
       [saved[1]?.source === "user", `a user's trace not saved with source user: ${JSON.stringify(saved[1])}`],
       [asked.length === 1 && /^Perf trace \(fps meter, tapped record\/stop\)/.test(asked[0]), `a user's recording didn't file its ask: ${JSON.stringify(asked)}`],
     ].filter(([ok]) => !ok).map(([, m]) => `perf-source: ${m}`);
-  } finally { powos.perf.save = save; powos.ai.send = send; delete window.__perfSource; }
+  } finally { powos.perf.save = save; powos.ai.send = send; delete window.__perfSource; delete performance.timeOrigin; }
 }
 
 async function staleWide(page, to) {
