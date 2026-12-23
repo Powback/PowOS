@@ -109,7 +109,7 @@ fi
 d=/data/local/tmp
 # The watcher's version: --ensure restarts a running watcher of another version (a long-lived watcher otherwise kept
 # the old logic until the phone rebooted - the file is rewritten under it but sh keeps what it already read).
-V=7
+V=8
 if [ "${1:-}" = --ensure ]; then
   now=$(date +%s); boot=$(( now - $(cut -d. -f1 /proc/uptime) ))
   p=$(cat $d/powos-touchmon.pid 2>/dev/null)
@@ -153,14 +153,34 @@ devs() { for e in /sys/class/input/event*; do
     case "$(readlink -f $e)" in */devices/virtual/input/*) echo "$n" | grep -qiE 'pad|controller|joystick|keyboard|mouse' || continue ;; esac
     echo "/dev/input/${e##*/}: "
   done > $d/powos-input.devs; }
+# The watcher must not cost the user anything (12-23, "everything is super unresponsive": it used 15 % of a core, four
+# dumpsys a look, most while the phone was in use). dumpsys runs only when it decides something: on the slow look (every
+# 10th, 20 s: a dictation, the fold override's and wakefulness' last known state), and on a change with no touch in the
+# last 10 s (whose is it?). A change right after a touch is that finger still moving: only the epoch is written.
+now() { n=${EPOCHREALTIME:-}; n=${n%%[.,]*}; [ -n "$n" ] || n=$(date +%s); }
 gp=; prev=""; i=0; po=; pwf=
-while [ $(( $(date +%s) - $(stat -c %Y $d/powos-touchmon.ask 2>/dev/null || echo 0) )) -lt 1800 ]; do
+while :; do
+  slow=0
+  if [ $(( i % 10 )) = 0 ]; then slow=1
+    [ $(( $(date +%s) - $(stat -c %Y $d/powos-touchmon.ask 2>/dev/null || echo 0) )) -lt 1800 ] || break
+  fi
   [ $(( i % 30 )) = 0 ] && devs; i=$(( i + 1 ))
   { [ -n "$gp" ] && kill -0 $gp 2>/dev/null; } || { : > $d/powos-input.ev; getevent -q >> $d/powos-input.ev 2>/dev/null & gp=$!; echo $gp > $d/powos-touchmon.gpid; }
   c=$(awk '/touch-0/{for(i=2;i<=NF;i++) if($i ~ /^[0-9]+$/) s+=$i; else break} END{print s}' /proc/interrupts)
-  ev=0; [ -s $d/powos-input.ev ] && [ -s $d/powos-input.devs ] && grep -qF -f $d/powos-input.devs $d/powos-input.ev && ev=1
-  why=; [ $ev = 1 ] && why=$(grep -F -f $d/powos-input.devs $d/powos-input.ev | head -2 | tr '\n' ';')
-  : > $d/powos-input.ev
+  why=; ev=0
+  if [ -s $d/powos-input.ev ]; then
+    [ -s $d/powos-input.devs ] && why=$(grep -m2 -F -f $d/powos-input.devs $d/powos-input.ev | tr '\n' ';')
+    [ -n "$why" ] && ev=1
+    : > $d/powos-input.ev
+  fi
+  # The first look has nothing to compare with: its count is taken in, not a touch (12-23: every watcher start was one).
+  [ -n "$prev" ] || prev=$c
+  hit=0; { [ "$c" != "$prev" ] || [ $ev = 1 ]; } && hit=1
+  [ $hit = 1 ] || [ $slow = 1 ] || { sleep 2; continue; }
+  now; l=; read -r l < $d/powos-lasttouch 2>/dev/null; case x$l in x|x*[!0-9]*) l=0 ;; esac
+  if [ $hit = 1 ] && [ $slow = 0 ] && [ $(( n - l )) -lt 10 ]; then
+    echo $n > $d/powos-lasttouch; prev=$c; sleep 2; continue
+  fi
   # The tools' own screen changes are not the user (11-07 20:20-22:04: ww-glue stopped as "touched" 10 times at night).
   # Waking/sleeping the screen (KEYCODE_WAKEUP/SLEEP from wl_wake/wl_sleep, ship-guard, e2e) makes the touch panels
   # resume/suspend: their IRQ counters move and the panel nodes emit events, with no finger. A tool that changes the
@@ -176,17 +196,16 @@ while [ $(( $(date +%s) - $(stat -c %Y $d/powos-touchmon.ask 2>/dev/null || echo
   # The screen going off by itself (the user's screen-off timeout: mLastSleepReason=timeout) suspends the panels: their
   # IRQ counters move with no finger (11-10 04:46:58: a doze mid-window read as a touch, the runner left the window and
   # waited WAKE_IDLE_S for a phone nobody had touched). A sleep by the power key is a key event: still the user.
-  wf=$(dumpsys power 2>/dev/null | grep -m1 mWakefulness= | cut -d= -f2)
-  [ -n "$pwf" ] && [ "$wf" != "$pwf" ] && [ "$wf" != Awake ] && dumpsys power 2>/dev/null | grep -q 'mLastSleepReason=timeout' \
+  pw=$(dumpsys power 2>/dev/null | grep -E 'mWakefulness=|mLastSleepReason=|SCREEN_BRIGHT_WAKE_LOCK')
+  wf=${pw#*mWakefulness=}; wf=${wf%%[!A-Za-z]*}
+  [ -n "$pwf" ] && [ "$wf" != "$pwf" ] && [ "$wf" != Awake ] && case "$pw" in *mLastSleepReason=timeout*) : ;; *) false ;; esac \
     && echo $(( $(date +%s) + 8 )) > $d/powos-selfinput
   pwf=$wf
   # Someone dictating is using the phone, with no touch at all (2026-12-23: the screen went off mid-dictation). PowOS's
   # recordings hold the wakelock powos:mic, the keyboard's keep its window's screen on: both are in dumpsys power.
-  dumpsys power 2>/dev/null | grep -qE "SCREEN_BRIGHT_WAKE_LOCK.*(powos:mic|com\.swipekeyboard)" && date +%s > $d/powos-lasttouch
+  printf '%s\n' "$pw" | grep -qE "SCREEN_BRIGHT_WAKE_LOCK.*(powos:mic|com\.swipekeyboard)" && date +%s > $d/powos-lasttouch
   now=$(date +%s); sf=$(cat $d/powos-selfinput 2>/dev/null); case x$sf in x|x*[!0-9]*) sf=0 ;; esac
-  # The first look has nothing to compare with: its count is taken in, not a touch (12-23: every watcher start was one).
-  [ -n "$prev" ] || prev=$c
-  if [ "$c" != "$prev" ] || [ $ev = 1 ]; then
+  if [ $hit = 1 ]; then
     if [ $now -gt $(( sf + 3 )) ]; then
       date +%s > $d/powos-lasttouch
       # What it was, for a check stopped as "touched" with nobody there (powos-touchwhy, its last lines).
