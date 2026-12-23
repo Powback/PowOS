@@ -11,7 +11,7 @@ import { tick } from "./haptics.ts";
 import { carry, editing, home, page, pages } from "../state.ts";
 import { act, openScreen } from "../screens.ts";
 import { AppWidgetPicker, picker } from "./appwidget.tsx";
-import { geometry, placeNew, placeNewCells } from "./grid.tsx";
+import { geometry, placeNew, placeNewCells, storedRows } from "./grid.tsx";
 import { hasRecentsWidget, recentsSpot } from "./recentwidget.tsx";
 import { footAim, footBelow, pillBelow, SEARCH_KEY, hasSearchWidget, putBackInBar, undockSearch } from "./searchwidget.tsx";
 import { startNewApp } from "./appbuild.tsx";
@@ -114,7 +114,7 @@ function ShellAdds({ done, q }: { done: () => void; q: string }) {
   };
   const fullRow = () => {
     const n = pages.value[page.value] ?? 1;
-    return recentsSpot(n, geometry.value.rows || 6) ?? placeNewCells(home.value.columns, 1);
+    return recentsSpot(n, storedRows(geometry.value) || 6) ?? placeNewCells(home.value.columns, 1);
   };
   const widgets: { key: string; label: string; desc: string; preview: any; add: () => void }[] = [];
   if (!hasSearchWidget()) {

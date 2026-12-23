@@ -44,7 +44,8 @@ import { canStack, dropOnStack, homeView, loadStacks, membersOf, stackHooks, Sta
 import { stackable } from "./stackmodel.ts";
 import type { Cell, HomeItem } from "../types.ts";
 import { noteRows } from "../hosts/flowsync.ts";
-import { wideHome } from "../hosts/wide.ts";
+import { sidewaysHome, wideHome } from "../hosts/wide.ts";
+import { halfRows, splitRow, toCell, toView } from "./sideways.ts";
 
 const LONG_PRESS_MS = 420;
 const SLOP = 10;
@@ -61,6 +62,8 @@ interface Geometry {
   cellH: number;
   rows: number;
   pad: number;
+  /** Turned sideways folded: each page's first row of its right half (ui/sideways.ts); null: a page is one grid. */
+  split: Map<number, number> | null;
 }
 
 /**
@@ -68,7 +71,7 @@ interface Geometry {
  * launcher lays it out (HomeGrid.kt Grid), so both show one home: as many rows as fit square cells, or more if the
  * tiles reach further down; the rows then share the height.
  */
-export const geometry = signal<Geometry>({ left: 0, top: 0, width: 0, height: 0, cellW: 0, cellH: 0, rows: 0, pad: 12 });
+export const geometry = signal<Geometry>({ left: 0, top: 0, width: 0, height: 0, cellW: 0, cellH: 0, rows: 0, pad: 12, split: null });
 
 /** Rows the tiles on every page reach down to (apps count as 1x1). */
 const usedRows = () => Math.max(0, ...home.value.items.filter((i) => i.cell).map((i) => (i.resizable ? i.cell!.y + i.cell!.h : i.cell!.y + 1)));
@@ -90,11 +93,8 @@ function measure(el: HTMLElement, columns: number) {
   const height = size.height - dockFolded(root) + keyboardRoom(root) + barRoom();
   const across = size.width - 2 * pad;
   const down = height - 2 * pad;
-  const square = Math.max(1, Math.min(MAX_SQUARE_ROWS, Math.floor(down / (across / columns))));
-  const rows = Math.max(square, usedRows());
-  // The rows a page of this screen holds, for the other screen's edits to flow into (hosts/flowsync.ts).
-  noteRows(wideHome.peek(), square);
-  const next = { left: r.left, top: r.top, width: size.width, height, cellW: across / columns, cellH: down / rows, rows, pad };
+  const { viewCols, rows, split } = laidOut(columns, across, down);
+  const next = { left: r.left, top: r.top, width: size.width, height, cellW: across / viewCols, cellH: down / rows, rows, pad, split };
   // The same grid again: no new value, so no render (the launcher settling shut animates the dock back every frame;
   // the folded height counted back in leaves the grid as it was). Where the grid is on screen (left, top: read by a
   // drop, never by a render) is kept current without one.
@@ -103,13 +103,52 @@ function measure(el: HTMLElement, columns: number) {
   // a fraction each frame of the dock's animation.
   // The columns too (cellW): home relaid in another column count at the same size (wide <-> narrow, back from an app
   // that ran in landscape) kept the other count's cell width - tiny tiles squashed at the top.
-  const same = g.rows === next.rows && g.pad === next.pad && Math.abs(g.cellW - next.cellW) < 0.5 && Math.abs(g.width - next.width) < 1.5 && Math.abs(g.height - next.height) < 1.5;
+  const same = sameGrid(g, next);
   if (!same) geometry.value = next;
   else {
     g.left = next.left;
     g.top = next.top;
   }
 }
+
+/** The columns, rows and split home shows [columns] in, on [across] x [down] px. */
+function laidOut(columns: number, across: number, down: number) {
+  const square = (cols: number) => Math.max(1, Math.min(MAX_SQUARE_ROWS, Math.floor(down / (across / cols))));
+  if (sidewaysHome.peek()) return { viewCols: columns * 2, ...halved(square(columns * 2)) };
+  // The rows a page of this screen holds, for the other screen's edits to flow into (hosts/flowsync.ts).
+  noteRows(wideHome.peek(), square(columns));
+  return { viewCols: columns, rows: Math.max(square(columns), usedRows()), split: null };
+}
+
+/** Every page's split at [square] rows, and the rows the tallest half needs (at least [square]). */
+function halved(square: number) {
+  const split = new Map<number, number>();
+  let rows = square;
+  for (const n of pages.peek()) {
+    const cells = itemsOn(n).map(own);
+    const at = splitRow(cells, square);
+    split.set(n, at);
+    rows = Math.max(rows, halfRows(cells, at));
+  }
+  return { rows, split };
+}
+const sameSplit = (a: Geometry["split"], b: Geometry["split"]) => a === b || (!!a && !!b && a.size === b.size && [...a].every(([n, at]) => b.get(n) === at));
+
+/** Page [n]'s split row while home shows in halves, else null. */
+const splitOf = (n: number) => {
+  const { split, rows } = geometry.value;
+  return split && (split.get(n) ?? rows);
+};
+/** Page [n]'s stored cell [c] where it shows. */
+const inView = (c: Cell, n: number): Cell => {
+  const at = splitOf(n);
+  return at === null ? c : toView(c, at, home.value.columns);
+};
+/** The rows a page holds, as stored (the least of any page: a new tile goes where every page has room). */
+export const storedRows = (g: Geometry) => (g.split ? g.rows + Math.min(g.rows, ...g.split.values()) : g.rows);
+
+const sameGrid = (g: Geometry, next: Geometry) =>
+  sameSplit(g.split, next.split) && g.rows === next.rows && g.pad === next.pad && Math.abs(g.cellW - next.cellW) < 0.5 && Math.abs(g.width - next.width) < 1.5 && Math.abs(g.height - next.height) < 1.5;
 
 /** How much of its resting height (the strip's; it sits flush on the bar, no margin) the dock has folded away right now. */
 function dockFolded(root: CSSStyleDeclaration) {
@@ -140,7 +179,7 @@ function barRoom() {
   return bar.offsetHeight + (parseFloat(cs.marginTop) || 0) + (parseFloat(cs.marginBottom) || 0);
 }
 
-/** A cell's box, in the page's coordinates. */
+/** A cell's box ([seen], [inView]), in the page's coordinates. */
 function box(c: Cell) {
   const g = geometry.value;
   return { left: g.pad + c.x * g.cellW, top: g.pad + c.y * g.cellH, width: c.w * g.cellW, height: c.h * g.cellH };
@@ -166,6 +205,8 @@ const own = (i: HomeItem): Cell => (i.resizable ? i.cell! : { ...i.cell!, w: 1, 
  * the widgets arent the same width"); an unequal pair stays two separate tiles with the normal gap.
  */
 const shown = (i: HomeItem): Cell => own(i);
+/** [shown] where it is on the screen: what every box, seam and finger is computed with ([shown]: the stored cell). */
+const seen = (i: HomeItem): Cell => inView(shown(i), i.page);
 
 // WG1: a web window dragged on home fills the free region around the finger (webwindows.tsx regionAt): every placed
 // tile's cells, as shown, bound it; where the grid sits on screen.
@@ -195,7 +236,7 @@ function underFinger(c: Carry, items: HomeItem[]) {
   const g = geometry.value;
   const finger = { x: (c.x - g.pad) / g.cellW, y: (c.y - g.pad) / g.cellH };
   return items.find((i) => {
-    const s = shown(i);
+    const s = seen(i);
     return finger.x >= s.x && finger.x < s.x + s.w && finger.y >= s.y && finger.y < s.y + s.h;
   });
 }
@@ -242,6 +283,13 @@ function groups(c: Carry, under: HomeItem): boolean {
   return !!c.app && !c.fromDock && !c.fromFolder && under.app !== c.app;
 }
 
+/** The stored cell on page [n] for a tile let go at [v] on the screen's grid, kept inside the page (or its half). */
+function cellAt(v: Cell, n: number): Cell {
+  const { rows } = geometry.value, cols = home.value.columns, at = splitOf(n);
+  if (at !== null) return toCell(v, at, cols, rows);
+  return { ...v, x: Math.max(0, Math.min(cols - v.w, v.x)), y: Math.max(0, Math.min(rows - v.h, v.y)) };
+}
+
 /** [aim] on home page [n]. */
 function aimOn(c: Carry, n: number): Aim | null {
   const g = geometry.value;
@@ -250,9 +298,7 @@ function aimOn(c: Carry, n: number): Aim | null {
   const under = underFinger(c, others);
   if (under && groups(c, under)) return { group: under.key, page: n };
   if (under && canStack(c.item, under, minCells)) return { stack: under, page: n };
-  const x = Math.max(0, Math.min(home.value.columns - size.w, Math.round((c.x - c.grab.x - g.pad) / g.cellW)));
-  const y = Math.max(0, Math.min(g.rows - size.h, Math.round((c.y - c.grab.y - g.pad) / g.cellH)));
-  const cell = { x, y, ...size };
+  const cell = cellAt({ x: Math.round((c.x - c.grab.x - g.pad) / g.cellW), y: Math.round((c.y - c.grab.y - g.pad) / g.cellH), ...size }, n);
   return others.some((i) => overlaps(shown(i), cell)) ? null : { cell, page: n };
 }
 
@@ -263,10 +309,11 @@ function partyAim(c: Carry): { party: HomeItem[]; cells: Map<string, Cell> | nul
   if (!party || n == null) return null;
   const g = geometry.value;
   const lead = c.item!;
-  const x = Math.round((c.x - c.grab.x - g.pad) / g.cellW);
-  const y = Math.round((c.y - c.grab.y - g.pad) / g.cellH);
+  const at = { ...own(lead), x: Math.round((c.x - c.grab.x - g.pad) / g.cellW), y: Math.round((c.y - c.grab.y - g.pad) / g.cellH) };
+  // In halves the lead's own stored cell; one grid: as let go, partyCells keeps the party inside.
+  const { x, y } = g.split ? cellAt(at, n) : at;
   const others = itemsOn(n).filter((i) => !party.some((p) => p.key === i.key)).map(shown);
-  const cells = partyCells(party, { lead, cell: { ...lead.cell!, x, y } }, others, { columns: home.value.columns, rows: g.rows, shown });
+  const cells = partyCells(party, { lead, cell: { ...lead.cell!, x, y } }, others, { columns: home.value.columns, rows: g.split ? g.rows + splitOf(n)! : g.rows, shown });
   return { party, cells, page: n };
 }
 
@@ -275,6 +322,19 @@ async function dropParty(t: NonNullable<ReturnType<typeof partyAim>>) {
   if (!t.cells) return;
   tick();
   for (const [key, cell] of t.cells) await placeItem(key, cell, t.page);
+}
+
+/** The first free spot of [size] on page [n], its [rows] deep; never through the middle of a page shown in halves. */
+function freeSpot(n: number, size: { w: number; h: number }, rows: number): Cell | null {
+  const taken = itemsOn(n).map(shown);
+  const cols = home.value.columns, at = splitOf(n) ?? 0;
+  const across = cols - size.w + 1;
+  for (let i = 0; i < across * (rows - size.h + 1); i++) {
+    const cell = { x: i % across, y: Math.floor(i / across), ...size };
+    const cut = cell.y < at && cell.y + cell.h > at;
+    if (!cut && !taken.some((t) => overlaps(t, cell))) return cell;
+  }
+  return null;
 }
 
 /**
@@ -287,20 +347,16 @@ export function placeNew(wDp: number, hDp: number) {
   const cols = home.value.columns;
   const cellW = g.cellW || 60;
   const cellH = g.cellH || 60;
-  const rows = g.rows || 8;
+  const rows = storedRows(g) || 8;
   const w = Math.max(1, Math.min(cols, Math.ceil(wDp / cellW)));
-  const h = Math.max(1, Math.min(rows, Math.ceil(hDp / cellH)));
+  const h = Math.max(1, Math.min(g.rows || 8, Math.ceil(hDp / cellH)));
   const gap = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--gap")) || 6;
   const size = { width: w * cellW - gap, height: h * cellH - gap };
   const used = home.value.pages.length ? home.value.pages : [1];
   const here = pages.value[page.value] ?? used[0];
   for (const n of [here, ...used.filter((p) => p > here)]) {
-    const taken = itemsOn(n).map(shown);
-    for (let y = 0; y + h <= rows; y++)
-      for (let x = 0; x + w <= cols; x++) {
-        const cell = { x, y, w, h };
-        if (!taken.some((t) => overlaps(t, cell))) return { page: n, cell, ...size };
-      }
+    const cell = freeSpot(n, { w, h }, rows);
+    if (cell) return { page: n, cell, ...size };
   }
   return { page: Math.max(...used) + 1, cell: { x: 0, y: 0, w, h }, ...size };
 }
@@ -559,7 +615,7 @@ const boxed = (i: HomeItem) =>
 function cellOwners(items: HomeItem[]) {
   const at = new Map<string, string>();
   for (const i of items.filter(boxed)) {
-    const c = shown(i);
+    const c = seen(i);
     for (let y = c.y; y < c.y + c.h; y++) for (let x = c.x; x < c.x + c.w; x++) at.set(`${x},${y}`, i.key);
   }
   return at;
@@ -592,7 +648,7 @@ function coveredCells(at: Map<string, string>, key: string, e: { x: number; y: n
  * corner where a group turns). Corners are square where a neighbour continues.
  */
 function joinOf(at: Map<string, string>, i: HomeItem): Record<string, number> | null {
-  const c = shown(i);
+  const c = seen(i);
   const edges = edgesOf(c);
   const cover = edges.map((e) => coveredCells(at, i.key, e));
   if (!cover.some((k) => k > 0)) return null;
@@ -620,11 +676,11 @@ function joinOf(at: Map<string, string>, i: HomeItem): Record<string, number> | 
  * PageGlass, GroupShadow, Seams and Tile rendered again with equal content (render scan, 10-30: about half their
  * renders in a page swipe needless, PageGlass ~9 ms each in the headless unfolded home).
  */
-const pageCache = new Map<number, { items: HomeItem[]; joined: Map<string, Record<string, number>>; mode?: string }>();
+const pageCache = new Map<number, { items: HomeItem[]; joined: Map<string, Record<string, number>>; mode?: string; at: number | null }>();
 function pageItems(n: number) {
-  const items = itemsOn(n), mode = document.documentElement.dataset.mode, c = pageCache.get(n);
-  if (c && c.mode === mode && c.items.length === items.length && c.items.every((x, i) => x === items[i])) return c;
-  const next = { items, joined: joins(items), mode };
+  const items = itemsOn(n), mode = document.documentElement.dataset.mode, at = splitOf(n), c = pageCache.get(n);
+  if (c && c.mode === mode && c.at === at && c.items.length === items.length && c.items.every((x, i) => x === items[i])) return c;
+  const next = { items, joined: joins(items), mode, at };
   pageCache.set(n, next);
   return next;
 }
@@ -637,7 +693,7 @@ function joins(items: HomeItem[]): Map<string, Record<string, number>> {
   for (const i of tiles) {
     // Only the neighbours whose touching edge matches i's exactly (M1): any other touching tile is a separate one,
     // the normal gap between them, no seam or square corner towards it.
-    const mates = tiles.filter((o) => o !== i && matches(shown(i), shown(o)));
+    const mates = tiles.filter((o) => o !== i && matches(seen(i), seen(o)));
     if (!mates.length) continue;
     const j = joinOf(cellOwners([i, ...mates]), i);
     if (j) out.set(i.key, j);
@@ -657,7 +713,7 @@ const textured = (i: HomeItem) => boxed(i) || i.kind === "folder";
 
 /** A tile's face on the page: its box less the half gutter on each side not merged whole (grid.tsx joins). */
 function faceRect(i: HomeItem, j: Record<string, number>, half: number) {
-  const b = box(shown(i));
+  const b = box(seen(i));
   return {
     x0: b.left + half * (1 - (j["--jl"] ?? 0)),
     y0: b.top + half * (1 - (j["--jt"] ?? 0)),
@@ -747,7 +803,7 @@ function seams(items: HomeItem[], joined: Map<string, Record<string, number>>, l
   for (const A of on)
     for (const B of on)
       for (const vertical of [false, true])
-        if (A !== B && matches(shown(A), shown(B)) && meets(shown(A), shown(B), vertical)) out.push(...seamPieces(face.get(A.key)!, face.get(B.key)!, vertical, ctx));
+        if (A !== B && matches(seen(A), seen(B)) && meets(seen(A), seen(B), vertical)) out.push(...seamPieces(face.get(A.key)!, face.get(B.key)!, vertical, ctx));
   return out;
 }
 
@@ -865,7 +921,7 @@ function CreationTile({ item }: { item: HomeItem }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const state = id ? creationWidgets.value.byId.get(id) : undefined;
-  const b = box(shown(item));
+  const b = box(seen(item));
   if (!state) return null;
   return (
     <div
@@ -970,7 +1026,7 @@ function Tile({ item, join }: { item: HomeItem; join?: Record<string, number> })
   });
   const lifted = isLifted(item);
   const isSelected = selected.value === item.key;
-  const b = box(shown(item));
+  const b = box(seen(item));
   const chrome = isSelected && !lifted;
   return (
     <div
@@ -993,10 +1049,10 @@ function Tile({ item, join }: { item: HomeItem; join?: Record<string, number> })
  * (R3, 2026-10-28 "the remove pill covers the widget above").
  */
 function roomAbove(item: HomeItem): boolean {
-  const c = shown(item);
+  const c = seen(item);
   if (c.y === 0) return false;
   const row = { x: c.x, y: c.y - 1, w: c.w, h: 1 };
-  return !itemsOn(item.page).some((o) => o.key !== item.key && overlaps(shown(o), row));
+  return !itemsOn(item.page).some((o) => o.key !== item.key && overlaps(seen(o), row));
 }
 
 function Actions({ item, inside }: { item: HomeItem; inside: boolean }) {
@@ -1073,16 +1129,18 @@ function ResizeHandle({ item }: { item: HomeItem }) {
   const min = aw ? appWidgetMin(item) : item.minSize;
   const fit = (e: PointerEvent): Cell | null => {
     const g = geometry.value;
-    const b = box(cell0);
+    const b = box(inView(cell0, item.page));
+    const at = splitOf(item.page);
+    const foot = at === null ? g.rows : cell0.y < at ? at : at + g.rows;
     let w = Math.max(min[0], Math.min(home.value.columns - cell0.x, Math.round((e.clientX - g.left - b.left) / g.cellW)));
-    let h = Math.max(min[1], Math.min(g.rows - cell0.y, Math.round((e.clientY - g.top - b.top) / g.cellH)));
+    let h = Math.max(min[1], Math.min(foot - cell0.y, Math.round((e.clientY - g.top - b.top) / g.cellH)));
     if (aw?.resize === "vertical") w = cell0.w;
     if (aw?.resize === "horizontal") h = cell0.h;
     const cell = { ...cell0, w, h };
     return itemsOn(item.page).some((i) => i.key !== item.key && overlaps(shown(i), cell)) ? null : cell;
   };
-  const b = box(cell0);
-  const n = size && box(size);
+  const b = box(inView(cell0, item.page));
+  const n = size && box(inView(size, item.page));
   // Kept out of the host's right edge handle (EdgeGestures.kt: a finger down within its width of the right edge, lower
   // half, is the native gesture monitor's - it pilfers the touch, so the handle got only a cancel): a tile at the
   // right column had its corner there. Shifted in until its right side clears the zone.
@@ -1115,7 +1173,7 @@ function Preview() {
   const c = carry.value;
   if (!c) return null;
   const party = partyAim(c);
-  if (party) return <>{[...(party.cells ?? new Map<string, Cell>()).entries()].map(([key, cell]) => <Spot key={key} cell={shownCell(party.party, key, cell)} />)}</>;
+  if (party) return <>{[...(party.cells ?? new Map<string, Cell>()).entries()].map(([key, cell]) => <Spot key={key} cell={inView(shownCell(party.party, key, cell), party.page)} />)}</>;
   // Over the dock it goes there; aimed off it as a window (dockout.tsx's ghost) it opens there: no home spot either way.
   const target = dockAim.value || outAim.value ? null : aim(c);
   return target && <AimSpot target={target} />;
@@ -1123,7 +1181,7 @@ function Preview() {
 
 /** Where a drop lands: a free cell outlined, or - let go on a widget - that widget's box marked as a stack to be. */
 function AimSpot({ target }: { target: Aim }) {
-  const cell = target.stack ? shown(target.stack) : target.cell;
+  const cell = target.stack ? seen(target.stack) : target.cell && inView(target.cell, target.page);
   if (!cell) return null;
   const b = box(cell);
   return <div class={`drop-spot ${target.stack ? "stack-aim" : ""}`} style={{ left: `${b.left}px`, top: `${b.top}px`, width: `${b.width}px`, height: `${b.height}px` }} />;
@@ -1147,7 +1205,7 @@ function ChosenActions() {
   const n = pages.value[page.value];
   const items = itemsOn(n).filter((i) => isChosen(i.key));
   if (!editing.value || items.length < 2 || carry.value || marquee.value || !folderable(items)) return null;
-  const boxes = items.map((i) => box(shown(i)));
+  const boxes = items.map((i) => box(seen(i)));
   const top = Math.min(...boxes.map((b) => b.top));
   const bottom = Math.max(...boxes.map((b) => b.top + b.height));
   const left = Math.min(...boxes.map((b) => b.left));
@@ -1182,13 +1240,13 @@ function PartyGhosts({ c }: { c: Carry }) {
   const party = partyOf(c.item, itemsOn(c.item?.page ?? 0));
   if (!party) return null;
   const g = geometry.value;
-  const lead = box(shown(c.item!));
+  const lead = box(seen(c.item!));
   return (
     <>
       {party
         .filter((i) => i.key !== c.item!.key)
         .map((i) => {
-          const b = box(shown(i));
+          const b = box(seen(i));
           return (
             <div class="carried" key={i.key} style={{ transform: `translate3d(${g.left + c.x - c.grab.x + b.left - lead.left}px, ${g.top + c.y - c.grab.y + b.top - lead.top}px, 0) scale(1.06)`, width: `${b.width}px`, height: `${b.height}px` }}>
               <Face item={i} />
@@ -1280,7 +1338,7 @@ function marqueeFrom(p: EmptyPress, e: PointerEvent) {
   const n = pages.value[page.value];
   // The app library has no tiles to pick.
   if (n == null) return;
-  startMarquee(e, p, { origin: { left: g.left, top: g.top }, items: () => itemsOn(n), boxOf: (i) => box(shown(i)) });
+  startMarquee(e, p, { origin: { left: g.left, top: g.top }, items: () => itemsOn(n), boxOf: (i) => box(seen(i)) });
 }
 
 function useEmptyPress() {
@@ -1413,7 +1471,7 @@ export function Pages() {
   useEffect(() => void (el.current && measure(el.current, home.value.columns)), [home.value]);
   // Items without a cell yet (a widget from the store, an app pinned from a menu): the host gives them the first free
   // spot, once the grid's rows are known - as the Compose home does laying a page out.
-  const rows = geometry.value.rows;
+  const rows = storedRows(geometry.value);
   useEffect(() => {
     if (rows > 0 && home.value.items.some((i) => !i.cell)) powos.home.arrange(home.value.columns, rows);
   }, [home.value, rows]);

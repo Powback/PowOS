@@ -43,6 +43,20 @@ function unscrolled() {
   return moved ? `${moved} scrolled` : "";
 }
 
+/** The page's tiles, whole: near-square cells (12-23: sideways, ~10 rows in 330 px cut every widget), none over another. */
+async function tilesWhole(start) {
+  const g = (await importShim("./ui/grid.tsx")).geometry.value;
+  if (start < 0) return "";
+  if (g.cellH < g.cellW / 2) return `cells squeezed to ${Math.round(g.cellW)}x${Math.round(g.cellH)}`;
+  const tiles = [...document.querySelectorAll(".page:not(.away) .home-tile")].map((e) => [e.dataset.key, e.getBoundingClientRect()]);
+  const hit = (a, b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
+  for (const [i, [key, a]] of tiles.entries()) {
+    const over = tiles.slice(i + 1).find(([, b]) => hit(a, b));
+    if (over) return `${key} lies over ${over[0]}`;
+  }
+  return "";
+}
+
 /** After a turn to [w]x[h] on page [start]: "" when the shell is laid out at it and still drawing, else why not. */
 export async function turned(w, h, start) {
   const G = window.__gw;
@@ -51,5 +65,5 @@ export async function turned(w, h, start) {
   if (!drew) return "no frames after the turn";
   if (innerWidth !== w || innerHeight !== h) return `the page is ${innerWidth}x${innerHeight}`;
   const blank = (await importShim("./ui/homedrawn.ts")).homeBlank();
-  return shownFills(start, w, h) || (blank && `blank: ${blank}`) || homePlaced(start, w, h) || unscrolled();
+  return shownFills(start, w, h) || (blank && `blank: ${blank}`) || homePlaced(start, w, h) || (await tilesWhole(start)) || unscrolled();
 }
