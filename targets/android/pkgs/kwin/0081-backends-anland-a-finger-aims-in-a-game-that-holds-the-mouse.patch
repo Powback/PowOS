@@ -1,0 +1,192 @@
+From 0921a858f4dfe4b4012a6f0b68cedf2327f4b0ef Mon Sep 17 00:00:00 2001
+From: PowOS <mats@powback.com>
+Date: Wed, 23 Dec 2026 08:13:56 +0100
+Subject: [PATCH] backends/anland: a finger aims in a game that holds the mouse
+
+A game in mouse look (BF3, Venice Unleashed) reads relative motion only; a touch in its window task had none, so
+nothing turned. While Xwayland holds a pointer lock for the game's window, the first finger's motion is the mouse's,
+a tap a click, a finger beside it holds the button. The pointer follows touches into a Proton game's window: Xwayland
+asks for the lock only for a window the pointer is in.
+---
+ src/backends/anland/anland_task_policy.h   | 13 +++
+ src/backends/anland/anland_window_task.cpp | 96 ++++++++++++++++++++++
+ src/backends/anland/anland_window_task.h   | 13 +++
+ 3 files changed, 122 insertions(+)
+
+diff --git a/src/backends/anland/anland_task_policy.h b/src/backends/anland/anland_task_policy.h
+index f592918..4a788ce 100644
+--- a/src/backends/anland/anland_task_policy.h
++++ b/src/backends/anland/anland_task_policy.h
+@@ -115,4 +115,17 @@ inline bool followsScreenWithRoot(bool ownFullScreenTask, bool appFullScreen, bo
+     return (ownFullScreenTask || appFullScreen) && windowFullScreen && keptByTask;
+ }
+ 
++/**
++ * PowOS (0081): what a finger on a game that holds the mouse (mouse look: Xwayland locked the pointer for it) is.
++ * The first finger looks: its motion is the mouse's; put down and lifted within [tapMs] and [tapSlop] it is a click
++ * (fire). A finger beside it holds the button from its touch to its lift: look with one thumb, fire with the other.
++ */
++constexpr int tapMs = 220;
++constexpr double tapSlop = 14;
++
++inline bool isAimTap(double farthest, long long heldMs)
++{
++    return farthest <= tapSlop && heldMs <= tapMs;
++}
++
+ } // namespace KWin::AnlandTaskPolicy
+diff --git a/src/backends/anland/anland_window_task.cpp b/src/backends/anland/anland_window_task.cpp
+index a86c010..000b537 100644
+--- a/src/backends/anland/anland_window_task.cpp
++++ b/src/backends/anland/anland_window_task.cpp
+@@ -28,6 +28,7 @@
+ #include "virtualdesktops.h"
+ #include "x11window.h"
+ #include "xdgshellwindow.h"
++#include "wayland/pointerconstraints_v1.h"
+ #include "wayland/seat.h"
+ #include "wayland/surface.h"
+ #include "core/graphicsbuffer.h"
+@@ -1824,6 +1825,9 @@ void AnlandWindowTask::processInputEvent(const InputEvent &ev)
+         const qint32 id = s_touchIdBase * qint32(m_id) + ev.touch.pointer_id;
+         const QPointF pos = mapToGlobal(QPointF(ev.touch.x, ev.touch.y));
+         seat->setTimestamp(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()));
++        if (aimTouch(ev, id, pos)) {
++            break;
++        }
+         if (ev.touch.action == INPUT_ACTION_DOWN) {
+             if (m_touches.contains(id)) {
+                 break;
+@@ -1904,6 +1908,97 @@ void AnlandWindowTask::processInputEvent(const InputEvent &ev)
+     }
+ }
+ 
++void AnlandWindowTask::pointerToTouch(const QPointF &pos)
++{
++    // PowOS (0081): the mouse goes where the finger is, so Xwayland's pointer is in the game's window: it grants a game
++    // the mouse (confine, hidden cursor -> locked pointer) only there, and a touch alone never brings it.
++    SurfaceInterface *surface = m_window->surface();
++    if (!surface || !m_window->resourceClass().startsWith(QLatin1String("steam_app_"))) {
++        return;
++    }
++    SeatInterface *seat = waylandServer()->seat();
++    if (seat->focusedPointerSurface() != surface) {
++        seat->notifyPointerEnter(surface, pos, m_window->inputTransformation());
++    } else {
++        seat->notifyPointerMotion(pos);
++    }
++    seat->notifyPointerFrame();
++}
++
++bool AnlandWindowTask::aimTouch(const InputEvent &ev, qint32 id, const QPointF &pos)
++{
++    // PowOS (0081): a game that holds the mouse (mouse look) reads relative motion only, and a touch has none: a finger
++    // is the mouse there. Told by the pointer lock Xwayland asks for once a game hides the cursor and keeps it in its
++    // window - gone in the game's menus, where a touch is a touch at its place again.
++    SeatInterface *seat = waylandServer()->seat();
++    if (ev.touch.action == INPUT_ACTION_DOWN) {
++        SurfaceInterface *surface = m_window->surface();
++        LockedPointerV1Interface *lock = surface ? surface->lockedPointer() : nullptr;
++        if (!lock || seat->focusedPointerSurface() != surface || !m_touches.isEmpty() || touchTarget(pos) != m_window) {
++            if (!lock) {
++                pointerToTouch(pos);
++            }
++            return false;
++        }
++        focus();
++        if (!lock->isLocked()) {
++            qCInfo(KWIN_ANLAND) << "window task" << m_id << "holds the mouse: fingers aim";
++            lock->setLocked(true);
++        }
++        AimFinger finger{.start = pos, .last = pos, .down = std::chrono::steady_clock::now(), .look = m_aim.isEmpty()};
++        if (!finger.look) {
++            seat->notifyPointerButton(Qt::LeftButton, PointerButtonState::Pressed);
++            seat->notifyPointerFrame();
++        }
++        m_aim.insert(id, finger);
++        return true;
++    }
++    const auto it = m_aim.find(id);
++    if (it == m_aim.end()) {
++        return false;
++    }
++    if (ev.touch.action == INPUT_ACTION_MOVE) {
++        const QPointF delta = pos - it->last;
++        it->last = pos;
++        it->farthest = std::max(it->farthest, std::hypot(pos.x() - it->start.x(), pos.y() - it->start.y()));
++        if (it->look && !delta.isNull()) {
++            seat->relativePointerMotion(delta, delta, seat->timestamp());
++            seat->notifyPointerFrame();
++        }
++        return true;
++    }
++    const AimFinger finger = *it;
++    m_aim.erase(it);
++    const auto held = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - finger.down).count();
++    if (!finger.look) {
++        seat->notifyPointerButton(Qt::LeftButton, PointerButtonState::Released);
++        seat->notifyPointerFrame();
++    } else if (AnlandTaskPolicy::isAimTap(finger.farthest, held)) {
++        seat->notifyPointerButton(Qt::LeftButton, PointerButtonState::Pressed);
++        seat->notifyPointerFrame();
++        // Held a moment: a game that samples the button once a frame would miss a press and release in one.
++        QTimer::singleShot(40, this, []() {
++            SeatInterface *seat = waylandServer()->seat();
++            seat->setTimestamp(std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()));
++            seat->notifyPointerButton(Qt::LeftButton, PointerButtonState::Released);
++            seat->notifyPointerFrame();
++        });
++    }
++    return true;
++}
++
++void AnlandWindowTask::endAim()
++{
++    // The task left the screen with fingers down: nothing stays pressed.
++    for (const AimFinger &finger : std::as_const(m_aim)) {
++        if (!finger.look) {
++            waylandServer()->seat()->notifyPointerButton(Qt::LeftButton, PointerButtonState::Released);
++            waylandServer()->seat()->notifyPointerFrame();
++        }
++    }
++    m_aim.clear();
++}
++
+ Window *AnlandWindowTask::touchTarget(const QPointF &pos) const
+ {
+     // The top-most of its popups and dialogs that takes input at [pos], picked the way KWin's own input does
+@@ -1937,6 +2032,7 @@ QString AnlandWindowTask::describe(const Window *w)
+ 
+ void AnlandWindowTask::cancelTouches()
+ {
++    endAim();
+     if (m_touches.isEmpty()) {
+         return;
+     }
+diff --git a/src/backends/anland/anland_window_task.h b/src/backends/anland/anland_window_task.h
+index 0dbdad5..978630f 100644
+--- a/src/backends/anland/anland_window_task.h
++++ b/src/backends/anland/anland_window_task.h
+@@ -358,6 +358,19 @@ private:
+     QList<Watched> m_watched; // while live: the window and its popups, each holding an offscreen-rendering ref
+     QMetaObject::Connection m_popupAdded;
+     QSet<qint32> m_touches;
++    // PowOS (0081): a finger on a game that holds the mouse, as the mouse.
++    struct AimFinger
++    {
++        QPointF start;
++        QPointF last;
++        double farthest = 0;
++        std::chrono::steady_clock::time_point down;
++        bool look = true; // false: holds the left button
++    };
++    bool aimTouch(const InputEvent &ev, qint32 id, const QPointF &pos);
++    void pointerToTouch(const QPointF &pos);
++    void endAim();
++    QHash<qint32, AimFinger> m_aim;
+     // PowOS (0063): this is a popup's surface (its parent's [m_popupSurfaces]), or a task exporting its popups.
+     const bool m_isPopup = false;
+     QPointer<AnlandWindowTask> m_popupOf;
+-- 
+2.50.1 (Apple Git-155)
+

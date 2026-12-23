@@ -168,6 +168,9 @@
 #               else its desktop file's, else KWin's generic one) as $XDG_RUNTIME_DIR/window-icons/<id>.png before its
 #               "open", again with "icon <id>" when it changes, removed with the task: the switcher's card shows it for a
 #               window no desktop entry names (Proton's "steam_proton", Wine's "vu.com"; the user 12-09 19:46).
+#   0081        ours (3.88): a finger aims in a game that holds the mouse (mouse look: Xwayland's pointer lock for the
+#               game's window): the first finger's motion is relative mouse motion, a tap a click, a finger beside it
+#               holds the button. The pointer follows touches into a Proton game's window, so the game can get the lock.
 # HACK: same pkgname as Arch's kwin with pkgrel 3.1 (makepkg allows only integer[.integer]; ".1" = ours), so every Plasma package's
 # "depends=(kwin)" is satisfied by ours and pacman sees it as newer than 6.7.5-3. The real fix is
 # getting the Anland backend upstream into KWin; until then each Plasma update means rebasing
@@ -176,7 +179,7 @@
 pkgname=kwin
 pkgver=6.7.5
 _dirver=$(echo $pkgver | cut -d. -f1-3)
-pkgrel=3.87
+pkgrel=3.88
 pkgdesc='An easy to use, but flexible, Wayland compositor (PowOS: Anland backend for Android)'
 arch=(aarch64)
 url='https://kde.org/plasma-desktop/'
@@ -270,11 +273,12 @@ _patches=(0001-Add-support-for-Anland-display-daemon-kwin-6.7.patch
           0077-backends-anland-the-Android-keyboard-s-text-reaches-X11-text-fields-as-text-through-IBus.patch
           0078-backends-anland-a-web-window-s-transient-for-dialogs-are-windows-of-their-own.patch
           0079-backends-anland-a-web-window-s-dialog-tells-its-own-size-and-modality.patch
-          0080-backends-anland-a-window-task-s-own-icon-for-the-app.patch)
+          0080-backends-anland-a-window-task-s-own-icon-for-the-app.patch
+          0081-backends-anland-a-finger-aims-in-a-game-that-holds-the-mouse.patch)
 source=(https://download.kde.org/stable/plasma/$_dirver/$pkgname-$pkgver.tar.xz
         "${_patches[@]}")
 sha256sums=('6baa910b732d93c48c90f9c1cc685cc93d0b8de0cdf138c24192c045bc3a48e2'
-            SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP)
+            SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP)
 
 prepare() {
   cd $pkgname-$pkgver

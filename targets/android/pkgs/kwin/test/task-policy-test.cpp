@@ -83,6 +83,11 @@ int main()
     CHECK(!fullScreenTaskStands(false, screenSwapGraceMs));
     CHECK(!fullScreenTaskStands(false, -1));
 
+    // 0081: aiming by finger - a short touch that stays put fires, a drag or a long hold only looks.
+    CHECK(isAimTap(3, 90));
+    CHECK(!isAimTap(60, 90));
+    CHECK(!isAimTap(3, 600));
+
     if (failures) {
         return 1;
     }
