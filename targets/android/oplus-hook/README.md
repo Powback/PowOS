@@ -71,7 +71,8 @@ floating window over PowOS's home (no RecentsActivity left behind), and Split Vi
 8. **A boosted game gets the vendor's game thermal table** (scope `com.oplus.battery`). OxygenOS' skin-temperature
    controller (`ThermalControllHandler`, applied to cpufreq by `horae`) picks its table by the front package's appType;
    `com.powos.app` is -1 (`common_config`: big cores capped from gear 3), a game is 4 (`category_4`: full clocks to
-   gear 5). While `game-boost.sh` holds a boost it sets `Settings.Global powos_game_front` to the game's app id; only
+   gear 5). While `game-boost.sh` holds a boost it sets `Settings.Global powos_game_front` to the game's app id, and to
+   `powos-ui` for PowOS's own use (12-23: home was capped to 1.7 of 3.2 GHz on a cool phone); only
    then, and only for `com.powos.app`, `ThermalControlUtils`' appType lookup (its one `(String)int` method) answers 4.
    Not through the vendor's game list: `StateManager` caches a positive appType until the package is uninstalled.
    The controller only re-picks its table on a front-package or gear change, and `com.powos.app` stays the front

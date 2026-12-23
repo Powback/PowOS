@@ -33,12 +33,16 @@ object GameBoost {
 
     /**
      * The vendor's game class: game-boost.sh sets this Settings.Global key to the boosted game's app id when it holds
-     * a boost under a vendor thermal controller (OxygenOS' horae) and deletes it on every restore (the lease going
+     * a boost under a vendor thermal controller (OxygenOS' horae) and sets [UI_CLASS] on every restore (the lease going
      * stale, the game exiting, `restore`, a killed holder's next engage/restore); the PowOS Vector module
      * (targets/android/oplus-hook, scope com.oplus.battery) then answers appType [VENDOR_APP_TYPE_GAME] for
-     * com.powos.app, so the vendor's own game thermal table applies. Unset - home, every other use - the vendor's own.
+     * com.powos.app, so the vendor's own game thermal table applies - to PowOS itself too, from [start] on (its default
+     * table capped the big cores on a cool phone, 12-23).
      */
     const val VENDOR_GAME_KEY = "powos_game_front"
+
+    /** [VENDOR_GAME_KEY] with no game in front: PowOS's own use (game-boost.sh UI_CLASS). */
+    const val UI_CLASS = "powos-ui"
 
     /** com.oplus.battery's appType for a game: category_4 of /odm/etc/temperature_profile/sys_thermal_control_config*.xml. */
     const val VENDOR_APP_TYPE_GAME = 4
@@ -319,6 +323,8 @@ object GameBoost {
             }.onFailure { Log.w(TAG, "game-boost.sh not written: $it") }
             // A boost an earlier app process left (it was killed while a game played): its lease is stale, the holder
             // restores by itself within LEASE_S; nothing to do here.
+            val r = runCatching { andro.marchy.RootShell.run("sh '${script.path}' ui", null, 10_000) }.getOrNull()
+            Log.i(TAG, "ui class: ${r?.code} ${r?.output?.trim().orEmpty()}")
         }
         // The screen: off restores at once (not a lease timeout later) and the ticks stop until it is on again.
         app.registerReceiver(

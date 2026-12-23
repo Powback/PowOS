@@ -81,7 +81,7 @@ ok "thermal: logged prime-only" "$(grep -c 'min held on policy7 only' $T/state/l
 ok "thermal: lifted once only" "$(grep -c 'policy7: max 1708800 lifted to hw' $T/state/log)" 1
 wait $h
 ok "thermal: prime min restored" "$(cat $P/policy7/scaling_min_freq)" 864000
-ok "thermal: vendor game class off after" "$(cat $T/global_powos_game_front 2>/dev/null || echo unset)" unset
+ok "thermal: PowOS's own class after" "$(cat $T/global_powos_game_front 2>/dev/null || echo unset)" powos-ui
 ok "thermal: class on/off logged" "$(grep -c 'vendor game class o[nf]' $T/state/log)" 2
 # The vendor's table switch lowers / raises its cap mid-hold: the holder follows (min up to the new cap), never past it.
 rm -f $T/state/log; touch $T/lease

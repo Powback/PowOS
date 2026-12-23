@@ -6,6 +6,7 @@
 #   sh game-boost.sh engage <app id> <lease file>   boost that game (a holder loop of its own, setsid) until the lease
 #                                                  goes stale, the game exits or `restore` - one game at a time
 #   sh game-boost.sh restore                       everything back as it was (also after a holder killed with -9)
+#   sh game-boost.sh ui                            PowOS itself on the vendor's game table (UI_CLASS), once at start
 #   sh game-boost.sh status                        one line per fact (tools/phone/verify/game-boost.sh reads it)
 #
 # What the boost is (Broforce measured CPU-bound: its main thread 95 % of one core, on gold/prime cores the vendor's
@@ -40,8 +41,12 @@ BOOST_UCLAMP=${BOOST_UCLAMP:-75}
 BOOST_MIN_ALL=${BOOST_MIN_ALL:-0}
 SETTINGS=${GAME_BOOST_SETTINGS:-settings}
 # The vendor's game class (Settings.Global; GameBoost.VENDOR_GAME_KEY, read by targets/android/oplus-hook): the boosted
-# game's app id while the boost holds under a vendor thermal controller, deleted on every restore.
+# game's app id while the boost holds under a vendor thermal controller, UI_CLASS otherwise.
 VENDOR_GAME_KEY=powos_game_front
+# No game in front: PowOS's home, windows and shade keep the same table. On the vendor's default one (common_config) the
+# big cores were capped from gear 3, a cool phone: 12-23, skin 32 C, prime 1.71 of 3.19 GHz, 59 % of home's frames janky
+# ("everything is super unresponsive"). The game table leaves them free to gear 5 and still caps a warm phone.
+UI_CLASS=powos-ui
 mkdir -p "$S"
 
 log() {
@@ -145,8 +150,8 @@ thermal_owner() {
 vendor_game_class() {
   if [ -n "$1" ]; then
     $SETTINGS put global $VENDOR_GAME_KEY "$1" > /dev/null 2>&1 && date +%s > "$S/vendor_game" && log "vendor game class on: $1"
-  elif [ -n "$($SETTINGS get global $VENDOR_GAME_KEY 2>/dev/null | grep -v '^null$')" ]; then
-    $SETTINGS delete global $VENDOR_GAME_KEY > /dev/null 2>&1; log "vendor game class off"
+  elif [ -n "$($SETTINGS get global $VENDOR_GAME_KEY 2>/dev/null | grep -vxE "null|$UI_CLASS")" ]; then
+    $SETTINGS put global $VENDOR_GAME_KEY $UI_CLASS > /dev/null 2>&1; log "vendor game class off (PowOS's own: $UI_CLASS)"
   fi
 }
 
@@ -359,6 +364,11 @@ case "$1" in
       alive "$h" && { kill -KILL $h; log "holder $h didn't stop: killed"; }
     fi
     restore_all; echo restored ;;
+  ui)
+    # A game's holder may be on (the app restarted mid-game): its restore puts UI_CLASS back.
+    alive "$(cat "$S/holder.pid" 2>/dev/null)" && { echo "a game holds"; exit 0; }
+    [ "$(thermal_owner)" = horae ] || { echo "no vendor thermal controller"; exit 0; }
+    $SETTINGS put global $VENDOR_GAME_KEY $UI_CLASS > /dev/null 2>&1 && echo "ui class on" ;;
   status)
     h=$(cat "$S/holder.pid" 2>/dev/null)
     m=$(cat "$S/main" 2>/dev/null)
@@ -372,5 +382,5 @@ case "$1" in
     echo "uclamp.min $(cat $CG/cpu.uclamp.min 2>/dev/null || echo none) tasks $({ wc -l < $CG/tasks; } 2>/dev/null || echo 0)"
     [ -s "$S/freqs" ] && echo "saved $(tr '\n' ';' < "$S/freqs")"
     tail -n 5 "$S/log" 2>/dev/null ;;
-  *) echo "usage: $0 engage <app id> <lease file> | restore | status"; exit 2 ;;
+  *) echo "usage: $0 engage <app id> <lease file> | restore | ui | status"; exit 2 ;;
 esac

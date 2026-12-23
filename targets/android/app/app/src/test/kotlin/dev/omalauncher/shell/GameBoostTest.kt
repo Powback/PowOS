@@ -196,7 +196,8 @@ class GameBoostTest {
         val engage = sh.substringAfter("\n  engage)").substringBefore(";;")
         assertTrue("a killed holder's class is cleared before the next", engage.indexOf("restore_all") in 0 until engage.indexOf("setsid"))
         val off = sh.substringAfter("vendor_game_class() {").substringBefore("\n}\n")
-        assertTrue("off deletes the key", off.contains("delete global \$VENDOR_GAME_KEY"))
+        assertTrue("off: PowOS's own class", off.contains("put global \$VENDOR_GAME_KEY \$UI_CLASS"))
+        assertTrue("the same class", sh.contains("UI_CLASS=${GameBoost.UI_CLASS}\n"))
 
         val hook = File("../../oplus-hook/app/src/main/java/powos/oplushook/Hook.java").readText()
         assertTrue("the hook reads the same key", hook.contains("VENDOR_GAME_KEY = \"${GameBoost.VENDOR_GAME_KEY}\""))

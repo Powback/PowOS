@@ -73,7 +73,7 @@ for p in $(grep -o 'policy[0-9]* [0-9]* [0-9]*;' <<< "$(grep '^boost saved' "$R"
 done
 awk '/^boost .*: boost \(policies/ { f = 0 } /^boost .*set back to .* by someone else/ { f = 1 } END { exit !f }' "$R" && [ -n "$thermal" ] && { echo "FAIL: the boost still fights $thermal's cap"; fail=1; }
 # The vendor's game class: an evaluation since it went on must class com.powos.app as a game (appType 4).
-vg=$(awk '$1 == "boost" && $2 == "vendor_game" && $3 != "null" && $3 != "" { print $5 }' "$R")
+vg=$(awk '$1 == "boost" && $2 == "vendor_game" && $3 != "null" && $3 != "" && $3 != "powos-ui" { print $5 }' "$R")
 if [ -n "$thermal" ] && [ -n "$vg" ] && [ "$vg" != - ]; then
   at=$(awk '$1 == "vendor_thermal" { print $3 }' "$R")
   if [ -n "$at" ] && [ "$at" -ge "$vg" ]; then
