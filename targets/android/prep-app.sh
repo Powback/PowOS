@@ -105,3 +105,5 @@ fi
 # The APK's shell stamp (assets/shell/shell-build.txt via build.gradle.kts copyShell): "<commit time> <commit>", which
 # the app compares with the shipped layer's (shell/push.sh: files/shell-layer.txt) to serve the NEWER shell (ShellSource).
 git -C "$ROOT" log -1 --format='%ct %H' HEAD > "$HERE/app/app/shell-build.txt"
+# The shell's modules compiled ahead (assets/shell/js-built/): a page start doesn't compile ~213 files on the phone.
+node "$ROOT/shell/dev/compile.mjs" "$ROOT/shell" "$HERE/app/app/shell-js"

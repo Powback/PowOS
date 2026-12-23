@@ -77,6 +77,8 @@ if [ "${POWOS_SKIP_APPS:-}" != 1 ]; then
     case $have in *"assets/$want"*) ;; *) echo "build-app: the APK lacks assets/$want (app/app/bundled-apps not packed)" >&2; exit 7 ;; esac
   done
 fi
+# The shell's modules compiled ahead (prep-app.sh): without them the phone compiles every one at each page start.
+unzip -l "$AAD/output/powos.apk" assets/shell/js-built/entry.ts.js >/dev/null || { echo "build-app: the APK lacks assets/shell/js-built (app/app/shell-js not packed)" >&2; exit 7; }
 echo "published: http://android.pow/apk/powos.apk (version code $(cat "$AAD/output/powos.ver"))"
 # The same commit's shell bundle and PowOS code (powos-core) for the phones that pull their updates (no adb: the S25,
 # the razr - docs/PHONE-UPDATES.md). Only from origin's history; a failure only warns: the APK stands.

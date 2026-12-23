@@ -6,7 +6,8 @@
 <title>PowOS Shell</title>
 <!--
   The shell is TypeScript (TSX), run as saved: es-module-shims loads each module through this fetch hook, which
-  strips the types and compiles the JSX with Sucrase in the page - no build step between an edit and the screen.
+  strips the types and compiles the JSX with Sucrase in the page - no build step between an edit and the screen. A file
+  unchanged since its build comes compiled already (dev/compile.mjs, ShellCompiled.kt): only its content type tells.
   `npm run check` (tsc --noEmit) type-checks it all. The import map names the vendored libraries (vendor/VERSIONS).
 -->
 <script>
@@ -105,15 +106,12 @@
     async fetch(url, options) {
       const res = await fetch(url, options);
       if (!/\.tsx?(\?|$)/.test(url) || !res.ok) return res;
-      const { transform } = await import("./vendor/sucrase.js");
       const source = await res.text();
-      const { code } = transform(source, {
-        transforms: ["typescript", "jsx"],
-        jsxRuntime: "automatic",
-        jsxImportSource: "preact",
-        production: true,
-        filePath: url,
-      });
+      let code = source;
+      if (!(res.headers.get("content-type") || "").includes("javascript")) {
+        const [{ transform }, { compileOptions }] = await Promise.all([import("./vendor/sucrase.js"), import("./compile-options.js")]);
+        code = transform(source, compileOptions(url)).code;
+      }
       return new Response(new Blob([code + "\n//# sourceURL=" + url], { type: "application/javascript" }));
     },
   };

@@ -74,7 +74,7 @@ stage_src() {
   local src=$1 top
   top=$(git rev-parse --show-toplevel) || return 2
   ( cd "$top" && job_stage "$src" targets/android/app shell targets/android/pkgs/kwin targets/android/session targets/android/oplus-hook \
-      -- targets/android/app/engine/powstream-native targets/android/app/app/bundled-apps targets/android/app/app/shell-build.txt ) &&
+      -- targets/android/app/engine/powstream-native targets/android/app/app/bundled-apps targets/android/app/app/shell-build.txt targets/android/app/app/shell-js ) &&
     mkdir -p "$src/_powterm" && { [ ! -d "$AAD/projects/powterm/app/src/main/java" ] ||
       (cd "$AAD/projects/powterm/app/src/main/java" && COPYFILE_DISABLE=1 tar -cf - .) | tar -xf - -C "$src/_powterm"; } ||
     { echo "gradle-pool: staging the source failed" >&2; return 2; }

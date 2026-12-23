@@ -78,13 +78,15 @@ android {
 }
 
 // The launcher's web UI (the repo's shell/, see shell/DESIGN.md), shipped as assets/shell: the copy the app falls back
-// to under the user's own files. Plain files, copied as they are - the shell has no build step.
+// to under the user's own files. Plain files, copied as they are, and beside them (js-built/) each module compiled ahead
+// by prep-app.sh (shell/dev/compile.mjs), served only for exactly the source it was made from (ShellCompiled.kt).
 val shellAssets = layout.buildDirectory.dir("generated/shell-assets").get().asFile
 val copyShell by tasks.registering(Sync::class) {
     from(rootProject.file("../../../shell")) { exclude("DESIGN.md", "dev/**", "push.sh", "node_modules/**", "package.json", "package-lock.json", "tsconfig.json", ".gitignore") }
     // Its build commit ("<commit time> <sha>", written by build-app.sh): the app serves this shell or the shipped
     // layer, whichever is newer (shell/ShellHost.kt ShellSource).
     from(rootProject.file("app/shell-build.txt"))
+    from(rootProject.file("app/shell-js")) { into("js-built") }
     into(shellAssets.resolve("shell"))
 }
 android.sourceSets.getByName("main").assets.srcDir(shellAssets)

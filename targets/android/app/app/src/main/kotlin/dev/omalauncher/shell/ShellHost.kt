@@ -455,8 +455,9 @@ class ShellHost(
             // A PowOS app's own files (`powos app install`: files/apps/<id>/current/ui/), for its islands on home
             // (shell/ui/island.tsx) - the same origin as the page, so it imports them as its own modules.
             if (path.startsWith("_app/")) return appFile(path.removePrefix("_app/"))
-            val stream = open(path) ?: return notFound()
-            return WebResourceResponse(mime(path), "utf-8", stream).apply {
+            val built = ShellCompiled.of(path, ::open, ::shipped)
+            val stream = built?.inputStream() ?: open(path) ?: return notFound()
+            return WebResourceResponse(if (built != null) "text/javascript" else mime(path), "utf-8", stream).apply {
                 // Always the file as it is now: an edit must show on the next load, not a cached copy.
                 responseHeaders = WebTrace.shellHeaders(path, ORIGIN)
             }
@@ -523,8 +524,11 @@ class ShellHost(
     /** The override folder's file while that layer is the newer shell ([ShellSource]), else the APK's own. */
     private fun open(path: String): InputStream? {
         if (ShellSource.shippedWins(context)) File(overrides, path).takeIf { it.isFile }?.let { return it.inputStream() }
-        return runCatching { context.assets.open("shell/$path") }.getOrNull()
+        return shipped(path)
     }
+
+    /** The APK's own copy. */
+    private fun shipped(path: String): InputStream? = runCatching { context.assets.open("shell/$path") }.getOrNull()
 
     /**
      * An app's icon: by name (ShellIcons' file, which never changes - kept by the page for good), or, until it has
@@ -617,7 +621,7 @@ class ShellHost(
         when (path.substringAfterLast('.').lowercase()) {
             "html" -> "text/html"
             "js", "mjs" -> "text/javascript"
-            // TypeScript: the page transpiles it itself (index.html's loader).
+            // TypeScript: the page transpiles it itself (index.html's loader), unless ShellCompiled has it.
             "ts", "tsx" -> "text/plain"
             "css" -> "text/css"
             "json" -> "application/json"

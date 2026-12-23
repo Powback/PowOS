@@ -40,6 +40,8 @@ for l in $(cd "$W/src" && find shell -type l); do
   rm "$W/src/$l" && git -C "$ROOT" show "HEAD:$t" > "$W/src/$l"
 done
 mv "$W/src/shell" "$W/shell"
+# The modules compiled ahead, as prep-app.sh does for the APK.
+node "$W/shell/dev/compile.mjs" "$W/shell" "$W/js-built" && mv "$W/js-built" "$W/shell/js-built"
 (cd "$W/shell" && rm -rf DESIGN.md dev push.sh node_modules package.json package-lock.json tsconfig.json .gitignore)
 name=${rev:0:12}.zip
 mkdir -p "$STORE/powos-shell"

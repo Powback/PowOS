@@ -81,12 +81,21 @@ export function homeState() {
   return { w: innerWidth, h: innerHeight, sw: screen.width, sh: screen.height, dpr: devicePixelRatio, o: screen.orientation?.type ?? "", page: page.value, hidden: document.hidden, ai: rect(".ai-screen"), home: rect(".home") };
 }
 
+/**
+ * Two looks at [last] and [now] (ms) followed each other. Behind an app the page stands still, timers and all: the look
+ * as a landscape game took the screen and the one as it left (the display turns back only once home is up) are minutes
+ * apart, and counted as "twice in a row" they called a drawn home blank (12-23 08:26, swiping home from openbc2).
+ */
+export const inARow = (last: number, now: number) => now - last < EVERY_MS * 1.5;
+
 export function watchHomeDrawn() {
   (window as unknown as { __powosHomeBlank?: () => string }).__powosHomeBlank = homeBlank;
   (window as unknown as { __powosHomeState?: () => ReturnType<typeof homeState> }).__powosHomeState = homeState;
-  let prev = "", told = "";
+  let prev = "", told = "", last = 0;
   setInterval(() => {
-    const why = homeBlank();
+    const why = homeBlank(), now = performance.now();
+    if (!inARow(last, now)) prev = "";
+    last = now;
     // Twice in a row: a fold's resize lands before window.screen catches up (wide.ts screenNow), never one check.
     if (why && prev && why !== told) {
       told = why;
