@@ -127,6 +127,9 @@ It recurs on every page load, because the initial subscription fails. It is not 
   `[inbox message from agent 'X' (P)]: <body>\n\nHandle this: ...`; live mode polls it 1 s, `--once-inbox` joins all
   with `\n\n`; `--json-events` emits `{"kind":"inbox","text":...}` which PowosAiChat shows as a note.
 
+- Other devices: `<role>@<device>` -> `$COMMS_ROOT/outbox/`, carried by `powos-account-sync` (class Mail) as realm rows
+  powos/mail, taken by `comms-mcp.py receive`; docs/DEVICES.md "Agent mail between devices"; test-comms-devices.py.
+
 ## Role resolution for a Mac worktree agent
 - `COMMS_AGENT_ID` is only set by `comms_export_identity` when `powos ai` launches a role; a Claude Code agent
   started via `tools/agents/worktree.sh` (not through `powos ai`) gets neither it nor `POWOS_AGENTS_ROLE`. Resolve

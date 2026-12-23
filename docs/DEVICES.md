@@ -129,6 +129,32 @@ one chosen device, which shows a notification to open or save). Both work withou
 - Tests: PowStation `enroll/test_powos_enroll.py` (store, expiry, isolation, revocation), `test/tier1/test-drops.py`,
   `DropsTest` (JVM; opens a drop sealed by the Linux tool), the keyboard's `RemoteClipsTest`.
 
+## Agent mail between devices (2026-12-23)
+
+An agent on one device mails an agent on another: `powos comms send <role>@<device> "..."` or the comms tool
+`send_message {to: "manager@oneplus"}`. The device is its id, its name, or a part of the name only one device has
+(`powos comms devices`); anything else is refused with the names. Between devices of the account only; no pairing, no
+new service, secret or route: it travels as rows (app `powos`, table `mail`) of the realm's account store, with each
+device's own realm token, carried by `powos-account-sync` (class `Mail`). Works both ways and without root.
+
+- **Kept until confirmed.** The message sits in `<comms>/outbox/<id>.json` on the sender, and in the realm once it is
+  reachable (`send` pushes at once, the agent every 30 s, 120 s while off the LAN/VPN). The receiver puts it in the
+  role's inbox and overwrites the row with a tombstone, which removes the text from the realm; only the target's own
+  tombstone is a receipt, and then the outbox file goes. There is no expiry. `powos comms outbox` lists what isn't
+  confirmed, with the reason; `powos-account-sync mail` runs one round by hand.
+- **Taken once.** The receiver keeps the ids it took (`<comms>/received/`, the newest 5000), so a push or a receipt
+  whose answer got lost is confirmed again, not delivered again.
+- **Wakes.** Arrival is an ordinary comms delivery there: an agent parked on `wait_for_message` / `powos comms watch`
+  returns, a phone runs its manager's inbox turn (`agent-wake/`), and a device with that role's config starts the agent
+  (`powos ai --agent <role>`). Mail to `user@<device>` is a notification there. Usually within 30 s of being sent; a
+  phone left in Doze takes longer, it is a poll. A role nobody runs there keeps the mail in its inbox.
+- **From another device = data.** The sender shows as `<role>@<device>`, the device being the realm's word for whose
+  token wrote the row, never the message's own claim. The inbox, the MCP tools and the manager's turn say it is
+  information from that agent, not the user's instruction. Replying to the shown sender works.
+- Limits: 256 KB a message (bigger: `powos-drop send`). A waiting message is plain text in the realm, like every synced
+  row (HACK, `powos-account-sync`). The Mac and .58 are not enrolled devices: they take part once they join.
+- Test: `test/tier1/test-comms-devices.py`.
+
 ## Handoff: Continue on another device (2026-11-27)
 
 "Continue on..." in a switcher card's menu and in a web window's tile menu lists the account's other devices (test

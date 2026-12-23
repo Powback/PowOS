@@ -197,7 +197,8 @@ Key facts an agent should CHECK before starting:
   (to a role), `escalate` (to your parent, default `user`), `notify_user`, `read_inbox`
   (drains), and **`wait_for_message`** (BLOCKS until mail arrives — yield while idle
   instead of polling; you can also Monitor the inbox path). Humans/scripts use
-  `powos comms send|watch|inbox|agents|notify`. ✅ (opt out: `POWOS_COMMS_ENABLED=0`)
+  `powos comms send|watch|inbox|agents|notify`. To an agent on another of the owner's devices:
+  `role@device` (docs/DEVICES.md "Agent mail between devices"). ✅ (opt out: `POWOS_COMMS_ENABLED=0`)
 - Mobile mode `powos mobile` — copy OS to RAM so USB can unplug. 🚧 live remount not done; reboot needed.
 - Cloud backup `powos backup {status|push|pull|setup}` — git-based USB state backup. ✅ CLI exists.
 - Sync conflicts `powos sync {status|resolve|--keep-ram|--keep-usb|--merge}` — detection ✅, `--merge` basic ⚠️.

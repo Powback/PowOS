@@ -102,6 +102,10 @@ Usage:
                                      (f18: a body with backticks/$(...) typed inline gets expanded
                                      by YOUR shell before send ever sees it - use `send <to> - <<'EOF'
                                      ... EOF` so the quoted heredoc passes it through literally).
+  powos comms send <role>@<device> <message...|->
+                                     To an agent on another of your devices ("manager@oneplus": id, name or
+                                     a part of the name). Kept and retried until that device has it, taken once.
+  powos comms outbox | devices       Mail other devices haven't confirmed yet | the devices mail can go to.
   powos comms notify <message...|-> [--priority P] [--from NAME] [--batch KEY [--window S]] [--silent]
                                      Notify the human user (+ desktop toast, phone notification).
                                      -: the message from stdin. --batch: notices with the same key

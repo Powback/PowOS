@@ -28,18 +28,22 @@ this device lacks is dropped.
 "Same apps": the device's installed apps go up too (app "powos", table "installed"); `status` lists the ones the
 owner's other devices have and this one doesn't. Apps bundled in the APK are on every phone already.
 
+Agent mail (docs/DEVICES.md "Agent mail between devices"): `powos comms send <role>@<device>` leaves a message in the
+comms outbox; it travels as a row of app "powos", table "mail" (class Mail below), on its own cursor.
+
 Secrets (a Hue bridge's key) never travel in rows: the PowOS app keeps them per app and stores them in the account
 (/v1/account/secret, encrypted there; ShellNet.kt), so a revoked device loses them with its token.
 
   powos-account-sync run [--interval S] [--manifests DIR]   the agent (exits quietly while the device isn't enrolled
                                                             only with --once; otherwise waits for an enrollment)
   powos-account-sync once [--manifests DIR]                 one round, its summary as JSON
+  powos-account-sync mail                                   one mail round only (`powos comms send` runs it), as JSON
   powos-account-sync status                                 the last round: per app/table, apps missing here
   powos-account-sync reset                                  forget the cursor and the row stamps (a full resync)
 
 Env: POWOS_DEVICED_DIR (the enrollment), POWOS_STDB (http://127.0.0.1:3410), POWOS_STDB_TOKEN (else the spacetime
 CLI's identity, ~/.config/spacetime/cli.toml), POWOS_APPS_DIR (~/.local/share/powos/apps), POWOS_ACCOUNT_SYNC_DIR
-(state, ~/.local/state/powos/account-sync), POWOS_SYNC_MANIFESTS (extra manifests: <anything>.json each, e.g. the
+(state, ~/.local/state/powos/account-sync), COMMS_ROOT (~/.local/state/powos/comms), POWOS_COMMS_SERVER, POWOS_SYNC_MANIFESTS (extra manifests: <anything>.json each, e.g. the
 APK's bundled apps on a phone without root).
 """
 import glob
@@ -48,6 +52,7 @@ import json
 import os
 import re
 import socket
+import subprocess
 import sys
 import time
 import urllib.error
@@ -462,6 +467,124 @@ class Agent:
         return out
 
 
+# ── agent mail between devices ─────────────────────────────────────────────────────────────────────────────────
+
+
+class Mail:
+    """Carries `powos comms` mail between the account's devices, apart from the tables above: its own cursor and state,
+    so a stopped SpacetimeDB doesn't hold it up. A message is the row powos/mail/"<target device>|<id>":
+      sender: pushes each outbox file as that row; keeps the file until the row comes back as a tombstone the TARGET
+              wrote (the realm stamps a row's origin from the caller's token): that is the receipt;
+      target: keeps the row in its state until `comms-mcp.py receive` took it (once per id), then writes the tombstone,
+              which also removes the text from the realm.
+    Whatever fails (realm unreachable, comms missing or refusing) stays where it is and is tried again next round.
+    HACK: a waiting message's text is plain in the realm, like every synced row, and crosses the LAN/VPN over the
+    realm's plain HTTP. Real fix: per-device keys from the realm CA (docs/research/device-ecosystem.md P4)."""
+    KEY = ("powos", "mail")
+
+    def __init__(self):
+        self.path = os.path.join(STATE_DIR, "mail.json")
+        self.root = os.environ.get("COMMS_ROOT") or os.path.join(
+            os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "powos", "comms")
+        here = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "ai", "comms", "comms-mcp.py")
+        self.server = os.environ.get("POWOS_COMMS_SERVER") or (
+            here if os.path.exists(here) else "/usr/lib/powos/ai/comms/comms-mcp.py")
+
+    def round(self):
+        import fcntl
+        e = load(os.path.join(DEVICED, "enrollment.json"), None) or {}
+        if not (e.get("device_token") and e.get("realm") and (e.get("device") or {}).get("id")):
+            return {"ok": False, "why": "not enrolled"}
+        os.makedirs(STATE_DIR, mode=0o700, exist_ok=True)
+        with open(os.path.join(STATE_DIR, "mail.lock"), "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)  # the agent's round and a `mail` from comms send: one at a time
+            self.e, self.me = e, e["device"]["id"]
+            self.st = {"cursor": 0, "in": {}, **load(self.path, {})}
+            out = {"ok": True, "sent": 0, "confirmed": 0, "received": 0}
+            try:
+                self.push(out)
+                self.pull(out)
+                self.take(out)
+            except Unreachable as x:
+                out.update(ok=False, offline=True, why=f"PowStation not reachable ({x})")
+            except RuntimeError as x:
+                out.update(ok=False, why=str(x))
+            out["waiting"] = len(self.outbox())
+            return out
+
+    def call(self, path, body=None):
+        st, b = http(self.e["realm"].rstrip("/") + path, body=body, token=self.e["device_token"], timeout=8)
+        if st != 200:
+            raise RuntimeError(f"PowStation answered {st} {b.decode(errors='replace')[:200]}")
+        return json.loads(b)
+
+    def outbox(self):
+        return sorted(glob.glob(os.path.join(self.root, "outbox", "*.json")))
+
+    def push(self, out):
+        for p in self.outbox():
+            m = load(p, None)
+            if not m or m.get("pushed"):
+                continue
+            data = {k: m[k] for k in ("id", "from", "to", "kind", "priority", "ts", "iso", "body", "result") if k in m}
+            # The message's own time as its stamp: sending it again (an answer that got lost) changes nothing there.
+            hlc = min(int(float(m["ts"]) * 1000), now_ms()) << 16
+            try:
+                self.call("/v1/account/rows", {"rows": [{"app": self.KEY[0], "table": self.KEY[1], "data": data,
+                                                         "pk": f"{m['device']}|{m['id']}", "hlc": hlc}]})
+            except RuntimeError as x:  # refused: kept with the reason (`powos comms outbox`), the others still go
+                save(p, {**m, "error": str(x)})
+                out.update(ok=False, why=str(x))
+                continue
+            save(p, {**{k: v for k, v in m.items() if k != "error"}, "pushed": True})
+            out["sent"] += 1
+
+    def pull(self, out):
+        while True:
+            r = self.call(f"/v1/account/rows?since={self.st['cursor']}&limit={BATCH}")
+            if r.get("reset"):  # the store started over: what nobody confirmed goes up again
+                for p in self.outbox():
+                    save(p, {**load(p, {}), "pushed": False})
+                self.st["cursor"] = 0
+                continue
+            for row in r["rows"]:
+                if (row["app"], row["table"]) != self.KEY:
+                    continue
+                target, _, mid = row["pk"].partition("|")
+                if row["deleted"]:
+                    p = os.path.join(self.root, "outbox", f"{mid}.json")
+                    if row["origin"] == target and (load(p, None) or {}).get("device") == target:
+                        os.remove(p)
+                        out["confirmed"] += 1
+                elif target == self.me and isinstance(row["data"], dict):
+                    self.st["in"][row["pk"]] = row
+            self.st["cursor"] = r["seq"]
+            save(self.path, self.st)
+            if not r.get("more"):
+                return
+
+    def take(self, out):
+        if not self.st["in"]:
+            return
+        names = {d["id"]: d.get("name") for d in self.call("/v1/devices").get("devices", [])}
+        for pk, row in sorted(self.st["in"].items(), key=lambda kv: kv[1]["hlc"]):
+            m = {**row["data"], "device": row["origin"], "device_name": names.get(row["origin"])}
+            try:
+                r = subprocess.run([sys.executable, self.server, "receive"], input=json.dumps(m), text=True, timeout=30,
+                                   capture_output=True, env=dict(os.environ, COMMS_ROOT=self.root))
+                why = "" if r.returncode == 0 else (r.stderr.strip().splitlines() or [f"rc {r.returncode}"])[-1]
+            except (OSError, subprocess.TimeoutExpired) as x:
+                why = str(x)
+            if why:
+                out.update(ok=False, why=f"comms didn't take message {pk}: {why[:200]}")
+                continue
+            self.call("/v1/account/rows", {"rows": [{"app": self.KEY[0], "table": self.KEY[1], "pk": pk, "deleted": True,
+                                                     "hlc": max(now_ms() << 16, row["hlc"] + 1)}]})
+            del self.st["in"][pk]
+            save(self.path, self.st)
+            out["received"] += r.stdout.strip() == "taken"
+
+
 def opt(argv, name, default=None):
     return argv[argv.index(name) + 1] if name in argv and argv.index(name) + 1 < len(argv) else default
 
@@ -472,6 +595,10 @@ def main(argv):
     if cmd == "once":
         print(json.dumps(Agent(extra).round(), indent=1))
         return 0
+    if cmd == "mail":
+        out = Mail().round()
+        print(json.dumps(out))
+        return 0 if out["ok"] else 1
     if cmd == "run":
         interval = int(opt(argv, "--interval", INTERVAL))
         import fcntl
@@ -483,6 +610,12 @@ def main(argv):
             print("powos-account-sync: already running here", flush=True)
             return 0
         while True:
+            try:
+                mail = Mail().round()
+                if mail.get("sent") or mail.get("received") or mail.get("confirmed"):
+                    print(f"{time.strftime('%F %T')} mail {json.dumps(mail)}", flush=True)
+            except Exception as x:  # as below: never ends the agent
+                print(f"{time.strftime('%F %T')} mail failed: {x!r}", flush=True)
             try:
                 out = Agent(extra).round()
             except Exception as x:  # one bad round never ends the agent; the next one tries again
