@@ -124,7 +124,10 @@ function native(host: NonNullable<Window["PowosHost"]>): Bridge {
   const send = host.call
     ? (id: number, method: string, args: string) => host.call!(id, method, args)
     : (id: number, method: string, args: string) => host.postMessage!(JSON.stringify([id, method, args]));
-  const pending = new Map<number, [(v: any) => void, (e: Error) => void]>();
+  const pending = new Map<number, [(v: any) => void, (e: Error) => void, string]>();
+  // What a start that doesn't finish waits for: the boot guard's slow report names it (index.html).
+  const boot = (window as unknown as { __powosBoot?: { waiting?: () => string[] } }).__powosBoot;
+  if (boot) boot.waiting = () => [...pending.values()].map((p) => p[2]);
   const events = new Events();
   let next = 1;
   window.__powosHost = {
@@ -141,7 +144,7 @@ function native(host: NonNullable<Window["PowosHost"]>): Bridge {
   const call = <T = void>(method: string, ...args: unknown[]) =>
     new Promise<T>((resolve, reject) => {
       const id = next++;
-      pending.set(id, [resolve, reject]);
+      pending.set(id, [resolve, reject, method]);
       send(id, method, JSON.stringify(args));
     });
   return {

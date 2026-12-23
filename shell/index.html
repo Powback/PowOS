@@ -70,6 +70,15 @@
       boot.report("error", ev.error || ev.message, ev.filename, ev.lineno);
     }, true);
     addEventListener("unhandledrejection", (ev) => boot.report("rejection", ev.reason));
+    // A start still going just before the host gives up on it (ShellHost.kt BOOT_SLOW_MS, 20 s): what it waits for,
+    // which then is the host's reason ("no error reported" said nothing, 12-23). Not a failure: a page can still make it.
+    setTimeout(() => {
+      if (boot.ready || boot.failed || document.hidden) return;
+      const calls = boot.waiting ? [...new Set(boot.waiting())].slice(0, 12) : null;
+      const why = !calls ? `its modules (${performance.getEntriesByType("resource").length} files so far)` : calls.length ? "the host's " + calls.join(", ") : "its own code (no host call open)";
+      const e = { mode, kind: "slow", message: `still starting after 18 s, waiting for ${why}`, file: "", line: 0, stack: "", ready: false, at: Date.now() };
+      try { const n = native(); if (n && n.postMessage) n.postMessage("error " + JSON.stringify(e)); } catch (_) {}
+    }, 18000);
     // Ready: app.tsx's last line (the native windows' watchdog asks the same flag, shell/PageWatchdog.kt).
     let alive = false;
     Object.defineProperty(window, "__powosAlive", {
