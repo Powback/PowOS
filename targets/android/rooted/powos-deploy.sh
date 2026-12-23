@@ -12,7 +12,10 @@ R=/data/powos/root
 # in the middle of a deploy, no name resolved for a few seconds, xterm was never installed and the deploy still said
 # "deployed" with rc 0. Now: waits (up to 90 s) until the mirror resolves, tries again with fresh databases (Arch Linux
 # ARM keeps only the current version of a package), and what is still missing makes the deploy fail at its END - the
-# rest is installed as usual. PKG_RC 69 = no network (ship.sh then waits and deploys again), 1 = pacman's own failure.
+# rest is installed as usual. Only the missing packages are installed: naming the present ones too upgraded them past
+# their libraries (12-23, fresh databases: android-tools without its protobuf, pyside6 without its shiboken6). A new
+# package can still need a newer library than the phone has, so its programs and libraries are checked (ldd).
+# PKG_RC 69 = no network (ship.sh then waits and deploys again), 1 = pacman's own failure.
 # The unit registry check reads the names from the `pkgs ...` calls; the bare powos-units line below says the pacman
 # line itself names none.
 # `pkgs -f`: reinstall even when pacman already lists it (its files were removed or replaced by hand).
@@ -21,12 +24,14 @@ pkgs() {
   rc=0
   chroot $R /usr/bin/env -i PATH=/usr/bin:/usr/sbin /bin/bash -c '
     need=--needed
-    if [ "$1" = -f ]; then need=; shift; elif pacman -Q "$@" >/dev/null 2>&1; then exit 0; fi
+    if [ "$1" = -f ]; then need=; shift; else set -- $(pacman -T "$@"); [ $# -gt 0 ] || exit 0; fi
     host=$(sed -n "s|^Server *= *[a-z]*://\([^/:]*\).*|\1|p" /etc/pacman.d/mirrorlist | head -1)
     n=0; until getent hosts "${host:-mirror.archlinuxarm.org}" >/dev/null; do
       n=$((n + 1)); [ $n -lt 30 ] || exit 69; sleep 3; done
     # powos-units:
     pacman -S --noconfirm $need "$@" >/dev/null || pacman -Sy --noconfirm $need "$@" >/dev/null || exit 1
+    lost=$(pacman -Qlq "$@" | grep -E "/bin/[^/]+$|\.so[.0-9]*$" | while read -r f; do ldd "$f" 2>/dev/null; done | grep "not found" | sort -u)
+    [ -z "$lost" ] || { echo "packages: $* installed but missing libraries: $lost"; exit 1; }
   ' pkgs "$@" || rc=$?
   [ $rc = 0 ] || { PKG_RC=$rc; echo "packages: NOT installed (rc $rc): $*"; }
 }
