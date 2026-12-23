@@ -20,6 +20,7 @@ package andro.marchy;
  * A game's window never raises it on KWin's ask or on a touch ([setGame]): Wine/Proton and Unity keep text input
  * enabled on the focused game window for its whole life, so KWin's ask stands from the first frame and every touch on
  * the game raised the keyboard (11-06 Broforce on the unfolded screen: "the keyboard opens any time I touch the game").
+ * The exception is a game that says which of its fields has the focus ([GameTextField]: Venice Unleashed).
  * Steam, apps and PowOS's own fields are not games and keep the behaviour above.
  *
  * Plain state, no Android: WebWindowSource keeps one per window consumer, on the main thread.
@@ -91,6 +92,11 @@ public final class TapKeyboard {
         if (tap && asked)
             pending = true;
         return tap && asked;
+    }
+
+    /** The touch that just ended was a tap on a game's window: its text field may be known ([GameTextField]). */
+    public boolean gameTap(long now, float x, float y) {
+        return game && now - downAt <= TAP_MS && Math.abs(x - downX) <= TAP_SLOP && Math.abs(y - downY) <= TAP_SLOP;
     }
 
     /** The tap's raise is still wanted (its delayed raise checks it: KWin's hide for a focus the tap moved wins). */

@@ -810,6 +810,28 @@ public final class WebWindowSource {
             Log.i(TAG, "keyboard focus back on the web window's input");
     }
 
+    /** Main thread, after a tap on a game's window: the keyboard follows the game's own text field, if it says ([GameTextField]). */
+    private static void gameTap(long handle) {
+        Activity a = hostOf(handle);
+        if (a == null)
+            return;
+        Boolean field = GameTextField.focused(new java.io.File(a.getFilesDir(), "run"), System.currentTimeMillis());
+        if (field == null)
+            return;
+        SystemIME i = ime;
+        boolean up;
+        synchronized (IME_LOCK) {
+            up = imeHandle == handle && i != null && i.keyboardIsOurs() && i.isImeVisible();
+        }
+        if (field == up)
+            return;
+        Log.i(TAG, "keyboard for a game's text field: " + (field ? "up" : "down"));
+        if (field)
+            raise(a, handle);
+        else
+            lower(handle);
+    }
+
     /** The user's touch on window [handle]: what lets KWin's keyboard ask raise the keyboard ([TapKeyboard]). */
     private static void userTouch(long handle, int masked, MotionEvent e) {
         TapKeyboard t = tapsOf(handle);
@@ -819,6 +841,8 @@ public final class WebWindowSource {
         if (masked == MotionEvent.ACTION_DOWN) {
             pressed(handle);
             t.down(now, e.getX(), e.getY());
+        } else if (masked == MotionEvent.ACTION_UP && t.gameTap(now, e.getX(), e.getY())) {
+            MAIN.postDelayed(() -> gameTap(handle), TAP_RAISE_DELAY_MS);
         } else if (masked == MotionEvent.ACTION_UP && t.up(now, e.getX(), e.getY())) {
             MAIN.postDelayed(() -> {
                 Activity a = hostOf(handle);

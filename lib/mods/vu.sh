@@ -90,6 +90,9 @@ VU_RELOAD_CMD="${VU_RELOAD_CMD:-modList.ReloadExtensions}"
 VU_VUICC_URL="${VU_VUICC_URL:-https://veniceunleashed.net/files/vuicc.exe}"
 VU_VUICC_BIN="${VU_VUICC_BIN:-${XDG_CACHE_HOME:-$HOME/.cache}/powos/vuicc.exe}"
 
+# The phone's keyboard for VU's own text fields: tells the PowOS app when one has the focus.
+VU_TEXTFIELD_PY="${VU_TEXTFIELD_PY:-$VU_LIB_DIR/vu-textfield.py}"
+
 # WebUI remote debugging (CDP). The client with -dwebui exposes a Chrome
 # DevTools endpoint; vu-cdp.py reads the console, evaluates JS, clicks, and
 # screenshots the WebUI — the AI's eyes+hands on the client UI.
@@ -472,6 +475,7 @@ VU_PREFIX="${VU_PREFIX}"
 VU_CONF="${VU_CONF}"
 GAMEPATH="$(vu_detect_bf3 || true)"
 PROTON="$(vu_play_proton || true)"
+TEXTFIELD="${VU_TEXTFIELD_PY}"
 EOF
     cat >> "$VU_WRAPPER" <<'EOF'
 if [[ ! -x "$PROTON" ]]; then
@@ -496,6 +500,13 @@ fi
 # %LOCALAPPDATA%/VeniceUnleashed/ — the only way to read client [VeniceEXT]/[WebUI]/
 # Lua logs. Read the latest with `powos mods vu logs`.
 args+=( -debuglog )
+
+# On a PowOS phone a tap on one of VU's text fields opens the keyboard: vu-textfield.py asks VU's interface through its
+# debug port. That port listens on every address, so only where powos-start.sh has locked it to PowOS (/run/powos-ports).
+if [[ -d /run/powos-app && -f "$TEXTFIELD" ]] && grep -qw 8884 /run/powos-ports 2>/dev/null; then
+    args+=( -dwebui )
+    python3 "$TEXTFIELD" >/dev/null 2>&1 </dev/null &
+fi
 
 mkdir -p "$VU_PREFIX"
 export STEAM_COMPAT_DATA_PATH="$VU_PREFIX"

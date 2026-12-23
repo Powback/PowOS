@@ -80,7 +80,10 @@ chroot "$R" /usr/bin/env -i PATH=/usr/bin:/usr/sbin HOME=/root /bin/sh -c '
 # agents and root pass, every other Android app gets a reset (docs/POWOS-APPS-FEASIBILITY.md section 3). The uid
 # comes from Android's package list each time (it changes if the app is reinstalled). A changed rule set is built as
 # a new chain and swapped in, never flushed in place (that would leave the port open in between).
-POWOS_PORTS="3410 3411"
+# 8884: Venice Unleashed's interface (lib/mods/vu-textfield.py); VU binds it on every address, so the network is kept out
+# too. /run/powos-ports (in PowOS) lists what is locked: VU's launcher opens the port only when it is there.
+POWOS_PORTS="3410 3411 8884"
+POWOS_PORTS_NO_NET="8884"
 lock_ports() {
   u=$(awk '$1 == "com.powos.app" {print $2}' /data/system/packages.list)
   [ -n "$u" ] || { echo "port lock: com.powos.app not in packages.list"; return 1; }
@@ -100,6 +103,14 @@ lock_ports() {
   for p in $POWOS_PORTS; do
     iptables -w -C OUTPUT -o lo -p tcp --dport "$p" -j powos-local 2>/dev/null || iptables -w -I OUTPUT 1 -o lo -p tcp --dport "$p" -j powos-local
   done
+  locked=1
+  for p in $POWOS_PORTS_NO_NET; do
+    for ipt in iptables ip6tables; do
+      set -- INPUT ! -i lo -p tcp --dport "$p" -j DROP
+      $ipt -w -C "$@" 2>/dev/null || { shift; $ipt -w -I INPUT 1 "$@"; } || { echo "port lock: $ipt failed for $p"; locked=0; }
+    done
+  done
+  if [ $locked = 1 ]; then echo "$POWOS_PORTS" > "$R/run/powos-ports"; else rm -f "$R/run/powos-ports"; fi
 }
 
 # PowOS's system tier: services that live as long as the phone, not the desktop session (which an app update no longer

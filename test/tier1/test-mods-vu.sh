@@ -205,6 +205,19 @@ check "wrapper sets STEAM_COMPAT_DATA_PATH" 'grep -q STEAM_COMPAT_DATA_PATH "$VU
 check "wrapper passes -gamepath"       'grep -q -- "-gamepath" "$VU_WRAPPER"'
 check "wrapper handles dev branch"     'grep -q -- "-updateBranch dev" "$VU_WRAPPER"'
 
+check "VU's port opens only where it is locked" 'grep -q "grep -qw 8884 /run/powos-ports" "$VU_WRAPPER" && [[ "$(grep -c -- "( -dwebui )" "$VU_WRAPPER")" -eq 1 ]]'
+check "the text-field helper follows VU and ends with it" 'python3 - "$VU_TEXTFIELD_PY" <<PY
+import importlib.util, sys
+s = importlib.util.spec_from_file_location("t", sys.argv[1]); t = importlib.util.module_from_spec(s); s.loader.exec_module(t)
+clock = [0.0]; got = []; answers = [False, True, True, False]
+class Page:
+    def evaluate(self, js):
+        if not answers: raise OSError("VU closed")
+        return answers.pop(0)
+    def close(self): pass
+t.watch(Page, got.append, lambda d: clock.__setitem__(0, clock[0] + d), lambda: clock[0])
+assert got[:3] == [False, True, False], got
+PY'
 _ARM="$TMP/common/Proton ARM"; mkdir -p "$_ARM/files/lib/wine/aarch64-windows"
 printf '#!/bin/bash\n' > "$_ARM/proton"; chmod +x "$_ARM/proton"
 _play() { _arch="$1"; (uname() { echo "$_arch"; }; VU_STEAM_COMMON="$TMP/common" vu_play_proton); }
