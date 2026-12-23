@@ -8,6 +8,25 @@
 set -e
 T=/data/local/tmp
 R=/data/powos/root
+# Every package this deploy needs goes through here. Before 12-23 a failed pacman was ignored: the Wi-Fi reconnected
+# in the middle of a deploy, no name resolved for a few seconds, xterm was never installed and the deploy still said
+# "deployed" with rc 0. Now: waits (up to 90 s) until the mirror resolves, tries again with fresh databases (Arch Linux
+# ARM keeps only the current version of a package), and what is still missing makes the deploy fail at its END - the
+# rest is installed as usual. PKG_RC 69 = no network (ship.sh then waits and deploys again), 1 = pacman's own failure.
+# `pkgs -f`: reinstall even when pacman already lists it (its files were removed or replaced by hand).
+PKG_RC=0
+pkgs() {
+  rc=0
+  chroot $R /usr/bin/env -i PATH=/usr/bin:/usr/sbin /bin/bash -c '
+    need=--needed
+    if [ "$1" = -f ]; then need=; shift; elif pacman -Q "$@" >/dev/null 2>&1; then exit 0; fi
+    host=$(sed -n "s|^Server *= *[a-z]*://\([^/:]*\).*|\1|p" /etc/pacman.d/mirrorlist | head -1)
+    n=0; until getent hosts "${host:-mirror.archlinuxarm.org}" >/dev/null; do
+      n=$((n + 1)); [ $n -lt 30 ] || exit 69; sleep 3; done
+    pacman -S --noconfirm $need "$@" >/dev/null || pacman -Sy --noconfirm $need "$@" >/dev/null || exit 1
+  ' pkgs "$@" || rc=$?
+  [ $rc = 0 ] || { PKG_RC=$rc; echo "packages: NOT installed (rc $rc): $*"; }
+}
 # PowOS's own code: the pushed tree's bin/ -> /usr/bin and lib/ -> /usr/lib/powos, revision stamped, through the ONE
 # routine the rootfs build and `powos self apply` use (lib/self-phone.sh self_phone_apply). Before 12-05 only
 # hand-picked files were installed and the tree only SEEDED /var/lib/powos/src: lib/mods, common.sh and the rest stayed
@@ -203,8 +222,8 @@ EOF
 # listens there with persist.adb.tcp.port, rooted.sh wifi). The phone never shows its "Allow USB debugging?" prompt
 # for a connection from itself, so PowOS's adb key is authorized here directly (the same as "Always allow";
 # revoke: remove its line from /data/misc/adb/adb_keys).
+pkgs scrcpy android-tools pyside6 foot fzf ibus libnm openal xterm
 chroot $R /usr/bin/env -i PATH=/usr/bin:/usr/sbin /bin/bash -c '
-  pacman -Q scrcpy android-tools pyside6 foot fzf ibus libnm openal xterm >/dev/null 2>&1 || pacman -S --noconfirm --needed scrcpy android-tools pyside6 foot fzf ibus libnm openal xterm >/dev/null
   [ -f /home/powos/.android/adbkey.pub ] || setpriv --reuid=powos --regid=powos --init-groups -- \
     env HOME=/home/powos adb keygen /home/powos/.android/adbkey >/dev/null 2>&1'
 K=$R/home/powos/.android/adbkey.pub
@@ -217,9 +236,8 @@ fi
 # Rootless containers (podman/distrobox) as powos: newuidmap/newgidmap need their file capabilities (Arch ships them
 # with setcap; the rootfs tarball lost them), and podman must leave cgroups alone (Android owns /sys/fs/cgroup) and
 # log to a file (no journald).
+pkgs podman distrobox fuse-overlayfs
 chroot $R /usr/bin/env -i PATH=/usr/bin:/usr/sbin /bin/sh -c '
-  pacman -Q podman distrobox fuse-overlayfs >/dev/null 2>&1 ||
-    pacman -S --noconfirm --needed podman distrobox fuse-overlayfs >/dev/null
   setcap cap_setuid+ep /usr/bin/newuidmap && setcap cap_setgid+ep /usr/bin/newgidmap'
 # distrobox shares the host's PID namespace by default, which podman refuses without cgroups: its own instead.
 mkdir -p $R/etc/distrobox
@@ -248,9 +266,7 @@ if [ -f $B ] || [ ! -e $R/usr/bin/bwrap ]; then
   [ -f $B ] && mv $B $B.noroot-engine
   rm -f $R/usr/bin/bwrap
   sed -i '/^NoExtract = usr\/bin\/bwrap$/d' $R/etc/pacman.conf   # the no-root engine kept pacman from installing it
-  # -Sy only if the installed version has left the mirrors (Arch Linux ARM keeps just the current one).
-  chroot $R /usr/bin/env -i PATH=/usr/bin:/usr/sbin /bin/sh -c \
-    'pacman -S --noconfirm bubblewrap >/dev/null 2>&1 || pacman -Sy --noconfirm bubblewrap >/dev/null'
+  pkgs -f bubblewrap
   echo "bwrap: real bubblewrap (shim moved to $B.noroot-engine)"
 fi
 # The Agents view's reporter (lib/ai/agents, docs/AGENTS-VIEW-DESIGN.md Phase 1): the hook and powos-agentsd, and
@@ -504,4 +520,5 @@ if [ -d $U ]; then
   sh /data/powos/powos-units.sh publish || true
 fi
 resetprop -p persist.powos.root 1
+[ $PKG_RC = 0 ] || { echo "deployed, but packages are missing (see above) - rc $PKG_RC"; exit $PKG_RC; }
 echo "deployed (persist.powos.root=$(getprop persist.powos.root))"
