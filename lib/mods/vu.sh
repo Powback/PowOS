@@ -503,6 +503,11 @@ args+=( -debuglog )
 
 # On a PowOS phone a tap on one of VU's text fields opens the keyboard: vu-textfield.py asks VU's interface through its
 # debug port. That port listens on every address, so only where powos-start.sh has locked it to PowOS (/run/powos-ports).
+if [[ -d /run/powos-app ]]; then
+    # Proton names the window steam_app_<id>, which is how PowOS knows a game (full screen, its controls, 120 Hz); 0: not
+    # one of Steam's, so nothing of Steam's own BF3 entry applies.
+    export SteamAppId="${SteamAppId:-0}" SteamGameId="${SteamGameId:-0}"
+fi
 if [[ -d /run/powos-app && -f "$TEXTFIELD" ]] && grep -qw 8884 /run/powos-ports 2>/dev/null; then
     args+=( -dwebui )
     python3 "$TEXTFIELD" >/dev/null 2>&1 </dev/null &

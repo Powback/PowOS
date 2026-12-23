@@ -748,6 +748,9 @@ public class PowosWindowActivity extends Activity implements SurfaceHolder.Callb
         // The window's keyboard is ours (Powback/PowOS#12: KWin sent it to the desktop, which wasn't on screen).
         if (id > 0)
             WebWindowSource.ownTaskKeyboard(this, id, h);
+        // As a web window's: Wine's always-on ask never raises it over a game, the game's own field does (GameTextField).
+        java.util.function.Predicate<String> games = isGame;
+        WebWindowSource.gameKeyboard(h, app != null && games != null && games.test(app));
         dropSplash();
     }
 
