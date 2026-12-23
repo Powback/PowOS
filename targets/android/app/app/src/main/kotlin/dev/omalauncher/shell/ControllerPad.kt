@@ -3,10 +3,14 @@ package dev.omalauncher.shell
 import android.content.Context
 import android.graphics.PixelFormat
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.util.Log
 import android.view.Gravity
+import android.view.View
 import android.view.WindowManager
+import android.widget.Toast
 import andro.marchy.GamepadOverlay
 import andro.marchy.DirWatch
 import andro.marchy.SessionService
@@ -27,7 +31,8 @@ object ControllerPad {
     private const val TAG = "ControllerPad"
     private const val PREFS = "powos_controller_pad"
     private const val KEY_ON = "on"
-    private var view: GamepadOverlay? = null
+    private val main = Handler(Looper.getMainLooper())
+    @Volatile private var view: GamepadOverlay? = null
     private var manager: WindowManager? = null
     private var focus: DirWatch.Handle? = null
 
@@ -87,7 +92,30 @@ object ControllerPad {
         manager = wm
         view = pad
         watchGame(context, pad)
+        update()
+        if (pad.visibility != View.VISIBLE) {
+            Toast.makeText(context, "The controls show over a game or window", Toast.LENGTH_SHORT).show()
+        }
         return shown()
+    }
+
+    /**
+     * Whether the controls stand aside: PowOS home in front with no window open on it. Nothing there takes a pad, and
+     * each control kept the touches on it: 12-23, the overlay left on after a game closed took swipes on home (and the
+     * phone checks' own touches, which pressed Y).
+     */
+    internal fun aside(homeInFront: Boolean, windowOpen: Boolean, editing: Boolean): Boolean =
+        homeInFront && !windowOpen && !editing
+
+    /** Home came to the front or left it, or a web window opened, closed or was minimised. Any thread. */
+    fun frontChanged() {
+        if (view != null) main.post { update() }
+    }
+
+    private fun update() {
+        val pad = view ?: return
+        val show = !aside(WebWindowLaunch.homeInFront, WebWindows.anyShown(), pad.isEditing)
+        if (show != (pad.visibility == View.VISIBLE)) pad.setShown(show)
     }
 
     private fun watchGame(context: Context, pad: GamepadOverlay) {
@@ -101,12 +129,12 @@ object ControllerPad {
 
     fun edit(): Boolean {
         val pad = view ?: return false
-        pad.setEditing(true)
+        pad.setEditing(true) { update() } // shows it; done on bare home: aside again
         return true
     }
 
     fun covers(x: Float, y: Float): Boolean {
-        val pad = view ?: return false
+        val pad = view?.takeIf { it.visibility == View.VISIBLE } ?: return false
         val at = IntArray(2)
         pad.getLocationOnScreen(at)
         return pad.controlRegion().contains(x.toInt() - at[0], y.toInt() - at[1])

@@ -62,6 +62,7 @@ class WebWindowsInputThreadTest {
         assertTrue("send is under the Helper's lock (io and input both write the pipe)", send.contains("@Synchronized"))
         val stop = body("        fun stop() =")
         assertTrue("stop closes the pipe under the same lock", stop.contains("synchronized(this)"))
-        assertEquals("only the body touches moved: create/resize/release stay on io", 1, Regex("input\\.post").findAll(src).count())
+        assertTrue("a DOWN's focus goes in order with it (FF1)", body("        fun focusDisplay(\n").contains("input.post {"))
+        assertEquals("only the body touches and their focus: create/resize/release stay on io", 2, Regex("input\\.post").findAll(src).count())
     }
 }

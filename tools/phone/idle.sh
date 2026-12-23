@@ -109,7 +109,7 @@ fi
 d=/data/local/tmp
 # The watcher's version: --ensure restarts a running watcher of another version (a long-lived watcher otherwise kept
 # the old logic until the phone rebooted - the file is rewritten under it but sh keeps what it already read).
-V=6
+V=7
 if [ "${1:-}" = --ensure ]; then
   now=$(date +%s); boot=$(( now - $(cut -d. -f1 /proc/uptime) ))
   p=$(cat $d/powos-touchmon.pid 2>/dev/null)
@@ -147,6 +147,9 @@ echo $$ > $d/powos-touchmon.pid; echo $V > $d/powos-touchmon.ver
 devs() { for e in /sys/class/input/event*; do
     [ -e "$e" ] || continue; n=$(cat $e/device/name 2>/dev/null)
     case "$n" in *[Hh]aptic*) continue ;; esac
+    # PowOS's own pads (powos-padd's, Steam's copies): pressed by the on-screen controls, so a person's finger is on the
+    # panel too; pressed alone it was a check's injected touch (12-23, ww-resize stopped as "touched" by its own).
+    case "$(readlink -f $e) $n" in */devices/virtual/input/*" Microsoft X-Box 360 pad"*) continue ;; esac
     case "$(readlink -f $e)" in */devices/virtual/input/*) echo "$n" | grep -qiE 'pad|controller|joystick|keyboard|mouse' || continue ;; esac
     echo "/dev/input/${e##*/}: "
   done > $d/powos-input.devs; }
@@ -181,6 +184,8 @@ while [ $(( $(date +%s) - $(stat -c %Y $d/powos-touchmon.ask 2>/dev/null || echo
   # recordings hold the wakelock powos:mic, the keyboard's keep its window's screen on: both are in dumpsys power.
   dumpsys power 2>/dev/null | grep -qE "SCREEN_BRIGHT_WAKE_LOCK.*(powos:mic|com\.swipekeyboard)" && date +%s > $d/powos-lasttouch
   now=$(date +%s); sf=$(cat $d/powos-selfinput 2>/dev/null); case x$sf in x|x*[!0-9]*) sf=0 ;; esac
+  # The first look has nothing to compare with: its count is taken in, not a touch (12-23: every watcher start was one).
+  [ -n "$prev" ] || prev=$c
   if [ "$c" != "$prev" ] || [ $ev = 1 ]; then
     if [ $now -gt $(( sf + 3 )) ]; then
       date +%s > $d/powos-lasttouch

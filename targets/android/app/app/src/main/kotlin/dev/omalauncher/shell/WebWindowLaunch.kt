@@ -46,6 +46,10 @@ object WebWindowLaunch {
 
     /** Home is the activity in front (ShellActivity's resume/pause): else it is brought up with the window. */
     @Volatile var homeInFront = false
+        set(v) {
+            field = v
+            ControllerPad.frontChanged()
+        }
 
     /**
      * [pkg]'s launch [p] into its web window. False: not routed (no home page, no drawer app for [pkg]) - the caller

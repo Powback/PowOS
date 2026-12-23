@@ -42,6 +42,9 @@ echo touchpanel > "$T/dev/platform/spi0/input/input8/event8/device/name"
 echo uinput_nav > "$T/dev/devices/virtual/input/input17/event16/device/name"
 ln -s "$T/dev/platform/spi0/input/input8/event8" "$T/sysin/event8"
 ln -s "$T/dev/devices/virtual/input/input17/event16" "$T/sysin/event16"
+mkdir -p "$T/dev/devices/virtual/input/input51/event18/device" # powos-padd's own pad
+echo "Microsoft X-Box 360 pad" > "$T/dev/devices/virtual/input/input51/event18/device/name"
+ln -s "$T/dev/devices/virtual/input/input51/event18" "$T/sysin/event18"
 irq() { printf '327: %s 0 0 0 0 0 0 0 msmgpio 25 Edge touch-00\n328: 4325 0 0 0 0 0 0 0 msmgpio 174 Edge touch-01\n' "$1" > "$T/proc/interrupts"; }
 irq 1000; printf '600.0 1200.0\n' > "$T/proc/uptime"
 bash "$T/tools/idle.sh" >/dev/null 2>&1   # pushes the watcher (nohup is faked: not started)
@@ -59,6 +62,9 @@ settle; echo $(( $(date +%s) + 8 )) > "$T/dlt/powos-selfinput"; irq 1010; sleep 
 echo 0 > "$T/dlt/powos-selfinput"; sleep 4; settle
 echo "/dev/input/event16: 0003 0035 00000200" >> "$T/evsrc"; sleep 5
 [ "$(lt)" = 1 ] && ok "events of the uinput nav device (injected input): not a touch" || bad "injected device counted" "lasttouch=$(lt)"
+# 2b. PowOS's own virtual pad pressed by a check's injected touch on the on-screen controls -> not a touch.
+settle; echo "/dev/input/event18: 0001 0134 00000001" >> "$T/evsrc"; sleep 5
+[ "$(lt)" = 1 ] && ok "a press on PowOS's own pad with no finger on the panel: not a touch" || bad "own pad counted" "lasttouch=$(lt)"
 # 3. A real finger: a counter change with no mark -> a touch.
 settle; irq 1020; sleep 5
 [ "$(lt)" -gt 1 ] && ok "a panel IRQ change outside any self window: a touch" || bad "real touch missed" "lasttouch=$(lt)"

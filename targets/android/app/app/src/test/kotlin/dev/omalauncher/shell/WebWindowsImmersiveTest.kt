@@ -75,7 +75,7 @@ class WebWindowsImmersiveTest {
         assertFalse(WebWindows.pageOwnFrame(kwinOwn = false, game = true))
         // Every path the page learns ownFrame from goes through it: the offer, the list (a reload) and KWin's later change
         // (a game leaving its full screen: kwin 0046 says "own" again once _NET_WM_STATE_FULLSCREEN is off).
-        assertTrue("adopt", body("    fun linuxOpened(").contains("pageOwnFrame(andro.marchy.WebWindowSource.ownFrame(kwin), offer.game)"))
+        assertTrue("adopt", body("    private fun offerToPage(").contains("pageOwnFrame(andro.marchy.WebWindowSource.ownFrame(kwin), offer.game)"))
         assertTrue("list", src.contains("pageOwnFrame(andro.marchy.WebWindowSource.ownFrame(src.kwin), src.offer.game)"))
         val change = body("    fun linuxOwnFrame(")
         assertTrue("frame change", change.contains("pageOwnFrame(kwinOwn, game)") && change.contains("\"own\" to own"))

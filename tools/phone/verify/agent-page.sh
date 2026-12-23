@@ -21,12 +21,14 @@ cdp() { "$T/cdp.sh" eval home "$1" 2>&1 | tr -d '\\' | tail -1 | sed 's/^"//; s/
 restore() { sh_ "am start -a android.intent.action.MAIN -c android.intent.category.HOME >/dev/null; cmd device_state state reset"; echo "restored"; }
 . "$here/window-lock.sh"; window_lock agent-page.sh 150
 trap 'restore; [ "${LOCK_HELD:-0}" = 1 ] || rm -rf "$L"' EXIT
-I0=$(irq)
 chk() { [ "$(irq)" = "$I0" ] || { echo "STOP: a real touch at $1 - restoring"; exit 3; }; }
 s=$(sh_ "dumpsys power | sed -n s/.*mWakefulness=//p | head -1")
 [ "$s" = Awake ] || { echo "the screen is $s - not woken (rule); nothing done"; exit 3; }
-[ "$SCREEN" = inner ] && sh_ "cmd device_state state 3" || sh_ "cmd device_state state 0"
-sleep 3; chk fold
+FOLD=0; [ "$SCREEN" = inner ] && FOLD=3
+sh_ "echo \$(( \$(date +%s) + 8 )) > /data/local/tmp/powos-selfinput; cmd device_state state $FOLD"
+# Its own fold wakes the other panel and moves the touch counters (12-23: seven runs stopped as "a real touch at fold"):
+# counted from here. A touch before it is the queue's to see (wl_touched).
+sleep 3; I0=$(irq)
 WH=$(sh_ "wm size" | sed -nE 's/.*(Override|Physical) size: ([0-9]+)x([0-9]+).*/\2 \3/p' | tail -1)
 W=${WH% *}; H=${WH#* }; echo "on: ${W}x${H} ($SCREEN)"
 keyguard_off "$W" "$H" || { echo "ENV: the keyguard didn't go (a PIN?) - stopping"; exit 5; }

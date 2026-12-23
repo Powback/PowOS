@@ -108,6 +108,7 @@ class WebWindows(
     private fun changed() {
         generation.incrementAndGet()
         changedSignal.bumped()
+        ControllerPad.frontChanged() // a window opened, closed or was minimised: the controls come or stand aside
     }
 
     /** Every event to the page; a state event moves the snapshot's generation on first. */

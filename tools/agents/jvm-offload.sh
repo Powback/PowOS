@@ -54,7 +54,10 @@ job_build apk "$src" || exit 2
 set +e
 job_run apk -- bash -c 'echo "sdk.dir=$ANDROID_SDK_ROOT" > local.properties
   printf "versionCode=%s\nversionName=%s\n" "$VERSION_CODE" "$VERSION_NAME" > app/version.properties
-  exec ./gradlew --no-daemon -q "$@"' _ "$@"
+  ./gradlew --no-daemon -q "$@"; rc=$?
+  # -q names no failed test, only how many: each one and its first line, from the reports.
+  [ $rc = 0 ] || find . -path "*/test-results/*" -name "*.xml" -exec awk "/<testcase/{t=\$0} /<failure/{print \"FAILED \" t; print \"   \" \$0}" {} + | cut -c1-300
+  exit $rc' _ "$@"
 rc=$?
 echo "jvm-offload.sh: exit $rc on $JOB_CTX in $(( $(date +%s) - t0 )) s" >&2
 exit $rc
