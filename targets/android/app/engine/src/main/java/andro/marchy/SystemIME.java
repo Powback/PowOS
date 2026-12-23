@@ -512,7 +512,7 @@ public final class SystemIME {
         View focused = activity.getCurrentFocus();
         if (!focusLent(hiddenInput.isEnabled(), hiddenInput.hasFocus(), focused != null && focused.onCheckIsTextEditor()))
             return false;
-        hiddenInput.requestFocus();
+        if (!hiddenInput.requestFocus()) return false;
         if (imm == null) imm = activity.getSystemService(InputMethodManager.class);
         if (imm != null) imm.restartInput(hiddenInput);
         return true;

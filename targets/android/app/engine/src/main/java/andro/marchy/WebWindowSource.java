@@ -424,9 +424,8 @@ public final class WebWindowSource {
 
     /**
      * Main thread: the keyboard types into a Linux window, so home's WebView may not take the view focus
-     * ([page], HomeWebView.requestFocus). Chromium asks for it on every tap and again from its renderer's later answer;
-     * [reclaimFocus] lost that race and the keyboard then typed into nothing (ww-kb-button 12-23, "focus HomeWebView,
-     * not served"). A press on home or a field of its own lifts it ([pressed], [homeTypes]).
+     * ([page], HomeWebView.requestFocus). Chromium asks for it on every tap, and the keyboard would then type into the
+     * page. A press on home or a field of its own lifts it ([pressed], [homeTypes]).
      */
     public static boolean keepsFocus(android.view.View page) {
         boolean bound;
@@ -438,6 +437,14 @@ public final class WebWindowSource {
         if (keep)
             refused = new WeakReference<>(page);
         return keep;
+    }
+
+    /** Main thread: [v] is the hidden input the keyboard types into a Linux window through, and one is bound now. */
+    public static boolean isWindowInput(android.view.View v) {
+        SystemIME i = ime;
+        synchronized (IME_LOCK) {
+            return i != null && imeHandle != 0 && v == i.getInputView();
+        }
     }
 
     /** Any thread: the user pressed the window of consumer [handle] (0: home, or no Linux window). */

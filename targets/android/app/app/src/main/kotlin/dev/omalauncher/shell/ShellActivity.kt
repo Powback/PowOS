@@ -541,12 +541,13 @@ class ShellActivity : Activity() {
  * view, a focusable view added next to the page) blurs the field and closes the keyboard - the launcher search lost
  * its keyboard 0.4-0.9 s after focus, document.hasFocus() still true (2026-10-28). Each focus change is logged
  * (PowosFocus, with a stack when it leaves the page) and a view that took it is made non-focusable and the focus handed
- * back. Native views are also made non-focusable where they're made ([neverFocus]); this catches whatever wasn't.
+ * back. The one exception: the hidden input the keyboard types into a Linux window through
+ * ([andro.marchy.WebWindowSource.isWindowInput]) - handed back, that window got no text at all (12-23). Native views are also made non-focusable where they're made ([neverFocus]); this catches whatever wasn't.
  */
 internal fun keepFocusOnPage(web: View) {
     web.rootView.viewTreeObserver.addOnGlobalFocusChangeListener { old, new ->
         val msg = "PowosFocus: ${focusName(old)} -> ${focusName(new)}"
-        if (new == null || new === web || isInside(new, web)) {
+        if (new == null || new === web || isInside(new, web) || andro.marchy.WebWindowSource.isWindowInput(new)) {
             Log.i("PowosShell", msg)
             return@addOnGlobalFocusChangeListener
         }
