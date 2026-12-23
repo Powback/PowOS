@@ -15,6 +15,7 @@ import andro.marchy.GamepadOverlay
 import andro.marchy.DirWatch
 import andro.marchy.SessionService
 import android.os.FileObserver
+import dev.omalauncher.system.Switcher
 import java.io.File
 
 /**
@@ -100,12 +101,12 @@ object ControllerPad {
     }
 
     /**
-     * Whether the controls stand aside: PowOS home in front with no window open on it. Nothing there takes a pad, and
+     * Whether the controls stand aside: PowOS home in front with no window open on it, or the switcher up. Nothing there takes a pad, and
      * each control kept the touches on it: 12-23, the overlay left on after a game closed took swipes on home (and the
      * phone checks' own touches, which pressed Y).
      */
-    internal fun aside(homeInFront: Boolean, windowOpen: Boolean, editing: Boolean): Boolean =
-        homeInFront && !windowOpen && !editing
+    internal fun aside(homeInFront: Boolean, windowOpen: Boolean, switcher: Boolean, editing: Boolean): Boolean =
+        !editing && (switcher || (homeInFront && !windowOpen))
 
     /** Home came to the front or left it, or a web window opened, closed or was minimised. Any thread. */
     fun frontChanged() {
@@ -114,7 +115,7 @@ object ControllerPad {
 
     private fun update() {
         val pad = view ?: return
-        val show = !aside(WebWindowLaunch.homeInFront, WebWindows.anyShown(), pad.isEditing)
+        val show = !aside(WebWindowLaunch.homeInFront, WebWindows.anyShown(), Switcher.open, pad.isEditing)
         if (show != (pad.visibility == View.VISIBLE)) pad.setShown(show)
     }
 

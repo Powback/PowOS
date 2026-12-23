@@ -56,7 +56,7 @@ screen_app() { ev "($SCR&&$SCR.dataset.app)||'none'"; }
 # element is below, DOWN when it is above (e2e r4: revealing the Audit heading scrolled list_rooms off the top, and a
 # swipe up never brings it back).
 reveal() {
-  local i v; for i in 1 2 3 4; do
+  local i v; for i in 1 2 3 4 5 6 7 8 9 10; do # + add app's import is under every installed app
     v=$(ev "(()=>{const e=($1),s=$SCR;if(!e||!s)return 'none';const r=e.getBoundingClientRect(),q=s.getBoundingClientRect(),d=devicePixelRatio;if(r.top>=q.top&&r.bottom<=Math.min(q.bottom,innerHeight)*0.92)return 'ok';const x=Math.round((q.left+6)*d),h=Math.min(q.bottom,innerHeight)-q.top;const a=Math.round((q.top+h*0.7)*d),b=Math.round((q.top+h*0.35)*d);return r.top<q.top?x+' '+b+' '+a:x+' '+a+' '+b})()")
     case $v in ok) return 0 ;; none|"") return 1 ;; esac
     set -- "$1" $v; swipe "$2" "$3" "$2" "$4" 300 "up on the page's left margin (scroll)" || return 1; sleep 0.8; done; return 1; }

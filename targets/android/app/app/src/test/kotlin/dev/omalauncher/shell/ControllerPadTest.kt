@@ -31,9 +31,10 @@ class ControllerPadTest {
     @Test
     fun standsAsideOnBareHomeOnly() {
         // 12-23: left on after a game closed, the controls took the swipes on home.
-        assertTrue(ControllerPad.aside(homeInFront = true, windowOpen = false, editing = false))
-        assertFalse("a window on home", ControllerPad.aside(homeInFront = true, windowOpen = true, editing = false))
-        assertFalse("another app or the desktop", ControllerPad.aside(homeInFront = false, windowOpen = false, editing = false))
-        assertFalse("its layout being edited", ControllerPad.aside(homeInFront = true, windowOpen = false, editing = true))
+        assertTrue(ControllerPad.aside(homeInFront = true, windowOpen = false, switcher = false, editing = false))
+        assertFalse("a window on home", ControllerPad.aside(homeInFront = true, windowOpen = true, switcher = false, editing = false))
+        assertFalse("another app or the desktop", ControllerPad.aside(homeInFront = false, windowOpen = false, switcher = false, editing = false))
+        assertFalse("its layout being edited", ControllerPad.aside(homeInFront = true, windowOpen = false, switcher = false, editing = true))
+        assertTrue("the switcher over a window", ControllerPad.aside(homeInFront = true, windowOpen = true, switcher = true, editing = false))
     }
 }

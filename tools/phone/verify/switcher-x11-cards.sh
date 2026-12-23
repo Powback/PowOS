@@ -41,6 +41,7 @@ card() {
     const ok=i=>!!i&&i.tagName==='IMG'&&i.complete&&i.naturalWidth>0;const h=t.querySelector('.task-head img.task-icon');const s=t.querySelector('.task-shot');
     const body=ok(s)?'pic':ok(t.querySelector('img.task-ph-icon'))?'icon':'blank';return (ok(h)?'1':'0')+'|'+body+'|'+(h?h.getAttribute('src'):'')})()"
 }
+say "cards: $(ev "JSON.stringify([...document.querySelectorAll('.recents .task')].map(c=>(c.querySelector('.task-label')||{}).textContent))")"
 c=$(card "$CON"); a=$(card "$ACT"); say "console card: $c"; say "activation card: $a"
 case $c in 1\|pic\|*) ;; none) bad "no switcher card for the console window" ;; *) bad "console card: $c (want its icon and its picture)" ;; esac
 case $a in 1\|pic\|* | 1\|icon\|*) ;; none) bad "no switcher card for the Activation window" ;; *) bad "Activation card: $a (want its icon, and a picture or the icon)" ;; esac

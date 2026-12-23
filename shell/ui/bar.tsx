@@ -403,6 +403,15 @@ function selectKept(field: HTMLTextAreaElement | null) {
   requestAnimationFrame(() => field?.select());
 }
 
+/**
+ * The field a tap opened the launcher with. The tap focuses it before its click opens the launcher: that focus came too
+ * early for the kept search (12-23: "api" stayed unselected, "lights" typed after it read "apilights").
+ */
+function focusOpened(field: HTMLTextAreaElement | null) {
+  field?.focus();
+  selectKept(field);
+}
+
 export function focusBar(tries = 10) {
   requestAnimationFrame(() => {
     // Home's bar in dock-button mode mounts with the launcher's open (home.tsx HomeSearch): a few frames for it.
@@ -681,7 +690,7 @@ export function Bar({ proxy = false }: { proxy?: boolean }) {
         if (launcherIsOverlay) return;
         // The search widget on the grid is the pill's face only: the typing is the foot's pill (home.tsx, parked
         // there while the widget is on the grid), which comes up with the drawer as the original did.
-        (proxy ? footField() : input.current)?.focus();
+        focusOpened(proxy ? footField() : input.current);
         powos.keyboard.show();
       })}
     >

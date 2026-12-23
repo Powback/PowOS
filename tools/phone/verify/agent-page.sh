@@ -39,7 +39,7 @@ sh_ "input swipe $((W * 3 / 10)) $((H / 2)) $((W * 9 / 10)) $((H / 2)) 350"; sle
 # An element's centre in screen pixels ("x y"), from the live page (read only).
 at() { cdp 'JSON.stringify((()=>{const e='"$1"';if(!e)return "";const r=e.getBoundingClientRect();return Math.round((r.left+r.width/2)*devicePixelRatio)+" "+Math.round((r.top+r.height/2)*devicePixelRatio)})())' | tr -d '"'; }
 xy=$(at '[...document.querySelectorAll(".ai-screen.shown .ai-seg")].find((e)=>e.textContent.trim().startsWith("Agents"))')
-[ -n "$xy" ] || { echo "SKIP: no Agents tab on the AI page"; exit 5; }
+[ -n "$xy" ] || { "$T/shot.sh" "$OUT/no-tab.png" >/dev/null 2>&1; echo "on screen: $(cdp 'JSON.stringify([[...document.querySelectorAll(".ai-screen")].map((e)=>e.className),[...document.querySelectorAll(".webwindow")].map((e)=>e.textContent.slice(0,30))])')"; echo "SKIP: no Agents tab on the AI page ($OUT/no-tab.png)"; exit 5; }
 sh_ "input tap $xy"; sleep 1.5; chk agents
 # The first row that waits on the user (its state words), else the first row.
 xy=$(at '(()=>{const rows=[...document.querySelectorAll(".ai-screen.shown .ag-row-line")];return rows.find((r)=>/need|wait|wants|permission|answer/i.test(r.textContent))??rows[0]})()')

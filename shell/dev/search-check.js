@@ -483,6 +483,21 @@ async function powosPagesFound(s) {
   return fails;
 }
 
+/** A tap on the bar - its focus first, then the click opens the launcher - selects the kept text all the same. */
+async function selectedOnTap(s) {
+  await new Promise((r) => setTimeout(r, 50));
+  const field = document.querySelector('.bar textarea');
+  field.focus();
+  field.closest('.bar').click();
+  await frame();
+  await frame();
+  const { selectionStart: from, selectionEnd: to } = field;
+  const open = s.drawer.value > 0;
+  s.closeDrawer();
+  if (!open) return ["launcher-search-instant: a tap on the bar didn't open the launcher"];
+  return to - from === 3 ? [] : [`launcher-search-instant: tapped open again, "wal" isn't selected (${from}-${to})`];
+}
+
 /** Closed and opened again within KEEP_SEARCH_MS: the same "wal" and Wallet; past it (the clock moved on): empty. */
 async function keptOnReopen(s, wallet) {
   const fails = [];
@@ -493,6 +508,7 @@ async function keptOnReopen(s, wallet) {
   if (s.query.value !== 'wal') fails.push(`launcher-search-instant: reopened at once, the query is "${s.query.value}", not "wal"`);
   if (!instantTiles().some((el) => el.dataset.searchResult === `app:${wallet.key}`)) fails.push('launcher-search-instant: reopened at once, Wallet is not in the results');
   s.closeDrawer();
+  fails.push(...(await selectedOnTap(s)));
   const now = Date.now;
   Date.now = () => now() + s.KEEP_SEARCH_MS + 1000;
   try {
