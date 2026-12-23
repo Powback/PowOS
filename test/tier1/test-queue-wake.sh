@@ -19,6 +19,7 @@ cmd="\$*"
 if [ "\$cmd" = 'dumpsys battery' ]; then read -r l p < "$T/batt"; echo "  AC powered: \$p"; echo "  USB powered: false"; echo "  level: \$l"; exit 0; fi
 settings() { case \$1 in get) cat "$T/set/\$3" ;; put) echo "\$4" > "$T/set/\$3" ;; esac; }
 input() { case \$2 in KEYCODE_WAKEUP) echo Awake > "$T/wake" ;; KEYCODE_SLEEP) echo Dozing > "$T/wake" ;; esac; }
+device_config() { case \$1 in put) echo "\$4" > "$T/set/flip" ;; delete) rm -f "$T/set/flip" ;; esac; }
 wm() { :; }; sleep() { :; }
 eval "\$cmd"
 EOF2
@@ -38,11 +39,12 @@ reset 900 80 false
 out=$(lib wl_wake "$T/tools")
 [ "$(cat "$T/wake")" = Awake ] && [ "$(user_set)" = "1 0 1800000" ] && grep -q 'woke the phone' <<<"$out" \
   && ok "idle 900 s: woken at minimum brightness, manual mode, 30 min timeout" || bad "idle 900 s: woken at min brightness" "$out"$'\n'"$(user_set)"$'\n'"$(cat "$T/adb.log")"
+[ "$(cat "$T/set/flip" 2>&1)" = false ] && ok "face down, the woken screen stays on (flip-to-screen-off off)" || bad "flip-to-screen-off off while woken" "$(cat "$T/adb.log")"
 grep -q '^b=87$' "$T/woke" && grep -q '^m=1$' "$T/woke" && grep -q '^t=60000$' "$T/woke" && ok "the user's settings saved" || bad "the user's settings saved" "$(cat "$T/woke" 2>&1)"
 lib wl_wake "$T/tools" >/dev/null; echo Dozing > "$T/wake"; lib wl_wake "$T/tools" >/dev/null   # woken again mid-batch
 grep -q '^b=87$' "$T/woke" && ok "a second wake keeps the first save (never saves the queue's own min brightness)" || bad "second wake keeps the save" "$(cat "$T/woke")"
 echo 1200 > "$T/idle"; out=$(lib wl_sleep "$T/tools")
-[ "$(user_set)" = "87 1 60000" ] && [ "$(cat "$T/wake")" = Dozing ] && [ ! -e "$T/woke" ] \
+[ "$(user_set)" = "87 1 60000" ] && [ "$(cat "$T/wake")" = Dozing ] && [ ! -e "$T/woke" ] && [ ! -e "$T/set/flip" ] \
   && ok "after the batch: brightness 87, auto mode, 60 s timeout restored exactly; screen off" || bad "batch end restore + sleep" "$out"$'\n'"$(user_set) $(cat "$T/wake")"
 
 # 2. abort: the user touches the woken phone -> wl_touched; settings back at once, the screen NOT put to sleep.

@@ -45,6 +45,12 @@ WL_DISMISS_SH="$WL_PIN_SH || wm dismiss-keyguard"
 # screen's resume and PowOS's lock face (LockFace.kt, launched on SCREEN_ON over the keyguard) were still in flight, the
 # dismiss was lost or not yet applied; by hand a minute later the same dismiss worked. Waited on state, never slept.
 WL_UNLOCK_SH='n=0; while [ $n -lt 30 ]; do dumpsys power | grep -q mWakefulness=Awake && break; sleep 0.1; n=$((n+1)); done; n=0; r="still locked"; while [ $n -lt 12 ]; do dumpsys window | grep -q isKeyguardShowing=true || { r=unlocked; break; }; if '"$WL_PIN_SH"'; then r="pin locked"; break; fi; [ $((n % 3)) = 0 ] && wm dismiss-keyguard; sleep 0.5; n=$((n+1)); done; echo "$r"'
+# WL_FACEUP_SH / WL_FACEDOWN_SH: phone-side sh - Android's flip-to-screen-off off for a window, and back as it was (unset:
+# on). A phone lying face down (the usual way it is left) went dark again ~7 s after each wake, whatever the timeout: every
+# check of 12-23 11:24 found it Dozing (PowerGroup "due to timeout ... lastUserActivityEvent=faceDown").
+WL_FLIP="attention_manager_service enable_flip_to_screen_off"
+WL_FACEUP_SH="device_config put $WL_FLIP false"
+WL_FACEDOWN_SH="device_config delete $WL_FLIP"
 # wl_save <phone dir>: the user's brightness, its mode and the screen-off timeout saved to $WL_WOKE (once: a second
 # call keeps the first save) with at=<now>; rc 1 when they can't be read. HELD=1 marks a hold (wl_hold), not a wake.
 wl_save() { [ -s "$WL_WOKE" ] && return 0
@@ -63,7 +69,7 @@ wl_hold() {
   [ -z "${GO_ONLY:-}" ] || return 0
   [ -s "$WL_WOKE" ] && return 0
   HELD=1 wl_save "$1" || return 0
-  "$1/adb.sh" shell "settings put system screen_off_timeout 1800000" >/dev/null 2>&1; }
+  "$1/adb.sh" shell "settings put system screen_off_timeout 1800000; $WL_FACEUP_SH" >/dev/null 2>&1; }
 # WL_WHY (set by every call): why the phone isn't free / wasn't woken, in words stable across looks (no running
 # seconds), so window_lock logs it once per change (wl_say) - empty when GO_ONLY (the caller says why itself).
 # wl_may_wake <phone dir> <need_s> [idle.sh line] [game]: the queue's one "may the tools wake this phone" test - wl_wake's
@@ -117,7 +123,7 @@ wl_wake() {
     echo "not waking the phone: can't read its brightness/timeout to restore later"; return 0; }
   # powos-queuewake: this wake is the queue's (idle.sh counts its Awake streak as served - no 120 s wait for a screen
   # the queue itself turned on). Polled, not slept: WL_UNLOCK_SH (its self-input mark 12 s: the unlock wait is up to ~9 s).
-  "$1/adb.sh" shell "settings put system screen_brightness_mode 0; settings put system screen_brightness ${WAKE_BRIGHTNESS:-1}; settings put system screen_off_timeout 1800000; date +%s > /data/local/tmp/powos-queuewake; $(self_input_for 12)input keyevent KEYCODE_WAKEUP; $WL_UNLOCK_SH" >/dev/null 2>&1
+  "$1/adb.sh" shell "settings put system screen_brightness_mode 0; settings put system screen_brightness ${WAKE_BRIGHTNESS:-1}; settings put system screen_off_timeout 1800000; $WL_FACEUP_SH; date +%s > /data/local/tmp/powos-queuewake; $(self_input_for 12)input keyevent KEYCODE_WAKEUP; $WL_UNLOCK_SH" >/dev/null 2>&1
   WL_DID=1   # this window woke it (queue.sh's wl_done logs it even after a touch restored the settings early)
   WL_WHY="woke the phone at minimum brightness for the checks (battery ${lvl:-?}%) - waiting for it to report free"
   echo "woke the phone at minimum brightness for the checks (idle ${i}s${lvl:+, battery ${lvl}%})"
@@ -137,7 +143,7 @@ wl_touched() { [ -s "$WL_WOKE" ] || return 1
 # auto brightness re-applies on top of the restored level). The save goes only once the restore went through.
 wl_restore() { [ -s "$WL_WOKE" ] || return 0
   local b= m= t=; b=$(sed -n 's/^b=//p' "$WL_WOKE"); m=$(sed -n 's/^m=//p' "$WL_WOKE"); t=$(sed -n 's/^t=//p' "$WL_WOKE")
-  "$1/adb.sh" shell "settings put system screen_brightness $b; settings put system screen_off_timeout $t; settings put system screen_brightness_mode $m" >/dev/null 2>&1 \
+  "$1/adb.sh" shell "settings put system screen_brightness $b; settings put system screen_off_timeout $t; settings put system screen_brightness_mode $m; $WL_FACEDOWN_SH >/dev/null" >/dev/null 2>&1 \
     && rm -f "$WL_WOKE" && echo "restored the phone's brightness $b (mode $m) and screen-off timeout $t"; }
 # wl_sleep <phone dir>: after the batch - the settings restored, and the screen back off if still nobody touched it.
 wl_sleep() {
