@@ -60,6 +60,11 @@ wwtop() { local ids; ids=$(printf "%s," "${@#w}")
 ww_us() { local f; f=$(mktemp "${TMPDIR:-/tmp}/wwus.XXXXXX"); printf '%s\n' "$1" > "$f"; "$T/user.sh" "$f" 2>/dev/null | grep -v "file pushed" | tr -d '\r'; rm -f "$f"; }
 # ww_nogame: "not now" (rc 3, at once: the queue tries later) while a Windows game works on the phone.
 ww_nogame() { local g; g=$("$T/user.sh" "$T/verify/lib/game-busy.sh" 2>/dev/null | grep '^game: '); [ -z "$g" ] || { echo "SKIP a game is running (${g#game: }) - not now"; exit 3; }; }
+# ww_pad_away / ww_pad_back: the on-screen controller off while a check swipes, on again after (it was the user's).
+# Over a window its buttons take the touches on them: 12-23 19:55 ww-glue's swipe moved no page.
+WW_PAD=""
+ww_pad_away() { [ "$(hcall pad.state "[]" "v=>String(v)")" = true ] || return 0; WW_PAD=1; hcall pad.overlay "[false]" "v=>String(v)" >/dev/null; echo "on-screen controller put away"; }
+ww_pad_back() { [ -n "$WW_PAD" ] || return 0; WW_PAD=""; echo "on-screen controller back: $(hcall pad.overlay "[true]" "v=>String(v)")"; }
 # ww_ready: home shows web windows here (unfolded, the host has the list) - else nothing a check can open.
 ww_ready() { [ "$(hcall webwindows.list "[]" "l=>'ok'")" = ok ]; }
 # ww_running <proc>: true when that process runs in the session (the user's app - never opened over, never closed).

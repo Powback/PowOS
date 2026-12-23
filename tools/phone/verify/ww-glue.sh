@@ -48,7 +48,7 @@ closeup() { [ -n "$OPENED" ] || return 0
   ww_close "$OPENED"; sleep 1.5
   ww_us "pkill -x '$OPENED_PROC'; true" >/dev/null   # the app this started: its process too
   say "closed $OPENED ($OPENED_PROC): this check opened it"; OPENED=""; }
-trap closeup EXIT
+trap "closeup; ww_pad_back" EXIT
 setup_window() { local a key why
   rects=$(ev "$WWRECTS")
   [ -n "$rects" ] && [ "$rects" != null ] && { say "a web window on home's page already: $rects"; return 0; }
@@ -75,6 +75,7 @@ if [ "${1:-}" != --read ]; then
   read -r screen < <("$T/idle.sh")
   case "$screen" in *screen=Awake*) ;; *) echo "SKIP screen not on ($screen)"; exit 3 ;; esac
   setup_window
+  ww_pad_away
   # An empty spot of the page, device px (as the gate's homeGesturesScene finds one): never a window, tile or bar.
   at=$(ev "(()=>{const d=devicePixelRatio;for(let y=innerHeight*0.3;y<=innerHeight*0.7;y+=12)for(let x=innerWidth*0.9;x>=innerWidth*0.55;x-=12){const e=document.elementFromPoint(x,y);if(e&&e.closest('.page-track')&&!e.closest('.webwindow,.tile,.home-tile,.app,.panel,.widget,.island,button,a,input,textarea,.bar,.dock,[data-key]'))return Math.round(x*d)+' '+Math.round(y*d)}return ''})()")
   [ -n "$at" ] || { echo "SKIP no empty spot on home's page to swipe from"; exit 3; }

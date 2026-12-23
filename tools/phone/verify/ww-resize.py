@@ -309,6 +309,10 @@ def main():
         c.notnow("home's bridge didn't answer webwindows.list - not judged")
     if full != ["-"]:
         c.notnow(f"a full-screen window is up ({' '.join(map(str, full))}: a game left running) - not touched")
+    if p.bridge("pad.state", []) is True:   # the user's on-screen controller: its buttons take touches over a window
+        c.cleanup(lambda: f"on-screen controller back: {p.bridge('pad.overlay', [True])}", "on-screen controller")
+        p.bridge("pad.overlay", [False])
+
     def chk(where):
         c.stop_if_touched(where)
 

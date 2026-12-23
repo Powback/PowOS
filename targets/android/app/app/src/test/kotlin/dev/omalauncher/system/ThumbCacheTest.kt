@@ -58,4 +58,13 @@ class ThumbCacheTest {
         val store = ThumbCache.Store(Files.createTempDirectory("thumbs").toFile())
         assertNull(ThumbCache.choose("task-7", byteArrayOf(0), true, store))
     }
+
+    /** 12-23: two short lines of text in a 1221x1262 window (Wine's console, its Activation dialog) are a picture. */
+    @Test fun aFewWordsOnABigFlatWindowAreAPicture() {
+        val big = { bg: Int, ink: Int -> IntArray(180 * 186) { if (it in 200..212) ink else bg } }
+        assertFalse(ThumbCache.blank(big(0xff000000.toInt(), 0xff808080.toInt())))
+        assertFalse(ThumbCache.blank(big(0xffd4d0c8.toInt(), 0xff606060.toInt())))
+        // JPEG noise on one colour is still blank.
+        assertTrue(ThumbCache.blank(big(0xffd4d0c8.toInt(), 0xffc8c4bc.toInt())))
+    }
 }

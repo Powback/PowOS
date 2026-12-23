@@ -57,8 +57,9 @@ object ThumbCache {
     }
 
     /**
-     * Blank: every pixel dark (luma under [DARK]) or the whole frame one colour (luma spread under [FLAT]) - what a task
-     * shows before its first draw. [px]: ARGB pixels (a downsampled frame).
+     * Blank: every pixel dark (luma under [DARK]) or the whole frame one colour (luma spread under [FLAT], fewer than
+     * [MARKS] pixels standing out of it) - what a task shows before its first draw. The spread alone isn't enough: two
+     * lines of text in a big window hardly move it, and Wine's console kept its icon for a picture (12-23). [px]: ARGB pixels (a downsampled frame).
      */
     fun blank(px: IntArray): Boolean {
         if (px.isEmpty()) return true
@@ -75,7 +76,7 @@ object ThumbCache {
         val n = px.size
         val mean = sum.toDouble() / n
         val variance = sq.toDouble() / n - mean * mean
-        return variance < FLAT * FLAT
+        return variance < FLAT * FLAT && px.count { kotlin.math.abs(luma(it) - mean) >= MARK } < MARKS
     }
 
     private fun luma(p: Int): Int = (((p shr 16) and 0xff) * 299 + ((p shr 8) and 0xff) * 587 + (p and 0xff) * 114) / 1000
@@ -110,6 +111,12 @@ object ThumbCache {
 
     /** A luma spread (standard deviation) under this: one flat colour. */
     const val FLAT = 3.0
+
+    /** A pixel this far from a flat frame's mean luma is something drawn on it (text), not JPEG noise. */
+    const val MARK = 24
+
+    /** This many such pixels: the frame isn't blank. */
+    const val MARKS = 4
 
     /** The pictures on disk, one file per key (its name made safe). */
     class Store(
