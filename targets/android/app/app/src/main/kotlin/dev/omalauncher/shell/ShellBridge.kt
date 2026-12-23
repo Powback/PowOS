@@ -2128,10 +2128,15 @@ class ShellBridge(
         // Each way a tap goes, in logcat: Dolphin's 2026-10-30 21:00 tap left no trace of which one it took.
         Log.i(TAG, "launch $key: " + if (raised != null) "its window $raised came back" else if (app != null) "starting ${app.exec}" else "no such app")
         val failed = { why: String -> broadcast("apps.launchfailed", JSONObject().put("key", key).put("reason", why).toString()) }
+        // Its window is a task of its own (over a full-screen game), not home's: the placeholder home's page put up goes.
+        val asTask = { broadcast("apps.launchedastask", JSONObject().put("key", key).toString()) }
         when {
-            raised != null -> emit("windows.raised", raised)
+            raised != null -> {
+                asTask()
+                emit("windows.raised", raised)
+            }
             // The page's placeholder says why at once, not "loading" for 20 s.
-            app != null -> runtime.launch(app, failed)
+            app != null -> runtime.launch(app, asTask, failed)
             else -> failed("It isn't installed")
         }
     }

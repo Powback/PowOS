@@ -16,4 +16,12 @@ class HomeFirstTest {
 
     /** Web windows off (the task path) or desktop mode (KWin's desktop holds every window): the desktop stays. */
     @Test fun noWebWindowsKeepsTheDesktop() = assertFalse(Runtime.homeFirst(webWindows = false, desktopCoversHome = true))
+
+    /** A window shown as its own task (a full-screen game covered home, 12-23) ends home's placeholder; nothing else does. */
+    @Test fun aWindowOutsideHomeEndsThePlaceholder() {
+        assertTrue(Runtime.openedOutsideHome(webWindows = true, code = 0, hasTask = true))
+        assertFalse(Runtime.openedOutsideHome(webWindows = true, code = 0, hasTask = false))
+        assertFalse(Runtime.openedOutsideHome(webWindows = true, code = 3, hasTask = true))
+        assertFalse(Runtime.openedOutsideHome(webWindows = false, code = 0, hasTask = true))
+    }
 }

@@ -700,9 +700,10 @@ class Runtime(
         shortcut.component?.let { androidApps.open(it, shortcut.profile) }
     }
 
-    /** [onFailed]: it couldn't start (rooted: its command ended with no window, or never ran), with why, on the launch thread. */
+    /** [onFailed]: it couldn't start (rooted: its command ended with no window, or never ran), with why, on the launch thread. [onTask]: its window opened as its own task, not in home. */
     fun launch(
         app: LinuxApp,
+        onTask: () -> Unit = {},
         onFailed: (String) -> Unit = {},
     ) {
         // Our own Files app: open it directly rather than round-tripping through the guest.
@@ -711,7 +712,7 @@ class Runtime(
         if (app.exec == PLASMA_COMMAND) return showDesktop()
         if (app.terminal) return terminal(app.exec, app.name)
         // PowOS rooted mode: like a phone app, its window as its own Android task (KWin exports it), not the desktop.
-        if (!linux && rootedTerminals) return openRooted(app, onFailed)
+        if (!linux && rootedTerminals) return openRooted(app, onTask, onFailed)
         // Like an Android icon: an app that already has a window comes back to it. Single-instance
         // apps would otherwise just exit on a second launch, showing nothing. Quickshell apps (App Finder)
         // all share the app_id org.quickshell, so their window title, which is their name, decides.
@@ -727,6 +728,7 @@ class Runtime(
      */
     private fun openRooted(
         app: LinuxApp,
+        onTask: () -> Unit,
         onFailed: (String) -> Unit,
     ) {
         Log.i(TAG, "open as task: ${app.id}")
@@ -756,6 +758,8 @@ class Runtime(
                 Log.w(TAG, "launch failed: ${app.id}: $why")
                 runCatching { onFailed(why) }
             }
+            // Web windows on, yet its window is a task: a full-screen game covers home. Home's placeholder isn't its window.
+            if (openedOutsideHome(web, code, andro.marchy.WindowTasks.hasWindow(ids))) runCatching { onTask() }
             // Its window's "open" may still be on its way from KWin: a moment, then a launch window still waiting goes.
             Thread.sleep(LAUNCH_GRACE_MS)
             andro.marchy.LaunchWindows.done(app.id)
@@ -910,6 +914,17 @@ class Runtime(
             webWindows: Boolean,
             desktopCoversHome: Boolean,
         ) = webWindows && desktopCoversHome
+
+        /**
+         * A launch home's page waits for ([webWindows]) whose window was shown (powos-open-task's exit [code] 0) as a
+         * task of its own ([hasTask]): KWin exported it while a full-screen game covered home. The page's placeholder
+         * has to go, or every later tap only raises it (12-23 19:07-19:39: Kate and Dolphin never started again).
+         */
+        internal fun openedOutsideHome(
+            webWindows: Boolean,
+            code: Int,
+            hasTask: Boolean,
+        ) = webWindows && code == 0 && hasTask
 
         /**
          * A launch that isn't its own task shows the Plasma desktop only where its window goes there: no web windows

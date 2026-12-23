@@ -16122,6 +16122,34 @@ async function lw3HostFailed() {
 }
 
 /**
+ * LW3: the window opened as an Android task of its own (a full-screen game covered home, 12-23): the placeholder goes, a
+ * live window of another app stays, and the next tap launches again.
+ */
+async function lw3OpenedAsTask() {
+  const { S, W, g } = await window.__lw3f.lw3Env();
+  W.webWins.value = [];
+  W.LINUX_START.ms = 600_000;
+  const kate = () => W.webWins.value.filter((v) => v.key === "l:org.kde.kate").length;
+  await S.launch("l:org.kde.kate");
+  const n = g.launched.length;
+  const before = kate();
+  window.__mockEvents.emit("apps.launchedastask", { key: "l:org.kde.dolphin" });
+  const other = kate();
+  window.__mockEvents.emit("apps.launchedastask", { key: "l:org.kde.kate" });
+  await window.__gw.settled();
+  const left = kate();
+  await S.launch("l:org.kde.kate");
+  const again = g.launched.length - n;
+  W.webWins.value = [];
+  W.LINUX_START.ms = 200;
+  return [
+    !(before === 1 && other === 1) && `another app's task took kate's placeholder (${before}, ${other})`,
+    left !== 0 && "a window that opened as its own task left its placeholder on home",
+    again !== 1 && `the next tap launched ${again} times, not once`,
+  ].filter(Boolean);
+}
+
+/**
  * SL1 (the user 11-07: "if steam is launching a game why arent we seeing the splashscreen app placeholder window thing we
  * made?"): a launch Steam started itself (its library, Big Picture - "apps.launching" from powos-sleep-gui's
  * SteamLaunches) shows the placeholder at once, filling the work area, with Steam's phase; no launch of its own; Steam's
@@ -16272,7 +16300,7 @@ async function lw3End() {
 }
 
 /** The LW3 run's steps into the page (window.__lw3f); evaluates to []. */
-const LW3_HELPERS = `(window.__lw3f = { ${[lw3Env, lw3Launch, lw3Offer, lw3Alts, lw3Timeout, lw3TreeEnded, lw3Retry, lw3BadExec, lw3HostFailed, lw3SteamLaunch, lw3SteamPhase, lw3Fills, lw3SteamTaken, lw3GameBar, lw3SteamEnded, lw3SteamFolded, lw3End].map((f) => `${f.name}: ${f}`).join(", ")} }, [])`;
+const LW3_HELPERS = `(window.__lw3f = { ${[lw3Env, lw3Launch, lw3Offer, lw3Alts, lw3Timeout, lw3TreeEnded, lw3Retry, lw3BadExec, lw3HostFailed, lw3OpenedAsTask, lw3SteamLaunch, lw3SteamPhase, lw3Fills, lw3SteamTaken, lw3GameBar, lw3SteamEnded, lw3SteamFolded, lw3End].map((f) => `${f.name}: ${f}`).join(", ")} }, [])`;
 
 /**
  * N1 (docs/WEB_WINDOWS.md "Native-glued windows"; the user, 11-07: "the pages should have the windows absolutely glued
@@ -17026,6 +17054,7 @@ try {
     fails.push(...(await step("lw3BadExec")));
     await shot("4-bad-exec");
     fails.push(...(await step("lw3HostFailed")));
+    fails.push(...(await step("lw3OpenedAsTask")));
     fails.push(...(await step("lw3SteamLaunch")));
     fails.push(...(await step("lw3SteamEnded")));
     fails.push(...(await step("lw3End")));
