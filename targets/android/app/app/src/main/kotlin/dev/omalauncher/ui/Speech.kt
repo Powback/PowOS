@@ -647,6 +647,9 @@ internal object NativeSpeech {
                 }
             }
 
+        /** On-device dictation: Android's recognizer records, so the session itself keeps the screen on. */
+        private val screenMayRest = MicScreen.hold()
+
         init {
             main.postDelayed(watch, 250)
         }
@@ -677,6 +680,7 @@ internal object NativeSpeech {
             if (ended) return
             ended = true
             main.removeCallbacks(watch)
+            screenMayRest()
             Log.i(TAG, "session #$id: cancel (recognizer ${if (current != null) "cancelled" else "idle"})")
             current?.let { runCatching { it.cancel() } }
             current = null
@@ -687,6 +691,7 @@ internal object NativeSpeech {
             if (ended) return
             ended = true
             main.removeCallbacks(watch)
+            screenMayRest()
             // Always release the recognizer's session: a stop whose final result never came (the grace ran out) left it
             // listening in system_server, and the next start on it was refused as busy. Harmless when already idle.
             current?.let { runCatching { it.cancel() } }

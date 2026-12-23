@@ -109,7 +109,7 @@ fi
 d=/data/local/tmp
 # The watcher's version: --ensure restarts a running watcher of another version (a long-lived watcher otherwise kept
 # the old logic until the phone rebooted - the file is rewritten under it but sh keeps what it already read).
-V=4
+V=5
 if [ "${1:-}" = --ensure ]; then
   now=$(date +%s); boot=$(( now - $(cut -d. -f1 /proc/uptime) ))
   p=$(cat $d/powos-touchmon.pid 2>/dev/null)
@@ -176,6 +176,9 @@ while [ $(( $(date +%s) - $(stat -c %Y $d/powos-touchmon.ask 2>/dev/null || echo
   [ -n "$pwf" ] && [ "$wf" != "$pwf" ] && [ "$wf" != Awake ] && dumpsys power 2>/dev/null | grep -q 'mLastSleepReason=timeout' \
     && echo $(( $(date +%s) + 8 )) > $d/powos-selfinput
   pwf=$wf
+  # Someone dictating is using the phone, with no touch at all (2026-12-23: the screen went off mid-dictation). PowOS's
+  # recordings hold the wakelock powos:mic, the keyboard's keep its window's screen on: both are in dumpsys power.
+  dumpsys power 2>/dev/null | grep -qE "SCREEN_BRIGHT_WAKE_LOCK.*(powos:mic|com\.swipekeyboard)" && date +%s > $d/powos-lasttouch
   now=$(date +%s); sf=$(cat $d/powos-selfinput 2>/dev/null); case x$sf in x|x*[!0-9]*) sf=0 ;; esac
   if [ "$c" != "$prev" ] || [ $ev = 1 ]; then
     [ $now -le $(( sf + 3 )) ] || date +%s > $d/powos-lasttouch

@@ -360,6 +360,7 @@ internal class MicSource(
         val buf = ByteArray(640)
         val fx = if (effects) MicEffects.attach(rec.audioSessionId) else emptyList()
         session = rec.audioSessionId
+        val screenMayRest = MicScreen.hold()
         try {
             rec.startRecording()
             while (running && turn.mine) {
@@ -371,6 +372,7 @@ internal class MicSource(
             fx.forEach { runCatching { it.release() } }
             runCatching { rec.stop() }
             rec.release()
+            screenMayRest()
         }
     }
 

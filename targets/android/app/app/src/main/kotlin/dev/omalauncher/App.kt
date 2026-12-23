@@ -11,6 +11,8 @@ class App : Application() {
         super.onCreate()
         // The device window check's own app (shell/WindowCheckActivity.kt) runs in its own process: nothing of PowOS's.
         if (Application.getProcessName().endsWith(dev.omalauncher.shell.WindowCheckActivity.PROCESS_SUFFIX)) return
+        // The screen stays on while a dictation or a voice conversation records (ui/MicOwner.kt).
+        dev.omalauncher.ui.MicScreen.app = this
         // PowOS windows (KWin's, WindowTasks) float on the unfolded home like Android apps. Set here, before the
         // session's service connects to KWin - set lazily (by Runtime) KWin's "caps" could come first and it was never
         // told to open new windows as tasks.
