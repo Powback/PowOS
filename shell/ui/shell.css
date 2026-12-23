@@ -2818,6 +2818,12 @@ html[data-mode="shade"], html[data-mode="shade"] body { background: transparent;
  */
 .recents:not(.live) .task:first-child .task-shot { opacity: var(--rp); transform: translateY(calc((1 - var(--rp)) * 10vh)) scale(calc(0.92 + 0.08 * var(--rp))); }
 .recents .task[aria-hidden] { visibility: hidden; }
+/*
+ * What moves under the finger (and on the settle's spring) is on layers of its own while it moves: without them each
+ * frame of a swipe home repainted a layer larger than the screen (12-23, gate swipe-home-cost SH3: 89 of 90 frames;
+ * on the phone WebView's GPU thread at 40-90% through the swipe). Only then: a switcher that stands holds no layers.
+ */
+.recents:is(.drag, .settling) :is(.recents-scrim, .task-row, .task:not(:first-child), .task:first-child :is(.task-head, .task-shot), .task-clear) { will-change: transform, opacity; }
 .recents.settling .recents-scrim,
 .recents.settling .task-row,
 .recents.settling .task:not(:first-child),

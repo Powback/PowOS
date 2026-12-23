@@ -4039,6 +4039,86 @@ async function pageSwipeNoHapticCheck() {
   return n ? [`page swipe: ${n} haptic bridge calls, want none`] : [];
 }
 
+/**
+ * SH2 (12-23, home1.pftrace: the page's main thread 55-60 ms of every 100 through a swipe home, CPU at full clocks):
+ * a swipe home from an app moves nothing on home - home stays put under the app's window (homeReturnCheck) - so its
+ * glass is measured when the swipe begins and ends, never per frame (nativeglass.ts listened to "recents.drag" and
+ * re-read every surface's shape and rect each display frame). In the page: a swipe of [n] frames over an app with the
+ * glass's stand-in on; how many full measures its drag frames took, and the frames' handler time.
+ */
+async function swipeHomeCostIn(n, glass, how) {
+  const undo = await (0, eval)(`(${glass})`)(true);
+  const J = how === "sampler" ? await window.__gw.mod("./ui/jsprofile.ts") : null;
+  J?.startProfile(true);
+  try {
+    const host = (event, data) => window.__mockEvents.emit(event, data);
+    const raf = () => new Promise((ok) => requestAnimationFrame(() => ok()));
+    const shot = "data:image/svg+xml," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="90" height="190"><rect width="90" height="190" fill="#36c"/></svg>');
+    const tasks = [1, 2, 3, 4].map((k) => ({ id: 520 + k, label: `App ${k}`, key: null, icon: null, snapshot: shot }));
+    const live = window.__glass?.live;
+    if (!live) return { error: "no __glass.live" };
+    host("recents.begin", { from: how === "over home" ? null : 521, tasks });
+    // The begin's own measures (its render, its layer's entrance) are over once a second passed.
+    await new Promise((ok) => setTimeout(ok, 1000));
+    const before = live.measures;
+    const handler = [];
+    window.__rs5Mark("start");
+    for (let i = 1; i <= n; i++) {
+      const t = performance.now();
+      host("recents.drag", { progress: Math.min(1, i / (n / 2)), x: 0, y: -i * 8, home: Math.max(0, (i - n / 2) / (n / 2)) });
+      handler.push(performance.now() - t);
+      await raf();
+    }
+    window.__rs5Mark("end");
+    const measures = live.measures - before;
+    const kicks = live.kicks.slice(-4);
+    host("recents.end", { to: "home" });
+    await new Promise((ok) => setTimeout(ok, 700));
+    return { n, measures, kicks, handlerMax: Math.round(Math.max(...handler) * 100) / 100 };
+  } finally {
+    await J?.stopProfile();
+    undo();
+  }
+}
+/** Node side: one [swipeHomeCostIn] pass with the page's CDP metrics ([m]) around it, printed; traced when [how] says. */
+const SH2_FRAMES = 90;
+async function swipeHomeCostPass(r, m, how) {
+  if (how === "trace") await r.page.tracing.start({ categories: ["devtools.timeline", "disabled-by-default-devtools.timeline"] });
+  const a = await m();
+  const out = await r.page.evaluate(`(${swipeHomeCostIn})(${SH2_FRAMES}, ${JSON.stringify(String(rs5Glass))}, ${JSON.stringify(how)})`);
+  const b = await m();
+  const tr = how === "trace" ? await r.page.tracing.stop() : null;
+  const per = (k) => Math.round(((b[k] - a[k]) * 100_000) / SH2_FRAMES) / 100;
+  console.log(`swipe-home-cost${how ? ` (${how})` : ""}: ${JSON.stringify(out)} per frame script ${per("ScriptDuration")} style ${per("RecalcStyleDuration")} layout ${per("LayoutDuration")} task ${per("TaskDuration")} ms`);
+  if (tr) console.log(`swipe-home-cost trace self ms/frame: ${traceTop(tr, SH2_FRAMES)}`);
+  return out;
+}
+/**
+ * SH3 (12-23, home1.pftrace: WebView's GPU thread 40-90 ms of every 100 through a swipe, frames held 40 ms behind it):
+ * the switcher's cards, row and dim move by the compositor - a layer that repaints its content more than four times a pass
+ * ([by] layer: rs6Capture; masks and specks under 2% of the page left out) is re-rastered under the finger.
+ */
+function sh3Fails(by, vw, passes) {
+  const bad = [...by].filter(([, v]) => !v.mask && v.n > 4 * passes && v.max > vw * 0.02);
+  return bad.length ? [`SH3: a swipe repaints ${bad.map(([k, v]) => `${k} ${v.n}x (max ${Math.round((v.max / vw) * 100)}% of the page)`).join(", ")} over ${passes} swipes of ${SH2_FRAMES} frames (want <= 4 each: transforms and opacity on layers of their own, shell.css .recents)`] : [];
+}
+/** SH2's and SH3's scene, over an app and over home; GATE_PROFILE=1: also with the JS sampler the fps meter arms, and traced. */
+async function swipeHomeCostScene(r) {
+  const cdp = await r.page.target().createCDPSession();
+  await cdp.send("Performance.enable");
+  const m = async () => Object.fromEntries((await cdp.send("Performance.getMetrics")).metrics.map((x) => [x.name, x.value]));
+  const fails = [];
+  const paints = await rs6Capture(r, "swipe-home-cost SH3", sh3Fails);
+  for (const how of ["", "over home", ...(process.env.GATE_PROFILE ? ["sampler", "", "sampler", "", "trace"] : [])]) {
+    const out = await swipeHomeCostPass(r, m, how);
+    if (out.error) fails.push(`SH2: ${out.error}`);
+    // One late measure is a stray (a widget's own change); per frame it was SH2_FRAMES.
+    // (Over home the home layer fades: its glass follows it, measured per frame.)
+    else if (how !== "over home" && out.measures > 3) fails.push(`SH2: home's glass was measured ${out.measures}x in a ${SH2_FRAMES}-frame swipe home (want <= 3: home doesn't move) - ${out.kicks.join("; ")}`);
+  }
+  return [...fails, ...(await paints.judge())];
+}
+
 async function homeReturnCheck() {
   const fails = [];
   const host = (event, data) => window.__mockEvents.emit(event, data);
@@ -9707,7 +9787,8 @@ const TB3_LABEL_MAX = 0.02;
  */
 const LH1_HOLE = (k) => /\bpage-under\b/.test(k) || (/^div\.webwindow(\.|$| )/.test(k) && !/\.focused\b/.test(k)) || (/^div\.ww-shadow(\.|$| )/.test(k) && !/\.focused\b/.test(k));
 const LH1_EDGE = 4;
-async function rs6Capture(r) {
+/** [name]: the scene the line is printed for; [judgeOf](by layer, page px, passes): its verdict (RS6's unless given). */
+async function rs6Capture(r, name = "ww-resize-cost RS6", judgeOf = rs6Fails) {
   const cdp = await r.page.target().createCDPSession();
   const layers = new Map();
   let painted = [], on = false;
@@ -9721,21 +9802,21 @@ async function rs6Capture(r) {
   });
   const nameOf = async (l) => {
     if (!l?.backendNodeId) return l && !l.parentLayerId ? "root" : "?";
-    const name = rs6Name((await cdp.send("DOM.describeNode", { backendNodeId: l.backendNodeId }).catch(() => null))?.node);
-    return rs6Mask(l, layers) ? `${name} (mask)` : name;
+    const node = rs6Name((await cdp.send("DOM.describeNode", { backendNodeId: l.backendNodeId }).catch(() => null))?.node);
+    return rs6Mask(l, layers) ? `${node} (mask)` : node;
   };
   return {
     async judge() {
       const vw = await r.page.evaluate(() => innerWidth * innerHeight);
       const by = new Map();
       for (const e of marks.flat()) {
-        const name = await nameOf(layers.get(e.layerId));
-        const t = by.get(name) ?? { n: 0, max: 0, mask: name.endsWith("(mask)") };
-        by.set(name, { ...t, n: t.n + 1, max: Math.max(t.max, e.clip.width * e.clip.height) });
+        const at = await nameOf(layers.get(e.layerId));
+        const t = by.get(at) ?? { n: 0, max: 0, mask: at.endsWith("(mask)") };
+        by.set(at, { ...t, n: t.n + 1, max: Math.max(t.max, e.clip.width * e.clip.height) });
       }
       const list = [...by].map(([k, v]) => `${k} ${v.n}x max ${Math.round((v.max / vw) * 100)}%`).join("; ");
-      console.log(`ww-resize-cost RS6 paints over ${marks.length} passes of ${RS5_MOVES} moves: ${list || "none"}`);
-      return rs6Fails(by, vw, marks.length);
+      console.log(`${name} paints over ${marks.length} passes: ${list || "none"}`);
+      return judgeOf(by, vw, marks.length);
     },
   };
 }
@@ -18057,6 +18138,8 @@ try {
     if (process.env.SHELL_PAGES !== "0")
       runs.push(open(browser, `${ORIGIN}/index.html`, `switcher-background-${name}`, viewport).then((r) => whenReady(r, () => switcherBackgroundCheck(r.page))));
   if (process.env.SHELL_PAGES !== "0")
+    // SH2: a swipe home measures no glass per frame - home stays put (swipe-home-cost).
+    runs.push(open(browser, `${ORIGIN}/index.html`, "swipe-home-cost", { width: 404, height: 900 }).then((r) => whenReady(r, () => swipeHomeCostScene(r))));
     runs.push(open(browser, `${ORIGIN}/index.html`, "swipe-home-one-anim", { width: 404, height: 900 }).then((r) => whenReady(r, () => r.page.evaluate(swipeHomeOneAnimCheck))));
   // X1/X2 (board one-swipe-up-gesture-for-home-and-over-apps): the home swipe over the switcher, folded and unfolded;
   // a tap beside the cards back to the previous app.

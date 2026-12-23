@@ -1022,7 +1022,9 @@ document.addEventListener(
   },
   { capture: true, passive: true },
 );
-for (const ev of ["theme.changed", "system.insets", "recents.begin", "recents.drag", "recents.end", "recents.show", "recents.hide"]) powos.on(ev, () => (why(ev), (tracks = null), changed()));
+// Not "recents.drag" (12-23, swipe-home-cost: 89 full measures in a 90-frame swipe home): a swipe over an app moves
+// nothing on home (recents.tsx frame), and over home the fade it writes on .screens is seen by the observer above.
+for (const ev of ["theme.changed", "system.insets", "recents.begin", "recents.end", "recents.show", "recents.hide"]) powos.on(ev, () => (why(ev), (tracks = null), changed()));
 
 /** For CDP: on or off for this page (`__glass.native(false)`: the CSS glass), the regions as sent, the host's knob. */
 export const debug = {
