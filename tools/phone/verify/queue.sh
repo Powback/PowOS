@@ -978,7 +978,7 @@ EOS
   trap 'for c in $(pgrep -P $$); do killtree $c; done; [ "$(cut -d" " -f1 "$HOME/.cache/powos-verify.lock/who" 2>/dev/null)" = verify-queue ] && rm -rf "$HOME/.cache/powos-verify.lock"; RSTATE=stopped status "" "{\"done\":true,\"summary\":\"Phone checks stopped (the runner was stopped)\"}"; rm -f "$Q/runner.pid"; rm -rf "$Q/runner.lock"; exit 143' TERM
   # shipped <commit> <queued at>: 0 when the phone runs that commit - in the live shell (ship service's live), and in
   # the installed APK too when the APK's inputs differ from it. No commit, an unknown one (unpushed), or queued over
-  # NEED_MAX_S (2 h: a refused ship) ago: 0 - it runs anyway. Only what the ship service ships counts (ship.sh's
+  # NEED_MAX_S (24 h; 2 h until 12-23: a failed APK build let 6 checks judge the old app) ago: 0 - it runs anyway. Only what the ship service ships counts (ship.sh's
   # apk_inputs, shell/): a commit of rootfs packages or check scripts (targets/android/pkgs, tools/) is never "shipped"
   # by it - waiting for that held games checks for 2 h (all of targets/android counted for the APK, 2026-10-23).
   # shell/dev and shell/test never reach the phone (ship.sh's delta skips them): a preview-data commit held every check
@@ -998,14 +998,14 @@ EOS
   # shipped_git is 2-4 git calls of ~1 s on this CPU-starved Mac - the gaps between jobs were p50 6 s, 8% of the windows.
   shipped() { [ -n "${SHIP_MEMO:-}" ] || { shipped_git "$@"; return; }
     [ -n "$1" ] || return 0
-    [ $(( $(date +%s) - ${2:-0} )) -lt "${NEED_MAX_S:-7200}" ] || return 0
+    [ $(( $(date +%s) - ${2:-0} )) -lt "${NEED_MAX_S:-86400}" ] || return 0
     local sd=${SHIP_DIR:-$HOME/.cache/powos-ship-queue} key hit
     key="$1,$(cat "$sd/live" "$sd/processed" "${INSTALLED_FILE:-$HOME/.cache/powos-installed-commit}" 2>/dev/null | tr -d '\r ' | tr '\n' ,)"
     hit=$(grep -m1 -F "$key=" "$SHIP_MEMO" 2>/dev/null); [ -z "$hit" ] || return "${hit##*=}"
     shipped_git "$@"; hit=$?; echo "$key=$hit" >> "$SHIP_MEMO"; return $hit; }
   shipped_git() {
     local c=$1 live inst done_tip sd=${SHIP_DIR:-$HOME/.cache/powos-ship-queue}; [ -n "$c" ] || return 0
-    [ $(( $(date +%s) - ${2:-0} )) -lt "${NEED_MAX_S:-7200}" ] || return 0
+    [ $(( $(date +%s) - ${2:-0} )) -lt "${NEED_MAX_S:-86400}" ] || return 0
     git -C "$VR" cat-file -e "$c^{commit}" 2>/dev/null || return 0
     live=$(cat "$sd/live" 2>/dev/null); inst=$(cat "${INSTALLED_FILE:-$HOME/.cache/powos-installed-commit}" 2>/dev/null)
     done_tip=$(cat "$sd/processed" 2>/dev/null)

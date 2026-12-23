@@ -489,6 +489,7 @@ is not scanned. A marker in the code says *why* and *the real fix* where it stan
 | `lib/phone-update.sh:48` | The same [powos] repo config when the image's updater writes it itself (no app run yet): SigLevel TrustAll (C12); the shell bundle and APK pulls are sha256-checked / signature-checked, the packages are not. | As above: signed packages + the PowOS key in the rootfs keyring, then `SigLevel = Required`. |
 | `targets/android/app/hidden-stubs/build.gradle.kts:5` | Hand-written stubs of the platform's hidden API, matched to the device's signatures. | None for an app; only a platform build sees them. |
 | `targets/android/build-app.sh:19` | android-app-dev's `make build` exits 0 when Gradle fails; the APK's mtime is checked instead. | Propagate the builder's exit status in android-app-dev's Makefile. |
+| `targets/android/build-app.sh:78` | The SDK's x86-64 cmake/ninja crash now and then under Rosetta in the hub's VM; a crashed warm build runs once more. | Native arm64 cmake/ninja in android-app-dev's builder image. |
 | `targets/android/build-oplus-hook.sh:15` | Same `make build` exit-status bug as build-app.sh. | Same as build-app.sh. |
 | `targets/android/build-pkgs.sh:57` | pacman 7's Landlock download sandbox is not permitted in Docker: DisableSandbox. | A container runtime that allows Landlock. |
 | `targets/android/build-rootfs.sh:11` | The rootfs is named lotfix-rootfs.tar.gz because Andromarchy's app looks for that file. | Our own app's download name. |

@@ -55,7 +55,16 @@ link=$AAD/projects/powos
 # POWOS_COLD_BUILD=1. Both publish output/powos.apk + .ver + .pkg the same way.
 if [ "${POWOS_COLD_BUILD:-}" != 1 ] && "$HERE/tools/warm-builder.sh" start >/dev/null 2>&1; then
   echo "build-app: warm builder"
-  "$HERE/tools/warm-builder.sh" build "$want" || { echo "build-app: the warm build failed - building cold" >&2; make -C "$AAD" build PROJECT=powos; }
+  wlog=$(mktemp); rc=0; "$HERE/tools/warm-builder.sh" build "$want" 2>&1 | tee "$wlog" || rc=$?
+  # HACK: the Android SDK's Linux cmake/ninja are x86-64 only and run under Rosetta in the hub's VM, where one crashes now
+  # and then (12-23: ninja's "Segmentation fault" ended a ship; the same tree had built 3 h before). Once more, only
+  # for a crash. Real fix: native arm64 cmake/ninja in the builder image. A real error isn't built again.
+  if [ $rc != 0 ] && grep -q "Segmentation fault" "$wlog"; then
+    echo "build-app: a build tool crashed - building once more" >&2; rc=0; "$HERE/tools/warm-builder.sh" build "$want" || rc=$?
+  fi
+  rm -f "$wlog"
+  # No cold build after it: that one looks for the project on the Mac, where the link's /Projects/... isn't a path.
+  [ $rc = 0 ] || { rm -f "$stamp"; echo "build-app: the warm build failed (above)" >&2; exit 1; }
 else
   echo "build-app: cold build (android-app-dev make build)"
   make -C "$AAD" build PROJECT=powos
