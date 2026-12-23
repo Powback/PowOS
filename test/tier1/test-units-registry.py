@@ -9,7 +9,7 @@ Deploy scripts: tracked shell files under targets/ named *deploy*.sh, or under t
 `# powos-units: deploy` (`# powos-units: deploy host=mac`: a script that installs on the Mac itself - its absolute
 paths and $HOME are the Mac's, checked against units/mac/).
 What counts as installing, line by line (inside quoted remote commands too): install, cp, ln -s, sed -i, a redirect
-(> / >>) to a path, pacman -S / -U, apt-get install, brew install. Variables are followed as the script assigns them
+(> / >>) to a path, pacman -S / -U, `pkgs <names>` (powos-deploy.sh's checked pacman), apt-get install, brew install. Variables are followed as the script assigns them
 ($R is PowOS's root on the phone -> host "phone"; other /data/... -> "phone-android"; /data/local/tmp, /tmp and /dev
 are staging, never installs). A destination this can't read literally is written down before the command:
 `# powos-units: <path-pattern> ...` - the patterns that line installs.
@@ -172,6 +172,8 @@ def installs(script):
                     if pm.group(1) == "-U":
                         w = re.sub(r"-\d.*$", "", os.path.basename(expand(w, env)))
                     found.append(("package", w))
+            if cmd == "pkgs":
+                found += [("package", w) for w in words[1:] if not w.startswith("-")]
             for pm2 in re.finditer(r"\b(?:apt-get|apt)\s+install\b(.*)|\bbrew\s+install\b(.*)", c):
                 for w in (pm2.group(1) or pm2.group(2) or "").split():
                     if not w.startswith("-"):
@@ -263,10 +265,10 @@ def main():
     # The checker itself: a deploy that installs something no unit claims must be caught.
     with tempfile.NamedTemporaryFile("w", suffix="-deploy.sh", delete=False) as t:
         t.write('R=/data/powos/root\ninstall -m 755 $T/x $R/usr/local/bin/sneaky-daemon\n'
-                'chroot $R sh -c "pacman -S --noconfirm left-pad"\n')
+                'chroot $R sh -c "pacman -S --noconfirm left-pad"\npkgs -f right-pad\n')
     miss = uncovered(t.name, ms)
     os.unlink(t.name)
-    if any("sneaky-daemon" in m for m in miss) and any("left-pad" in m for m in miss):
+    if any("sneaky-daemon" in m for m in miss) and all(any(p in m for m in miss) for p in ("left-pad", "right-pad")):
         ok("an unregistered install in a deploy script is caught (file and package)")
     else:
         bad(f"the checker missed an unregistered install: {miss}")

@@ -13,6 +13,8 @@ R=/data/powos/root
 # "deployed" with rc 0. Now: waits (up to 90 s) until the mirror resolves, tries again with fresh databases (Arch Linux
 # ARM keeps only the current version of a package), and what is still missing makes the deploy fail at its END - the
 # rest is installed as usual. PKG_RC 69 = no network (ship.sh then waits and deploys again), 1 = pacman's own failure.
+# The unit registry check reads the names from the `pkgs ...` calls; the bare powos-units line below says the pacman
+# line itself names none.
 # `pkgs -f`: reinstall even when pacman already lists it (its files were removed or replaced by hand).
 PKG_RC=0
 pkgs() {
@@ -23,6 +25,7 @@ pkgs() {
     host=$(sed -n "s|^Server *= *[a-z]*://\([^/:]*\).*|\1|p" /etc/pacman.d/mirrorlist | head -1)
     n=0; until getent hosts "${host:-mirror.archlinuxarm.org}" >/dev/null; do
       n=$((n + 1)); [ $n -lt 30 ] || exit 69; sleep 3; done
+    # powos-units:
     pacman -S --noconfirm $need "$@" >/dev/null || pacman -Sy --noconfirm $need "$@" >/dev/null || exit 1
   ' pkgs "$@" || rc=$?
   [ $rc = 0 ] || { PKG_RC=$rc; echo "packages: NOT installed (rc $rc): $*"; }
