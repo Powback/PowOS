@@ -54,6 +54,13 @@ run() {   # run IDLE_S: a dozing phone, the user idle IDLE_S s -> rc in $rc, the
   out=$(cat "$T/run.out")
 }
 
+# Phone checks paused (12-23: a test window opened on the user's phone every minute through a pause): not one adb call.
+export QUEUE_DIR=$T/vq; mkdir -p "$QUEUE_DIR"; : > "$QUEUE_DIR/paused"
+run 900
+if [ $rc = 2 ] && [ ! -s "$T/adb.log" ] && grep -q 'NOT JUDGED (phone checks are paused)' <<<"$out"; then ok "checks paused: NOT JUDGED, the phone never called"
+else bad "checks paused: NOT JUDGED, the phone never called" "rc=$rc"$'\n'"$out$(cat "$T/adb.log")"; fi
+rm -f "$QUEUE_DIR/paused"; unset QUEUE_DIR
+
 run 900
 if [ $rc = 1 ] && grep -q 'woke the Dozing screen' <<<"$out" && grep -q "PowOS isn't installed" <<<"$out"; then
   ok "dozing + user idle 900 s: woken and judged (rc 1 on the fixture's missing PowOS, not NOT JUDGED)"
@@ -297,6 +304,13 @@ awk '/^  window_gate\(\) \{/,/^  \}/' "$src/tools/phone/ship.sh" | grep -A4 'if 
   eval "$(sed -n '/^  shell_done() {/,/^  }/p' "$src/tools/phone/ship.sh")"
   window_wait > "$Q/ww2.log"; expect test "$?" = 1
   expect grep -q "^result=shipped-unchecked:${N:0:9}:shell" "$Q/done/s.req"; expect test -s "$Q/window-owed"
+  # 7. Phone checks paused (12-23): a fresh wait is owed at once, nothing waits out the bound.
+  rm -f "$Q/window-unjudged" "$Q/window-owed"; mkdir -p "$HOME/.cache/powos-verify-queue"; : > "$HOME/.cache/powos-verify-queue/paused"
+  printf 'sha=%s\n' "$N" > "$Q/p.req"
+  { printf 'ww_at=0\nww_since=%s\nww_base=%s\nww_tip=%s\nwho_s=t\nsn=x\n' "$(date +%s)" "$A" "$N"
+    sreqs=("$Q/p.req"); nreqs=(); declare -p sreqs nreqs; } > "$Q/window-wait"
+  window_wait > "$Q/ww3.log"; expect test "$?" = 1; expect test -s "$Q/window-owed"
+  expect grep -q 'checks are paused' "$Q/ww3.log"; expect test -f "$Q/done/p.req"
 ) && ok "window wait: an APK tip supersedes it (requests ride along), WINDOW_WAIT_MAX_S ships unchecked + owes the check" ||
   bad "window wait supersede/bound regression"
 

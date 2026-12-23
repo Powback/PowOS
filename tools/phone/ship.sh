@@ -684,13 +684,18 @@ run)
   # 600 s - and one APK's check held 7 requests for 90 min). The don't-wake rule stands; the check is owed instead.
   # The clock is the phone's unjudged time, not one tip's: a superseded wait leaves its start in $Q/window-wait-since
   # (cleared once a check judges) and the next wait starts from it - a stream of tips can't restart it forever.
-  window_bound() { [ -n "$1" ] && [ $(( $(date +%s) - $1 )) -ge "${WINDOW_WAIT_MAX_S:-1800}" ]; }
+  # Phone checks paused: at once - the check can't run before the resume, so nothing waits for it.
+  window_bound() { [ -n "$1" ] || return 1
+    checks_paused || [ $(( $(date +%s) - $1 )) -ge "${WINDOW_WAIT_MAX_S:-1800}" ]; }
+  checks_paused() { [ -e "${QUEUE_DIR:-$HOME/.cache/powos-verify-queue}/paused" ]; }
   wait_since() { cat "$Q/window-wait-since" 2>/dev/null || date +%s; }
   # window_owe TIP WHAT BASE: the ship goes on unjudged - BASE kept as $Q/window-unjudged (the next check covers it;
   # "none" = no base, every window file), $Q/window-owed for status/owed_window, logged loudly + mailed once.
   window_owe() {
     [ -s "$Q/window-unjudged" ] || echo "${3:-none}" > "$Q/window-unjudged"
     [ -s "$Q/window-owed" ] || echo "$1 $2 $(date +%s)" > "$Q/window-owed"
+    if checks_paused; then echo "$(date '+%F %T') ${1:0:9} $2 SHIPPED UNCHECKED - phone checks are paused; the window check is owed, run after the resume" >> "$Q/shipped.log"
+      echo "$(date +%T) ${1:0:9}: phone checks are paused - $2 shipped UNCHECKED, the window check is owed (after the resume)"; return 0; fi
     echo "$(date '+%F %T') ${1:0:9} $2 SHIPPED UNCHECKED - window check NOT JUDGED for ${WINDOW_WAIT_MAX_S:-1800} s (phone never awake+idle); the check is owed, run at the next awake/idle window" >> "$Q/shipped.log"
     echo "$(date +%T) ${1:0:9}: !!! window check NOT JUDGED for ${WINDOW_WAIT_MAX_S:-1800} s - $2 shipped UNCHECKED, its requests done as shipped-unchecked; the check is owed (next awake/idle phone)"
     mail "ship ${1:0:9} ($2) SHIPPED UNCHECKED: the device window check was NOT JUDGED for ${WINDOW_WAIT_MAX_S:-1800} s (the phone dozing between the user's touches); it runs at the next awake/idle window, a FAIL then flags WINDOWS BROKEN"
@@ -700,7 +705,7 @@ run)
   # tried again; PASS clears it; FAIL is WINDOWS BROKEN (window_gate). Keeps the runner up (bg_go) till judged.
   owed_due() { [ -s "$Q/window-unjudged" ] && [ ! -s "$Q/window-wait" ] && ! apk_out; }
   owed_window() {
-    owed_due || return 0
+    owed_due && ! checks_paused || return 0
     local lt t r
     lt=$(cat "$Q/window-owed-try" 2>/dev/null || echo 0)
     [ $(( $(date +%s) - lt )) -ge "${WINDOW_WAIT_S:-60}" ] || return 0

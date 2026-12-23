@@ -474,6 +474,9 @@ EOF
   exit 0
 }
 if [ "${1:-}" = --hidden ]; then
+  # Phone checks paused (queue.sh pause, the pill): the pause is the user's "leave my phone alone" - no call to the
+  # phone at all (12-23: through a pause the ship service opened a test window on it every minute). Owed till resumed.
+  [ -e "${QUEUE_DIR:-$HOME/.cache/powos-verify-queue}/paused" ] && { log "window-render: NOT JUDGED (phone checks are paused) - $OUT"; exit 2; }
   [ "${2:-}" = --hold ] && { case ${3:-} in ''|*[!0-9]*) echo "--hold wants seconds" >&2; exit 1 ;; esac; HOLD=$3; }
   trap - EXIT TERM INT; hidden
 fi
