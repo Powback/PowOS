@@ -423,6 +423,14 @@ class Phone:
         cmd = ["logcat", "-d", "-T", mark] + (["-s"] + list(tags) if tags else [])
         return self.root(cmd).out
 
+    def focus_taken(self, seconds):
+        """Another computer's test brought up a display of its own in the last [seconds]: "" or its focus line. Android
+        moves the input focus - and so the keyboard - to that display (12-23 11:51: openbc2's test, scrcpy --new-display,
+        closed the keyboard of ww-kb-button mid-run). SecondaryDisplayLauncher starts only on such a display, none of ours."""
+        out = self.root("logcat -d -b events -s input_focus -T \"$(date -d @$(( $(date +%s) - " + str(int(seconds)) +
+                        " )) '+%m-%d %H:%M:%S.000')\"").out or ""
+        return next((ln for ln in out.splitlines() if "Focus entering" in ln and "SecondaryDisplayLauncher" in ln), "")
+
     # --- the user ------------------------------------------------------------------------------------------------
     def idle(self):
         """-> (idle seconds or None, screen state)"""
@@ -633,6 +641,9 @@ class Check:
     def result(self, summary):
         if self.fails == 0:
             self._end("pass", f"PASS: {summary}")
+        other = self.phone.focus_taken(time.time() - self.phone.t0)
+        if other:
+            self.notnow(f"another computer's test took the phone's focus during the run ({other[:14].strip()}) - not judged")
         self._end("fail", f"FAIL: {self.fails} step(s) failed")
 
 

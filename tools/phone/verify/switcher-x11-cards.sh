@@ -15,7 +15,8 @@ NAME=switcher-x11-cards; . "$(dirname "$0")/wwc-lib.sh"
 CON='Z:\home\powos\Games\VeniceUnleashed\client\vu.com'
 ACT='Activation'
 [ -n "$(wwc_ses 'command -v xterm')" ] || { echo "SKIP no xterm in the rootfs yet"; exit 3; }
-wwc_ses "grep -aq window-icons /usr/lib/libkwin.so.6 && echo yes" | grep -q yes || { echo "SKIP the installed KWin has no window icons (patch 0080, kwin 3.87): queue kwin-install.sh first"; exit 3; }
+# (A Qt string literal is UTF-16: its zero bytes out first - a plain grep never found it, and this check never ran.)
+wwc_ses "tr -d '\\000' < /usr/lib/libkwin.so.6 | grep -aq window-icons && echo yes" | grep -q yes || { echo "SKIP the installed KWin has no window icons (patch 0080, kwin 3.87): queue kwin-install.sh first"; exit 3; }
 recents() { CDP_TIMEOUT_S=10 ev '!!document.querySelector(".recents.open")'; }
 wwc_extra() {
   [ "$(recents)" = true ] && sh_ "input keyevent KEYCODE_BACK"

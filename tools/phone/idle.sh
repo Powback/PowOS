@@ -109,7 +109,7 @@ fi
 d=/data/local/tmp
 # The watcher's version: --ensure restarts a running watcher of another version (a long-lived watcher otherwise kept
 # the old logic until the phone rebooted - the file is rewritten under it but sh keeps what it already read).
-V=5
+V=6
 if [ "${1:-}" = --ensure ]; then
   now=$(date +%s); boot=$(( now - $(cut -d. -f1 /proc/uptime) ))
   p=$(cat $d/powos-touchmon.pid 2>/dev/null)
@@ -156,6 +156,7 @@ while [ $(( $(date +%s) - $(stat -c %Y $d/powos-touchmon.ask 2>/dev/null || echo
   { [ -n "$gp" ] && kill -0 $gp 2>/dev/null; } || { : > $d/powos-input.ev; getevent -q >> $d/powos-input.ev 2>/dev/null & gp=$!; echo $gp > $d/powos-touchmon.gpid; }
   c=$(awk '/touch-0/{for(i=2;i<=NF;i++) if($i ~ /^[0-9]+$/) s+=$i; else break} END{print s}' /proc/interrupts)
   ev=0; [ -s $d/powos-input.ev ] && [ -s $d/powos-input.devs ] && grep -qF -f $d/powos-input.devs $d/powos-input.ev && ev=1
+  why=; [ $ev = 1 ] && why=$(grep -F -f $d/powos-input.devs $d/powos-input.ev | head -2 | tr '\n' ';')
   : > $d/powos-input.ev
   # The tools' own screen changes are not the user (11-07 20:20-22:04: ww-glue stopped as "touched" 10 times at night).
   # Waking/sleeping the screen (KEYCODE_WAKEUP/SLEEP from wl_wake/wl_sleep, ship-guard, e2e) makes the touch panels
@@ -181,7 +182,12 @@ while [ $(( $(date +%s) - $(stat -c %Y $d/powos-touchmon.ask 2>/dev/null || echo
   dumpsys power 2>/dev/null | grep -qE "SCREEN_BRIGHT_WAKE_LOCK.*(powos:mic|com\.swipekeyboard)" && date +%s > $d/powos-lasttouch
   now=$(date +%s); sf=$(cat $d/powos-selfinput 2>/dev/null); case x$sf in x|x*[!0-9]*) sf=0 ;; esac
   if [ "$c" != "$prev" ] || [ $ev = 1 ]; then
-    [ $now -le $(( sf + 3 )) ] || date +%s > $d/powos-lasttouch
+    if [ $now -gt $(( sf + 3 )) ]; then
+      date +%s > $d/powos-lasttouch
+      # What it was, for a check stopped as "touched" with nobody there (powos-touchwhy, its last lines).
+      echo "$now irq $prev>$c $why" >> $d/powos-touchwhy
+      tail -n 100 $d/powos-touchwhy > $d/powos-touchwhy.new && mv $d/powos-touchwhy.new $d/powos-touchwhy
+    fi
     prev=$c
   fi
   sleep 2
