@@ -4390,7 +4390,9 @@ function Body({ win, body }: { win: WebWin; body: { current: HTMLDivElement | nu
     // as entry()'s: dividing by win.scale alone put presses in the wrong place at a page zoom (x0.53).
     const s = el && el.offsetWidth ? r!.width / el.offsetWidth : (win.scale ?? 1);
     // TT1: the touch's own time (epoch ms) - the host injects it with that eventTime, so a quick tap stays a tap.
-    const t = performance.timeOrigin + e.timeStamp;
+    // Read back from now, not from performance.timeOrigin: performance.now() stands still while the phone sleeps, so that
+    // sum fell behind by all the sleep since the page loaded, and past 5 s the host drops it (TouchTime.MAX_AGE_MS).
+    const t = Date.now() - (performance.now() - e.timeStamp);
     if (r && win.id >= 0) void powos.webwindows?.input(win.id, action, { x: (e.clientX - r.left) / s, y: (e.clientY - r.top) / s, finger, t });
   };
   const down = (e: PointerEvent) => {

@@ -13077,7 +13077,9 @@ async function webWindowTileInputCheck() {
   const { powos } = await window.__gw.mod("./bridge.ts");
   const had = powos.webwindows;
   const calls = [];
-  powos.webwindows = { ...had, input: (id, action, a) => (calls.push([id, action, a.x, a.y]), Promise.resolve(true)) };
+  const late = []; // ms each touch's own time is behind the clock
+  Object.defineProperty(performance, "timeOrigin", { configurable: true, value: performance.timeOrigin - 1_281_000 }); // 21 min asleep since the page loaded
+  powos.webwindows = { ...had, input: (id, action, a) => (calls.push([id, action, a.x, a.y]), late.push(Date.now() - a.t), Promise.resolve(true)) };
   const page = S.pages.value[0];
   try {
     S.page.value = 0;
@@ -13086,6 +13088,9 @@ async function webWindowTileInputCheck() {
     W.tileWindows(page, [911, 912, 913]);
     await window.__gw.settled();
     const fails = [911, 912, 913].flatMap((id) => window.__tileg.one(id, calls));
+    // TT1: the host drops a touch time over 5 s old and uses "now", so a quick tap could arrive as a long press.
+    const worst = Math.max(...late.map(Math.abs));
+    if (!(worst < 1000)) fails.push(`TT1: after the phone slept 21 min a touch's own time is ${Math.round(worst)} ms off the clock (the host drops it past 5000)`);
     // A tile's own close (its bar): gone, the others close up; then a split of two down to one ends (SC1).
     fails.push(...(await window.__tileg.closeTile(W, 913)));
     if (W.tiledOn(911) == null || W.tiledOn(912) == null) fails.push("a tile closed out of three: the other two left their split");
@@ -13096,6 +13101,7 @@ async function webWindowTileInputCheck() {
     W.webWins.value = [];
     W.tilings.value = {};
     powos.webwindows = had;
+    delete performance.timeOrigin;
   }
 }
 

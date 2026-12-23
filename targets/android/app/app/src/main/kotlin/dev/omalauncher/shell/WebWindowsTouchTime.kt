@@ -4,7 +4,7 @@ package dev.omalauncher.shell
  * TT1: a body touch keeps its real timing on its way to an Android window's app (12-03 emulator: a quick tap's DOWN
  * reached the app at 04:44:08.078 and its UP at 04:44:10.901 - injected with "now" as their times, the app saw a
  * 2.8 s long press and never asked for the keyboard). The page sends each touch's own time (epoch ms:
- * performance.timeOrigin + event.timeStamp); the host puts it on uptimeMillis' clock and the helper injects the
+ * now less the time since event.timeStamp); the host puts it on uptimeMillis' clock and the helper injects the
  * MotionEvent with it as eventTime (downTime = the DOWN's), instead of the time the line happened to be read.
  */
 internal object TouchTime {
