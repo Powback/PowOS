@@ -239,6 +239,10 @@ case "${1:-}" in
             python3 -c "$RANDR_EVENTS" 2>/dev/null | while read -r ev; do
                 [[ "$ev" == changed ]] || continue
                 while read -r -t 0.5 _; do :; done  # a change comes as a burst of events: once, after it
+                # The phone's desktop asleep off screen (powos-sleep-gui): the panel can wait until it is shown. Asked at
+                # once, every pick-up of the phone (its screen turns) woke it for a minute (12-23). Later events queue.
+                while [[ -e "${XDG_RUNTIME_DIR:-/run/powos-app}/desktop-asleep" ]]; do sleep 2; done
+                while read -r -t 0.1 _; do :; done
                 apply >/dev/null
             done
         fi

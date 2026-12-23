@@ -219,7 +219,8 @@ function stopGame() {
 /** The number to show: home's, the bar's own, the front game's, or -2 = home away and no game rate yet (a dash). */
 function shownNumber(): number {
   if (main.gone && !raf) return game >= 0 ? game : -2;
-  return mainFresh() ? main.fps : fpsNow();
+  if (mainFresh()) return main.fps;
+  return raf ? fpsNow() : -2;
 }
 
 function drawText(u: NonNullable<typeof ui>) {
@@ -241,23 +242,25 @@ function followGame() {
 }
 
 /**
- * The bar's own rAF loop runs only while home isn't reporting (an older home page, or none) or a recording runs. Home's
+ * The bar's own rAF loop runs only while a recording does. It also ran while home wasn't reporting, and a bar loaded after
+ * home was covered never hears that it is: behind the lock face it asked for ~70 frames/s and repainted its graph 10/s,
+ * ~45 % of a core for a number (12-23, traces of the user's own use: "everything is super unresponsive"). No report = a dash. Home's
  * samples (the host's FrameMetrics, HomeFrames.kt; or an older home's rAF sampler) redraw the meter as they come - at most
  * ~2-4/s, never per frame: the loop here was a second main-thread frame every vsync during home's slides and its graph a
  * status-bar repaint 15/s (84 extra SF frames per 6 swipes, docs/research/swipe-jank.md). Home idle: the meter shows 0.
  */
 let staleTimer = 0;
-/** The bar's own loop is what measures: a recording, or home not reporting (gone = home away, a game's rate instead). */
-const ownLoop = () => rec || (!main.gone && !mainFresh());
+/** Whether the bar's own loop runs (the gate's check: never without a recording). */
+export const loopRunning = () => raf !== 0;
 function follow() {
   followGame();
   if (!enabled || unseen()) return;
   clearTimeout(staleTimer);
-  if (ownLoop()) return start();
+  if (rec) return start();
   if (raf) stopLoop();
   redraw();
-  // Home stopped reporting mid-motion (its page gone): fall back to the bar's own frames once its samples are stale.
-  if (!main.idle && !main.gone) staleTimer = window.setTimeout(follow, FRESH_MS + 50);
+  // Home stopped reporting mid-motion (its page gone): a dash once its samples are stale.
+  if (!main.idle && mainFresh()) staleTimer = window.setTimeout(follow, FRESH_MS + 50);
 }
 function redraw() {
   if (!ui) return;
@@ -277,7 +280,7 @@ function setEnabled(on: boolean) {
   if (on === enabled) return;
   enabled = on;
   if (ui) ui.root.hidden = !on;
-  if (on && !unseen()) { start(); follow(); } else { stopLoop(); stopGame(); }
+  if (on && !unseen()) follow(); else { stopLoop(); stopGame(); }
   window.dispatchEvent(new Event("fps-layout"));
 }
 /**
@@ -294,7 +297,7 @@ function seenChanged() {
   if (unseen()) {
     if (rec && !busy) void endRecord(`${screenOff ? "screen off" : "page hidden"} at ${Math.round((performance.now() - settleAt) / 100) / 10} s: the recording ends there (nothing is drawn, no frames to measure)`);
     else if (!rec) { stopLoop(); stopGame(); }
-  } else if (!rec) { start(); follow(); }
+  } else if (!rec) follow();
 }
 document.addEventListener("visibilitychange", seenChanged);
 function onScreen(v: { on?: boolean } | null) {
@@ -438,7 +441,7 @@ function takeRenders(home: Record<string, unknown> | undefined) {
   return r;
 }
 
-/** The recording's own loop ends unless home isn't reporting; ended by the screen off: no loop until it is back (seenChanged). */
+/** The recording's own loop ends (follow); ended by the screen off: no loop until it is back (seenChanged). */
 function afterRecord() {
   follow();
   if (unseen()) { stopLoop(); stopGame(); }

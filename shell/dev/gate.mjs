@@ -2507,6 +2507,9 @@ async function perfSourceCheck() {
   const G = window.__gw;
   const M = await G.mod("./ui/fpsmeter.tsx"), { powos } = await G.mod("./bridge.ts");
   const saved = [], asked = [], save = powos.perf.save, send = powos.ai.send;
+  M.setMeter(true); // no home report ever came: the meter must not measure with a frame loop of its own (12-23)
+  const ownLoop = M.loopRunning();
+  M.setMeter(false);
   powos.perf.save = async (json) => { saved.push(JSON.parse(json)); return "/run/powos-app/powos-ai-shared/perf-gate.json"; };
   powos.ai.send = async (text) => { asked.push(text); };
   try {
@@ -2518,6 +2521,7 @@ async function perfSourceCheck() {
     Object.defineProperty(performance, "timeOrigin", { configurable: true, value: performance.timeOrigin - 1_281_000 }); // 21 min asleep
     const gapAt = M.nativeSection({ thresholdMs: 33, blocks: [], frameGaps: [{ at: Date.now() - 500, ms: 74 }] }, performance.now() - 2000).frameGaps[0].start;
     return [
+      [!ownLoop, "the fps meter runs a frame loop of its own with nothing recording (~45 % of a core on the phone)"],
       [Math.abs(gapAt - 1500) < 50, `a native stall 1.5 s into the recording filed at ${gapAt} ms (the phone's sleep counted in)`],
       [a === "verify", `a check's mark read as "${a}"`],
       [cleared, "the check's mark not cleared at the record's start (the next user tap would be a check's)"],

@@ -42,6 +42,28 @@ def load():
 GUI = load()
 
 
+class DesktopShell(unittest.TestCase):
+    """12-23: a script's D-Bus call woke the unseen desktop shell for a minute at each pick-up, over a core each time."""
+
+    def test_woken_off_screen_sleeps_again_at_once(self):
+        with tempfile.TemporaryDirectory() as d:
+            GUI.DESKTOP_ASLEEP = f"{d}/desktop-asleep"
+            timers, thawed = [], []
+            GUI.GLib.timeout_add_seconds = lambda s, f: timers.append(s) or 1
+            GUI.GLib.source_remove = lambda t: None
+            g = types.SimpleNamespace(frozen={7: {}}, desk=7, home=None, desk_timer=None, desktop_sleep=None,
+                                      screen=types.SimpleNamespace(known=True, on=False),
+                                      thaw=lambda pid, why: thawed.append(pid))
+            cls = next(c for c in vars(GUI).values() if hasattr(c, "dbus_wake"))
+            GUI.mark_asleep(True)
+            cls.dbus_wake(g, 7, "Introspect")
+            self.assertEqual((thawed, timers), ([7], [GUI.DESKTOP_GRACE]))
+            self.assertLessEqual(GUI.DESKTOP_GRACE, 5)
+            self.assertTrue(Path(GUI.DESKTOP_ASLEEP).exists())  # still off screen: the panel helper keeps waiting
+            cls.desktop(g, True)
+            self.assertFalse(Path(GUI.DESKTOP_ASLEEP).exists())
+
+
 class Screen(unittest.TestCase):
     def screen(self, path):
         s = object.__new__(GUI.Screen)

@@ -96,6 +96,9 @@ LINK_DARK_S = int(os.environ.get("POWOS_SLEEP_LINK_DARK_S", "900"))
 DESKTOP_IDLE = os.environ.get("POWOS_SLEEP_DESKTOP_IDLE", "15s")
 DESKTOP_AWAKE = 300
 DESKTOP_DRAIN = 2
+# Woken off screen by D-Bus (a notification, a script): long enough to answer. A minute (GRACE) of it cost over a core -
+# unseen, it draws at the output's rate, KWin with it - each time the phone was picked up (12-23, the user's own traces).
+DESKTOP_GRACE = 5
 IO_MAX = 256 << 10  # bytes/s
 CPU_MAX = 20  # % of a core
 CLK = os.sysconf("SC_CLK_TCK")
@@ -104,6 +107,7 @@ BUS, NAME = "dev.powos.Sleep", "dev.powos.Sleep"
 UNITS = os.environ.get("POWOS_UNITS_DIR", "/etc/powos/units.d")
 RUN = os.environ.get("XDG_RUNTIME_DIR", "/run/powos-app")
 SCREEN_LOG = os.environ.get("POWOS_SLEEP_SCREEN_LOG", f"{RUN}/andromarchy.log")
+DESKTOP_ASLEEP = f"{RUN}/desktop-asleep"
 RUNNING_DIR = f"{RUN}/running"  # the PowOS app makes it (and watches it); none on the desktop, nothing written
 # Steam's console log: every game launch's steps as they happen (SteamLaunches)
 STEAM_LOG = os.environ.get("POWOS_STEAM_LOG", os.path.expanduser("~/.local/share/Steam/logs/console_log.txt"))
@@ -114,6 +118,17 @@ PREBOOT = os.environ.get("POWOS_WINE_PREBOOT_PY", "/usr/lib/powos-steam/py/powos
 
 def log(msg):
     print(f"{time.strftime('%F %T')} {msg}", flush=True)
+
+
+def mark_asleep(asleep):
+    """RUN/desktop-asleep while the desktop shell sleeps off screen: work for it that can wait does (powos-panel-responsive)."""
+    try:
+        if asleep:
+            open(DESKTOP_ASLEEP, "w").close()
+        else:
+            os.unlink(DESKTOP_ASLEEP)
+    except OSError:
+        pass
 
 
 def rd(p):
@@ -1041,6 +1056,7 @@ class Gui(dbus.service.Object):
             GLib.source_remove(self.desk_timer)
             self.desk_timer = None
         if on or not self.screen.known:
+            mark_asleep(False)
             if self.desk is not None:
                 self.thaw(self.desk, "PowOS on screen")
             if self.home is not None:
@@ -1070,6 +1086,7 @@ class Gui(dbus.service.Object):
                 continue
             if comm == "plasmashell":
                 self.desk = pid
+                mark_asleep(True)
             else:
                 self.home = pid
             pids = set(r.get("pids") or [pid])
@@ -1339,11 +1356,11 @@ class Gui(dbus.service.Object):
 
     def dbus_wake(self, pid, why):
         if pid in self.frozen and pid == self.desk:
-            # The desktop shell: awake while it answers, asleep again a minute later if PowOS is still off screen.
+            # The desktop shell: awake while it answers, asleep again right after if PowOS is still off screen.
             self.thaw(pid, why)
             if self.desk_timer:
                 GLib.source_remove(self.desk_timer)
-            self.desk_timer = GLib.timeout_add_seconds(GRACE, self.desktop_sleep)
+            self.desk_timer = GLib.timeout_add_seconds(DESKTOP_GRACE, self.desktop_sleep)
             return False
         if pid in self.frozen:
             self.thaw(pid, why)
@@ -1482,6 +1499,7 @@ def main():
     finally:
         for pid in list(gui.frozen):
             gui.thaw(pid, "powos-sleep-gui stopping")
+        mark_asleep(False)
         try:
             dbus.Interface(bus.get_object("org.kde.KWin", "/Scripting"), "org.kde.kwin.Scripting").unloadScript(
                 "powos-sleep")
