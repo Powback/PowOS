@@ -30,6 +30,8 @@ touched() { local i; i=$("$T/idle.sh" | sed -nE 's/.*idle=([0-9]+).*/\1/p'); [ -
 # fold <state>: cmd device_state, marked as the tools' own input (powos-selfinput, window-lock.sh): the panels' resume
 # moves the touch IRQs with no finger, which touched() would read as the user.
 fold() { sh_ "echo \$(( \$(date +%s) + 8 )) > /data/local/tmp/powos-selfinput; cmd device_state state $1"; }
+# closed: the fold the phone is in now (committed state) is CLOSED; an emulator without a hinge never is.
+closed() { sh_ "dumpsys device_state | grep -m1 mCommittedState" | grep -q "name='CLOSED'"; }
 wwc_clean() { local w p
   WW_DEADLINE=$((SECONDS + 40))   # the clean-up's own calls, past the steps' deadline
   # The closes polled (gone from the host's list), not a fixed 1.5 s sleep, before the processes are ended.
@@ -57,7 +59,11 @@ wwc_start() { local s
   T0=$SECONDS
   wwc_home || wwc_skip "home's page isn't visible after going home ($(wwc_vis | head -c 60))"
   # Unfolded: polled every 0.5 s (was a fixed 3 s sleep; the unfold usually lands in ~1 s).
-  CDP_TIMEOUT_S=20 ww_ready || { fold 3; UNFOLDED=1; for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do sleep 0.5; CDP_TIMEOUT_S=5 ww_ready && break; done; }
+  # Closed by the hinge too: folded, with a window left open, home answered ready and the X11 checks ran on the cover
+  # screen, where KWin hands no window over (12-24: 4 false FAILs).
+  if closed || ! CDP_TIMEOUT_S=20 ww_ready; then
+    fold 3; UNFOLDED=1; for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do sleep 0.5; ! closed && CDP_TIMEOUT_S=5 ww_ready && break; done; fi
+  closed && wwc_skip "the phone stays folded (cmd device_state had no effect)"
   CDP_TIMEOUT_S=20 ww_ready || wwc_skip "home shows no web windows even unfolded (web windows off?)"; }
 wwc_pick() { local a; for a in "$@"; do ww_running "$a" || { echo "$a"; return 0; }; done; return 1; }
 wwc_open() { MINE_P="$MINE_P $1"   # not in $(...): MINE_* must stay set for wwc_clean
