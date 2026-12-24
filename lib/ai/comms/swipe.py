@@ -2,7 +2,7 @@
 """`powos comms swipe`: the user's Claude chats as a deck of cards on their phone (swipe.html), over
 claude_sessions.py.
 
-A send is held UNDO seconds, then delivered; to a chat that's still busy, once it's free (the outbox is on disk, so a
+A send is held UNDO seconds, then delivered, also into a working chat; to one held at a prompt, after that (the outbox is on disk, so a
 restart loses nothing). Clearing and "later" are remembered here per chat and end when that chat does something new.
 
 Whoever can open this can instruct agents that run commands, so: this machine only unless --bind says otherwise (plain
@@ -234,8 +234,8 @@ class Deck:
         rows = {x["id"]: x for x in cs.all_sessions()[0]}
         for m in due:
             x = rows.get(m["chat"])
-            if x and x["running"] and not x["idle"] and not m.get("stop") and not m.get("ask"):
-                continue   # busy: once it's free
+            if x and x["running"] and not x["idle"] and not x["typeable"] and not m.get("stop") and not m.get("ask"):
+                continue   # held at a prompt, or open in a terminal: once that's over
             self._deliver(m, x)
 
     def _deliver(self, m, x):

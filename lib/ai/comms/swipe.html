@@ -201,7 +201,7 @@ function render(force){
   if(work){
     $("#work").replaceChildren(...list.map(c=>{
       const li=el("li");li.append(el("h3","",c.name),inline(el("p"),c.detail||c.project))
-      if(c.queued)li.append(el("p","q",c.queued.stop?"Stopping":`${!c.queued.due?"Sending":c.permission?"Can't get through: it's held at a permission prompt with work still going. Answer that on its computer, or stop it":"Waiting until it's free"}: “${c.queued.text}”`))
+      if(c.queued)li.append(el("p","q",c.queued.stop?"Stopping":`${!c.queued.due?"Sending":c.permission?"Can't get through: it's held at a permission prompt with work still going. Answer that on its computer, or stop it":"Waiting: it's open somewhere else or not ready"}: “${c.queued.text}”`))
       const r=el("button","","Read");r.onclick=()=>openRead(c);li.append(r)
       const w=el("button","",c.queued?"Take back":"Write");w.onclick=()=>c.queued?takeBack(c.queued.id,c):openWrite(c);li.append(w)
       if(!c.queued){const s=el("button","","Stop");s.onclick=()=>stop(c);li.append(s)}

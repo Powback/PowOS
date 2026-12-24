@@ -26,6 +26,24 @@ d = os.path.dirname(os.path.abspath(__file__))
 f = os.path.join(d, "agents.json")
 if sys.argv[1] == "agents":
     print(open(f).read())
+elif sys.argv[1] == "attach":   # its window: an input box, or (a file "prompt") a question whose first answer is yes
+    import glob, signal, tty
+    tty.setraw(0)
+    asks, got = os.path.exists(os.path.join(d, "prompt")), b""
+    text = ""
+    def draw(*_):
+        print("\\x1b[2J\\u276f " + ("1. Yes" if asks else text.replace(" ", "\\x1b[1C")), end="", flush=True)
+    signal.signal(signal.SIGWINCH, draw)
+    draw()
+    while not got.endswith(b"\\r"):
+        got += os.read(0, 4096)
+        if got.endswith(b"\\x1b[201~") and not asks:
+            text = got[6:-6].decode()
+    open(os.path.join(d, "calls"), "a").write(json.dumps(["yes" if asks else "typed"]) + "\\n")
+    if not asks:
+        t = glob.glob(os.path.join(d, "cfg/projects/*", sys.argv[2] + "-*.jsonl"))[0]
+        open(t, "a").write(json.dumps({"type": "queue-operation", "content": text}) + "\\n")
+    os.read(0, 1)
 else:
     open(os.path.join(d, "calls"), "a").write(json.dumps(sys.argv[1:]) + "\\n")
     if sys.argv[1] == "stop":
@@ -240,22 +258,26 @@ class Swipe(unittest.TestCase):
         self.deck.deliver_due()
         self.assertEqual([c[0] for c in self.calls()], ["stop", "--bg"])
 
-    def test_a_chat_with_work_going_waits_until_it_is_free(self):
-        self.job("b", needs="which?", inFlight={"tasks": 2, "queued": 0})
-        self.deck.send("b" * 8, "the big one")
-        self.deck.deliver_due()
-        self.assertEqual(self.calls(), [])
-        self.deck = swipe.Deck(undo=0)   # and outlives a restart
-        self.assertTrue(self.deck.view()["work"][0]["queued"]["due"])
-        self.job("b", needs="which?", inFlight={"tasks": 0, "queued": 0})
-        self.deck.deliver_due()
-        self.assertEqual([c[0] for c in self.calls()], ["stop", "--bg"])
+    def test_a_working_chat_gets_it_typed_in(self):
+        for status, fly in (("busy", {"tasks": 1, "queued": 0}), ("shell", {"tasks": 3, "queued": 0}), ("idle", None)):
+            self.agents([self.row("b", "working", pid=os.getpid(), status=status)])
+            self.job("b", inFlight=fly)
+            self.deck.send("b" * 8, "Yes, merge \u201cit\u201d.\nThen \u00e6\u00f8\u00e5")
+            self.deck.deliver_due()
+            self.assertEqual((self.deck.s["outbox"], self.deck.s["failed"]), ([], {}), status)
+        self.assertEqual(self.calls(), [["typed"]] * 3)   # never stopped, never resumed
 
-    def test_unknown_background_work_counts_as_busy(self):
-        self.job("b", needs="which?")
-        self.deck.send("b" * 8, "x")
+    def test_text_never_answers_a_prompt(self):
+        self.agents([self.row("b", "working", pid=os.getpid(), status="waiting", waitingFor="permission prompt")])
+        self.job("b", inFlight={"tasks": 1, "queued": 0})
+        self.deck.send("b" * 8, "Carry on")
+        self.deck.deliver_due()
+        self.assertEqual((self.calls(), len(self.deck.s["outbox"])), ([], 1))   # known to be held: it waits
+        self.agents([self.row("b", "working", pid=os.getpid(), status="busy")])
+        self.write("prompt", "")   # one that came up since
         self.deck.deliver_due()
         self.assertEqual(self.calls(), [])
+        self.assertIn("nothing was sent", self.deck.s["failed"]["b" * 8]["why"])
 
     def test_a_failed_send_brings_the_card_back_saying_so(self):
         self.deck.send("a" * 8, "yes")

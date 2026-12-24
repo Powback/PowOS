@@ -9,8 +9,9 @@ tools to the manager and as `powos comms sessions|session|tell`.
     chats that only exist as transcripts (~/.claude/projects/*/<session>.jsonl).
   * read: the last turns' text, from the transcript's tail (transcripts reach gigabytes, never read whole).
   * tell: `claude --bg --resume <session>`: the same session, with its memory and its own saved options. ONLY for a
-    stopped one: resuming a running session makes Claude Code start a copy, two chats doing the same work. A running
-    one is reached with Claude's own SendMessage tool, or `claude attach`.
+    stopped one: resuming a running session makes Claude Code start a copy, two chats doing the same work. The user's
+    own answer (restart=True) also reaches a running one: typed into it through `claude attach`. An agent uses
+    Claude's own SendMessage tool.
 
 Other hosts: one `<name> <ssh target>` per line in ~/.config/powos/claude-hosts. This file is piped to the host's
 python3 over ssh (key login only), so nothing has to be installed there; stdlib only, for that reason. A session there
@@ -23,13 +24,19 @@ without them the list still has what `claude agents --json` says.
 import argparse
 import concurrent.futures
 import datetime
+import fcntl
 import glob
 import json
 import os
+import pty
 import re
+import select
 import shlex
+import signal
+import struct
 import subprocess
 import sys
+import termios
 import time
 
 HOSTS_FILE = "~/.config/powos/claude-hosts"
@@ -252,6 +259,7 @@ def _job_row(a, live, paths, asks):
         "cwd": a.get("cwd") or "", "origin": job.get("originCwd") or "",
         "updated": job.get("updatedAt") or _iso(a.get("startedAt")), "transcript": paths.get(sid, ""),
         "lost": _lost(paths.get(sid, "")), "idle": _idle(a, job), "permission": _asks_permission(a) or sid in asks,
+        "typeable": a.get("kind") == "background" and a.get("status") in ("busy", "shell", "idle") and sid not in asks,
         "ask": asks.get(sid),
         "question": _open_question(paths.get(sid, "")) if state == "done" else "",
     }
@@ -282,7 +290,7 @@ def local_sessions():
         rows.append({"id": sid[:8], "session": sid, "name": title, "state": "chat", "running": sid in live,
                      "status": (live.get(sid) or {}).get("status") or "", "needs": "", "suggested": "", "detail": "",
                      "cwd": cwd, "origin": "", "updated": at, "transcript": path, "lost": False,
-                     "idle": False, "permission": sid in asks, "ask": asks.get(sid), "question": ""})
+                     "idle": False, "typeable": False, "permission": sid in asks, "ask": asks.get(sid), "question": ""})
     rows.sort(key=lambda x: x["updated"], reverse=True)
     rows.sort(key=lambda x: 0 if x["state"] in ("blocked", "failed") else 1 if x["running"] else 2)
     return rows
@@ -345,14 +353,104 @@ def _stop(row):
     raise SessionError(f"{row['id']} didn't stop")
 
 
+def _screen(fd, quiet, limit):
+    """What the terminal shows next, until it's [quiet] seconds still; no escapes, no whitespace."""
+    out, end = b"", time.monotonic() + limit
+    while time.monotonic() < end and select.select([fd], [], [], quiet)[0]:
+        try:
+            out += os.read(fd, 65536)
+        except OSError:
+            break
+    text = re.sub(r"\x1b\][^\x07\x1b]*(\x07|\x1b\\)|\x1b\[[0-9;?<>=]*[a-zA-Z]|\x1b[()].|\x1b.", "",
+                  out.decode("utf-8", "replace"))
+    return re.sub(r"\s+", "", text)
+
+
+def _size(fd, width):
+    fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 50, width, 0, 0))
+
+
+def _arrived(path, start, text):
+    try:
+        with open(path, "rb") as f:
+            f.seek(start)
+            new = f.read().decode("utf-8", "replace")
+    except OSError:
+        return False
+    return any(json.dumps(text, ensure_ascii=a)[1:-1] in new for a in (True, False))
+
+
+def _type(row, text):
+    """Into a working chat as the user would: attach, paste, Enter; Claude Code takes it in at its next step. Enter
+    only once the text shows in the input box: at a prompt that came up meanwhile it would pick the first answer, a
+    yes. Raises when it can't be seen in the transcript afterwards, never tries twice."""
+    text = "".join(c for c in text.replace("\r\n", "\n") if c == "\n" or c.isprintable()).strip()
+    if text[:1] in ("/", "!", "#", "@", "?"):
+        text = "\u201c" + text + "\u201d"   # said, not a command
+    head = re.sub(r"\s+", "", text.split("\n")[0])[:24]
+    start = os.path.getsize(row["transcript"])
+    pid, fd = pty.fork()
+    if pid == 0:
+        try:
+            env = {k: v for k, v in os.environ.items() if not CALLER_ENV.match(k)}
+            cmd = (os.environ.get("POWOS_CLAUDE_CMD") or "claude").split() + ["attach", row["id"]]
+            os.execvpe(cmd[0], cmd, dict(env, TERM="xterm-256color", COLUMNS="160", LINES="50"))
+        finally:
+            os._exit(127)
+    try:
+        os.set_blocking(fd, True)
+        _size(fd, 160)
+        seen = ""
+        for _ in range(12):
+            seen += _screen(fd, 1, 2)
+            if "\u276f" in seen:
+                break
+        else:
+            raise SessionError(f"{row['id']} couldn't be opened, nothing was sent")
+        os.write(fd, b"\x1b[200~" + text.encode() + b"\x1b[201~")
+        for width in (159, 158, 157, 156):   # a new size: all of it is drawn again, the input box last
+            _screen(fd, 0.2, 0.6)
+            _size(fd, width)
+            seen = _screen(fd, 0.4, 1.5)
+            if seen.rpartition("\u276f")[2].startswith((head, "[Pastedtext")) and "\u276f" in seen:
+                break
+        else:
+            raise SessionError(f"{row['id']} isn't taking text right now (a prompt or a draft is open), nothing was sent")
+        os.write(fd, b"\r")
+        for _ in range(20):
+            _screen(fd, 0.2, 0.5)
+            if _arrived(row["transcript"], start, text):
+                return
+        raise SessionError("typed into the chat, but it didn't confirm: look there before sending it again")
+    except OSError as e:
+        raise SessionError(f"{row['id']}: {e}")
+    finally:
+        os.close(fd)   # hangs up the viewer, not the chat
+        try:
+            os.kill(pid, signal.SIGHUP)
+            for _ in range(20):
+                if os.waitpid(pid, os.WNOHANG)[0]:
+                    break
+                time.sleep(0.1)
+            else:
+                os.kill(pid, signal.SIGKILL)
+                os.waitpid(pid, 0)
+        except OSError:
+            pass
+
+
 def local_tell(ref, message, sender="", restart=False):
-    """[restart]: an idle chat (see _idle) is stopped and woken with the message. For the user's own answers; an agent
+    """[restart]: also a running chat. An idle one (see _idle) is stopped and woken with the message, a working one
+    has it typed in. For the user's own answers; an agent
     has SendMessage, whose permission checks this would go around."""
     if not message.strip():
         raise SessionError("refusing an empty message")
     row = find(local_sessions(), ref)
     if row["running"] and row["idle"] and restart and not sender and not row["lost"]:
         row = _stop(row)
+    if row["running"] and row["typeable"] and restart and not sender and not row["lost"]:
+        _type(row, message)
+        return {"id": row["id"], "name": row["name"], "copy": False}
     if row["running"]:
         raise SessionError(
             f"{row['id']} is still running ({row['status'] or 'live'}), nothing was sent: resuming it would start a "
@@ -518,7 +616,7 @@ def cli(argv):
     s.add_argument("ref")
     s.add_argument("message", nargs="+", help="The message; - reads it from stdin.")
     s.add_argument("--restart", action="store_true",
-                   help="Also a running one that is idle with nothing going: stopped, then woken with the message.")
+                   help="Also a running one: idle, it is stopped and woken with the message; working, it is typed in.")
     a = p.parse_args(argv)
     role = os.environ.get("COMMS_AGENT_ID", "").strip()
     try:
