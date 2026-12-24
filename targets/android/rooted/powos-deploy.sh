@@ -447,7 +447,7 @@ if [ -d $A ]; then
   # without SpacetimeDB and the other services; the desktop session, its apps and Steam keep running).
   sys_ids() { for f in $L/services/*.json; do sed -n 's/^ *"id": *"\([^"]*\)".*/\1/p' "$f" | head -1; done; }
   sys_missing() { for i in $(sys_ids); do grep -q "\"id\": \"$i\"" $R/run/powos-system/status.json 2>/dev/null || echo "$i"; done; }
-  sup=$(cat $R/run/powos-system/supervisor.pid 2>/dev/null)
+  sup=$(cat $R/run/powos-system/supervisor.pid 2>/dev/null || true)
   if [ ! -e /data/powos/system-tier.off ] && [ -n "$sup" ] && grep -q powos-supervisor /proc/$sup/cmdline 2>/dev/null && [ -n "$(sys_missing)" ]; then
     kill -USR1 "$sup"
     for _ in $(seq 30); do [ -z "$(sys_missing)" ] && break; sleep 0.5; done
