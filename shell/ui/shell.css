@@ -43,6 +43,10 @@
   inherits: true;
   initial-value: 0px;
 }
+/* A shade row's own progress (.cascade, from --q): not inherited, or each frame of a pull restyles all of every row
+   (12-24: 160-180 elements a frame on the phone; gate restyle-edges SH5). */
+@property --r { syntax: "<number>"; inherits: false; initial-value: 1; }
+@property --s { syntax: "<number>"; inherits: false; initial-value: 0; }
 @property --rise {
   syntax: "<length>";
   inherits: true;
@@ -87,7 +91,11 @@
   opacity: calc(1 - var(--p));
   transform: scale(calc(1 - var(--p) * 0.04));
 }
-.home.open .home-content { pointer-events: none; }
+/* Open, home's touches are the launcher frame's: it lies over all of the stage and takes them (.home.open .launcher-frame).
+   No pointer-events: none here - it is inherited, so each launcher swipe's start and end restyled every icon and widget
+   of home (12-24, the phone: 1,227 elements, 13-38 ms, in the touch handler; gate restyle-edges SH5). The desktop's
+   launcher is a card: a click beside it is the stage's, which closes it. */
+html[data-mode="desktop"] .home.open .home-content { pointer-events: none; }
 /* Lifted over the floating windows (ui/panellift.ts): home's pages are behind the windows, so they don't draw over them. */
 .home.over-windows > .stage > .home-content { visibility: hidden; }
 
@@ -2115,8 +2123,11 @@ html:root .ai-board .tile { background: none; box-shadow: none; }
 .ai-dot.on { background: var(--color-accent); }
 /* Off screen (home on another page: PowOS AI and home's other pages are kept laid out beside it), nothing on it animates - the work list's
    "working" dots pulse forever, and an infinite animation anywhere in the page keeps the compositor drawing every
-   frame on an idle home (the app's and the renderer's CPU). */
-.ai-screen:not(.shown) *, .ai-screen:not(.shown) *::before, .ai-screen:not(.shown) *::after,
+   frame on an idle home (the app's and the renderer's CPU).
+   Its own class, .ai-onscreen (powai.tsx), not .shown: a "*" under a class makes Chromium restyle everything under any
+   element that class changes on - here the drawer (every app, at each launcher swipe's start and end) and the shade
+   (12-24, gate restyle-edges SH5). */
+.ai-screen:not(.ai-onscreen) *, .ai-screen:not(.ai-onscreen) *::before, .ai-screen:not(.ai-onscreen) *::after,
 .page.away *, .page.away *::before, .page.away *::after { animation-play-state: paused !important; }
 .ai-session-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .ai-session-task { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -5018,7 +5029,7 @@ html:root :is(.ai-screen.status, .ai-left) .ais-stack > .ais-card-peek { align-s
    started every section's entrance animation again (ais-rise / ais-in / aip-fill, 590 ms each) while the page slid in,
    the hitch on each switch (dev/perf/ai-switch.js, PERF_TRACE=inv: their Animation invalidations). Its duration coming
    back doesn't restart an animation that already ended: shown, the page is at rest. */
-.ai-screen.status:not(.shown) * { animation-duration: 0s !important; transition: none !important; }
+.ai-screen.status:not(.ai-onscreen) * { animation-duration: 0s !important; transition: none !important; }
 /* At rest on screen too: a working agent's dot is still (its bar and step move when it does). */
 :is(.ai-screen.status, .ai-left) .aip-dot.working { animation-iteration-count: 3; }
 /*

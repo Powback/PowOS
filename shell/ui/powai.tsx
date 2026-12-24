@@ -619,5 +619,5 @@ export function PowAiPage() {
   const shown = aiShown.value;
   // Tells the host the page is up (types.ts pageShown: hosts since 11-02 open the assist overlay over it all the same).
   useEffect(() => void powos.ai.pageShown?.(shown).catch(() => {}), [shown]);
-  return <AiView shown={shown} cls={`ai-screen ${shown ? "shown" : ""}`} panes />;
+  return <AiView shown={shown} cls={`ai-screen ${shown ? "shown ai-onscreen" : ""}`} panes />;
 }
