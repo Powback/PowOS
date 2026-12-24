@@ -94,10 +94,10 @@ Your Claude chats (the ones `claude agents` shows and older ones), running or st
                                      Wake a stopped one with a message: same chat, same memory. A
                                      running one is refused (it would become two): claude attach <id>;
                                      --restart: an idle one is stopped and woken with it.
-  powos comms swipe [--bind IP]... [--port N] [--notify COMMAND] | --link
+  powos comms swipe [--bind IP]... [--port N] [--open NET] [--notify CMD] | --link
                                      The card deck for all of that, for a phone (default: this machine
-                                     only; bind a WireGuard address, it's plain HTTP). --notify: run COMMAND
-                                     <title> <text> when a chat gets stuck. --link: the link that opens it. Right sends the reply on the card, left clears it, up is later,
+                                     only; bind a WireGuard address, it's plain HTTP). --open: devices in
+                                     that network need no key. --notify: run CMD <title> <text> when a chat gets stuck. --link: the link that opens it. Right sends the reply on the card, left clears it, up is later,
                                      down writes your own.
   Other hosts: one "<name> <ssh target>" per line in ~/.config/powos/claude-hosts (key login);
   their chats are <name>/<id>. The manager has the same as tools: list_sessions, read_session,

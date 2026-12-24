@@ -213,8 +213,9 @@ class Swipe(unittest.TestCase):
         self.deck.s["hidden"]["a" * 8]["until"] = time.time() - 1
         self.assertIn("a", self.ids("ask"))
 
-    def http(self):
-        cls = type("H", (swipe.Handler,), {"deck": self.deck, "key": swipe.key(), "names": {"127.0.0.1"}})
+    def http(self, open_to=None):
+        cls = type("H", (swipe.Handler,), {"deck": self.deck, "key": swipe.key(), "names": {"127.0.0.1"},
+                                             "open_to": open_to})
         s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), cls)
         threading.Thread(target=s.serve_forever, daemon=True).start()
         self.addCleanup(s.server_close)
@@ -249,6 +250,18 @@ class Swipe(unittest.TestCase):
         page = ask("GET", "/")
         self.assertNotIn(swipe.key().encode(), page[1])
         self.assertNotIn(b"__NONCE__", page[1])
+
+    def test_open_goes_by_the_visitors_address(self):
+        import ipaddress
+        net = ipaddress.ip_network("10.13.13.0/24")
+        ask = self.http(net)
+        self.assertEqual(ask("GET", "/api/deck")[0], 200)
+        self.assertEqual(ask("POST", "/api/send", {"chat": "a" * 8, "text": "x"}, Origin="http://evil.example")[0], 403)
+        h = swipe.Handler.__new__(swipe.Handler)
+        h.open_to, h.key, h.headers = net, "k", {}
+        for peer, ok in (("10.13.13.7", True), ("192.168.50.20", False), ("10.13.14.1", False)):
+            h.client_address = (peer, 1)
+            self.assertEqual(h._signed_in(), ok, peer)
 
     def test_never_on_every_address(self):
         r = subprocess.run([sys.executable, os.path.join(REPO, "lib/ai/comms/comms-mcp.py"), "swipe", "--bind",

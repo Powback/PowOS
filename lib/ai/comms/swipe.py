@@ -7,13 +7,15 @@ restart loses nothing). Clearing and "later" are remembered here per chat and en
 
 Whoever can open this can instruct agents that run commands, so: this machine only unless --bind says otherwise (plain
 HTTP: bind a WireGuard address, not the LAN), a key (~/.config/powos/swipe-key, 0600) exchanged once for a cookie, and
-only same-origin requests to the names it is served under.
+only same-origin requests to the names it is served under. --open NETWORK: this machine and that network need no key.
+It goes by the visitor's address, not only by --bind: a LAN device can route to a WireGuard address through this one.
 """
 
 import argparse
 import hmac
 import http.cookies
 import http.server
+import ipaddress
 import json
 import os
 import re
@@ -112,9 +114,9 @@ class Deck:
         with self.lock:
             return self._view(rows, errors)
 
-    def served(self, binds, port):
+    def served(self, binds, port, is_open=False):
         with self.lock:
-            self.s["served"] = {"binds": binds, "port": port}
+            self.s["served"] = {"binds": binds, "port": port, "open": is_open}
             self._save()
 
     def watch(self, command):
@@ -259,6 +261,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     deck = None
     key = ""
     names = ()
+    open_to = None
 
     def log_message(self, *a):
         pass
@@ -278,6 +281,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
         return host in self.names   # a rebound DNS name isn't one of ours
 
     def _signed_in(self):
+        if self.open_to:
+            peer = ipaddress.ip_address(self.client_address[0])
+            if peer.is_loopback or peer in self.open_to:
+                return True
         try:
             c = http.cookies.SimpleCookie(self.headers.get("Cookie") or "").get(SID)
         except http.cookies.CookieError:
@@ -353,15 +360,16 @@ class Handler(http.server.BaseHTTPRequestHandler):
         raise cs.SessionError("no such action")
 
 
-def serve(binds, port, undo=UNDO, notify=""):
+def serve(binds, port, undo=UNDO, notify="", open_to=None):
     deck = Deck(undo)
-    cls = type("H", (Handler,), {"deck": deck, "key": key(), "names": {*binds, "localhost"}})
+    cls = type("H", (Handler,), {"deck": deck, "key": key(), "names": {*binds, "localhost"},
+                                 "open_to": open_to})
     servers = [http.server.ThreadingHTTPServer((b, port), cls) for b in binds]
     for s in servers:
         s.daemon_threads = True
         threading.Thread(target=s.serve_forever, daemon=True).start()
     print("swipe: " + ", ".join(f"http://{b}:{port}/" for b in binds), flush=True)
-    deck.served(binds, port)
+    deck.served(binds, port, bool(open_to))
     if notify:
         threading.Thread(target=deck.watch, args=(notify,), daemon=True).start()
     deck.run()
@@ -372,6 +380,8 @@ def cli(argv):
     p.add_argument("--bind", action="append", help="Also serve on this address (repeatable; a WireGuard one).")
     p.add_argument("--port", type=int, default=PORT)
     p.add_argument("--undo", type=float, default=UNDO, help="Seconds a send can be taken back (default 6).")
+    p.add_argument("--open", metavar="NETWORK", type=ipaddress.ip_network,
+                   help="Devices in this network (10.13.13.0/24), and this machine, need no key.")
     p.add_argument("--notify", metavar="COMMAND", default="",
                    help="Run COMMAND <title> <text> when a chat starts needing you and the deck isn't open.")
     p.add_argument("--link", action="store_true", help="Print the sign-in link(s), which hold the key, and exit.")
@@ -382,7 +392,7 @@ def cli(argv):
     if a.link:
         on = Deck().s.get("served") or {}   # where the running one is
         binds, a.port = list(dict.fromkeys(binds + on.get("binds", []))), on.get("port", a.port)
-        print("\n".join(f"http://{b}:{a.port}/#{key()}" for b in binds))
+        print("\n".join(f"http://{b}:{a.port}/" + ("" if on.get("open") else f"#{key()}") for b in binds))
         return 0
-    serve(binds, a.port, a.undo, a.notify)
+    serve(binds, a.port, a.undo, a.notify, a.open)
     return 0
