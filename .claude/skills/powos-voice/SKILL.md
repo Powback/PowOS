@@ -66,6 +66,10 @@ and the latest start wins.
   restarts; a one-off, not code).
 - system_server allows one session per caller per recognizer: never keep two live recognizers of one kind.
 - A start right after a cancel can get CLIENT once: segmenting turns off only after 2 refusals in a row.
+- The keyboard the user dictates with is often the swipe keyboard (android-app-dev `projects/swipe-keyboard`,
+  `VoiceStream.java`), not this code: check voice-agent's log and which device recorded (`dumpsys audio`) first.
+- voice-agent image: start the new one beside the live one (`-p 9009:9000`, its own /logs) and dictate into it before
+  switching; a rebuild on 12-24 pulled torch 2.16, which can't load Silero, and voice was down 2 minutes.
 - A doubled dictation was the user testing two engines back to back, not a bug. Check the logs before "fixing" text.
 - An ended recording ends the session: `Dictation.goOn(feedDone)` (a fallback after the release doesn't listen again on
   an ended pipe).

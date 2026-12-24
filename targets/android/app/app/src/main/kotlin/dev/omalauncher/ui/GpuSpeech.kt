@@ -934,8 +934,12 @@ internal class StreamSession(
         when (name) {
             "voice.transcript" -> transcript(j.optString("text"), j.optBoolean("final", false))
             "voice.state" -> phase = j.optString("phase")
-            // The keyboard ignores these too: one segment's failure, the stream goes on.
-            "voice.error" -> Log.w(TAG, "session #$id (gpu stream): server error: ${j.optString("message")}")
+            // One segment's failure, the stream goes on: its words so far stay (the next segment's partial replaced
+            // them: 12-24 02:36, 27 s of speech gone).
+            "voice.error" -> {
+                Log.w(TAG, "session #$id (gpu stream): server error: ${j.optString("message")}")
+                if (partial.isNotBlank()) transcript(partial, true)
+            }
             "voice.end" -> if (j.isNull("error")) end(null) else fail(j.getString("error"))
         }
     }
