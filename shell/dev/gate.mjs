@@ -4180,6 +4180,13 @@ async function restyleEdgeIn(edge, glass) {
   edges[edge]();
   await new Promise((ok) => setTimeout(ok, 900));
 }
+/** In the page: home up and untouched, the launcher is built (closed) - the first swipe up doesn't build it. */
+async function launcherWarmCheck() {
+  const apps = () => document.querySelectorAll(".launcher-clip .drawer .app").length;
+  if (!(await window.__gw.until(() => apps() > 0, 8000))) return ["launcher-warm: home idle for 8 s, the launcher is still not built (its first swipe builds it)"];
+  const open = document.querySelector(".home.open, .home.dragging");
+  return open ? ["launcher-warm: building the launcher opened it"] : [];
+}
 /** SH5: a trace's style recalcs as element counts, largest first, and what invalidated them. */
 function restylesOf(buf) {
   const ev = JSON.parse(buf.toString()).traceEvents;
@@ -4202,26 +4209,30 @@ function sh5Fails(edge, counts, total) {
     ...(frame > SH5_FRAME ? [`SH5: ${edge} restyles ${frame} elements over and over (want <= ${SH5_FRAME} a frame: an inherited value changing per frame?)`] : []),
   ];
 }
-/** One edge traced. A browser records one trace at a time: the scenes take turns. */
-let sh5Turn = Promise.resolve();
-function sh5Trace(r, edge) {
-  const run = sh5Turn.then(async () => {
-    await r.page.tracing.start({ categories: SH5_TRACE });
-    await r.page.evaluate(`(${restyleEdgeIn})(${JSON.stringify(edge)}, ${JSON.stringify(String(rs5Glass))})`);
-    return r.page.tracing.stop();
+/** [act] traced ([categories]): the trace. A browser records one trace at a time, over all its pages: the scenes take turns. */
+let traceTurn = Promise.resolve();
+function traced(page, categories, act) {
+  const run = traceTurn.then(async () => {
+    await page.tracing.start({ categories });
+    const failed = await Promise.resolve(act()).then(() => null, (e) => e ?? new Error("traced: failed"));
+    const trace = await page.tracing.stop();
+    if (failed) throw failed;
+    return trace;
   });
-  sh5Turn = run.catch(() => {});
+  traceTurn = run.catch(() => {});
   return run;
 }
+/** One edge traced. */
+const sh5Trace = (r, edge) => traced(r.page, SH5_TRACE, () => r.page.evaluate(`(${restyleEdgeIn})(${JSON.stringify(edge)}, ${JSON.stringify(String(rs5Glass))})`));
 async function restyleEdgesScene(r, edges) {
   const best = new Map();
-  // The first pass mounts what stays mounted; of the next three the quietest is the gesture's own (an icon that loads,
-  // a widget's late content restyles too).
+  // The first pass mounts what stays mounted; of the next three what all had is the gesture's own (an icon that
+  // loads, a widget's late content restyles too).
   for (let pass = 0; pass < 4; pass++) {
     for (const edge of edges) {
       const now = restylesOf(await sh5Trace(r, edge));
       const seen = best.get(edge);
-      if (pass && (!seen || sh5Sum(now) < sh5Sum(seen))) best.set(edge, now);
+      if (pass) best.set(edge, seen ? sh5Quieter(seen, now) : now);
     }
   }
   const total = await r.page.evaluate(() => document.querySelectorAll("*").length);
@@ -4231,7 +4242,8 @@ async function restyleEdgesScene(r, edges) {
     return sh5Fails(edge, counts, total);
   });
 }
-const sh5Sum = ({ counts }) => (counts[0]?.[0] ?? 0) + (counts[1]?.[0] ?? 0);
+/** Two passes of one edge: each place of the largest-first counts at its lower (what only one pass had isn't the edge's). */
+const sh5Quieter = (a, b) => ({ why: a.counts.length <= b.counts.length ? a.why : b.why, counts: a.counts.slice(0, b.counts.length).map((c, i) => (c[0] <= b.counts[i][0] ? c : b.counts[i])) });
 
 async function homeReturnCheck() {
   const fails = [];
@@ -16977,12 +16989,15 @@ async function paintsWhile(page, ms, act) {
   const layers = new Map();
   cdp.on("LayerTree.layerTreeDidChange", (e) => e.layers?.forEach((l) => layers.set(l.layerId, l)));
   await cdp.send("LayerTree.enable").catch(() => {});
-  await page.tracing.start({ categories: ["devtools.timeline"] });
-  const t0 = Date.now();
-  await Promise.all([act?.(), new Promise((r) => setTimeout(r, ms))]);
-  const secs = (Date.now() - t0) / 1000;
+  let secs = 1;
+  const trace = await traced(page, ["devtools.timeline"], async () => {
+    painted.length = 0; // its turn may have come later than its call
+    const t0 = Date.now();
+    await Promise.all([act?.(), new Promise((r) => setTimeout(r, ms))]);
+    secs = (Date.now() - t0) / 1000;
+  });
   const frame = page.mainFrame()._id;
-  const paints = JSON.parse((await page.tracing.stop()).toString()).traceEvents.filter((e) => e.name === "Paint" && e.ph === "X" && e.args?.data?.frame === frame);
+  const paints = JSON.parse(trace.toString()).traceEvents.filter((e) => e.name === "Paint" && e.ph === "X" && e.args?.data?.frame === frame);
   const by = new Map();
   for (const id of painted) by.set(id, (by.get(id) ?? 0) + 1);
   const top = [];
@@ -17094,6 +17109,8 @@ async function homePaints(page) {
 async function idle(run) {
   await run.page.evaluate(() => (window.__powosMockQuiet = true)).catch(() => {});
   await new Promise((r) => setTimeout(r, IDLE_WAIT_MS));
+  // Home builds its launcher once, when it is up and idle (home.tsx warmLauncher): settled is after that.
+  if (await run.page.evaluate(() => !document.querySelector(".home.adopts") || window.__gw.until(() => document.querySelector(".launcher-clip"), 8000)).catch(() => true)) await new Promise((r) => setTimeout(r, 700));
   const t0 = Date.now();
   let found = await idleWindow(run);
   // A minute turned over in the window: the clocks' (time.ts, the lock face, aod) one redraw a minute - again once.
@@ -18266,6 +18283,7 @@ try {
   if (process.env.SHELL_PAGES !== "0")
     // SH2: a swipe home measures no glass per frame - home stays put (swipe-home-cost).
     runs.push(open(browser, `${ORIGIN}/index.html`, "swipe-home-cost", { width: 404, height: 900 }).then((r) => whenReady(r, () => swipeHomeCostScene(r))));
+    runs.push(open(browser, `${ORIGIN}/index.html`, "launcher-warm", { width: 404, height: 900 }).then((r) => whenReady(r, () => r.page.evaluate(launcherWarmCheck))));
     // SH5: a gesture's begin and end restyle what changes, not the page (restyle-edges).
     runs.push(open(browser, `${ORIGIN}/index.html`, "restyle-edges", { width: 404, height: 900 }).then((r) => whenReady(r, () => restyleEdgesScene(r, ["swipe begin", "swipe end", "launcher begin", "launcher open", "launcher close", "page begin", "page end"]))));
     runs.push(open(browser, `${ORIGIN}/index.html?mode=shade`, "restyle-edges-shade", { width: 404, height: 900 }).then((r) => whenReady(r, () => restyleEdgesScene(r, ["shade begin", "shade open", "shade close"]))));

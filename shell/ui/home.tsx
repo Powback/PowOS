@@ -7,7 +7,7 @@
  * the drawer move with it in CSS, so a frame of the swipe moves an edge, not a re-laid-out list of apps.
  */
 import { WidgetSheet } from "./widgetsheet.tsx";
-import { useCallback, useLayoutEffect, useRef } from "preact/hooks";
+import { useCallback, useEffect, useLayoutEffect, useRef } from "preact/hooks";
 import { computed, effect, signal } from "@preact/signals";
 import { powos } from "../bridge.ts";
 import type { App, PageRect } from "../types.ts";
@@ -816,6 +816,15 @@ function HomeDots() {
 const HomeSearch = () => (useButtonMorph() ? <Bar /> : null);
 
 let launcherUsed = false;
+/** Home has been up this long and the page is idle: the launcher is built then, not under the first swipe's finger. */
+const LAUNCHER_WARM_MS = 1500;
+const launcherWarm = signal(false);
+function warmLauncher() {
+  const warm = () => void (launcherWarm.value = true);
+  // Safari has no requestIdleCallback.
+  const t = setTimeout(() => ("requestIdleCallback" in window ? void requestIdleCallback(warm) : warm()), LAUNCHER_WARM_MS);
+  return () => clearTimeout(t);
+}
 
 /**
  * Home's launcher (the user, 2026-10-31 15:45: "If the docking and recents is already available, we should just reuse
@@ -823,10 +832,13 @@ let launcherUsed = false;
  * dock and bar - the same elements, in place, with their state, recents, text and focus. No second dock or bar.
  */
 function HomeLauncher() {
-  // Mounted on its first open (a finger's pull or a tap) and kept: home's page doesn't carry the grid until it's used.
+  useEffect(warmLauncher, []);
+  // Mounted once home is up and idle, or on an open before that (a finger's pull or a tap), and kept. Not in home's own
+  // first render, nor only on the first open: that swipe's first move took 80 ms, 60 of it building every app's cell
+  // (12-24, lock1.pftrace; gate launcher-warm).
   // Read only until then: once mounted, a drag's start and end (drawerDragging, drawerOpen) re-rendered the launcher and
   // with it the drawer's every app (device 11-02 18:13: the first touchmove of a drag 107 ms, AppCell 211 renders).
-  if (!launcherUsed && (drawerOpen.value || drawerDragging.value)) launcherUsed = true;
+  if (!launcherUsed && (launcherWarm.value || drawerOpen.value || drawerDragging.value)) launcherUsed = true;
   if (!launcherUsed) return null;
   return (
     <>
