@@ -123,6 +123,18 @@ Usage:
                                      Block until a message arrives, then print it.
   powos comms agents                 List known inboxes and their unread depth.
 
+Your Claude chats (the ones `claude agents` shows and older ones), running or stopped:
+  powos comms sessions [text] [--needs] [--limit N] [--json]
+                                     List them; --needs: only those waiting for you.
+  powos comms session <id|name> [-n N]
+                                     The last N turns (default 6) of one.
+  powos comms tell <id|name> <message...|->
+                                     Wake a stopped one with a message: same chat, same memory. A
+                                     running one is refused (it would become two): claude attach <id>.
+  Other hosts: one "<name> <ssh target>" per line in ~/.config/powos/claude-hosts (key login);
+  their chats are <name>/<id>. The manager has the same as tools: list_sessions, read_session,
+  message_session (`powos ai manager`).
+
 Examples:
   powos comms send devops "CI is green, digest changed" --priority high
   powos comms watch --agent devops         # park until devops gets mail

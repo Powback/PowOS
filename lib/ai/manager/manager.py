@@ -398,6 +398,10 @@ class Manager:
             # One way to ask the user to pick: comms' present_choices (a card the
             # chat renders). AskUserQuestion needs an interactive TTY to be answered.
             cmd += ["--disallowedTools", "AskUserQuestion"]
+            if os.environ.get("POWOS_MANAGER_SAFE") == "1":
+                # Nobody can answer a permission prompt here, so --safe denies whatever would ask. Looking at the
+                # user's chats only reads: allowed, or a safe manager couldn't even give the overview.
+                cmd += ["--allowedTools", "mcp__comms__list_sessions,mcp__comms__read_session"]
         if self.session_id:
             cmd += ["--resume", self.session_id]
         cmd += _agents_hooks()
