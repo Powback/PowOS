@@ -89,23 +89,37 @@ boost_min() {
 
 # The game's processes: a Steam game's carry SteamAppId / SteamGameId = <id> in their environment (Steam sets it for
 # everything it starts for the game: the reaper, Proton, wineserver, FEX, the game); any other game's are the ones
-# whose name is its desktop file's Exec program (or the app id's last part). Never the compositor, X or Steam itself.
+# whose name is its desktop file's Exec program (or the app id's last part). A desktop file whose StartupWMClass is
+# steam_app_<id> is a Proton game behind a launcher script (its program's name is never the game's): the Steam way
+# (12-23: "vu-arm64" runs run.sh, which becomes Proton - never found, so no boost, and the scan of every process ran
+# every 5 s, a `cat` each: 0.35-0.62 of a core all game long). Never the compositor, X or Steam itself.
+APPS_ROOT=${GAME_BOOST_APPS_ROOT:-/data/powos/root}
+desktop_file() {
+  for d in usr/share/applications home/powos/.local/share/applications var/lib/flatpak/exports/share/applications; do
+    [ -f "$APPS_ROOT/$d/$APP.desktop" ] && echo "$APPS_ROOT/$d/$APP.desktop" && return
+  done
+}
+# The app id the processes carry: $APP, or its desktop file's steam_app_<id>. Once per hold.
+game_class() {
+  f=$(desktop_file); CLASS=$APP EXE=
+  [ -n "$f" ] || return 0
+  c=$(sed -n 's/^StartupWMClass=\(steam_app_[0-9][0-9]*\)[[:space:]]*$/\1/p' "$f" | head -n 1)
+  [ -n "$c" ] && CLASS=$c
+  EXE=$(sed -n 's/^Exec=//p' "$f" | head -n 1 | awk '{print $1}')
+}
 game_pids() {
-  case "$APP" in
+  case "$CLASS" in
     steam_app_*)
-      n=${APP#steam_app_}
+      n=${CLASS#steam_app_}
       grep -lzx -e "SteamAppId=$n" -e "SteamGameId=$n" /proc/[0-9]*/environ 2>/dev/null | cut -d/ -f3 ;;
     *)
-      exe=
-      for d in /data/powos/root/usr/share/applications /data/powos/root/home/powos/.local/share/applications \
-        /data/powos/root/var/lib/flatpak/exports/share/applications; do
-        [ -f "$d/$APP.desktop" ] && exe=$(sed -n 's/^Exec=//p' "$d/$APP.desktop" | head -n 1 | awk '{print $1}') && break
-      done
-      exe=${exe##*/}; [ -n "$exe" ] || exe=${APP##*.}
+      exe=${EXE##*/}; [ -n "$exe" ] || exe=${APP##*.}
       want=$(echo "$exe" | cut -c1-15)
-      for d in /proc/[0-9]*; do [ "$(cat $d/comm 2>/dev/null)" = "$want" ] && echo ${d#/proc/}; done ;;
+      # Builtins only: this looks at every process on the phone (~1000).
+      for d in /proc/[0-9]*; do { read -r c < $d/comm; } 2>/dev/null && [ "$c" = "$want" ] && echo ${d#/proc/}; done ;;
   esac | while read -r p; do
-    case "$(cat /proc/$p/comm 2>/dev/null)" in kwin_wayland|Xwayland|steam|steamwebhelper|"") ;; *) echo $p ;; esac
+    c=; { read -r c < /proc/$p/comm; } 2>/dev/null
+    case "$c" in kwin_wayland|Xwayland|steam|steamwebhelper|"") ;; *) echo $p ;; esac
   done
 }
 
@@ -287,6 +301,7 @@ hold() {
   APP=$1 LEASE=$2
   echo $$ > "$S/holder.pid"; echo "$APP" > "$S/app"; : > "$S/tids"
   trap 'log "$APP: restore asked"; restore_all; exit 0' TERM INT HUP
+  game_class
   topology || { log "$APP: no cpufreq policies"; restore_all; exit 1; }
   # The controller first, then the originals: a holder killed in between (the /proc scan takes a while) left saved
   # freqs without the controller, and the next restore wrote its capped max back as a request of its own.
@@ -306,10 +321,10 @@ hold() {
     [ $((now - at)) -gt $LEASE_S ] && { why="the app's lease is $((now - at)) s old (the game left the front, or the app died)"; break; }
     freqs_lift
     if [ $((i % 5)) = 0 ]; then
-      # The full scan (every process's environ: ~1000 on the phone) until the game is seen, then every 30 s for its new
-      # processes; in between the known ones, as long as one lives (a test, no fork).
+      # The full scan (every process: ~1000 on the phone) until the game is seen - every 5 s for its first minute, a
+      # launch - then every 30 s for its new processes; in between the known ones, as long as one lives (no fork).
       live=; for p in $PIDS; do [ -d /proc/$p ] && live="$live $p"; done
-      if [ $seen = 0 ] || [ -z "$live" ] || [ $((i % 30)) = 0 ]; then PIDS=$(game_pids | sort -u | tr '\n' ' '); else PIDS=$live; fi
+      if [ $seen = 0 ] && [ $i -lt 60 ] || [ $seen = 1 ] && [ -z "$live" ] || [ $((i % 30)) = 0 ]; then PIDS=$(game_pids | sort -u | tr '\n' ' '); else PIDS=$live; fi
       if [ -z "$PIDS" ]; then
         [ $seen = 1 ] && { why="the game's processes are gone"; break; }
       else

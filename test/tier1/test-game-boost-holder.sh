@@ -137,6 +137,20 @@ if [ "$N" -ge 2 ] && command -v taskset > /dev/null; then
 else
   echo "skip placement (nproc $N)"
 fi
+# A game behind a launcher script (12-23, vu-arm64): the desktop file's StartupWMClass=steam_app_<id> names it, the
+# script's own name never does; without one the Exec program's name. The scan looks at every process, so it forks nothing.
+A=$T/apps/home/powos/.local/share/applications; mkdir -p "$A"
+printf '[Desktop Entry]\nExec=/x/run.sh\nStartupWMClass=steam_app_999999997\n' > "$A/launched.desktop"
+printf '[Desktop Entry]\nExec=/x/boostgame %%u\nStartupWMClass=other\n' > "$A/named.desktop"
+SteamGameId=999999997 sleep 60 & g=$!
+cp "$(command -v sleep)" $T/boostgame; $T/boostgame 60 & g2=$!
+found() {  # found <app id>: what the holder's own lookup says
+  sed '/^mkdir -p "$S"/,$!d; /^case "$1" in$/,$d' "$GB" > $T/lib.sh
+  S=$T/state CPUCTL=$T/cpuctl APP=$1 GAME_BOOST_APPS_ROOT=$T/apps sh -c '. "$0"; game_class; game_pids' $T/lib.sh | sort -u | tr '\n' ' '; }
+ok "launcher script: the game found by its StartupWMClass" "$(found launched)" "$g "
+ok "Exec program: found by name" "$(found named)" "$g2 "
+kill $g $g2; wait $g $g2 2>/dev/null
+ok "no cat forks in the process scan" "$(sed -n '/^game_pids()/,/^}/p' "$GB" | grep -c '\$(cat ')" 0
 # The per-second path forks nothing for the limits: no $(cat ...) left in freqs_lift / ticks.
 body=$(sed -n '/^freqs_lift()/,/^}/p; /^ticks()/,/^}/p' "$GB")
 ok "no cat forks in the per-second path" "$(echo "$body" | grep -c '\$(cat ')" 0
