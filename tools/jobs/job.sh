@@ -18,8 +18,7 @@
 # (its own image only - shared base layers, the build cache and every other image stay: nothing is pruned).
 # Every built image carries labels powos.job=<svc>, powos.job.checkout, powos.job.run (the run's compose project) and
 # powos.job.t0 (build start, epoch s); job_gc keeps the newest JOB_KEEP_IMAGES (8) per svc on the machine and removes
-# the rest with the per-run steps their build made (untagged parents created after t0: the COPY-the-tree layers that
-# no later build can hit). Base images, the cached steps before the tree (apt, npm ci, sdkmanager) and every other
+# the rest with the per-run steps their build made (untagged parents created after t0 that no other image builds on). Base images, the cached steps before the tree (apt, npm ci, sdkmanager) and every other
 # project's image stay; rmi --no-prune, never a prune (11-26: .58 held ~900 such images of 5,035, /var at 98%).
 # The guard: gate and tier1 refuse to start when the job machine's /var has under JOB_MIN_FREE_GB (50) free.
 # Builds use the engine's own builder (DOCKER_BUILDKIT=0): .58's buildx builder is a docker-container one, which would
@@ -137,49 +136,74 @@ job_build() {
   [ $rc = 0 ] || { tail -40 "$log" >&2; rm -f "$log"; echo "job: building $svc on $JOB_CTX failed" >&2; return $rc; }
   rm -f "$log"
   new=$(job_docker image inspect -f '{{.Id}}' "powos-jobs-$svc:$JOB_TAG" 2>/dev/null) || new=""
-  # The previous image of this tag: its own top layers only (in use by another run: kept).
-  [ -z "$old" ] || [ "$old" = "$new" ] || job_docker rmi "$old" >/dev/null 2>&1 || true
-  # The bounded LRU, in the background: a run never waits on another checkout's image removal.
-  [ -n "${JOB_NO_GC:-}" ] || { job_gc "$svc" "$new" </dev/null >/dev/null 2>&1 & }
+  # The previous image of this tag with its own steps (in use by another run: kept), then the bounded LRU. In the
+  # background: a run never waits on an image removal.
+  [ "$old" != "$new" ] || old=""
+  { [ -z "$old" ] || job_rm_image "$old"; [ -n "${JOB_NO_GC:-}" ] || job_gc "$svc" "$new"; } </dev/null >/dev/null 2>&1 &
 }
 
-# job_gc SVC [KEEP_ID]: SVC's labelled images on JOB_CTX beyond the newest JOB_KEEP_IMAGES (default 8) go, each with
-# the untagged parents its own build created (Created >= its powos.job.t0: the per-run layers). Skipped: KEEP_ID, the
-# gradle pool's image, anything a container uses (rmi refuses it) and any parent another image builds on (rmi refuses
-# it), anything built in the last JOB_GC_GRACE_S (3600) - a run between its build and its container keeps its image.
-# --no-prune: a removal never cascades into the cached steps below. Prints one line per image removed. Bookkeeping:
-# always returns 0, whatever docker says - it never changes a job's verdict.
+# job_epoch TIME: an image's .Created as epoch seconds (Docker: RFC 3339 in the engine's zone; podman: Go's "... +0000
+# UTC"); nothing when it can't be read.
+job_epoch() {
+  perl -MTime::Local -e '$_ = shift; /^(\d{4})-(\d\d)-(\d\d)[T ](\d\d):(\d\d):(\d\d)(?:\.\d+)?\s*(?:Z|([+-])(\d\d):?(\d\d))/ or exit;
+    print timegm($6, $5, $4, $3, $2 - 1, $1) - ($7 ? ($7 eq "-" ? -1 : 1) * ($8 * 3600 + $9 * 60) : 0)' "$1"
+}
+
+# job_rm_image ID [TAGS]: removes image ID (its comma-separated TAGS when given) and the untagged parents its own build
+# created (Created >= its powos.job.t0). Stops at the first parent that is older, tagged, or that another image builds
+# on: Docker with the containerd image store does NOT refuse to remove such a parent, and a plain `docker rmi` cascades
+# into it. That deleted cached steps under the image just built, and the broken chain left one untagged full-size
+# image per rebuild on the hub (2026-12-24). An image without t0 (such a leftover: a step between two labels) goes
+# alone. Returns 1 when the image is still there (in use).
+job_rm_image() {
+  local id=$1 tags=${2:-} t0 p tag created ntags next parents children=0
+  IFS='|' read -r p t0 < <(job_docker image inspect -f '{{.Parent}}|{{index .Config.Labels "powos.job.t0"}}' "$id" 2>/dev/null) || return 1
+  if [ -n "$tags" ]; then
+    for tag in ${tags//,/ }; do job_docker rmi --no-prune "$tag" >/dev/null 2>&1 || true; done
+  else job_docker rmi --no-prune "$id" >/dev/null 2>&1 || true; fi
+  ! job_docker image inspect "$id" >/dev/null 2>&1 || return 1
+  case "$t0" in ''|*[!0-9]*) return 0 ;; esac
+  # Every image's parent, one per line: a step listed here has a child. Unreadable: keep the steps.
+  parents=$(job_docker images -aq --no-trunc 2>/dev/null | sort -u |
+    xargs docker --context "$JOB_CTX" image inspect -f '{{.Parent}}' 2>/dev/null) || [ -n "$parents" ] || return 0
+  while [ -n "$p" ]; do
+    IFS='|' read -r created ntags next < <(job_docker image inspect -f '{{.Created}}|{{len .RepoTags}}|{{.Parent}}' "$p" 2>/dev/null) || break
+    created=$(job_epoch "$created")
+    [ "${ntags:-1}" = 0 ] && [ -n "$created" ] && [ "$created" -ge "$t0" ] || break
+    # The list was read after ID went: a child of its parent is another image's. Further down, the one child allowed
+    # is the step removed just before.
+    [ "$(grep -cxF -e "$p" <<< "$parents")" -le "$children" ] || break
+    job_docker rmi --no-prune "$p" >/dev/null 2>&1 || break
+    p=$next children=1
+  done
+  return 0
+}
+
+# job_gc SVC [KEEP_ID]: SVC's labelled images on JOB_CTX beyond the newest JOB_KEEP_IMAGES (default 8) go, each with its
+# own build's steps (job_rm_image). An untagged one without t0 is a leftover step of a removed image: it goes whatever
+# the count. Skipped: KEEP_ID, the gradle pool's image, anything a container uses (rmi refuses it), anything built in
+# the last JOB_GC_GRACE_S (3600) - a run between its build and its container keeps its image. Prints one line per
+# image removed. Bookkeeping: always returns 0, whatever docker says - it never changes a job's verdict.
 job_gc() {
-  local svc=$1 keep_id=${2:-} keep=${JOB_KEEP_IMAGES:-8} ids list t0 id tags n=0 iso p next created ntags tag removed
+  local svc=$1 keep_id=${2:-} keep=${JOB_KEEP_IMAGES:-8} ids list t0 id tags created n=0
   local young=$(( $(date +%s) - ${JOB_GC_GRACE_S:-3600} ))
   ids=$(job_bounded 60 docker --context "$JOB_CTX" images -q --no-trunc --filter "label=powos.job=$svc" 2>/dev/null | sort -u) || return 0
   [ -n "$ids" ] || return 0
   # shellcheck disable=SC2086
-  list=$(job_bounded 60 docker --context "$JOB_CTX" image inspect -f '{{index .Config.Labels "powos.job.t0"}} {{.Id}} {{join .RepoTags ","}}' $ids 2>/dev/null | sort -rn) || return 0
+  list=$(job_bounded 60 docker --context "$JOB_CTX" image inspect -f '{{index .Config.Labels "powos.job.t0"}}|{{.Id}}|{{join .RepoTags ","}}|{{.Created}}' $ids 2>/dev/null | sort -rn) || return 0
   # The list on fd 3, the loop's stdin /dev/null: docker's ssh connection helper would eat the list otherwise.
-  while read -r t0 id tags <&3; do
-    n=$((n + 1))
-    [ "$n" -gt "$keep" ] || continue
+  while IFS='|' read -r t0 id tags created <&3; do
+    [ -n "$id" ] || continue
+    case "$t0" in
+      ''|*[!0-9]*) [ -z "$tags" ] || continue
+        t0=$(job_epoch "$created") ;;
+      *) n=$((n + 1)); [ "$n" -gt "$keep" ] || continue ;;
+    esac
     case "$id" in "$keep_id"|sha256:"$keep_id") continue ;; esac
     case ",$tags," in *:gradle-pool,*) continue ;; esac
-    [ "${t0:-0}" -lt "$young" ] 2>/dev/null || continue
-    p=$(job_docker image inspect -f '{{.Parent}}' "$id" 2>/dev/null) || p=""
-    removed=""
-    if [ -n "$tags" ]; then
-      for tag in ${tags//,/ }; do job_docker rmi --no-prune "$tag" >/dev/null 2>&1 && removed=1; done
-    else job_docker rmi --no-prune "$id" >/dev/null 2>&1 && removed=1; fi
-    # In use by a container (or another tag left): still there, and so are its parents.
-    [ -n "$removed" ] && ! job_docker image inspect "$id" >/dev/null 2>&1 || continue
+    [ -n "$t0" ] && [ "$t0" -lt "$young" ] || continue
+    job_rm_image "$id" "$tags" || continue
     echo "job gc: removed $svc image ${id#sha256:} (${tags:-untagged})"
-    iso=$(date -u -r "${t0:-0}" +%Y-%m-%dT%H:%M:%S 2>/dev/null || date -u -d "@${t0:-0}" +%Y-%m-%dT%H:%M:%S)
-    # Its build's own steps: untagged parents created at/after its t0. The first older or tagged one is a cached
-    # step (or the base) - kept, and so is everything under it.
-    while [ -n "$p" ]; do
-      read -r created ntags next < <(job_docker image inspect -f '{{.Created}} {{len .RepoTags}} {{.Parent}}' "$p" 2>/dev/null) || break
-      [ "${ntags:-1}" = 0 ] && [[ ! "${created:0:19}" < "$iso" ]] || break
-      job_docker rmi --no-prune "$p" >/dev/null 2>&1 || break
-      p=$next
-    done
   done 3<<< "$list" < /dev/null
   return 0
 }
