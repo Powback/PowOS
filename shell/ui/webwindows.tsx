@@ -3063,6 +3063,14 @@ function fillOf(): string {
 export const windowFrame = signal(0);
 
 /**
+ * N1: a transition is carrying the windows (a page switch's settle, the slide to PowOS AI, a snap): true from its
+ * first measured frame to the motion's end. What follows windowFrame for a settled place (home's pull regions: two
+ * bridge calls a frame, ~50 frames a switch at 120 Hz) reports once when this goes false, not on every frame of it -
+ * the per-frame reports ran on the main thread that N1's glued slide needs for its own frames.
+ */
+export const windowsGliding = signal(false);
+
+/**
  * Fix plan 1.5: the root's tokens every window's entry reads ([mergeOf]'s --inset-top, [fillOf]'s --color-surface),
  * read once per measure ([geometry]) instead of a getComputedStyle of the root per window; outside one, read fresh.
  */
@@ -3275,6 +3283,7 @@ function glueFrame() {
 
 /** The motion ended (nothing moves a window): one log line, to logcat (PowosShell) - the phone check reads it. */
 function glueEnd() {
+  windowsGliding.value = false;
   if (!episode.frames) return;
   glue.motions++;
   lastGlue = episode;
@@ -3388,10 +3397,25 @@ function frameAnimations(): Animation[] {
   return animsSeen ?? (animsSeen = document.getAnimations());
 }
 
+/**
+ * A running CSS transition (finite: never a spinner's endless animation inside a window) on a window or one of its
+ * ancestors - it moves the window this frame.
+ */
+function transitionCarries(): boolean {
+  for (const a of frameAnimations()) {
+    if (!(a instanceof CSSTransition) || a.playState !== "running") continue;
+    const t = (a.effect as KeyframeEffect | null)?.target;
+    if (!t) continue;
+    for (let i = 0; i < winEls.length; i++) if (t.contains(winEls[i])) return true;
+  }
+  return false;
+}
+
 /** [tick]'s send: the windows' geometry as one "w.f" line tagged with frame time [ts], when it changed. */
 function send(ts: number) {
   animsSeen = null;
   try {
+    windowsGliding.value = transitionCarries();
     sendFrame(ts);
   } finally {
     animsSeen = null;

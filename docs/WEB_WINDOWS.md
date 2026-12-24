@@ -206,6 +206,13 @@ frame of drag latency; measure it before turning it on for drags (animations fir
   back with a window, the body x stepping every frame, the transform path unchanged without one, and a control (glue
   off) that counts the off-thread frames. Phone: `tools/phone/verify/ww-glue.sh` (swipes on an empty spot, the glue
   lines, the host's pf over the run, gfxinfo over an edge drag: <= 5 % janky).
+  - [x] **N1 main thread kept to the slide (12-09, landed 12-24)**: every frame a transition carried
+    a window (~50 a switch at 120 Hz) bumped `windowFrame`, and home re-reported its pull regions (`home.tsx`: a rAF,
+    a task, the windows' rects and two bridge calls, `shade.homePull` + `pull.homePull`) - on the main thread the glued
+    slide needs for its own frames. Now `webwindows.tsx windowsGliding` (a running CSS transition on a window or an
+    ancestor; never an endless animation inside one) holds the report to once at the motion's end; a finger's drag
+    keeps its own settle. Gate `desktops` -> `webWindowGlueCheck`: 10 reports over a switch there and back (41 over
+    44 frames without it; the check allows 12). Phone: `ww-glue.sh`'s rAF missed vsyncs over the swipes against 11-11's 210 / 899 (owed).
 - [x] **Steam menus - kwin 0062 (pkgrel 3.70)**: `AnlandWindowTasks::popupOwner`: an override-redirect popup (menu,
   dropdown, combo, tooltip, or untyped - Wine's) goes to its application's task (same pid, else X11 class; the active
   window's task it opens over first) and is drawn over the window at its place, takes touches (`touchTarget`), leaves

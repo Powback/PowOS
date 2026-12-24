@@ -11936,6 +11936,7 @@ async function webWindowResumeScene() {
   const R = window.__wr;
   const fails = [];
   const raf = window.requestAnimationFrame;
+  const held = []; // frames asked for while held: run after, or home's region reports wait for theirs for good
   try {
     S.page.value = 0;
     W.webWins.value = R.ids.map((id, i) => ({ id, key: `a:gate.resume${i}`, label: `Resume ${i}`, page: S.pages.value[0], x: 60 + i * 300, y: 160, w: 260, h: 220, live: true }));
@@ -11946,7 +11947,7 @@ async function webWindowResumeScene() {
     const before = R.inLine(window.__ww.sent.at(-1));
     if (before.some((e) => !e || e.visible !== "1")) return [`WR1: setup: the windows' last w.f doesn't show both (${window.__ww.sent.at(-1)})`];
     // No frame from here: what shows must come from the event itself.
-    window.requestAnimationFrame = () => 1;
+    window.requestAnimationFrame = (cb) => held.push(cb);
     R.setHidden(true);
     const sentAt = window.__ww.sent.length;
     R.setHidden(false);
@@ -11956,6 +11957,7 @@ async function webWindowResumeScene() {
     return fails;
   } finally {
     window.requestAnimationFrame = raf;
+    raf((t) => held.splice(0).forEach((cb) => cb(t)));
     delete document.hidden;
     delete document.visibilityState;
     window.__mockEvents.emit("webwindows.resend", 0);
@@ -11970,6 +11972,7 @@ async function webWindowStallCheck() {
   const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
   const was = S.page.value;
   const raf = window.requestAnimationFrame;
+  const held = []; // frames asked for while held: run after, or home's region reports wait for theirs for good
   const fails = [];
   // A "w.f" naming window 971 newer than [before] within 500 ms of [t0].
   const sentSince = async (before, t0) => {
@@ -11987,7 +11990,7 @@ async function webWindowStallCheck() {
     W.webWins.value = [{ id: 971, key: "a:gate.stall", label: "Stall", page: S.pages.value[0], x: 80, y: 140, w: 320, h: 240, live: true }];
     await window.__gw.settled();
     // The rAF held from here: the frame already asked for runs once and parks the loop on the held one.
-    window.requestAnimationFrame = () => 1;
+    window.requestAnimationFrame = (cb) => held.push(cb);
     await sleep(80);
     let before = window.__ww.sent.at(-1);
     let t0 = performance.now();
@@ -12002,6 +12005,7 @@ async function webWindowStallCheck() {
     return fails;
   } finally {
     window.requestAnimationFrame = raf;
+    raf((t) => held.splice(0).forEach((cb) => cb(t)));
     delete document.hidden;
     delete document.visibilityState;
     // The page's loop parked on the held rAF: a resend asks a real frame again.
@@ -16544,8 +16548,25 @@ async function webWindowGlueCheck() {
     await frame();
     expect(html.classList.contains("ww-glued"), "a window on home: html.ww-glued is off");
     const g0 = window.__ww.glue;
-    const glued = await glide(921);
+    // N1: the switch keeps home's main thread to its own frames - the pull regions (two bridge calls each) are
+    // reported when the motion ends, not on every frame of it. 10 over a switch there and back, home's own full reports
+    // for the page change included; 41 over 44 frames when each frame reports (12-24).
+    const { powos } = await window.__gw.mod("./bridge.ts");
+    const pull = powos.shade.homePull;
+    let pulls = 0;
+    const wf0 = W.windowFrame.peek();
+    powos.shade.homePull = (...a) => (pulls++, pull.apply(powos.shade, a));
+    let glued;
+    try {
+      glued = await glide(921);
+      // The report at the end waits for a layout (and, after a finger, REPORT_SETTLE_MS): a loaded machine takes longer.
+      for (const t = performance.now(); !pulls && performance.now() - t < 3000; ) await frame();
+      await new Promise((ok) => setTimeout(ok, 100));
+    } finally {
+      powos.shade.homePull = pull;
+    }
     const g1 = window.__ww.glue;
+    expect(pulls >= 1 && pulls <= 12, `a window: ${pulls} pull-region reports over a switch there and back (want 1-12: at a motion's end, never per frame - ${g1.frames - g0.frames} frames, windowFrame +${W.windowFrame.peek() - wf0}, gliding ${W.windowsGliding.peek()})`);
     expect(glued.there.includes("--track-x") && !glued.there.includes("transform"), `a window: the slide runs ${glued.there} (want --track-x on the main thread)`);
     const off = g1.offThread - g0.offThread;
     expect(off === 0, `a window: ${off} of ${g1.frames - g0.frames} frames moved it by a compositor-run animation (${g1.last.by}) - its layer trails the page`);

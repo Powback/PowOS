@@ -44,7 +44,7 @@ import { appOf, dockTap } from "./desktops.ts";
 import { overWindows } from "./panellift.ts";
 import { SearchSpotMenu, openSpotMenu, pillBelow, searchClasses } from "./searchwidget.tsx";
 import { wideHome } from "../hosts/wide.ts";
-import { webWins, windowFrame } from "./webwindows.tsx";
+import { webWins, windowFrame, windowsGliding } from "./webwindows.tsx";
 import { byKey, carry, dock, dockPosition, homeDockClasses, dockAim, dockDrag, drawer, editing, folder, menu, page, pageCount, pullKind, pullPanels, recent, screen, selected, sessionView, setDock, windows } from "../state.ts";
 import { screens } from "../screens.ts";
 import { appView } from "../apps/pages.ts";
@@ -412,7 +412,8 @@ if (!new URLSearchParams(location.search).get("mode")) effect(() => {
  * or the AI page or the notifications"; "Seems like the window resized, but like the touch handlers ... didn't
  * realize"): a touch that starts in a window is the window's, so the host's exclusion regions follow the windows'
  * per-frame geometry (webwindows.tsx windowFrame: every move, resize, snap, open, close, raise, full screen, page swipe,
- * fold) - reported in the frame after it changes, window rects only (cheap). Before, they were re-reported only when
+ * fold) - reported in the frame after it changes, window rects only (cheap); a transition's motion (a page switch) once
+ * at its end (webwindows.tsx windowsGliding). Before, they were re-reported only when
  * webWins changed, and read before a snap / page swipe / resize had settled: stale until the next move.
  * While a finger moves or resizes a window, the report waits until it holds still: that finger is the window's anyway.
  */
@@ -424,8 +425,12 @@ if (!new URLSearchParams(location.search).get("mode")) {
   };
   effect(() => {
     windowFrame.value;
+    // N1: while a transition carries the windows (a page switch, the slide to PowOS AI, a snap) nothing is reported:
+    // once, when it ends (this effect re-runs then). Per frame it was two bridge calls on the slide's own main thread.
+    const gliding = windowsGliding.value;
     clearTimeout(timer);
     timer = 0;
+    if (gliding) return;
     if (windowGestureActive()) timer = setTimeout(() => ((timer = 0), now()), REPORT_SETTLE_MS) as unknown as number;
     else now();
   });
