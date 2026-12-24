@@ -22,6 +22,9 @@ internal val TEXT_EXTENSIONS =
         "log", "csv", "service", "rules", "list", "gitignore", "patch", "diff", "vim", "el",
     )
 
+/** Read in Viewer, not in micro ("edit in micro" is in the selection's menu). */
+internal val VIEWER_EXTENSIONS = setOf("md", "markdown", "pdf", "docx", "xlsx", "xls", "ods", "csv", "tsv", "html", "htm")
+
 internal fun extension(name: String) = name.substringAfterLast('.', "").lowercase()
 
 internal fun mimeOf(name: String) = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension(name))

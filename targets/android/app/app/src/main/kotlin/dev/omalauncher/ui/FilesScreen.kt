@@ -204,6 +204,16 @@ private class Files(
         }
     }
 
+    private fun view(file: File) {
+        val uri =
+            try {
+                FileProvider.getUriForFile(context, context.packageName + ".files", file)
+            } catch (e: IllegalArgumentException) {
+                return toast("can't open ${file.name}")
+            }
+        dev.omalauncher.viewer.ViewerActivity.open(context, uri, mimeOf(file.name))
+    }
+
     fun edit(entry: GuestEntry) = runtime.terminal("micro ${shellQuote(entry.path)}", entry.name)
 
     fun open(entry: GuestEntry) {
@@ -211,6 +221,7 @@ private class Files(
         val file = fs.host(entry.path)
         when {
             isImage(entry.name) -> ui.viewing = file
+            extension(entry.name) in VIEWER_EXTENSIONS -> view(file)
             isText(entry.name, file) -> edit(entry)
             else -> openWithAndroid(file)
         }
