@@ -78,7 +78,6 @@ pre.tl-in, pre.tl-out { margin: 0; font-family: var(--font); }
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   font-size: inherit;
-  font-family: var(--font);
   color: var(--color-foreground);
   background: var(--soft-fill);
   border-radius: 8px;
