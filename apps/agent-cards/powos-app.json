@@ -1,0 +1,18 @@
+{
+  "id": "local.agent-cards",
+  "name": "Agent cards",
+  "version": "0.1.0",
+  "description": "Your Claude chats as cards, from powos comms swipe on your PC: swipe right to continue one, left to stop it, up for later, down to write your own answer. A permission request shows everything it asks for before a yes.",
+  "icon": "icon.svg",
+  "ui": { "dir": "out/ui/" },
+  "page": { "entry": "pages/main.js" },
+  "module": null,
+  "backend": null,
+  "net": ["10.13.13.3"],
+  "widgets": [
+    { "id": "main", "name": "Agent cards", "kind": "island", "entry": "widgets/main.js", "size": "4x3", "minSize": "3x2" }
+  ],
+  "surfaces": { "launcher": true, "desktop": true },
+  "permissions": [],
+  "budget": { "phone": { "memMB": 8, "idle": "unload" }, "desktop": { "memMB": 16 } }
+}
