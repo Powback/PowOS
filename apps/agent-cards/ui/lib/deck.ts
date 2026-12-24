@@ -37,7 +37,7 @@ export interface Turn {
 }
 interface Res {
   status: number;
-  body: string;
+  json<T = any>(): T;
 }
 export interface ReplyFieldProps {
   value: string;
@@ -80,8 +80,11 @@ async function api<T>(p: Pick<Props, "host" | "app">, path: string, body?: objec
   } catch {
     throw new Error("Can't reach your PC. Is WireGuard on?");
   }
-  const d = JSON.parse(r.body || "{}");
-  if (r.status !== 200) throw new Error(d.error || `Your PC answered ${r.status}`);
+  let d: any;
+  try {
+    d = r.json();
+  } catch {} // not the deck's answer: said below
+  if (r.status !== 200 || !d) throw new Error(d?.error || `Your PC answered ${r.status}`);
   return d;
 }
 

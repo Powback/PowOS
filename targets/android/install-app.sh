@@ -61,21 +61,14 @@ if adb shell "su -c '[ -f /data/powos/powos-appdata.sh ]'"; then
 else
   echo "install-app.sh: warning - no /data/powos/powos-appdata.sh on the phone (rooted.sh deploy): no app-data backup" >&2
 fi
-# Compiled ahead of time as it installs (`speed`), not left to the interpreter: the APK carries no profile, so
-# Android's install filter (speed-profile) compiles nothing ("verify") and the app ran interpreted, warming its JIT,
-# after each of the many installs a day - measured 2026-10-21 on an idle home: the app's main thread ~4.7% of a core,
-# mostly the interpreter. Only for this install: the property is put back right after (every other app keeps it).
-# HACK: a system property flipped around our own install. Real fix: a baseline profile in the APK
-# (src/main/baseline-prof.txt + a .dm next to the APK at install), so speed-profile compiles what matters.
-was=$(adb shell getprop pm.dexopt.install | tr -d '\r')
-adb shell "su -c 'setprop pm.dexopt.install speed'" >/dev/null 2>&1 || true
-adb install -r "$apk"; rc=$?
-adb shell "su -c 'setprop pm.dexopt.install ${was:-speed-profile}'" >/dev/null 2>&1 || true
-[ $rc -eq 0 ] || exit $rc
+# Compiled right after, for its next start (~5 s): not at the install itself, whatever is asked - Android compiles a
+# launcher only by a profile (ArtService: "'speed' to 'speed-profile' because the package is a launcher package"), and
+# this APK's covers only its libraries. The property flipped here before never did anything (12-25).
+adb install -r "$apk" || exit $?
+compiled() { grep -A3 '\[com.powos.app\]' <<<"$(adb shell dumpsys package dexopt)" | grep 'status=speed\]' >/dev/null; }
+adb shell cmd package compile -m speed -f com.powos.app >/dev/null || true
 # Said when it didn't take: a debuggable APK is never compiled, and for two months nobody saw it (12-24).
-state=$(adb shell dumpsys package dexopt | tr -d '\r')
-how=$(sed -n '/\[com.powos.app\]/,/status=/s/.*\(status=[a-z-]*\).*/\1/p' <<<"$state")
-[ "$how" = status=speed ] || echo "install-app.sh: warning - the app isn't compiled (${how:-no dexopt state}): it runs interpreted, slowly" >&2
+compiled || echo "install-app.sh: warning - the app isn't compiled: it runs interpreted, slowly" >&2
 # A one-shot re-base of the app (pm uninstall-system-updates + reinstall, e.g. powos-idle-sysupdate.sh) reinstalls
 # /data/local/tmp/powos-current.apk: keep it the APK just installed, or it would put an older build back.
 adb push "$apk" /data/local/tmp/powos-current.apk >/dev/null && adb shell chmod 0644 /data/local/tmp/powos-current.apk

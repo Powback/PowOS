@@ -54,7 +54,7 @@
 .tl-chev.open { transform: rotate(90deg); }
 /* What a step was given, then what it returned: under its line, aligned with its text. */
 .tl-body { display: flex; flex-direction: column; gap: 4px; margin: 2px 0 6px calc(1.1em + 8px); min-width: 0; }
-.tl-in, .tl-out { margin: 0; font-family: var(--font); }
+pre.tl-in, pre.tl-out { margin: 0; font-family: var(--font); }
 .tl-in {
   padding: 6px 8px;
   max-height: 20vh;

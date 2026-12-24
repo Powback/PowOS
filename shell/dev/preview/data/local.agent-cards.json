@@ -1,0 +1,83 @@
+{
+ "net": [
+  {
+   "match": "/api/deck$",
+   "json": {
+    "ask": [
+     {
+      "id": "a",
+      "name": "Import the old exports",
+      "project": "PowOS",
+      "host": "",
+      "needs": "The import works on the three test files and all 42 tests pass. Two of the older exports have dates in another order, so I would need to guess which one is the day. I can read them the European way, as the rest of the folder does, and mark the rows I am not sure about in a separate column so you can check them later. The old files stay as they are. Do you want me to go on like that and run it over the whole folder?",
+      "detail": "",
+      "reply": "Yes, go ahead.",
+      "updated": "2026-12-24T22:00:00",
+      "running": false,
+      "ask": null,
+      "failed": null
+     }
+    ],
+    "done": [
+     {
+      "id": "b",
+      "name": "Clean up the logs",
+      "project": "PowOS",
+      "host": "",
+      "needs": "All done.",
+      "detail": "",
+      "reply": "Carry on with the next step.",
+      "updated": "2026-12-24T22:00:00",
+      "running": false,
+      "ask": null,
+      "failed": null
+     }
+    ],
+    "work": [
+     {
+      "id": "w",
+      "name": "Build",
+      "project": "PowOS",
+      "host": "",
+      "needs": "",
+      "detail": "",
+      "reply": "",
+      "updated": "2026-12-24T22:00:00",
+      "running": false,
+      "ask": null,
+      "failed": null
+     },
+     {
+      "id": "w",
+      "name": "Build",
+      "project": "PowOS",
+      "host": "",
+      "needs": "",
+      "detail": "",
+      "reply": "",
+      "updated": "2026-12-24T22:00:00",
+      "running": false,
+      "ask": null,
+      "failed": null
+     },
+     {
+      "id": "w",
+      "name": "Build",
+      "project": "PowOS",
+      "host": "",
+      "needs": "",
+      "detail": "",
+      "reply": "",
+      "updated": "2026-12-24T22:00:00",
+      "running": false,
+      "ask": null,
+      "failed": null
+     }
+    ],
+    "rest": [],
+    "errors": [],
+    "undo": 6
+   }
+  }
+ ]
+}

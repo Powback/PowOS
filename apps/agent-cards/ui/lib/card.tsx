@@ -20,29 +20,72 @@ const OFF: Record<Dir, string> = { right: "translateX(120%)", left: "translateX(
 
 interface CardProps extends Props {
   card: Card;
+  /** The tile: how many wait, beside the name. */
+  count?: number;
   /** A tap; and in a tile, a request that doesn't fit it. */
   onOpen(): void;
   /** The page: a request scrolls. */
   scrolls?: boolean;
 }
 
+const cut = (text: string, k: number) => (k >= text.length ? text : `${text.slice(0, k).trimEnd()}…`);
+
+/** The most of [text] that [box] shows in whole lines: how many characters. */
+function fitting(box: HTMLElement, text: string): number {
+  const probe = box.cloneNode(false) as HTMLElement;
+  Object.assign(probe.style, { position: "absolute", visibility: "hidden", flex: "none", height: "auto", width: `${box.clientWidth}px` });
+  box.parentElement!.appendChild(probe);
+  let [lo, hi] = [0, text.length];
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    probe.textContent = cut(text, mid);
+    if (probe.offsetHeight <= box.clientHeight) lo = mid;
+    else hi = mid - 1;
+  }
+  probe.remove();
+  return lo;
+}
+
+/** [text] in its box, cut with "…" at the last whole line that fits: a tile never shows half a line. */
+export function Fit({ text, style, onWhole }: { text: string; style: Record<string, string | number>; onWhole?(whole: boolean): void }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [n, setN] = useState(0);
+  useLayoutEffect(() => {
+    const read = () => {
+      if (!box.current?.clientWidth) return;
+      const k = fitting(box.current, text);
+      setN(k);
+      onWhole?.(k >= text.length);
+    };
+    read();
+    const ro = new ResizeObserver(read);
+    ro.observe(box.current!);
+    document.fonts?.addEventListener("loadingdone", read);
+    return () => {
+      ro.disconnect();
+      document.fonts?.removeEventListener("loadingdone", read);
+    };
+  }, [text]);
+  return <div ref={box} style={style}>{cut(text, n)}</div>;
+}
+
 /** Whether all of [ref]'s text has been on screen: it fits, or it was scrolled to its end. */
-function useSeen(ref: { current: HTMLElement | null }, id: string) {
+function useSeen(ref: { current: HTMLElement | null }) {
   const [seen, setSeen] = useState(false);
   const [fits, setFits] = useState(true);
   const look = () => {
     const e = ref.current;
-    if (e) setFits(e.scrollHeight <= e.clientHeight + 2);
-    if (e && e.scrollTop + e.clientHeight >= e.scrollHeight - 2) setSeen(true);
+    if (!e) return; // a tile: its text says itself whether it's whole (Fit)
+    setFits(e.scrollHeight <= e.clientHeight + 2);
+    if (e.scrollTop + e.clientHeight >= e.scrollHeight - 2) setSeen(true);
   };
   useLayoutEffect(() => {
-    setSeen(false);
     look();
     const ro = new ResizeObserver(look);
     if (ref.current) ro.observe(ref.current);
     return () => ro.disconnect();
-  }, [id]);
-  return { seen, fits, look };
+  }, []);
+  return { seen, setSeen, fits, look };
 }
 
 function useDrag(onDrop: (d: Dir) => boolean, onTap: () => void, vertical: boolean) {
@@ -120,7 +163,7 @@ function Answers({ c, held, press }: { c: Card; held: boolean; press(d: Dir): vo
 export function SwipeCard(p: CardProps) {
   const { card: c, scrolls } = p;
   const body = useRef<HTMLDivElement>(null);
-  const { seen, fits, look } = useSeen(body, c.id + c.updated);
+  const { seen, setSeen, fits, look } = useSeen(body);
   const [writing, setWriting] = useState(false);
   const held = !!c.ask && !seen;
   const drop = (d: Dir) => {
@@ -144,18 +187,37 @@ export function SwipeCard(p: CardProps) {
         aria-label={c.name}
         data-owns-gesture=""
         data-chat={c.id}
-        style={{ ...S.card, touchAction: vertical ? "none" : "pan-y", ...moving(at, dragging) }}
+        style={{ ...(scrolls ? S.card : S.bare), touchAction: vertical ? "none" : "pan-y", ...moving(at, dragging) }}
       >
-        <div style={S.name}>{c.name}</div>
-        <div ref={body} class="ac-body" onScroll={look} style={{ ...S.body, overflowY: scrolls ? "auto" : "hidden" }}>
-          <Said c={c} />
-        </div>
-        <div style={S.reply}>{hint(c, seen, scrolls)}</div>
+        {scrolls ? (
+          <>
+            <div style={S.name}>{c.name}</div>
+            <div ref={body} class="ac-body" onScroll={look} style={{ ...S.body, overflowY: "auto" }}>
+              <Said c={c} />
+            </div>
+            <div style={S.reply}>{hint(c, seen, true)}</div>
+          </>
+        ) : (
+          <>
+            <div style={{ display: "flex", gap: "8px", flex: "none" }}>
+              <Fit text={c.name} style={{ ...S.line, flex: 1, minWidth: 0, fontWeight: 600 }} />
+              <span style={{ ...S.line, color: "var(--color-muted)" }}>{p.count}</span>
+            </div>
+            <Fit text={saidText(c)} onWhole={setSeen} style={S.body} />
+            <Fit text={hint(c, seen)} style={{ ...S.line, color: "var(--color-muted)" }} />
+          </>
+        )}
         <Verdict c={c} at={at} />
       </div>
       {scrolls && <Answers c={c} held={held} press={press} />}
     </>
   );
+}
+
+/** The tile's text: a permission request in full or, cut, not to be allowed there. */
+function saidText(c: Card) {
+  const text = c.ask ? `May it use ${c.ask.tool}?\n${requestText(c.ask)}` : question(c);
+  return c.failed ? `Your last answer didn't go: ${c.failed.why}\n${text}` : text;
 }
 
 function Said({ c }: { c: Card }) {
@@ -204,6 +266,8 @@ function Write({ host, c, cancel, send }: { host: Host; c: Card; cancel(): void;
 
 export const S = {
   card: { position: "relative", flex: 1, minHeight: 0, boxSizing: "border-box", display: "flex", flexDirection: "column", gap: "4px", padding: "10px 12px", borderRadius: "var(--radius)", background: "var(--soft-fill)", userSelect: "none", cursor: "grab" },
+  bare: { position: "relative", flex: 1, minHeight: 0, display: "flex", flexDirection: "column", gap: "2px", userSelect: "none", cursor: "grab" },
+  line: { flex: "none", height: "1.35em", lineHeight: 1.35, overflowWrap: "anywhere" },
   name: { flex: "none", fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" },
   body: { flex: 1, minHeight: 0, lineHeight: 1.35, overflowWrap: "anywhere", whiteSpace: "pre-wrap" },
   reply: { flex: "none", color: "var(--color-muted)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" },
