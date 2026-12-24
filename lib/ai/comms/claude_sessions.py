@@ -440,17 +440,17 @@ def _type(row, text):
 
 
 def local_tell(ref, message, sender="", restart=False):
-    """[restart]: also a running chat. An idle one (see _idle) is stopped and woken with the message, a working one
-    has it typed in. For the user's own answers; an agent
-    has SendMessage, whose permission checks this would go around."""
+    """[restart]: also a running chat: it's typed in. One held at a permission prompt with nothing else going (see
+    _idle) is stopped and woken with it. For the user's own answers; an agent has SendMessage, whose permission
+    checks this would go around."""
     if not message.strip():
         raise SessionError("refusing an empty message")
     row = find(local_sessions(), ref)
-    if row["running"] and row["idle"] and restart and not sender and not row["lost"]:
-        row = _stop(row)
     if row["running"] and row["typeable"] and restart and not sender and not row["lost"]:
         _type(row, message)
         return {"id": row["id"], "name": row["name"], "copy": False}
+    if row["running"] and row["idle"] and restart and not sender and not row["lost"]:
+        row = _stop(row)
     if row["running"]:
         raise SessionError(
             f"{row['id']} is still running ({row['status'] or 'live'}), nothing was sent: resuming it would start a "
@@ -616,7 +616,7 @@ def cli(argv):
     s.add_argument("ref")
     s.add_argument("message", nargs="+", help="The message; - reads it from stdin.")
     s.add_argument("--restart", action="store_true",
-                   help="Also a running one: idle, it is stopped and woken with the message; working, it is typed in.")
+                   help="Also a running one: it is typed in, as you would.")
     a = p.parse_args(argv)
     role = os.environ.get("COMMS_AGENT_ID", "").strip()
     try:

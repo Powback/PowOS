@@ -253,10 +253,10 @@ class Swipe(unittest.TestCase):
         self.assertFalse(self.deck.cancel(mid))
         self.assertIn("a", self.ids("ask"))
 
-    def test_an_idle_chat_is_stopped_then_woken(self):
+    def test_an_idle_chat_gets_it_typed_in(self):
         self.deck.send("b" * 8, "the big one")
         self.deck.deliver_due()
-        self.assertEqual([c[0] for c in self.calls()], ["stop", "--bg"])
+        self.assertEqual([c[0] for c in self.calls()], ["typed"])
 
     def test_a_working_chat_gets_it_typed_in(self):
         for status, fly in (("busy", {"tasks": 1, "queued": 0}), ("shell", {"tasks": 3, "queued": 0}), ("idle", None)):
