@@ -102,6 +102,44 @@ class Swipe(unittest.TestCase):
         for needs in ("which drive?", "What should it be called?", "Should I use A or B?"):
             self.assertEqual(swipe.quick_reply({"suggested": "", "needs": needs, "state": "blocked"}), "", needs)
 
+    def test_a_finished_chat_that_ended_on_a_question_needs_the_user(self):
+        folder = "".join(c if c.isalnum() else "-" for c in self.d)
+        for text, reply in (("Done.\n\nDo you want me to remove the key?\n\nresult: up", "Yes, go ahead."),
+                            ("Which one do you prefer?", "")):
+            time.sleep(0.01)
+            self.write(f"cfg/projects/{folder}/{IDS['c']}.jsonl",
+                       json.dumps({"type": "assistant", "message": {"content": text}}) + "\n")
+            c = next(c for c in self.deck.view()["ask"] if c["id"][0] == "c")
+            self.assertEqual(c["reply"], reply)
+            self.assertTrue(c["needs"].endswith("?"))
+
+    def test_tells_once_about_a_newly_stuck_chat_and_not_while_looking(self):
+        self.write("tell", "#!/bin/sh\nprintf '%s|%s\\n' \"$1\" \"$2\" >> \"$(dirname \"$0\")/told\"\n")
+        os.chmod(self.d + "/tell", 0o755)
+        looks = iter([None, lambda: self.job("a", needs="New: $(x)?"), None, None,
+                      lambda: (setattr(self.deck, "seen", time.time()), self.job("a", needs="Looking?")), None, None])
+
+        def nap(_):
+            step = next(looks, SystemExit)
+            if step is SystemExit:
+                raise SystemExit
+            if step:
+                step()
+        real, swipe.time.sleep = time.sleep, nap
+        try:
+            with self.assertRaises(SystemExit):
+                self.deck.watch(self.d + "/tell")
+        finally:
+            swipe.time.sleep = real
+        with open(self.d + "/told") as f:
+            self.assertEqual(f.read(), "chat a (+1 waiting)|New: $(x)?\n")
+
+    def test_link_knows_where_the_running_one_is(self):
+        self.deck.served(["127.0.0.1", "10.9.9.9"], 7999)
+        r = subprocess.run([sys.executable, os.path.join(REPO, "lib/ai/comms/comms-mcp.py"), "swipe", "--link"],
+                           capture_output=True, text=True, timeout=20)
+        self.assertIn("http://10.9.9.9:7999/#" + swipe.key(), r.stdout)
+
     def test_send_wakes_the_stopped_chat_once(self):
         self.deck.send("a" * 8, "yes push")
         self.assertNotIn("a", self.ids("ask"))

@@ -118,7 +118,7 @@ async function api(path,body){
   return d
 }
 function signedOut(why){
-  $("#stack").replaceChildren();empty("Sign in first",why&&why!=="sign in"?why:"Open the link that `powos comms swipe --link` prints on your PC.")
+  $("#stack").replaceChildren();empty("Open it with your link",why&&why!=="sign in"?why:"This device doesn't have the key yet. Open the link that powos comms swipe --link prints on your PC; once is enough.")
 }
 function empty(h,p){const e=$("#empty");e.hidden=false;e.children[0].textContent=h;e.children[1].textContent=p}
 

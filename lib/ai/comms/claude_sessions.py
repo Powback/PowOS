@@ -153,6 +153,23 @@ def _turns(path, count):
         size *= 4
 
 
+_asked = {}   # transcript -> (its mtime, the question): a long-lived caller lists every few seconds
+
+
+def _open_question(path):
+    """The question a finished chat ended on: Claude Code calls it "done", but it waits for an answer all the same."""
+    try:
+        at = os.path.getmtime(path)
+    except OSError:
+        return ""
+    if _asked.get(path, (0, ""))[0] != at:
+        last = _turns(path, 1)
+        text = last[0]["text"] if last and last[0]["who"] == "claude" else ""
+        lines = [x.strip() for x in text.split("\n") if x.strip() and not re.match(r"\W*result:", x.strip())]
+        _asked[path] = (at, lines[-1] if lines and lines[-1].rstrip("*_)").endswith("?") else "")
+    return _asked[path][1]
+
+
 def _title_cwd(path):
     recs, _ = _records(path, TAIL)
     title = cwd = prompt = ""
@@ -197,6 +214,7 @@ def _job_row(a, live, paths):
         "cwd": a.get("cwd") or "", "origin": job.get("originCwd") or "",
         "updated": job.get("updatedAt") or _iso(a.get("startedAt")), "transcript": paths.get(sid, ""),
         "lost": _lost(paths.get(sid, "")), "idle": _idle(a, job),
+        "question": _open_question(paths.get(sid, "")) if state == "done" else "",
     }
 
 
@@ -225,7 +243,7 @@ def local_sessions():
         rows.append({"id": sid[:8], "session": sid, "name": title, "state": "chat", "running": sid in live,
                      "status": (live.get(sid) or {}).get("status") or "", "needs": "", "suggested": "", "detail": "",
                      "cwd": cwd, "origin": "", "updated": at, "transcript": path, "lost": False,
-                     "idle": False})
+                     "idle": False, "question": ""})
     rows.sort(key=lambda x: x["updated"], reverse=True)
     rows.sort(key=lambda x: 0 if x["state"] in ("blocked", "failed") else 1 if x["running"] else 2)
     return rows

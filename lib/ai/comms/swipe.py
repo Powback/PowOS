@@ -18,6 +18,8 @@ import json
 import os
 import re
 import secrets
+import shlex
+import subprocess
 import sys
 import threading
 import time
@@ -28,6 +30,7 @@ import claude_sessions as cs
 PORT = 7830
 UNDO = 6.0
 LATER = 4 * 3600
+WATCH = 30    # seconds between looks for a newly stuck chat (--notify)
 WAKING = 20   # seconds a woken chat may still show its old state
 MAX_BODY = 64 * 1024
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -61,8 +64,8 @@ def quick_reply(row):
     """What a right swipe sends, printed on the card; "" when the question can't be answered with a yes."""
     if row["suggested"]:
         return row["suggested"]
-    needs = row["needs"].strip()
-    if row["state"] == "done":
+    needs = (row["needs"] or row.get("question", "")).strip()
+    if row["state"] == "done" and not needs:
         return "Carry on with the next step. If nothing is left to do, just say so."
     if re.search(r"start a new session", needs, re.I):
         return ""   # Claude Code won't continue this one as it is
@@ -87,6 +90,7 @@ class Deck:
         self.file = _path("XDG_STATE_HOME", "~/.local/state", "swipe.json")
         self.lock = threading.RLock()
         self.wake = threading.Event()
+        self.seen = 0.0   # when a page last asked for the deck
         try:
             with open(self.file, encoding="utf-8") as f:
                 self.s = json.load(f)
@@ -108,6 +112,35 @@ class Deck:
         with self.lock:
             return self._view(rows, errors)
 
+    def served(self, binds, port):
+        with self.lock:
+            self.s["served"] = {"binds": binds, "port": port}
+            self._save()
+
+    def watch(self, command):
+        """Runs [command] <title> <text> when a chat starts needing the user and nobody has the deck open. What waits
+        at the start isn't news, and a question must still stand at the next look: chats pass through "blocked"."""
+        told = None
+        before = {}
+        while True:
+            try:
+                now = {c["id"]: c for c in self.view()["ask"] if not c["lost"]}
+                asks = {i: c["needs"] or c["state"] for i, c in now.items()}
+                if told is None:
+                    told = dict(asks)
+                new = [i for i, q in asks.items() if before.get(i) == q and told.get(i) != q]
+                # Forgotten once answered, so the same words asked again are news again.
+                told = {i: q for i, q in told.items() if i in asks} | {i: asks[i] for i in new}
+                before = asks
+                if new and time.time() - self.seen > WATCH:
+                    c = now[new[0]]
+                    more = f" (+{len(asks) - 1} waiting)" if len(asks) > 1 else ""
+                    subprocess.run([*shlex.split(command), c["name"] + more, " ".join(asks[new[0]].split())[:300]],
+                                   stdin=subprocess.DEVNULL, timeout=30, check=True)
+            except Exception as e:   # an unreachable phone, a bad answer from claude: the next one still counts
+                print(f"swipe: notify: {e}", file=sys.stderr, flush=True)
+            time.sleep(WATCH)
+
     def _view(self, rows, errors):
         out = {"ask": [], "done": [], "work": [], "errors": errors, "undo": self.undo}
         waiting = {m["chat"]: m for m in self.s["outbox"]}
@@ -119,7 +152,8 @@ class Deck:
             card.update(project=project(x["cwd"]), host=x["host"], reply="" if x["lost"] else quick_reply(x),
                         failed=self.s["failed"].get(x["id"]),
                         queued=m and {"id": m["id"], "text": m["text"], "due": m["at"] <= time.time()})
-            asks = x["state"] in ("blocked", "failed")
+            card["needs"] = x["needs"] or x.get("question", "")
+            asks = x["state"] in ("blocked", "failed") or bool(card["needs"])
             busy = x["running"] and not x["idle"]
             if m or (busy and not asks):
                 out["work"].append(card)
@@ -260,6 +294,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._reply(401, {"error": "sign in"})
         try:
             if url.path == "/api/deck":
+                self.deck.seen = time.time()
                 return self._reply(200, self.deck.view())
             if url.path == "/api/chat":
                 q = urllib.parse.parse_qs(url.query)
@@ -318,7 +353,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         raise cs.SessionError("no such action")
 
 
-def serve(binds, port, undo=UNDO):
+def serve(binds, port, undo=UNDO, notify=""):
     deck = Deck(undo)
     cls = type("H", (Handler,), {"deck": deck, "key": key(), "names": {*binds, "localhost"}})
     servers = [http.server.ThreadingHTTPServer((b, port), cls) for b in binds]
@@ -326,6 +361,9 @@ def serve(binds, port, undo=UNDO):
         s.daemon_threads = True
         threading.Thread(target=s.serve_forever, daemon=True).start()
     print("swipe: " + ", ".join(f"http://{b}:{port}/" for b in binds), flush=True)
+    deck.served(binds, port)
+    if notify:
+        threading.Thread(target=deck.watch, args=(notify,), daemon=True).start()
     deck.run()
 
 
@@ -334,13 +372,17 @@ def cli(argv):
     p.add_argument("--bind", action="append", help="Also serve on this address (repeatable; a WireGuard one).")
     p.add_argument("--port", type=int, default=PORT)
     p.add_argument("--undo", type=float, default=UNDO, help="Seconds a send can be taken back (default 6).")
+    p.add_argument("--notify", metavar="COMMAND", default="",
+                   help="Run COMMAND <title> <text> when a chat starts needing you and the deck isn't open.")
     p.add_argument("--link", action="store_true", help="Print the sign-in link(s), which hold the key, and exit.")
     a = p.parse_args(argv)
     binds = list(dict.fromkeys(["127.0.0.1"] + (a.bind or [])))
     if "0.0.0.0" in binds or "::" in binds:
         p.error("bind a specific address, not every one: this controls your agents over plain HTTP")
     if a.link:
+        on = Deck().s.get("served") or {}   # where the running one is
+        binds, a.port = list(dict.fromkeys(binds + on.get("binds", []))), on.get("port", a.port)
         print("\n".join(f"http://{b}:{a.port}/#{key()}" for b in binds))
         return 0
-    serve(binds, a.port, a.undo)
+    serve(binds, a.port, a.undo, a.notify)
     return 0
