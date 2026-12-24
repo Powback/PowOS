@@ -2561,7 +2561,18 @@ class WebWindows(
         val s = g.scale
         t.setPosition(c, g.body.left.toFloat(), g.body.top.toFloat())
         t.setScale(c, s, s)
-        val local = { v: Int, o: Int -> (v - o) / s }
+        val crop = clipOf(g)
+        t.setCrop(c, crop)
+        win.mirror?.takeIf { it.isValid }?.let { m ->
+            t.setPosition(m, 0f, 0f)
+            t.setScale(m, 1f, 1f)
+            t.setCrop(m, Rect(0, 0, g.bw, g.bh))
+        }
+    }
+
+    /** [g]'s visible part in the container's own px, [Geo.radius] above the body when its top shows; 0,0,0,0: none. */
+    private fun clipOf(g: Geo): Rect {
+        val local = { v: Int, o: Int -> (v - o) / g.scale }
         val r = Math.ceil(g.radius.toDouble()).toInt()
         val top = if (g.clip.top <= g.body.top) -r else Math.floor(local(g.clip.top, g.body.top).toDouble()).toInt()
         val crop =
@@ -2571,13 +2582,7 @@ class WebWindows(
                 Math.ceil(local(g.clip.right, g.body.left).toDouble()).toInt().coerceAtMost(g.bw),
                 Math.ceil(local(g.clip.bottom, g.body.top).toDouble()).toInt().coerceAtMost(g.bh),
             )
-        if (crop.isEmpty) crop.set(0, 0, 0, 0)
-        t.setCrop(c, crop)
-        win.mirror?.takeIf { it.isValid }?.let { m ->
-            t.setPosition(m, 0f, 0f)
-            t.setScale(m, 1f, 1f)
-            t.setCrop(m, Rect(0, 0, g.bw, g.bh))
-        }
+        return if (crop.isEmpty) Rect() else crop
     }
 
     private val setCornerRadius by lazy {
@@ -4494,17 +4499,21 @@ class WebWindows(
     /**
      * Window [windowId]'s content now (its display's mirror, captured: what the window shows), as a bitmap, or null.
      * The switcher's card for a web window when the system has no task snapshot of it (a task on a display that never
-     * leaves the screen is never snapshotted on its own; ShellHost asks takeTaskSnapshot first). HACK: ScreenCapture is
-     * hidden, reflected. Real fix: none for an app.
+     * leaves the screen is never snapshotted on its own; ShellHost asks takeTaskSnapshot first). A Linux window's is
+     * taken of its container, the part of it on screen: its own layer captured alone is all transparent (12-24: every
+     * Linux card was "blank"). HACK: ScreenCapture is hidden, reflected. Real fix: none for an app.
      */
     fun contentShot(windowId: Int): android.graphics.Bitmap? {
         val w = wins[windowId] ?: return null
         val m = w.mirror?.takeIf { it.isValid } ?: return null
+        val body = Rect(0, 0, w.w, w.h)
+        if (w.linux != null && !body.intersect(clipOf(w.geo ?: return null))) return null
+        val layer = if (w.linux != null) w.container else m
         return runCatching {
             HiddenApi.allow()
             val sc = Class.forName("android.window.ScreenCapture")
-            val builder = Class.forName("android.window.ScreenCapture\$LayerCaptureArgs\$Builder").getConstructor(SurfaceControl::class.java).newInstance(m)
-            builder.javaClass.getMethod("setSourceCrop", Rect::class.java).invoke(builder, Rect(0, 0, w.w, w.h))
+            val builder = Class.forName("android.window.ScreenCapture\$LayerCaptureArgs\$Builder").getConstructor(SurfaceControl::class.java).newInstance(layer)
+            builder.javaClass.getMethod("setSourceCrop", Rect::class.java).invoke(builder, body)
             val args = builder.javaClass.getMethod("build").invoke(builder)
             val shot = sc.getMethod("captureLayers", args.javaClass).invoke(null, args) ?: return null
             val hw = shot.javaClass.getMethod("asBitmap").invoke(shot) as android.graphics.Bitmap? ?: return null

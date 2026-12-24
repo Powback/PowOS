@@ -1,6 +1,7 @@
 package dev.omalauncher.system
 
 import android.graphics.BitmapFactory
+import android.util.Log
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
@@ -39,7 +40,10 @@ object ThumbCache {
         live: ByteArray?,
     ): ByteArray? {
         val store = dir?.let(::Store) ?: return live?.takeUnless(::blankJpeg)
-        return choose(keyOf(id), live, live != null && blankJpeg(live), store)
+        val blank = live != null && blankJpeg(live)
+        // Said, not silent: a card with only its icon was untraceable (12-24: capture failed, or judged blank?).
+        if (blank) Log.i("PowosThumbs", "card $id (${keyOf(id)}): the picture taken now is blank - ${describe(live!!)}")
+        return choose(keyOf(id), live, blank, store)
     }
 
     /** [serve]'s order, pure: a good live picture (stored), else the stored one, else nothing (never a blank one). */
@@ -77,6 +81,13 @@ object ThumbCache {
         val mean = sum.toDouble() / n
         val variance = sq.toDouble() / n - mean * mean
         return variance < FLAT * FLAT && px.count { kotlin.math.abs(luma(it) - mean) >= MARK } < MARKS
+    }
+
+    /** A picture in a log line: its size, bytes and brightness. */
+    private fun describe(jpeg: ByteArray): String {
+        val b = BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size) ?: return "${jpeg.size} bytes, not a picture"
+        val px = IntArray(b.width * b.height).also { b.getPixels(it, 0, b.width, 0, 0, b.width, b.height) }
+        return "${b.width}x${b.height}, ${jpeg.size} bytes, luma ${px.minOf(::luma)}..${px.maxOf(::luma)}"
     }
 
     private fun luma(p: Int): Int = (((p shr 16) and 0xff) * 299 + ((p shr 8) and 0xff) * 587 + (p and 0xff) * 114) / 1000
