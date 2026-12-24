@@ -66,7 +66,7 @@ printf 'nameserver %s\nnameserver 1.1.1.1\n' "$dns" > "$R/etc/resolv.conf"
 # (powos-vpn-keep.sh, unit vpn-keep): else the tunnel stops while the phone rests and the Mac loses the phone.
 # The whole wait runs in the background: Magisk's service.d starts this before boot completes, and the mounts + sshd
 # below must not wait for it (bounded: gives up after 10 min).
-[ -f /data/powos/powos-vpn-keep.sh ] && ( i=0; until [ "$(getprop sys.boot_completed)" = 1 ] || [ $i -ge 120 ]; do
+[ -f /data/powos/powos-vpn-keep.sh ] && [ ! -e /data/powos/test-device ] && ( i=0; until [ "$(getprop sys.boot_completed)" = 1 ] || [ $i -ge 120 ]; do
   sleep 5; i=$((i + 1)); done; sh /data/powos/powos-vpn-keep.sh apply ) > /dev/null 2>&1 < /dev/null &
 
 # SSH into PowOS (port 2222: Android may use 22). Keys are generated on first start.
@@ -161,10 +161,10 @@ sleep_tier
 # HACK: a fixed 20 s wait for the supervisor and the watcher to be up, then one enforce pass. Real fix: each of them
 # places itself in its unit's cgroup as it starts (as powos-runtime does for services), and this pass goes.
 # Then both sides' units go to the PowOS AI page (powos units publish).
-(sleep 20; chroot "$R" /usr/bin/env -i PATH=/usr/bin:/usr/sbin python3 /usr/lib/powos/apps/powos-units enforce
+[ -e /data/powos/test-device ] || (sleep 20; chroot "$R" /usr/bin/env -i PATH=/usr/bin:/usr/sbin python3 /usr/lib/powos/apps/powos-units enforce
  [ -f /data/powos/powos-units.sh ] && sh /data/powos/powos-units.sh enforce
  chroot "$R" /usr/bin/env -i PATH=/usr/bin:/usr/sbin python3 /usr/lib/powos/apps/powos-units publish
  [ -f /data/powos/powos-units.sh ] && sh /data/powos/powos-units.sh publish) > /dev/null 2>&1 < /dev/null &
 # The phone's timers (powos-periodic.sh, unit powos-periodic): App API health every 10 min, units published every 15.
-[ -f /data/powos/powos-periodic.sh ] && (sleep 60; exec sh /data/powos/powos-periodic.sh run) > /dev/null 2>&1 < /dev/null &
+[ -f /data/powos/powos-periodic.sh ] && [ ! -e /data/powos/test-device ] && (sleep 60; exec sh /data/powos/powos-periodic.sh run) > /dev/null 2>&1 < /dev/null &
 echo "PowOS up"

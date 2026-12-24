@@ -20,6 +20,8 @@
 #   widevine-l3 [remove]   Netflix etc. in SD on the unlocked phone (targets/native/widevine-l3.sh)
 #   sandbox-bundle  build only the manager sandbox's tarball deploy pushes (deps from its lock; no phone)
 #   module <zip>  stage the PowOS system module (system-module/build-module.sh's zip) in Magisk: on at the next reboot
+# /data/powos/test-device present on the target (tools/emu/linux.sh): a test device - no ship-gate secret, no owner
+# config, no timers, nothing published, the system tier off: it must never act as the user's phone.
 # install, deploy and module take --note "what changed, for the user" (required): the phone's quiet "update applied"
 # notification (tools/deploy-note.sh) - or --silent for a change the user can't see (only comms' quiet log).
 # Everything lives in /data/powos (+ /data/adb/service.d/powos.sh). Removing PowOS = deleting those.
@@ -238,8 +240,10 @@ deploy)
   # The ship gate's secret + url (tools/phone/ship-gate.py on the Mac, ship-deploy.sh gate-install makes the secret):
   # pushed as FILES (never on a command line), installed by powos-deploy.sh only when missing/different, then removed.
   adb shell rm -f /data/local/tmp/ship-gate.secret /data/local/tmp/ship-gate.conf
+  test_dev=$(asu "[ -e /data/powos/test-device ] && echo yes" | tr -d "\r" || true)
   gs=$HOME/.config/powos/ship-gate.secret
-  if [ -s "$gs" ]; then
+  if [ "$test_dev" = yes ]; then echo "test device: no ship gate, no owner config"
+  elif [ -s "$gs" ]; then
     adb push -q "$gs" /data/local/tmp/ship-gate.secret
     gc=$(mktemp "${TMPDIR:-/tmp}/powos-gate.XXXXXX") && echo "url=${POWOS_SHIP_GATE_URL:-$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["POWOS_SHIP_GATE_URL"])' "$HERE/../../../tools/phone/owner.json")}" > "$gc" &&
       adb push -q "$gc" /data/local/tmp/ship-gate.conf; rm -f "$gc"
@@ -249,10 +253,10 @@ deploy)
   # HACK: the OnePlus was set up before enrollment carried the owner bundle, so its deploy hands it over. Real fix:
   # the OnePlus enrolls in the realm with ENROLL_ENDPOINTS.owner set (docs/DEVICES.md) and this push goes.
   adb shell rm -f /data/local/tmp/owner.conf
-  oc=$(mktemp -d "${TMPDIR:-/tmp}/powos-owner.XXXXXX") &&
+  [ "$test_dev" = yes ] || { oc=$(mktemp -d "${TMPDIR:-/tmp}/powos-owner.XXXXXX") &&
     POWOS_OWNER_CONF=$oc/owner.conf POWOS_APP_RUN=$oc/none python3 "$HERE/../../../lib/devices/powos-deviced" owner-apply \
       "$HERE/../../../tools/phone/owner.json" >/dev/null && adb push -q "$oc/owner.conf" /data/local/tmp/owner.conf
-  rm -rf "$oc"
+  rm -rf "$oc"; }
   # Its exit status is the deploy's, not the rm's: powos-deploy.sh stopping half way under set -e (10-30: after
   # mimeapps.list, before powos-output-scale) was logged "rooted deploy done", and nothing after it (comms-mcp.py,
   # the agents, the manager) had landed since 10-29.

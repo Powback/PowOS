@@ -23,6 +23,7 @@
 #   emu.sh update [REF]    REF (default origin's tip) on the running emulator the cheap way (up_to_date): no build when
 #                          no APK input changed since the APK it has (or one built before / PowApps serves) - REF's
 #                          shell goes on as a layer, as a shell ship on the phone
+#   emu.sh save            the running emulator's state becomes "powos-ready" (linux.sh create)
 #   emu.sh remove          stop, then delete the AVD, its snapshot and the build checkout (the system image stays)
 #   emu.sh clean-recents   every recent task but PowOS's own removed (clean-recents.sh: emulator serial + qemu property
 #                          or it refuses) - queue-emu.sh runs it before a check whose header says
@@ -44,13 +45,13 @@ REPO=$(cd "$(dirname "$(git -C "$here" rev-parse --path-format=absolute --git-co
 SDK=${ANDROID_SDK_ROOT:-$HOME/Library/Android/sdk}
 ADB=$SDK/platform-tools/adb
 EMU=$SDK/emulator/emulator
-AVD=powos-open
+AVD=${EMU_AVD:-powos-open}   # another name = a second emulator beside the lane's (its own EMU_PORT and state; linux.sh)
 PORT=${EMU_PORT:-5584}
 SERIAL=emulator-$PORT
 IMG_PKG="system-images;android-36;google_apis;arm64-v8a"
 IMG_DIR=system-images/android-36/google_apis/arm64-v8a
 AVD_HOME=${ANDROID_AVD_HOME:-$HOME/.android/avd}
-STATE=$HOME/.cache/powos-emu
+STATE=$HOME/.cache/powos-emu; [ "$AVD" = powos-open ] || STATE=$HOME/.cache/powos-emu-$AVD
 BUILD_TREE=$REPO/.claude/worktrees/emu-build
 IMAGE=android-app-dev-android-builder:latest
 SNAP=powos-ready
@@ -488,6 +489,7 @@ up_to_date() { local want=${EMU_COMMIT:-$(tip)} cur base cand=() f
   install "$want"
 }
 
+{ # read whole before it runs: a file edited under a running update went on in "remove" (12-24)
 case "${1:-}" in
 create)
   emu_lock_acquire "create"
@@ -561,6 +563,11 @@ update)
   running || die "not running: emu.sh start" 2; root_up; [ -n "${2:-}" ] && EMU_COMMIT=$2; up_to_date; grants_like_phone; stay_awake; home_ready; past_setup; anr_check ;;
 wake) running || die "not running: emu.sh start" 2; stay_awake ;;
 clean-recents) running || die "not running: emu.sh start" 2; ADB=$ADB SERIAL=$SERIAL "$here/clean-recents.sh" ;;
+save)
+  emu_lock_acquire "save"
+  trap 'emu_lock_release' EXIT
+  running || die "not running: emu.sh start" 2
+  a shell sync; ready_save; say "saved as $SNAP$(uses_snapshot || echo " (emulator off: emu.sh start)")" ;;
 remove)
   emu_lock_acquire "remove"
   trap 'emu_lock_release' EXIT
@@ -569,5 +576,7 @@ remove)
   [ -e "$BUILD_TREE/.git" ] && git -C "$REPO" worktree remove --force "$BUILD_TREE"
   say "removed the AVD, its snapshot, $STATE and the build checkout (system image kept: $SDK/$IMG_DIR)"
   ;;
-*) sed -n 2,27p "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+*) sed -n 2,28p "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 esac
+exit
+}

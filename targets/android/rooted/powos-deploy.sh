@@ -8,6 +8,8 @@
 set -e
 T=/data/local/tmp
 R=/data/powos/root
+# A test device (tools/emu/linux.sh) never acts as the user's phone: no timers, no adb or VPN upkeep, nothing published.
+real_phone() { [ ! -e /data/powos/test-device ]; }
 # Every package this deploy needs goes through here. Before 12-23 a failed pacman was ignored: the Wi-Fi reconnected
 # in the middle of a deploy, no name resolved for a few seconds, xterm was never installed and the deploy still said
 # "deployed" with rc 0. Now: waits (up to 90 s) until the mirror resolves, tries again with fresh databases (Arch Linux
@@ -67,18 +69,18 @@ install -m 755 $T/powos-idle-sysupdate.sh /data/powos/powos-idle-sysupdate.sh
 install -m 755 $T/powos-units.sh /data/powos/powos-units.sh
 # The VPN client kept running while the phone rests (unit vpn-keep): applied now, and at every boot by powos-start.sh.
 install -m 755 $T/powos-vpn-keep.sh /data/powos/powos-vpn-keep.sh
-sh /data/powos/powos-vpn-keep.sh apply || true
+real_phone && sh /data/powos/powos-vpn-keep.sh apply || true
 # The Mac's adb key kept authorized (unit adb-mac-key-heal): the guarded heal (that one key, append-only), run at boot by
 # its Magisk hook and every 10 min by powos-periodic.sh, and once now. 11-08 the phone dropped the key and every phone
 # check waited ~8 h. The key alone is not the whole grant on this Oplus phone (docs/REMOTE-POWOS.md, adb authorization).
 install -m 755 $T/adb-key-heal.sh /data/powos/adb-key-heal.sh
 install -m 755 $T/powos-adbkey-heal.sh /data/adb/service.d/powos-adbkey-heal.sh
-sh /data/powos/adb-key-heal.sh || true
+real_phone && sh /data/powos/adb-key-heal.sh || true
 # The phone's timers (unit powos-periodic: App API health every 10 min, units published every 15): restarted onto
 # the new copy (started at every boot by powos-start.sh).
 install -m 755 $T/powos-periodic.sh /data/powos/powos-periodic.sh
 sh /data/powos/powos-periodic.sh stop
-(setsid sh /data/powos/powos-periodic.sh run > /dev/null 2>&1 < /dev/null &)
+real_phone && (setsid sh /data/powos/powos-periodic.sh run > /dev/null 2>&1 < /dev/null &) || true
 install -m 755 $T/powos-rooted-session $R/usr/bin/powos-rooted-session
 install -m 755 $T/powos-session-locale $R/usr/bin/powos-session-locale
 # The running session's language compiled now (its apps restarted after this find it), not only at the next session start.
@@ -524,9 +526,12 @@ if [ -d $U ]; then
   rm -rf $U
   chroot $R /usr/bin/env -i PATH=/usr/bin:/usr/sbin python3 /usr/lib/powos/apps/powos-units enforce || true
   sh /data/powos/powos-units.sh enforce || true
-  chroot $R /usr/bin/env -i PATH=/usr/bin:/usr/sbin python3 /usr/lib/powos/apps/powos-units publish || true
-  sh /data/powos/powos-units.sh publish || true
+  if real_phone; then
+    chroot $R /usr/bin/env -i PATH=/usr/bin:/usr/sbin python3 /usr/lib/powos/apps/powos-units publish || true
+    sh /data/powos/powos-units.sh publish || true
+  fi
 fi
-resetprop -p persist.powos.root 1
+# (the emulator has no Magisk; its adb root may set the property itself)
+if command -v resetprop >/dev/null; then resetprop -p persist.powos.root 1; else setprop persist.powos.root 1; fi
 [ $PKG_RC = 0 ] || { echo "deployed, but packages are missing (see above) - rc $PKG_RC"; exit $PKG_RC; }
 echo "deployed (persist.powos.root=$(getprop persist.powos.root))"
