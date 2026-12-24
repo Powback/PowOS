@@ -1,0 +1,39 @@
+From 72896a6d2da2d0242c2714b6825ebfde9de0a90f Mon Sep 17 00:00:00 2001
+From: Mats Bakken <mats@powback.com>
+Date: Thu, 24 Dec 2026 20:36:33 +0100
+Subject: [PATCH] wayland/dpms: screen off only for a screen KWin can switch
+ (every X11 window was unmapped on Android)
+
+---
+ src/wayland/dpms.cpp | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/src/wayland/dpms.cpp b/src/wayland/dpms.cpp
+index d6d8b57..7171be7 100644
+--- a/src/wayland/dpms.cpp
++++ b/src/wayland/dpms.cpp
+@@ -7,6 +7,7 @@
+ #include "core/backendoutput.h"
+ #include "display.h"
+ #include "output.h"
++#include "utils/common.h"
+ #include "workspace.h"
+ 
+ #include <QPointer>
+@@ -115,6 +116,13 @@ void DpmsInterface::org_kde_kwin_dpms_set(Resource *resource, uint32_t mode)
+     if (mode == ORG_KDE_KWIN_DPMS_MODE_ON) {
+         dpms = Workspace::DpmsState::On;
+     } else {
++        // PowOS (0083): only for a screen KWin can switch (sendSupported told the client so; PowerDevil asks anyway).
++        // Android owns the panel: this only unmapped every X11 window (X11Window::updateVisibility), so none could be
++        // handed to the app as a window task, and nothing but the desktop's own consumer turned it on again (0011).
++        if (!(m_output->handle()->backendOutput()->capabilities() & BackendOutput::Capability::Dpms)) {
++            qCInfo(KWIN_CORE) << "screen off asked for" << m_output->handle()->name() << ": not ours to switch, ignored";
++            return;
++        }
+         dpms = Workspace::DpmsState::Off;
+     }
+     workspace()->requestDpmsState(dpms);
+-- 
+2.50.1 (Apple Git-155)
+
