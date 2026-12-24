@@ -77,7 +77,8 @@
   overflow: auto;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  font: inherit;
+  font-size: inherit;
+  font-family: var(--font);
   color: var(--color-foreground);
   background: var(--soft-fill);
   border-radius: 8px;
