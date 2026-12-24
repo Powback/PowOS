@@ -360,6 +360,22 @@ unset FAKE_GIT_DIRTY FAKE_GIT_FETCH_RC FAKE_GIT_CHECKOUT_RC FAKE_GIT_INIT_RC \
 SELF_MARKER="$WORK/missing"
 
 
+# ── sourcing self.sh must never kill a `set -e` caller ────────────────────
+# self.sh reads the upstream branch out of /etc/powos/config, which does not exist until something runs
+# `powos config`. awk then exits 2, the assignment takes its status, and bin/powos (set -e) died ON THE SOURCE
+# LINE, silently: `powos update self` printed its banner and stopped, and `powos self test` reported "Deploy
+# failed" with nothing above it (12-24). A reader that cannot read is not an error here - the branch defaults.
+# The fake awk makes that reproducible on a box where the file does exist.
+echo
+echo "== self.sh is safe to source =="
+NOCONF="$WORK/noconf"; mkdir -p "$NOCONF"
+printf '#!/bin/sh\nexit 2\n' > "$NOCONF/awk"; chmod +x "$NOCONF/awk"
+if PATH="$NOCONF:$PATH" bash -e -c "source '$LIB'" >/dev/null 2>&1; then
+    ok "an unreadable /etc/powos/config does not abort a set -e caller"
+else
+    bad "an unreadable /etc/powos/config aborts a set -e caller (source rc $?)"
+fi
+
 echo
 echo "== Results: $PASS passed, $FAIL failed =="
 [[ $FAIL -eq 0 ]]

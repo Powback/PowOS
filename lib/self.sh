@@ -42,7 +42,11 @@ else
 fi
 SELF_UPSTREAM="${POWOS_UPSTREAM:-https://github.com/Powback/PowOS.git}"
 # Branch `self` follows: `powos config upstream-branch <name>` (key upstream-branch in /etc/powos/config), default main.
-SELF_BRANCH="${POWOS_UPSTREAM_BRANCH:-$(awk -F= '$1=="upstream-branch" { v=$2 } END { print v }' /etc/powos/config 2>/dev/null)}"
+# `|| true`: with no /etc/powos/config (nothing has run `powos config` on this box) awk exits 2, an assignment
+# takes the status of its command substitution, and a `set -e` caller dies ON THE SOURCE LINE with no message at
+# all - which is how `powos update self` came to print its banner and stop, and `powos self test` to report
+# "Deploy failed" with nothing above it.
+SELF_BRANCH="${POWOS_UPSTREAM_BRANCH:-$(awk -F= '$1=="upstream-branch" { v=$2 } END { print v }' /etc/powos/config 2>/dev/null || true)}"
 # master and the integration branch worktree-powos-multiplatform were retired 2026-11-13 (one branch: main); a
 # config that still names either follows main.
 case "$SELF_BRANCH" in ""|master|worktree-powos-multiplatform) SELF_BRANCH=main ;; esac
