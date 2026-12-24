@@ -3,9 +3,11 @@
 html { --dim:color-mix(in srgb, var(--fg) 68%, var(--bg)); --line:color-mix(in srgb, var(--fg) 20%, var(--bg)); }
 html, body { margin:0; background:var(--bg); color:var(--fg); -webkit-tap-highlight-color:transparent; }
 body { font:16px/1.6 system-ui, sans-serif; overflow-wrap:break-word; }
-#bar, #find { position:sticky; z-index:5; background:var(--bg); display:flex; align-items:center; gap:4px; }
-#bar { top:0; padding:4px 8px; border-bottom:1px solid var(--line); }
-#find { top:calc(57px); padding:6px 12px; border-bottom:1px solid var(--line); }
+/* One header for both bars: each sticky element is a layer that takes tile memory from the page. */
+header { position:sticky; top:0; z-index:5; background:var(--bg); }
+#bar, #find { display:flex; align-items:center; gap:4px; }
+#bar { padding:4px 8px; border-bottom:1px solid var(--line); }
+#find { padding:6px 12px; border-bottom:1px solid var(--line); }
 #title { flex:1; min-width:0; line-height:1.25; padding:0 4px; }
 #name, #meta { display:block; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 #name { font-size:16px; } #meta { font-size:12px; color:var(--dim); }

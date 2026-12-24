@@ -156,7 +156,9 @@ async function pdf(buf) {
     $("hits").textContent = `page ${hits[at2].n} (${at2 + 1}/${hits.length})`;
     hits[at2].scrollIntoView();
     await draw(hits[at2]);
-    CSS.highlights?.set("hit", new Highlight(...ranges(hits[at2], q)));
+    const found = ranges(hits[at2], q);
+    CSS.highlights?.set("hit", new Highlight(...found));
+    found[0]?.startContainer.parentElement.scrollIntoView({ block: "center" });
   };
   return root;
 }
