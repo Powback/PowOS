@@ -43,9 +43,35 @@
   background: none;
   border: 0;
 }
+/* A step's title (the call's own description): the whole line, cut at its end. */
+.tl-title { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-weight: 600; }
+.tl-step.failed .tl-title, .tl-step.failed .tl-verb { color: var(--color-red); }
+/* A subagent's step: under its parent's, a little in. */
+.tl-step.sub { padding-left: calc(1.1em + 8px); }
+/* Opens to its input and output: a quiet chevron at the end of the line. */
+.tl-chev { flex: none; margin-left: auto; color: var(--color-muted); transition: transform var(--spring-fast-ms) var(--spring-fast); }
+.tl-chev::before { content: "›"; }
+.tl-chev.open { transform: rotate(90deg); }
+/* What a step was given, then what it returned: under its line, aligned with its text. */
+.tl-body { display: flex; flex-direction: column; gap: 4px; margin: 2px 0 6px calc(1.1em + 8px); min-width: 0; }
+.tl-in, .tl-out { margin: 0; font-family: var(--font); }
+.tl-in {
+  padding: 6px 8px;
+  max-height: 20vh;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: inherit;
+  color: var(--color-foreground);
+  background: var(--soft-fill);
+  border-radius: 8px;
+  user-select: text;
+}
+.tl-prompt { color: var(--color-accent); user-select: none; }
+.tl-out.fail { color: var(--color-red); }
+.tl-wait { color: var(--color-muted); }
 /* What a call returned: its head, scrolled inside, selectable. */
 .tl-out {
-  margin: 2px 0 6px calc(1.1em + 8px);
   padding: 6px 8px;
   max-height: 30vh;
   overflow: auto;

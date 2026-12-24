@@ -88,11 +88,11 @@ t0=$(date +%s) slot_wait=0
 # and failed the gate though nothing was wrong with the code - even after GATE_SLOTS/build-slot stop OUR OWN
 # builds from piling on each other, OTHER agents' unrelated work still raises ambient load. So the ready
 # budget scales with the load actually measured at this run, instead of a constant every run guesses at.
-load=$(sysctl -n vm.loadavg 2>/dev/null | awk '{print int($2)}'); [ -n "$load" ] || load=$(awk '{print int($1)}' /proc/loadavg 2>/dev/null)
+load=$(sysctl -n vm.loadavg 2>/dev/null | awk '{print int($2)}' || true); [ -n "$load" ] || load=$(awk '{print int($1)}' /proc/loadavg 2>/dev/null)
 load=${load:-0}
 # The same, unrounded, and the Mac's cores: gate.mjs sizes its scene concurrency from them (the docker VM's own loadavg
 # misses what runs on the Mac outside it).
-host_load=$(sysctl -n vm.loadavg 2>/dev/null | awk '{print $2}'); host_cpus=$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null)
+host_load=$(sysctl -n vm.loadavg 2>/dev/null | awk '{print $2}' || true); [ -n "$host_load" ] || host_load=$(awk '{print $1}' /proc/loadavg 2>/dev/null || true); host_cpus=$(sysctl -n hw.ncpu 2>/dev/null || nproc 2>/dev/null)
 # Under $HOME, not $TMPDIR: Colima's VM mounts the home folder only (a /var/folders path is empty in the container).
 mkdir -p "${XDG_CACHE_HOME:-$HOME/.cache}/powos-gate"
 # The slots (2026-10-23: ~8 agents gated at once, Mac load 17 - pages timed out and retried with longer READY_MS, and
@@ -445,7 +445,7 @@ fi
 # The Mac's load every 2 s for gate.mjs's scene concurrency (/cache/.hostload): it re-sizes as the load moves.
 # Its own temp name: gates run side by side on one $tx, and a shared .hostload.tmp lost the mv race, which ended this
 # loop (set -e) - the EXIT trap's kill then failed and turned a printed "gate: pass" into exit 1 (f381, 11-01).
-( while :; do sysctl -n vm.loadavg 2>/dev/null | awk '{print $2}' > "$tx/.hostload.$$.tmp" && mv -f "$tx/.hostload.$$.tmp" "$tx/.hostload" || true; sleep 2; done ) &
+( while :; do { sysctl -n vm.loadavg 2>/dev/null | awk '{print $2}' || awk '{print $1}' /proc/loadavg; } > "$tx/.hostload.$$.tmp" && mv -f "$tx/.hostload.$$.tmp" "$tx/.hostload" || true; sleep 2; done ) &
 hostload_pid=$!
 # Every local container this gate starts carries its run label, and the exit kills whatever still has it - whatever
 # the exit (a FAIL, ^C, a timeout's kill, set -e): 11-02 a hung scene left the Chromium container up 25 min after
@@ -618,7 +618,7 @@ echo "gate: $([ $fail = 0 ] && echo pass || echo FAIL) in $(($(date +%s) - t0)) 
 # A failure while the Mac is loaded (1-min load >= GATE_LOAD_FRICTION, 12) is friction: the gate may have failed for
 # the load, not the code (2026-10-23: loads 17-25 timed pages out). Logged in the background, never failing the gate.
 if [ $fail != 0 ]; then
-  load=$(sysctl -n vm.loadavg 2>/dev/null | awk '{print int($2)}'); [ -n "$load" ] || load=$(awk '{print int($1)}' /proc/loadavg 2>/dev/null)
+  load=$(sysctl -n vm.loadavg 2>/dev/null | awk '{print int($2)}' || true); [ -n "$load" ] || load=$(awk '{print int($1)}' /proc/loadavg 2>/dev/null)
   cli=$SHELL_DIR/../lib/ai/agents/powos-agents-cli
   if [ "${load:-0}" -ge "${GATE_LOAD_FRICTION:-12}" ] && [ -f "$cli" ] && [ -z "${GATE_NO_FRICTION:-}" ]; then
     ( perl -e 'alarm 60; exec @ARGV' python3 "$cli" friction add --area gate --kind flaky-check \

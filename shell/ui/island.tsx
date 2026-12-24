@@ -33,11 +33,16 @@ class Boundary extends Component<{ name: string; children?: any }, { error: stri
   }
 }
 
-function Fault({ name, error }: { name: string; error: string }) {
+function Fault({ name, error, remove }: { name: string; error: string; remove?: () => void }) {
   return (
     <div class="tile widget-face">
       <div class="widget-name">{name}</div>
       <div class="widget-error">{error}</div>
+      {remove && (
+        <button type="button" class="widget-remove" onClick={remove}>
+          Remove from home
+        </button>
+      )}
     </div>
   );
 }
@@ -114,7 +119,13 @@ export function Island({ item }: { item: HomeItem }) {
   const wait = islandWait(app);
   if (wait) return <IslandWait name={name} state={wait} mb={reg.local?.mb ?? null} />;
   if (error && !mod) return <Fault name={name} error={`${error} - trying again`} />;
-  if (!mod) return <Fault name={name} error={notYet(reg, !!widget)} />;
+  if (!mod) {
+    const why = notYet(reg, !!widget);
+    // An app this machine doesn't have: say so, and let the tile go in one tap (never a dead tile with no way out).
+    if (why === "not installed")
+      return <Fault name={app?.name ?? appId} error="not installed on this machine" remove={() => void powos.home.remove(item.key)} />;
+    return <Fault name={name} error={why} />;
+  }
   const C = Shown!;
   return (
     <Boundary key={base ?? ""} name={name}>

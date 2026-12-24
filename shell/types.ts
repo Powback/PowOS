@@ -346,10 +346,14 @@ export interface AgentHost {
   count: number;
 }
 
-/** One entry of PowOS AI's chat; a tool's ok is null while it runs. */
+/**
+ * One entry of PowOS AI's chat; a tool's ok is null while it runs. A tool's [title] is the call's own description (or
+ * one made from what it touches: "Read rich.tsx"), [input] what it was given (the command, the path, an edit's lines),
+ * [out] what it returned, [sub] a subagent's own step (manager.py tool_title/tool_input, powos-agentsd step_of).
+ */
 export type ChatItem =
   | { kind: "user" | "assistant"; text: string }
-  | { kind: "tool"; name: string; hint: string; ok: boolean | null; out?: string }
+  | { kind: "tool"; name: string; hint: string; ok: boolean | null; out?: string; title?: string; input?: string; id?: string; sub?: boolean }
   | { kind: "note"; text: string; error: boolean };
 /** A notification as the panel shows it; [icon] its app's drawer icon, [time] Unix seconds. */
 export interface PhoneNotification {

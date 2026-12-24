@@ -2,8 +2,8 @@
  * The conversation's rich parts (after SpaceTimeAI's console): what PowOS AI's chat (chat.tsx) and its page (powai.tsx)
  * draw beyond plain lines.
  *   Thread    the items, consecutive tool calls folded into one ToolRun
- *   ToolRun   a run of tool calls on one line - the newest (or the running one) and how many; a tap lists them all, a
- *             tap on one shows what it returned
+ *   ToolRun   a run of tool calls on one line - the running one's (or the newest's) title and how many; a tap lists
+ *             them all, a tap on one opens what it was given (the command, the path) and what it returned
  *   Said      an assistant message: its prose (Markdown: md.ts), and the blocks the manager's comms tools put in it (manager.py
  *             _rich_block: a fence named for the block, one JSON line) - ```choices: the question with tappable options
  *             (a tap answers it: the next turn, in the user's words); ```present: a document (Markdown, or an HTML page)
@@ -43,8 +43,10 @@ const ICON: Record<string, IconName> = {
   Agent: "robotOutline",
 };
 /**
- * What a step says, in plain words (the user, 2026-10-31 13:03: "It looks complete trash" - "SendMessage a06c1853… 2
- * steps"): never a tool's internal name or an id. Unknown tools read by what they touch, else "worked on it".
+ * What a step is called when the call gave no title of its own (manager.py tool_title / powos-agentsd step_of: the
+ * call's description, "Read rich.tsx"): a plain phrase, never a tool's internal name or an id (the user, 2026-10-31
+ * 13:03: "SendMessage a06c1853… 2 steps"). Since 2026-12-14 ("instead of just ran a command it shows the title you give
+ * it") the title comes first and the step opens to its input and output.
  */
 const PLAIN: Record<string, string> = {
   Bash: "ran a command",
@@ -78,17 +80,67 @@ function Status({ t }: { t: ToolItem }) {
   return <Icon name={iconOf(t)} class="tl-icon" />;
 }
 
-function Step({ t }: { t: ToolItem }) {
-  const [open, setOpen] = useState(false);
-  const out = t.out?.trim();
+/** A hint worth showing beside the plain phrase: not empty, not the tool's own name, not an id. */
+const argOf = (t: ToolItem) => {
+  const h = t.hint?.trim() ?? "";
+  return h && h !== t.name && !/^(?:[0-9a-f]{7,}|[0-9a-f-]{20,})$/i.test(h) ? h : "";
+};
+
+/** A step's line: its title, else the plain phrase with what it touched beside it. */
+function Label({ t }: { t: ToolItem }) {
+  const title = t.title?.trim();
+  if (title) return <span class="tl-title">{title}</span>;
+  const arg = argOf(t);
   return (
     <>
-      <button type="button" class={`tl-row ${out ? "has-out" : ""}`} onClick={() => out && setOpen(!open)} aria-expanded={out ? open : undefined}>
-        <Status t={t} />
-        <span class="tl-verb">{toolLabel(t)}</span>
-      </button>
-      {open && out && <pre class="tl-out">{out}</pre>}
+      <span class="tl-verb">{toolLabel(t)}</span>
+      {arg && <span class="tl-arg">{arg}</span>}
     </>
+  );
+}
+
+/** What a step was given (a command as "$ cmd") and what it returned; a failure's output says so. */
+function StepBody({ t, input, out }: { t: ToolItem; input: string; out: string }) {
+  return (
+    <div class="tl-body">
+      {input && (
+        <pre class="tl-in" aria-label="input">
+          {bare(t.name) === "Bash" && <span class="tl-prompt">$ </span>}
+          {input}
+        </pre>
+      )}
+      {out && (
+        <pre class={`tl-out ${t.ok === false ? "fail" : ""}`} aria-label={t.ok === false ? "error output" : "output"}>
+          {out}
+        </pre>
+      )}
+      {!out && t.ok === null && <span class="tl-wait">running…</span>}
+    </div>
+  );
+}
+
+/** A step's text parts and its classes, ready to draw. */
+function stepParts(t: ToolItem) {
+  const input = t.input?.trim() ?? "";
+  const out = t.out?.trim() ?? "";
+  const cls = ["tl-step", t.sub && "sub", t.ok === false && "failed"].filter(Boolean).join(" ");
+  return { input, out, has: !!(input || out), cls };
+}
+
+function Step({ t }: { t: ToolItem }) {
+  const { input, out, has, cls } = stepParts(t);
+  // A failure shows what it said without a tap.
+  const [open, setOpen] = useState(t.ok === false && !!out);
+  const shown = open && has;
+  return (
+    <div class={cls}>
+      <button type="button" class={has ? "tl-row has-out" : "tl-row"} onClick={() => setOpen(has && !open)} aria-expanded={has ? open : undefined}>
+        <Status t={t} />
+        <Label t={t} />
+        {has && <span class={shown ? "tl-chev open" : "tl-chev"} aria-hidden="true" />}
+      </button>
+      {shown && <StepBody t={t} input={input} out={out} />}
+    </div>
   );
 }
 
@@ -116,7 +168,7 @@ export function ToolRun({ tools }: { tools: ToolItem[] }) {
     <div class="tl">
       <button type="button" class="tl-row" onClick={() => setOpen(true)} aria-expanded={false}>
         <Status t={head} />
-        <span class="tl-verb">{toolLabel(head)}</span>
+        <Label t={head} />
         <span class="tl-count">
           {" · "}
           {failed ? `${failed} failed · ` : null}

@@ -1137,6 +1137,19 @@ html.ww-glued .page-glass-img { transition: --glass-x var(--spring-ms) var(--spr
 }
 .widget-name { color: var(--accent-text); }
 .widget-error { color: var(--color-red); font-size: var(--text-small); }
+/* A not-installed app's tile (island.tsx Fault): one chip that takes it off home. */
+.widget-remove {
+  margin-top: auto;
+  align-self: flex-start;
+  padding: 4px 10px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--soft-fill);
+  color: var(--color-foreground);
+  font: inherit;
+  font-size: var(--text-small);
+  cursor: pointer;
+}
 /* A widget waiting for Linux (grid.tsx LinuxWait): its name, what it needs, the download as a chip. */
 .widget-linux { height: 100%; display: flex; flex-direction: column; gap: 4px; padding: 12px; font-family: var(--font-body); }
 .widget-linux .muted { font-size: var(--text-small); }
@@ -4111,7 +4124,9 @@ html[data-sideways] .home.dock-right:not(.wide) > .bar { margin-right: var(--sid
 .launcher-search-results .scr-apps[data-order="bottom-up"] { flex-wrap: wrap-reverse; }
 /* As many per row as the home grid's columns (the user, 12-11: "WHY IS IT ONLY 3 IN WIDTH??" - a fixed 76 px cell fit 3
    on the S25), the tiles sized to share the width. */
-.launcher-search-results .scr-apps > .scr-row { --w: calc((100% - (var(--scols, 4) - 1) * var(--gap)) / var(--scols, 4)); flex: 0 0 var(--w); width: var(--w); }
+/* Never narrower than a tile (the user, 12-14: "the search result icons are like 1px wide"): --scols is home's column
+   count, ~26 on a 2560 px desktop screen (desktop.ts: one per 100 px), shared across the launcher's narrow column. */
+.launcher-search-results .scr-apps > .scr-row { --w: max(64px, calc((100% - (var(--scols, 4) - 1) * var(--gap)) / var(--scols, 4))); flex: 0 0 var(--w); width: var(--w); }
 .launcher-search-results .scr-row { display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; min-width: 0; }
 .launcher-search-results .scr-row-text { display: block; max-width: 100%; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 /* A tile's name and source: one line each, ellipsized - a narrow tile cut a long name mid-letter ("Messa", "Androi"). */

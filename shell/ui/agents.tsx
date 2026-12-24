@@ -902,8 +902,8 @@ function useAtEnd(n: number) {
 }
 
 /**
- * A transcript as the user reads it: the hand-back as its summary (a reply), the tool calls' raw output dropped (their
- * folded "N steps" row opens to plain verbs only: never a command, a path or a log).
+ * A transcript as the user reads it: the hand-back as its summary (a reply); every other step as it is - its title, what
+ * it was given and what it returned (the user, 12-14: "instead of just ran a command it shows the title you give it").
  */
 const readable = (items: AgentConvoItem[]): AgentConvoItem[] =>
   items.map((i) =>
@@ -911,7 +911,7 @@ const readable = (items: AgentConvoItem[]): AgentConvoItem[] =>
       ? i
       : isHandback(i.name)
         ? { kind: "assistant", text: plain(i.hint) ? `Handed back: ${i.hint}` : "Handed back its report." }
-        : { kind: "tool", name: i.name, hint: "", ok: i.ok },
+        : i,
   );
 
 /**

@@ -26,7 +26,9 @@ function firstHome(): Home {
   const w = columns >= 8 ? 3 : Math.max(2, Math.floor((columns - 1) / 2));
   const across = Math.max(1, Math.floor((columns + 1) / (w + 1)));
   // As small as each shows its content (the preview tool's fill check: the board at one row is a 4-16% status strip).
-  const starters: [string, number][] = [["agents", 2], ["app:local.lights/main", 2], ["app:local.shopping/main", 2]];
+  // Only what every desktop has: an app's island here would read "not installed" on a machine without that app (the
+  // user, 12-14: Lights and Shopping were starters, and they are phone apps). Installed apps' widgets: the edit sheet.
+  const starters: [string, number][] = [["agents", 2]];
   let y = 0;
   let rowH = 0;
   const items = starters.map(([name, h], i): HomeItem => {
@@ -106,7 +108,8 @@ export function desktop(n: Bridge): Bridge {
       addPanel: after(layout.addPanel),
     },
     // No Android widget screens or pages here (OWL widgets need the engine's JS port: docs/DESKTOP-SHELL.md).
-    widgets: { ...n.widgets, screen: async () => ({ key: null }), closeScreen: none, page: none },
+    // metrics: the font sizes OWL widgets measure for Android's widget engine - none here (it rejected every load).
+    widgets: { ...n.widgets, screen: async () => ({ key: null }), closeScreen: none, page: none, metrics: none },
     keyboard: { show: none, hide: none },
     haptics: { tick: none, confirm: none },
     // Dictation on the desktop is round 2 (the GPU box's speech, as the phone's GpuSpeech): the pill shows no mic.
