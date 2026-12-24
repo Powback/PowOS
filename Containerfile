@@ -887,6 +887,14 @@ RUN chmod +x /usr/bin/powos /usr/bin/pinstall /usr/bin/premove /usr/bin/powos-bo
       echo "BUILD ERROR: askpass env drop-ins shipped without an executable /usr/bin/powos-askpass" >&2; \
       exit 1; \
     fi && \
+    # HACK: Deck base only. steamdeck-kde-presets' set-return-icon.sh runs `set -eu`, and Plasma sources every env/
+    # script into ONE shell: the next unset variable (ssh-agent.sh's SSH_AUTH_SOCK), or its own `ln -s` onto the link
+    # an earlier login made, ended that shell and lost the whole session environment (CI 12-24, deck image red).
+    # Run it in a subshell and let the link be replaced. Real fix: the same change in the package upstream.
+    ri=/etc/xdg/plasma-workspace/env/set-return-icon.sh; \
+    if [ -f "$ri" ]; then \
+      sed -i -e '1i (' -e '$a )' -e 's/^\( *\)ln -s /\1ln -sfn /' "$ri" && bash -n "$ri" || exit 1; \
+    fi && \
     # The whole fix hinges on glob order: these drop-ins must sort AFTER the
     # base image's ksshaskpass ones or they are silently overwritten and the
     # only symptom is the original bad dialog. Assert it rather than trust it.
