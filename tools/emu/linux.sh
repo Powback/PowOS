@@ -59,7 +59,7 @@ create)
   a shell am force-stop com.powos.app; "$here/emu.sh" wake
   "$here/emu.sh" save ;;
 pkg) shift; pkg "$@" ;;
-check) shift; c=$1; shift; exec env LOCK_HELD=1 "$ROOT/tools/phone/verify/$c.sh" "$@" ;;
+check) shift; c=$1; shift; "$here/emu.sh" wake; exec env LOCK_HELD=1 "$ROOT/tools/phone/verify/$c.sh" "$@" ;;
 "" | -h | --help) sed -n 2,14p "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
 *) exec "$here/emu.sh" "$@" ;;
 esac

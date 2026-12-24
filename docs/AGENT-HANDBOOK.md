@@ -530,6 +530,8 @@ widened first; out of scope here. `tools/emu/emu.sh` otherwise needed no change 
   AVD shaped like the Open's inner screen (2268x2440, 442 dpi) with PowOS as a privileged system app + the recents
   overlay, as on the phone. The result goes onto the board task like a phone check ("emulator PASS: ..."); while the
   phone (the board) is unreachable it waits in ~/.cache/powos-verify-queue/emu/pending/. `queue.sh list` shows the lane.
+- Linux windows without the phone: `tools/emu/linux.sh check <check>` on a second emulator that runs KWin, Xwayland and
+  Plasma (port 5586; `linux.sh create` once, `linux.sh pkg <kwin package>` tries a build of ours). Function only, no fps.
 - The phone (a `phone`-only `# lanes:` header, or `--dev phone`) only for what needs its hardware or Linux session: games, Steam, fps/frame pacing, the fold
   and cover screen, the kernel, Linux windows (kate, ffplay, Plasma), speech, real touch timing. `--dev emu` refuses
   games/Steam/fps/fold/kernel checks by filename AND refuses any check whose own `# lanes:` marker (below) says

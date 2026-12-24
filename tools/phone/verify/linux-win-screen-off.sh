@@ -1,5 +1,5 @@
 #!/bin/bash
-# lanes: emu phone
+# lanes: phone
 # needs: kwin home
 # linux-win-screen-off.sh: a Linux app opens as a window after KDE's idle "turn off screen" (kwin 0083; 12-24: every X11
 # window was unmapped for it, so none became a window of home any more - and those open were lost at the app's next

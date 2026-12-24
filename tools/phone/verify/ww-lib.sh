@@ -43,7 +43,8 @@ wwbody() { local v; v=$(wwel "$1" "e=>{const b=e.querySelector('.webwindow-body'
 wwpt() { local v; v=$(wwel "$1" "e=>{const b=e.querySelector('$2');if(!b)return '';const r=b.getBoundingClientRect(),d=devicePixelRatio;return r.width<1?'':Math.round((r.left+r.width/2)*d)+' '+Math.round((r.top+r.height/2)*d)}"); [ "$v" = none ] || echo "$v"; }
 # wwids [key prefix]: the host's web windows (webwindows.list) whose key starts with it, "w<id>" one per line, sorted
 # (comm's order). "l:" = every Linux window.
-wwids() { local v; v=$(hcall webwindows.list "[]" "l=>l.filter(w=>String(w.key).startsWith('${1:-}')).map(w=>'w'+w.id).join(' ')"); case $v in ERR*) v="" ;; esac
+wwids() { local v; v=$(hcall webwindows.list "[]" "l=>l.filter(w=>String(w.key).startsWith('${1:-}')).map(w=>'w'+w.id).concat('.').join(' ')"); case $v in ERR*) v="" ;; esac
+  v=${v%.}   # ("." = answered: an empty list read as a failed hop, tried 4 times, 8 s a call with no window open)
   printf '%s\n' $v | grep . | sort; }
 # wwnew <s> <before: wwids' lines> [key prefix]: up to s seconds for web windows not in before; prints them.
 wwnew() { local n="" i; for i in $(seq 1 "$1"); do sleep 1; n=$(comm -13 <(echo "$2") <(wwids "${3:-}")); [ -n "$n" ] && break; done; echo "$n"; }
