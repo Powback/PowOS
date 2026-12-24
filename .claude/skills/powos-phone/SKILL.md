@@ -473,3 +473,7 @@ rest. Keep the blur - make it cheap.
   "Rendering cost". Each new one found goes there, not only here.
 
 - Verify fixture delivery: `adb reverse` through powos-vadb ends in the adb container, not Mac loopback. Use the phone-local PowOS Python pattern (`window-max.sh`, `titlebar-autohide.sh`); confirm the unique document through Chrome's `chrome_devtools_remote`, not home's WebView, before input/native verdicts.
+- Never point a phone tool at `/data/powos/root` recursively (`simpleperf --symdir`, find, grep -r): it holds a bound
+  `/sys`, and reading pmk8550's `rtc_us_val` there never returns - one core at 100 % in the kernel, SIGKILL ignored, until
+  a reboot (12-24). Give it `/data/powos/root/usr/lib`. Stuck already: a `/dev/cpuctl/<name>` group with
+  `cfs_quota_us` 1000 of 1000000 holds it at 0.1 %. After a background job on the phone, read what still runs there.
