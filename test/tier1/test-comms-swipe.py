@@ -1,0 +1,222 @@
+#!/usr/bin/env python3
+"""The card deck (lib/ai/comms/swipe.py): who gets in, what a swipe sends and when, and that nothing goes out twice or
+into a chat that's in the middle of something. Hermetic: a stub `claude`, a tmp home."""
+
+import http.client
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+import unittest
+
+REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.insert(0, os.path.join(REPO, "lib", "ai", "comms"))
+import swipe  # noqa: E402
+import http.server  # noqa: E402
+
+IDS = {n: f"{n * 8}-0000-4000-8000-000000000001" for n in "abc"}
+STUB = '''#!/usr/bin/env python3
+import json, os, sys
+d = os.path.dirname(os.path.abspath(__file__))
+f = os.path.join(d, "agents.json")
+if sys.argv[1] == "agents":
+    print(open(f).read())
+else:
+    open(os.path.join(d, "calls"), "a").write(json.dumps(sys.argv[1:]) + "\\n")
+    if sys.argv[1] == "stop":
+        rows = json.load(open(f))
+        for r in rows:
+            if r["id"] == sys.argv[2]:
+                r.pop("pid"), r.pop("status")
+        json.dump(rows, open(f, "w"))
+    else:
+        print("backgrounded \\u00b7 " + sys.argv[3][:8])
+'''
+
+
+class Swipe(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.d = os.path.realpath(tmp.name)
+        old = dict(os.environ)
+        self.addCleanup(lambda: (os.environ.clear(), os.environ.update(old)))
+        os.environ.update(CLAUDE_CONFIG_DIR=self.d + "/cfg", XDG_STATE_HOME=self.d + "/state",
+                          XDG_CONFIG_HOME=self.d + "/conf", POWOS_CLAUDE_CMD=self.d + "/claude",
+                          POWOS_CLAUDE_HOSTS=self.d + "/none")
+        self.write("claude", STUB)
+        os.chmod(self.d + "/claude", 0o755)
+        live = {"pid": os.getpid(), "status": "idle"}
+        self.agents([self.row("a", "blocked"), self.row("b", "blocked", **live), self.row("c", "done")])
+        self.job("a", needs="Push it?", suggestedReply="yes push")
+        self.job("b", needs="which drive?", inFlight={"tasks": 0, "queued": 0})
+        self.job("c", detail="All done")
+        for sid in IDS.values():
+            self.write(f"cfg/projects/{''.join(c if c.isalnum() else '-' for c in self.d)}/{sid}.jsonl", json.dumps(
+                {"type": "assistant", "message": {"content": "hello"}}) + "\n")
+        self.deck = swipe.Deck(undo=0)
+
+    def row(self, n, state, **kw):
+        return dict(id=n * 8, sessionId=IDS[n], name="chat " + n, state=state, kind="background", cwd=self.d, **kw)
+
+    def write(self, name, text):
+        p = os.path.join(self.d, name)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "w") as f:
+            f.write(text)
+
+    def agents(self, rows):
+        self.write("agents.json", json.dumps(rows))
+
+    def job(self, n, updatedAt="2026-12-24T00:00:00Z", **kw):
+        self.write(f"cfg/jobs/{n * 8}/state.json", json.dumps(dict(kw, updatedAt=updatedAt)))
+
+    def calls(self):
+        try:
+            with open(self.d + "/calls") as f:
+                return [json.loads(x) for x in f]
+        except FileNotFoundError:
+            return []
+
+    def ids(self, tab):
+        return [c["id"][0] for c in self.deck.view()[tab]]
+
+    def test_cards_and_the_reply_printed_on_them(self):
+        v = self.deck.view()
+        self.assertEqual(sorted(c["id"][0] for c in v["ask"]), ["a", "b"])
+        self.assertEqual(self.ids("done"), ["c"])
+        self.assertEqual({c["id"][0]: c["reply"] for c in v["ask"]}["a"], "yes push")
+
+    def test_quick_reply_never_says_yes_to_an_open_question(self):
+        def q(needs, state="blocked"):
+            return swipe.quick_reply({"suggested": "", "needs": needs, "state": state})
+        self.assertEqual(q("Want me to push?"), "Yes, go ahead.")
+        self.assertEqual(q("send me the log lines"), "")
+        self.assertIn("Carry on", q("API Error: overloaded"))
+        self.assertEqual(q("API Error: can't help with this. Start a new session to continue."), "")
+
+    def test_an_open_question_with_a_question_mark(self):
+        for needs in ("which drive?", "What should it be called?", "Should I use A or B?"):
+            self.assertEqual(swipe.quick_reply({"suggested": "", "needs": needs, "state": "blocked"}), "", needs)
+
+    def test_send_wakes_the_stopped_chat_once(self):
+        self.deck.send("a" * 8, "yes push")
+        self.assertNotIn("a", self.ids("ask"))
+        with self.assertRaises(swipe.cs.SessionError):
+            self.deck.send("a" * 8, "again")
+        self.deck.deliver_due()
+        self.deck.deliver_due()
+        self.assertEqual(self.calls(), [["--bg", "--resume", IDS["a"], "--", "yes push"]])
+        self.assertNotIn("a", self.ids("ask"))   # not back while it wakes, whatever its state file says
+        self.job("a", "2026-12-24T01:00:00Z", needs="And now?")
+        self.assertNotIn("a", self.ids("ask"))
+        self.deck.s["hidden"]["a" * 8]["sent"] -= 60
+        self.assertIn("a", self.ids("ask"))
+
+    def test_undo(self):
+        self.deck.undo = 60
+        mid = self.deck.send("a" * 8, "yes")
+        self.deck.deliver_due()
+        self.assertEqual(self.calls(), [])
+        self.assertTrue(self.deck.cancel(mid))
+        self.assertFalse(self.deck.cancel(mid))
+        self.assertIn("a", self.ids("ask"))
+
+    def test_an_idle_chat_is_stopped_then_woken(self):
+        self.deck.send("b" * 8, "the big one")
+        self.deck.deliver_due()
+        self.assertEqual([c[0] for c in self.calls()], ["stop", "--bg"])
+
+    def test_a_chat_with_work_going_waits_until_it_is_free(self):
+        self.job("b", needs="which?", inFlight={"tasks": 2, "queued": 0})
+        self.deck.send("b" * 8, "the big one")
+        self.deck.deliver_due()
+        self.assertEqual(self.calls(), [])
+        self.deck = swipe.Deck(undo=0)   # and outlives a restart
+        self.assertTrue(self.deck.view()["work"][0]["queued"]["due"])
+        self.job("b", needs="which?", inFlight={"tasks": 0, "queued": 0})
+        self.deck.deliver_due()
+        self.assertEqual([c[0] for c in self.calls()], ["stop", "--bg"])
+
+    def test_unknown_background_work_counts_as_busy(self):
+        self.job("b", needs="which?")
+        self.deck.send("b" * 8, "x")
+        self.deck.deliver_due()
+        self.assertEqual(self.calls(), [])
+
+    def test_a_failed_send_brings_the_card_back_saying_so(self):
+        self.deck.send("a" * 8, "yes")
+        self.agents([])
+        self.deck.deliver_due()
+        self.agents([self.row("a", "blocked")])
+        c = self.deck.view()["ask"][0]
+        self.assertEqual(c["failed"]["text"], "yes")
+
+    def test_killed_mid_send_is_not_sent_again(self):
+        self.deck.send("a" * 8, "yes")
+        self.deck.s["outbox"][0]["sending"] = True
+        self.deck._save()
+        self.deck = swipe.Deck(undo=0)
+        self.deck.deliver_due()
+        self.assertEqual(self.calls(), [])
+        self.assertIn("may have arrived", self.deck.view()["ask"][-1]["failed"]["why"] if
+                      self.deck.view()["ask"][-1]["failed"] else self.deck.view()["ask"][0]["failed"]["why"])
+
+    def test_clear_and_later_until_the_chat_does_something_new(self):
+        self.deck.hide("a" * 8, "2026-12-24T00:00:00Z", later=False)
+        self.assertNotIn("a", self.ids("ask"))
+        self.job("a", "2026-12-24T01:00:00Z", needs="And now?")
+        self.assertIn("a", self.ids("ask"))
+        self.deck.hide("a" * 8, "2026-12-24T01:00:00Z", later=True)
+        self.assertNotIn("a", self.ids("ask"))
+        self.deck.s["hidden"]["a" * 8]["until"] = time.time() - 1
+        self.assertIn("a", self.ids("ask"))
+
+    def http(self):
+        cls = type("H", (swipe.Handler,), {"deck": self.deck, "key": swipe.key(), "names": {"127.0.0.1"}})
+        s = http.server.ThreadingHTTPServer(("127.0.0.1", 0), cls)
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+        self.addCleanup(s.server_close)
+        self.addCleanup(s.shutdown)
+        me = f"127.0.0.1:{s.server_port}"
+
+        def ask(method, path, body=None, **headers):
+            c = http.client.HTTPConnection(me, timeout=10)
+            h = {"Host": me, "Origin": "http://" + me, **headers}
+            c.request(method, path, json.dumps(body) if body is not None else None, h)
+            r = c.getresponse()
+            return r.status, r.read(), r.headers
+        return ask
+
+    def test_who_gets_in(self):
+        ask = self.http()
+        send = {"chat": "a" * 8, "text": "x"}
+        self.assertEqual(ask("GET", "/api/deck")[0], 401)
+        self.assertEqual(ask("POST", "/api/send", send)[0], 401)
+        self.assertEqual(ask("GET", "/api/deck", Cookie="powos_swipe=nope")[0], 401)
+        self.assertEqual(ask("POST", "/api/login", {"key": "nope"})[0], 401)
+        code, _, h = ask("POST", "/api/login", {"key": swipe.key()})
+        cookie = h["Set-Cookie"].split(";")[0]
+        self.assertEqual(code, 200)
+        self.assertIn("HttpOnly", h["Set-Cookie"])
+        self.assertEqual(ask("GET", "/api/deck", Cookie=cookie)[0], 200)
+        self.assertEqual(ask("GET", "/api/deck", Cookie=cookie, Host="evil.example:1")[0], 403)
+        self.assertEqual(ask("POST", "/api/send", send, Cookie=cookie, Origin="http://evil.example")[0], 403)
+        self.assertEqual(self.deck.s["outbox"], [])
+        self.assertEqual(ask("POST", "/api/send", send, Cookie=cookie)[0], 200)
+        self.assertEqual(os.stat(self.d + "/conf/powos/swipe-key").st_mode & 0o777, 0o600)
+        page = ask("GET", "/")
+        self.assertNotIn(swipe.key().encode(), page[1])
+        self.assertNotIn(b"__NONCE__", page[1])
+
+    def test_never_on_every_address(self):
+        r = subprocess.run([sys.executable, os.path.join(REPO, "lib/ai/comms/comms-mcp.py"), "swipe", "--bind",
+                            "0.0.0.0"], capture_output=True, text=True, timeout=20)
+        self.assertEqual(r.returncode, 2)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

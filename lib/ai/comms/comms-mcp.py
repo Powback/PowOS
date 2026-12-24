@@ -1215,6 +1215,9 @@ def run_cli(argv):
         AGENT_ID = "user"  # a human at the CLI acts as 'user' unless overridden
     if argv[0] in ("sessions", "session", "tell"):
         return claude_sessions.cli(argv)
+    if argv[0] == "swipe":
+        import swipe
+        return swipe.cli(argv[1:])
     import argparse
     p = argparse.ArgumentParser(prog="powos comms",
                                 description="PowOS inter-agent mailbox.")

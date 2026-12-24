@@ -30,6 +30,7 @@ import re
 import shlex
 import subprocess
 import sys
+import time
 
 HOSTS_FILE = "~/.config/powos/claude-hosts"
 UUID = re.compile(r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
@@ -174,6 +175,14 @@ def _live():
     return out
 
 
+def _idle(a, job):
+    """A background chat between turns with nothing of its own still going (shells, subagents, queued turns): the only
+    running kind that can be restarted without losing work. Anything unknown counts as busy."""
+    fly = job.get("inFlight")
+    return (a.get("kind") == "background" and a.get("status") == "idle" and isinstance(fly, dict)
+            and not fly.get("tasks") and not fly.get("queued"))
+
+
 def _job_row(a, live, paths):
     sid = a.get("sessionId") or ""
     job = _json(os.path.join(_home(), "jobs", str(a.get("id") or sid[:8]), "state.json"))
@@ -187,7 +196,7 @@ def _job_row(a, live, paths):
         "suggested": str(job.get("suggestedReply") or ""), "detail": str(detail),
         "cwd": a.get("cwd") or "", "origin": job.get("originCwd") or "",
         "updated": job.get("updatedAt") or _iso(a.get("startedAt")), "transcript": paths.get(sid, ""),
-        "lost": _lost(paths.get(sid, "")),
+        "lost": _lost(paths.get(sid, "")), "idle": _idle(a, job),
     }
 
 
@@ -215,7 +224,8 @@ def local_sessions():
             continue
         rows.append({"id": sid[:8], "session": sid, "name": title, "state": "chat", "running": sid in live,
                      "status": (live.get(sid) or {}).get("status") or "", "needs": "", "suggested": "", "detail": "",
-                     "cwd": cwd, "origin": "", "updated": at, "transcript": path, "lost": False})
+                     "cwd": cwd, "origin": "", "updated": at, "transcript": path, "lost": False,
+                     "idle": False})
     rows.sort(key=lambda x: x["updated"], reverse=True)
     rows.sort(key=lambda x: 0 if x["state"] in ("blocked", "failed") else 1 if x["running"] else 2)
     return rows
@@ -262,10 +272,25 @@ def _resume_dir(row):
     raise SessionError(f"{row['id']} ({row['name']}) can't be woken: its folder is gone ({row['cwd'] or 'unknown'})")
 
 
-def local_tell(ref, message, sender=""):
+def _stop_idle(row):
+    """Ends an idle chat's process so it can be resumed with the message (its conversation is kept)."""
+    _claude("stop", row["id"])
+    for _ in range(40):
+        now = find(local_sessions(), row["session"])
+        if not now["running"]:
+            return now
+        time.sleep(0.25)
+    raise SessionError(f"{row['id']} didn't stop, nothing was sent")
+
+
+def local_tell(ref, message, sender="", restart=False):
+    """[restart]: an idle chat (see _idle) is stopped and woken with the message. For the user's own answers; an agent
+    has SendMessage, whose permission checks this would go around."""
     if not message.strip():
         raise SessionError("refusing an empty message")
     row = find(local_sessions(), ref)
+    if row["running"] and row["idle"] and restart and not sender and not row["lost"]:
+        row = _stop_idle(row)
     if row["running"]:
         raise SessionError(
             f"{row['id']} is still running ({row['status'] or 'live'}), nothing was sent: resuming it would start a "
@@ -347,11 +372,11 @@ def read(ref, turns=6):
     return _remote(host, "read", str(int(turns)), rest) if host else local_read(rest, turns)
 
 
-def tell(ref, message, sender=""):
+def tell(ref, message, sender="", restart=False):
     host, rest = _split(ref)
     if not host:
-        return local_tell(rest, message, sender)
-    d = _remote(host, "tell", sender or "-", rest, message, timeout=120)
+        return local_tell(rest, message, sender, restart)
+    d = _remote(host, "tell", sender or "-", rest, message, "restart" if restart else "", timeout=120)
     return dict(d, id=f"{host}/{d['id']}")
 
 
@@ -418,6 +443,8 @@ def cli(argv):
     s = sub.add_parser("tell", help="Wake a stopped one with a message.")
     s.add_argument("ref")
     s.add_argument("message", nargs="+", help="The message; - reads it from stdin.")
+    s.add_argument("--restart", action="store_true",
+                   help="Also a running one that is idle with nothing going: stopped, then woken with the message.")
     a = p.parse_args(argv)
     role = os.environ.get("COMMS_AGENT_ID", "").strip()
     try:
@@ -430,7 +457,7 @@ def cli(argv):
             print(json.dumps(d, ensure_ascii=False) if a.json else fmt_read(d))
         else:
             text = sys.stdin.read() if a.message == ["-"] else " ".join(a.message)
-            print(fmt_tell(tell(a.ref, text, "" if role == "user" else role)))
+            print(fmt_tell(tell(a.ref, text, "" if role == "user" else role, a.restart)))
     except SessionError as e:
         print(f"powos comms {a.cmd}: {e}", file=sys.stderr)
         return 1
@@ -445,7 +472,7 @@ def _serve_remote(argv):
         elif argv[0] == "read":
             ok = local_read(argv[2], int(argv[1]))
         else:
-            ok = local_tell(argv[2], argv[3], "" if argv[1] == "-" else argv[1])
+            ok = local_tell(argv[2], argv[3], "" if argv[1] == "-" else argv[1], argv[4:] == ["restart"])
         print(json.dumps({"ok": ok}))
     except SessionError as e:
         print(json.dumps({"error": str(e)}))
