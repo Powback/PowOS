@@ -41,9 +41,13 @@ Volume=%t/podman/podman.sock:/var/run/docker.sock:z
 Network=traefik
 
 # Traefik CLI args
+# providers.docker.network: a compose service is on its own network AND traefik.
+# Without this, Traefik picks one of its addresses arbitrarily and requests hang
+# (504) whenever it picks the network it is not on.
 Exec=--providers.docker=true \
      --providers.docker.exposedbydefault=false \
      --providers.docker.endpoint=unix:///var/run/docker.sock \
+     --providers.docker.network=traefik \
      --entrypoints.web.address=:80 \
      --log.level=INFO \
      --accesslog=true
