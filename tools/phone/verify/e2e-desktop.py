@@ -121,6 +121,8 @@ class Parts:
         if v != "visible":
             j.fail(f"no dock to tap for {name}: home's page isn't on screen ({v})")
             return False
+        # A long dock scrolls: a cell half out at its top was tapped in the strip above it (round 311, Calculator).
+        j.ev(f"(e=>{{e?.scrollIntoView({{block:'nearest',inline:'nearest'}});return 1}})({dockel(prefix)})")
         p = j.pt(dockel(prefix))
         if not isinstance(p, tuple):
             j.fail(f"no dock cell for {name} ({p})")
