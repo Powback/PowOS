@@ -11,9 +11,9 @@
 #   1. The LEFT expanding spacer eats half the panel → a huge empty gap on
 #      the left, wasting the space the task manager needs.
 #   2. The task manager shows no running programs: partly it is squeezed
-#      between the two expanding spacers, but the real killer is that
-#      powos-panel-multimon sets showOnlyCurrentScreen=true on every
-#      taskbar — so the panel the user is viewing on the phone lists only
+#      between the two expanding spacers, but the real killer is
+#      showOnlyCurrentScreen — on the taskbars powos-panel-multimon creates
+#      it is on, so the panel the user is viewing on the phone lists only
 #      windows physically on THAT output, while their apps live on another.
 #   3. Every system-tray icon stays inline and overflows the right end.
 #
@@ -28,9 +28,10 @@
 #     hidden popup (KDE has no automatic width overflow — we curate it),
 #     keeping only volume / network / battery / notifications inline.
 #   - WIDE (width >= THRESHOLD): restore the centered layout (left spacer
-#     expanding again), restore the per-screen task filter, and clear the
-#     tray overrides WE set. All reverts are marker-gated, so a user who
-#     hand-customized these applets is never clobbered.
+#     expanding again), put the per-screen task filter back to the value the
+#     taskbar had before we touched it, and clear the tray overrides WE set.
+#     All reverts are marker-gated, so a user who hand-customized these
+#     applets is never clobbered.
 #
 # Everything is applied live through plasmashell's scripting API
 # (writeConfig + reloadConfig) — no plasmashell restart, no flicker. Every
@@ -113,26 +114,37 @@ for (var i in panels()) {
     if (w && w.type == "org.kde.plasma.icontasks") { taskIdx = k; taskWidget = w; break; }
   }
 
-  // (2) Task manager: powos-panel-multimon sets showOnlyCurrentScreen=true so
-  // each monitor lists only its own windows. On a narrow / streamed portrait
-  // output the user is looking at ONE taskbar while apps live on the other
-  // screen, so that filter leaves the taskbar empty. Show ALL windows when
-  // narrow; restore the per-screen filter (marker-gated) when wide.
+  // (2) Task manager: on the taskbars powos-panel-multimon creates,
+  // showOnlyCurrentScreen is on so each monitor lists only its own windows. On a
+  // narrow / streamed portrait output the user is looking at ONE taskbar while
+  // apps live on the other screen, so that filter leaves the taskbar empty. Show
+  // ALL windows when narrow; when wide, put back the value this taskbar had
+  // BEFORE we claimed it (remembered in powosResponsivePrev at claim time).
+  // Writing a flat true there was a one-way door: a taskbar whose filter the user
+  // had off came back from one narrow spell with it on, for good.
   if (taskWidget) {
     taskWidget.currentConfigGroup = ["General"];
     var mineT = isTrue(taskWidget.readConfig("powosResponsive"));
+    var curT = isTrue(taskWidget.readConfig("showOnlyCurrentScreen"));
     if (narrow) {
-      if (isTrue(taskWidget.readConfig("showOnlyCurrentScreen")) || !mineT) {
+      if (curT || !mineT) {
+        // Claim it, remembering what we found; re-entry must not overwrite that.
+        if (!mineT) taskWidget.writeConfig("powosResponsivePrev", curT);
         taskWidget.writeConfig("showOnlyCurrentScreen", false);
         taskWidget.writeConfig("powosResponsive", true);
         taskWidget.reloadConfig();
         changed.push("panel" + p.id + " tasks.showOnlyCurrentScreen=false");
       }
     } else if (mineT) {
-      taskWidget.writeConfig("showOnlyCurrentScreen", true);
+      var prev = taskWidget.readConfig("powosResponsivePrev");
+      // Claimed by a build that did not record it: ours iff multimon made it.
+      var want = (prev === "" || prev === undefined || prev === null)
+        ? isTrue(taskWidget.readConfig("powosMultimon"))
+        : isTrue(prev);
+      taskWidget.writeConfig("showOnlyCurrentScreen", want);
       taskWidget.writeConfig("powosResponsive", false);
       taskWidget.reloadConfig();
-      changed.push("panel" + p.id + " tasks.showOnlyCurrentScreen=true");
+      changed.push("panel" + p.id + " tasks.showOnlyCurrentScreen=" + want);
     }
   }
   var leftSpacer = null, rightSpacer = null;

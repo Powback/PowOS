@@ -5,9 +5,9 @@
 # screen and it has no taskbar at all. This runs at each KDE login and, for
 # every screen it has never processed before, adds a full panel (centered
 # layout matching powos-panel-center: [spacer] kickoff · pager · tasks
-# [spacer] tray · clock · show-desktop). Whenever it creates a panel it also
-# sets "show only tasks from the current screen" on ALL icon task managers,
-# so each taskbar shows the windows on its own monitor.
+# [spacer] tray · clock · show-desktop). The task manager it puts in such a
+# panel gets "show only tasks from the current screen", so that monitor's
+# taskbar shows the windows on that monitor.
 #
 # STRICTLY CONSERVATIVE about PANELS, same philosophy as powos-panel-center:
 # - A screen is processed ONCE (per-user, per-screen marker). If the user
@@ -18,13 +18,21 @@
 #   update reboot) gets the newer of the two moved back - every login, since
 #   that is a move, never a re-creation.
 #
-# But showOnlyCurrentScreen IS re-asserted on every icon task manager at EVERY
-# login (not only when a new panel is created). Plasma config rewrites and shell
-# restarts can silently flip it back to false on a secondary screen, and then
-# that monitor's taskbar shows the primary screen's windows. Re-asserting each
-# login makes the per-screen filter self-healing instead of a one-shot that
-# quietly regresses. (Panels themselves are still never re-created — only this
-# one boolean is kept true, which is always what a per-monitor taskbar wants.)
+# showOnlyCurrentScreen IS re-asserted at EVERY login, but ONLY on the task
+# managers in panels WE created (marker powosMultimon on the widget). Plasma
+# config rewrites and shell restarts can silently flip it back to false on a
+# secondary screen, and then that monitor's taskbar shows the primary screen's
+# windows; re-asserting each login makes OUR per-screen filter self-healing
+# instead of a one-shot that quietly regresses. (Panels themselves are still
+# never re-created — only this one boolean is kept true on our own taskbars.)
+#
+# A taskbar we did NOT create — the primary screen's own, or one the user
+# added — is never written to. We used to force the filter onto every icon task
+# manager in the shell at every login, which overwrote the user's own choice:
+# turn "show only tasks from the current screen" off in the taskbar settings and
+# the next login turned it back on. On a wide primary screen that filter is also
+# the setting most likely to be wrong: it is what makes a taskbar look empty when
+# it stops matching, and the user never asked for it there.
 #
 # Unlike the reordering dance in powos-panel-center, this needs no
 # plasmashell restart: addWidget() appends in call order, so building the
@@ -60,6 +68,8 @@ done
 
 script_body='
 var seen = [], created = [];
+// readConfig gives a bool or the string "true" depending on how it was written.
+function isTrue(v){ return v === true || v === "true"; }
 function panelsOn(s) {
     var on = [], all = panels();
     for (var i = 0; i < all.length; i++) if (all[i].screen == s) on.push(all[i]);
@@ -97,7 +107,13 @@ for (var s = 0; s < screenCount; s++) {
     s1.currentConfigGroup = ["General"]; s1.writeConfig("expanding", true);
     p.addWidget("org.kde.plasma.kickoff");
     p.addWidget("org.kde.plasma.pager");
-    p.addWidget("org.kde.plasma.icontasks");
+    // Ours, so it carries the per-screen filter and the marker that lets the
+    // re-assert pass below recognise it later.
+    var tasks = p.addWidget("org.kde.plasma.icontasks");
+    tasks.currentConfigGroup = ["General"];
+    tasks.writeConfig("showOnlyCurrentScreen", true);
+    tasks.writeConfig("powosMultimon", true);
+    tasks.reloadConfig();
     var s2 = p.addWidget("org.kde.plasma.panelspacer");
     s2.currentConfigGroup = ["General"]; s2.writeConfig("expanding", true);
     p.addWidget("org.kde.plasma.marginsseparator");
@@ -106,16 +122,22 @@ for (var s = 0; s < screenCount; s++) {
     p.addWidget("org.kde.plasma.showdesktop");
     created.push(s);
 }
-// Every login: re-assert per-screen task filtering on every icon task manager,
-// whether or not a panel was just created. Heals a secondary taskbar whose
-// showOnlyCurrentScreen got flipped back to false by a config rewrite.
+// Every login: re-assert per-screen task filtering on the task managers WE
+// created, whether or not a panel was just created. Heals one of our secondary
+// taskbars whose showOnlyCurrentScreen got flipped back to false by a config
+// rewrite. Never touches a taskbar without our marker — there the filter belongs
+// to whoever set it, which is not us.
 for (var i in panels()) {
     panels()[i].widgets().forEach(function(w) {
-        if (w.type == "org.kde.plasma.icontasks") {
-            w.currentConfigGroup = ["General"];
-            w.writeConfig("showOnlyCurrentScreen", true);
-            w.reloadConfig();
-        }
+        if (w.type != "org.kde.plasma.icontasks") return;
+        w.currentConfigGroup = ["General"];
+        if (!isTrue(w.readConfig("powosMultimon"))) return;
+        // While the screen is narrow, powos-panel-responsive deliberately holds
+        // this false so a streamed phone taskbar lists every window: its claim wins.
+        if (isTrue(w.readConfig("powosResponsive"))) return;
+        if (isTrue(w.readConfig("showOnlyCurrentScreen"))) return;
+        w.writeConfig("showOnlyCurrentScreen", true);
+        w.reloadConfig();
     });
 }
 print("SEEN:" + seen.join(";"));
