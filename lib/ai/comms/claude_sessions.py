@@ -192,15 +192,53 @@ def _live():
     return out
 
 
+def _asks_permission(a):
+    return a.get("status") == "waiting" and "permission" in str(a.get("waitingFor"))
+
+
+def _ask_dir():
+    return os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "powos", "swipe-asks")
+
+
+def _asks():
+    """The permission requests swipe-ask.py holds open, by session: the oldest of each."""
+    out = {}
+    for p in glob.glob(os.path.join(_ask_dir(), "*.json")):
+        d = _json(p)
+        if d.get("session") and d.get("id") and _alive(d.get("pid")) and not os.path.exists(p[:-5] + ".answer"):
+            if d["session"] not in out or d.get("at", 0) < out[d["session"]].get("at", 0):
+                out[d["session"]] = d
+    return {s: {"id": d["id"], "tool": str(d.get("tool")), "input": d.get("input") or {}} for s, d in out.items()}
+
+
+def local_answer(ref, ask, yes, reason=""):
+    """Answers exactly the request [ask] of this chat, for the user: allow, or deny with a reason the chat reads."""
+    row = find(local_sessions(), ref)
+    if not row["ask"] or row["ask"]["id"] != ask:
+        raise SessionError("that request is no longer open, nothing was answered")
+    path = os.path.join(_ask_dir(), ask + ".answer")
+    with os.fdopen(os.open(path + ".tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+        json.dump({"answer": "allow" if yes else "deny", "reason": reason}, f)
+    os.replace(path + ".tmp", path)
+    for _ in range(30):   # the hook removes both files once it has read the answer
+        if not os.path.exists(path):
+            return {"id": row["id"]}
+        time.sleep(0.1)
+    os.remove(path)
+    raise SessionError("the request was gone before the answer reached it")
+
+
 def _idle(a, job):
-    """A background chat between turns with nothing of its own still going (shells, subagents, queued turns): the only
-    running kind that can be restarted without losing work. Anything unknown counts as busy."""
+    """A background chat between turns, or held at a prompt, with nothing of its own still going (shells,
+    subagents, queued turns): the only running kind that can be restarted without losing work. Anything unknown counts
+    as busy."""
     fly = job.get("inFlight")
-    return (a.get("kind") == "background" and a.get("status") == "idle" and isinstance(fly, dict)
+    return (a.get("kind") == "background" and a.get("status") in ("idle", "waiting")
+            and isinstance(fly, dict)
             and not fly.get("tasks") and not fly.get("queued"))
 
 
-def _job_row(a, live, paths):
+def _job_row(a, live, paths, asks):
     sid = a.get("sessionId") or ""
     job = _json(os.path.join(_home(), "jobs", str(a.get("id") or sid[:8]), "state.json"))
     state = a.get("state") or job.get("state") or a.get("status") or "unknown"
@@ -213,7 +251,8 @@ def _job_row(a, live, paths):
         "suggested": str(job.get("suggestedReply") or ""), "detail": str(detail),
         "cwd": a.get("cwd") or "", "origin": job.get("originCwd") or "",
         "updated": job.get("updatedAt") or _iso(a.get("startedAt")), "transcript": paths.get(sid, ""),
-        "lost": _lost(paths.get(sid, "")), "idle": _idle(a, job),
+        "lost": _lost(paths.get(sid, "")), "idle": _idle(a, job), "permission": _asks_permission(a) or sid in asks,
+        "ask": asks.get(sid),
         "question": _open_question(paths.get(sid, "")) if state == "done" else "",
     }
 
@@ -226,8 +265,8 @@ def local_sessions():
         assert isinstance(agents, list)
     except (ValueError, AssertionError):
         raise SessionError("claude agents --json failed: " + ((r.stderr or r.stdout).strip()[:300] or "no output"))
-    live, paths = _live(), _transcripts()
-    rows = [_job_row(a, live, paths) for a in agents if isinstance(a, dict)]
+    live, paths, asks = _live(), _transcripts(), _asks()
+    rows = [_job_row(a, live, paths, asks) for a in agents if isinstance(a, dict)]
     # A job that moved to a new session keeps its id: its old transcript is the same chat, not a second one.
     known = {x["session"] for x in rows} | {x["id"] for x in rows}
     for sid, path in paths.items():
@@ -243,7 +282,7 @@ def local_sessions():
         rows.append({"id": sid[:8], "session": sid, "name": title, "state": "chat", "running": sid in live,
                      "status": (live.get(sid) or {}).get("status") or "", "needs": "", "suggested": "", "detail": "",
                      "cwd": cwd, "origin": "", "updated": at, "transcript": path, "lost": False,
-                     "idle": False, "question": ""})
+                     "idle": False, "permission": sid in asks, "ask": asks.get(sid), "question": ""})
     rows.sort(key=lambda x: x["updated"], reverse=True)
     rows.sort(key=lambda x: 0 if x["state"] in ("blocked", "failed") else 1 if x["running"] else 2)
     return rows
@@ -290,15 +329,20 @@ def _resume_dir(row):
     raise SessionError(f"{row['id']} ({row['name']}) can't be woken: its folder is gone ({row['cwd'] or 'unknown'})")
 
 
-def _stop_idle(row):
-    """Ends an idle chat's process so it can be resumed with the message (its conversation is kept)."""
+def local_stop(ref):
+    """Ends a chat's process and whatever it has going; the conversation is kept and can be woken again."""
+    row = find(local_sessions(), ref)
+    return _stop(row) if row["running"] else row
+
+
+def _stop(row):
     _claude("stop", row["id"])
     for _ in range(40):
         now = find(local_sessions(), row["session"])
         if not now["running"]:
             return now
         time.sleep(0.25)
-    raise SessionError(f"{row['id']} didn't stop, nothing was sent")
+    raise SessionError(f"{row['id']} didn't stop")
 
 
 def local_tell(ref, message, sender="", restart=False):
@@ -308,7 +352,7 @@ def local_tell(ref, message, sender="", restart=False):
         raise SessionError("refusing an empty message")
     row = find(local_sessions(), ref)
     if row["running"] and row["idle"] and restart and not sender and not row["lost"]:
-        row = _stop_idle(row)
+        row = _stop(row)
     if row["running"]:
         raise SessionError(
             f"{row['id']} is still running ({row['status'] or 'live'}), nothing was sent: resuming it would start a "
@@ -388,6 +432,18 @@ def all_sessions():
 def read(ref, turns=6):
     host, rest = _split(ref)
     return _remote(host, "read", str(int(turns)), rest) if host else local_read(rest, turns)
+
+
+def stop(ref):
+    host, rest = _split(ref)
+    return _remote(host, "stop", rest) if host else local_stop(rest)
+
+
+def answer(ref, ask, yes, reason=""):
+    host, rest = _split(ref)
+    if host:
+        return _remote(host, "answer", rest, ask, "allow" if yes else "deny", reason)
+    return local_answer(rest, ask, yes, reason)
 
 
 def tell(ref, message, sender="", restart=False):
@@ -489,6 +545,10 @@ def _serve_remote(argv):
             ok = local_sessions()
         elif argv[0] == "read":
             ok = local_read(argv[2], int(argv[1]))
+        elif argv[0] == "stop":
+            ok = local_stop(argv[1])
+        elif argv[0] == "answer":
+            ok = local_answer(argv[1], argv[2], argv[3] == "allow", argv[4])
         else:
             ok = local_tell(argv[2], argv[3], "" if argv[1] == "-" else argv[1], argv[4:] == ["restart"])
         print(json.dumps({"ok": ok}))

@@ -97,8 +97,11 @@ Your Claude chats (the ones `claude agents` shows and older ones), running or st
   powos comms swipe [--bind IP]... [--port N] [--open NET] [--notify CMD] | --link
                                      The card deck for all of that, for a phone (default: this machine
                                      only; bind a WireGuard address, it's plain HTTP). --open: devices in
-                                     that network need no key. --notify: run CMD <title> <text> when a chat gets stuck. --link: the link that opens it. Right sends the reply on the card, left clears it, up is later,
-                                     down writes your own.
+                                     that network need no key. --notify: run CMD <title> <text> when a
+                                     chat gets stuck. --link: the link that opens it. Right continues with
+                                     the reply on the card, left stops the chat (it is kept), up is later,
+                                     down writes your own. With lib/ai/comms/swipe-ask.py as a host's
+                                     PermissionRequest hook, right really allows what a chat asks for.
   Other hosts: one "<name> <ssh target>" per line in ~/.config/powos/claude-hosts (key login);
   their chats are <name>/<id>. The manager has the same as tools: list_sessions, read_session,
   message_session (`powos ai manager`).

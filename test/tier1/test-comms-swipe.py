@@ -14,9 +14,11 @@ import unittest
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, os.path.join(REPO, "lib", "ai", "comms"))
+import claude_sessions as cs  # noqa: E402
 import swipe  # noqa: E402
 import http.server  # noqa: E402
 
+OWN = "Do what you can without me. Where there's a choice, go with what you recommend."
 IDS = {n: f"{n * 8}-0000-4000-8000-000000000001" for n in "abc"}
 STUB = '''#!/usr/bin/env python3
 import json, os, sys
@@ -94,18 +96,17 @@ class Swipe(unittest.TestCase):
         def q(needs, state="blocked"):
             return swipe.quick_reply({"suggested": "", "needs": needs, "state": state})
         self.assertEqual(q("Want me to push?"), "Yes, go ahead.")
-        self.assertEqual(q("send me the log lines"), "")
+        self.assertEqual(q("send me the log lines"), OWN)
         self.assertIn("Carry on", q("API Error: overloaded"))
-        self.assertEqual(q("API Error: can't help with this. Start a new session to continue."), "")
 
     def test_an_open_question_with_a_question_mark(self):
         for needs in ("which drive?", "What should it be called?", "Should I use A or B?"):
-            self.assertEqual(swipe.quick_reply({"suggested": "", "needs": needs, "state": "blocked"}), "", needs)
+            self.assertEqual(swipe.quick_reply({"suggested": "", "needs": needs, "state": "blocked"}), OWN, needs)
 
     def test_a_finished_chat_that_ended_on_a_question_needs_the_user(self):
         folder = "".join(c if c.isalnum() else "-" for c in self.d)
         for text, reply in (("Done.\n\nDo you want me to remove the key?\n\nresult: up", "Yes, go ahead."),
-                            ("Which one do you prefer?", "")):
+                            ("Which one do you prefer?", OWN)):
             time.sleep(0.01)
             self.write(f"cfg/projects/{folder}/{IDS['c']}.jsonl",
                        json.dumps({"type": "assistant", "message": {"content": text}}) + "\n")
@@ -153,6 +154,75 @@ class Swipe(unittest.TestCase):
         self.assertNotIn("a", self.ids("ask"))
         self.deck.s["hidden"]["a" * 8]["sent"] -= 60
         self.assertIn("a", self.ids("ask"))
+
+    def ask(self, sid="b", tool="Bash", **inp):
+        """A real swipe-ask.py, held open as Claude Code holds it."""
+        p = subprocess.Popen([sys.executable, os.path.join(cs.__file__.rsplit("/", 1)[0], "swipe-ask.py")],
+                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True)
+        self.addCleanup(lambda: (p.kill(), p.wait(), p.stdout.close()))
+        p.stdin.write(json.dumps({"session_id": self.row(sid, "blocked")["sessionId"], "tool_name": tool,
+                                  "tool_input": inp}))
+        p.stdin.close()
+        for _ in range(100):
+            if p.poll() is not None or any(x["ask"] for x in cs.local_sessions()):
+                return p
+            time.sleep(0.05)
+        self.fail("no request")
+
+    def test_a_right_swipe_on_a_permission_request_allows_exactly_that_one(self):
+        self.agents([self.row("b", "working", pid=os.getpid(), status="busy")])
+        self.job("b", inFlight={"tasks": 2, "queued": 0})
+        p = self.ask(command="rm -rf build")
+        c = self.deck.view()["ask"][0]
+        self.assertEqual((c["ask"]["tool"], c["ask"]["input"]), ("Bash", {"command": "rm -rf build"}))
+        self.deck.answer(c["id"], c["ask"]["id"], True)
+        self.deck.deliver_due()
+        self.assertEqual(json.loads(p.stdout.read())["hookSpecificOutput"]["decision"], {"behavior": "allow"})
+        self.assertEqual(self.calls(), [])
+        q = self.ask(command="rm -rf /")   # the next one: a new card, and the old yes isn't for it
+        self.assertEqual(self.deck.view()["ask"][0]["ask"]["input"], {"command": "rm -rf /"})
+        self.deck.answer(c["id"], c["ask"]["id"], True)
+        self.deck.deliver_due()
+        self.assertIsNone(q.poll())
+        self.assertIn("no longer open", self.deck.view()["ask"][0]["failed"]["why"])
+        self.deck.answer(c["id"], self.deck.view()["ask"][0]["ask"]["id"], False, "use git clean")
+        self.deck.deliver_due()
+        self.assertEqual(json.loads(q.stdout.read())["hookSpecificOutput"]["decision"],
+                         {"behavior": "deny", "message": "use git clean"})
+
+    def test_the_hook_decides_nothing_by_itself(self):
+        self.agents([self.row("b", "blocked", pid=os.getpid(), status="waiting")])
+        p = self.ask(tool="AskUserQuestion")
+        self.assertEqual((p.wait(5), p.stdout.read()), (0, ""))
+        p = self.ask(command="x")
+        p.terminate()
+        self.assertEqual((p.wait(5), p.stdout.read()), (0, ""))
+        self.assertIsNone(cs.local_sessions()[0]["ask"])
+
+    def test_a_permission_prompt_from_before_the_hook_is_asked_again(self):
+        ask = {"pid": os.getpid(), "status": "waiting", "waitingFor": "permission prompt"}
+        self.agents([self.row("b", "blocked", **ask)])
+        self.job("b", needs="approve Bash: rm -rf build?", inFlight={"tasks": 0, "queued": 0})
+        c = self.deck.view()["ask"][0]
+        self.assertTrue(c["permission"])
+        self.assertEqual(c["reply"], "Try that step again.")
+        self.deck.send(c["id"], c["reply"])
+        self.deck.deliver_due()
+        self.assertEqual([x[0] for x in self.calls()], ["stop", "--bg"])
+
+    def test_stop_ends_it_even_when_busy_and_it_stays_away_until_it_runs_again(self):
+        self.job("b", needs="which?", inFlight={"tasks": 2, "queued": 0})
+        self.deck.stop("b" * 8)
+        self.deck.deliver_due()
+        self.assertEqual(self.calls(), [["stop", "b" * 8]])
+        self.job("b", time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()), needs="which?")   # its last words
+        self.assertNotIn("b", self.ids("ask"))
+        self.agents([self.row("b", "blocked", pid=os.getpid(), status="idle")])
+        self.assertIn("b", self.ids("ask"))
+
+    def test_a_lost_chat_has_no_card(self):
+        self.agents([self.row("a", "blocked"), dict(self.row("a", "blocked"), id="f" * 8, sessionId="f" * 8)])
+        self.assertEqual(self.ids("ask"), ["a"])
 
     def test_undo(self):
         self.deck.undo = 60
@@ -257,6 +327,10 @@ class Swipe(unittest.TestCase):
         ask = self.http(net)
         self.assertEqual(ask("GET", "/api/deck")[0], 200)
         self.assertEqual(ask("POST", "/api/send", {"chat": "a" * 8, "text": "x"}, Origin="http://evil.example")[0], 403)
+        # An agent held at a prompt runs on this very machine: its yes needs the key.
+        yes = {"chat": "b" * 8, "ask": "x", "yes": True}
+        self.assertEqual(ask("POST", "/api/answer", yes)[0], 403)
+        self.assertEqual(ask("POST", "/api/answer", yes, Cookie="powos_swipe=" + swipe.key())[0], 200)
         h = swipe.Handler.__new__(swipe.Handler)
         h.open_to, h.key, h.headers = net, "k", {}
         for peer, ok in (("10.13.13.7", True), ("192.168.50.20", False), ("10.13.14.1", False)):

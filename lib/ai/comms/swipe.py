@@ -7,7 +7,8 @@ restart loses nothing). Clearing and "later" are remembered here per chat and en
 
 Whoever can open this can instruct agents that run commands, so: this machine only unless --bind says otherwise (plain
 HTTP: bind a WireGuard address, not the LAN), a key (~/.config/powos/swipe-key, 0600) exchanged once for a cookie, and
-only same-origin requests to the names it is served under. --open NETWORK: this machine and that network need no key.
+only same-origin requests to the names it is served under. --open NETWORK: this machine and that network need no key. A yes to a permission
+request from this machine still does, or an agent held at one could grant it to itself.
 It goes by the visitor's address, not only by --bind: a LAN device can route to a WireGuard address through this one.
 """
 
@@ -63,20 +64,23 @@ def _new_key(path):
 
 
 def quick_reply(row):
-    """What a right swipe sends, printed on the card; "" when the question can't be answered with a yes."""
+    """What a right swipe sends, printed on the card. Always something: swiping is for not having to type (the user,
+    2026-12-24). A yes only to a yes/no question. A permission request is answered itself (Deck.answer), not with a text."""
+    if row.get("ask"):
+        return "Yes, allow it."
+    if row.get("permission"):   # asked before swipe-ask.py was installed there: asked again, it can be answered
+        return "Try that step again."
     if row["suggested"]:
         return row["suggested"]
     needs = (row["needs"] or row.get("question", "")).strip()
     if row["state"] == "done" and not needs:
         return "Carry on with the next step. If nothing is left to do, just say so."
-    if re.search(r"start a new session", needs, re.I):
-        return ""   # Claude Code won't continue this one as it is
     if re.search(r"API Error|rate limit|spend limit|usage limit|process gone", needs, re.I) or not needs:
         return "Carry on where you stopped."
     last = re.split(r"(?<=[.!?:])\s+", needs)[-1]
     if YES_NO.match(last) and last.endswith("?") and " or " not in last or SAY_OK.search(needs):
         return "Yes, go ahead."
-    return ""
+    return "Do what you can without me. Where there's a choice, go with what you recommend."
 
 
 def project(cwd):
@@ -126,7 +130,7 @@ class Deck:
         before = {}
         while True:
             try:
-                now = {c["id"]: c for c in self.view()["ask"] if not c["lost"]}
+                now = {c["id"]: c for c in self.view()["ask"]}
                 asks = {i: c["needs"] or c["state"] for i, c in now.items()}
                 if told is None:
                     told = dict(asks)
@@ -145,17 +149,21 @@ class Deck:
 
     def _view(self, rows, errors):
         out = {"ask": [], "done": [], "work": [], "errors": errors, "undo": self.undo}
-        waiting = {m["chat"]: m for m in self.s["outbox"]}
+        waiting = {(m["chat"], bool(m.get("ask"))): m for m in self.s["outbox"]}
         for x in rows:
-            if x["state"] == "chat":
-                continue   # a plain old chat: never asked for anything
-            m = waiting.get(x["id"])
-            card = {k: x[k] for k in ("id", "name", "state", "running", "needs", "detail", "updated", "lost")}
-            card.update(project=project(x["cwd"]), host=x["host"], reply="" if x["lost"] else quick_reply(x),
+            ask = x.get("ask")
+            if (x["state"] == "chat" and not ask) or x["lost"]:
+                continue   # a plain old chat never asked for anything; a lost one can't be answered
+            m = waiting.get((x["id"], True)) or (not ask and waiting.get((x["id"], False))) or None
+            card = {k: x[k] for k in ("id", "name", "state", "running", "needs", "detail", "updated")}
+            card.update(project=project(x["cwd"]), host=x["host"], reply=quick_reply(x),
                         failed=self.s["failed"].get(x["id"]),
-                        queued=m and {"id": m["id"], "text": m["text"], "due": m["at"] <= time.time()})
+                        permission=x.get("permission", False), ask=ask,
+                        queued=m and {"id": m["id"], "text": m["text"], "stop": m.get("stop", False), "due": m["at"] <= time.time()})
             card["needs"] = x["needs"] or x.get("question", "")
-            asks = x["state"] in ("blocked", "failed") or bool(card["needs"])
+            if ask:
+                card["updated"] = ask["id"]   # each request is its own card
+            asks = x["state"] in ("blocked", "failed") or bool(card["needs"] or ask)
             busy = x["running"] and not x["idle"]
             if m or (busy and not asks):
                 out["work"].append(card)
@@ -165,8 +173,12 @@ class Deck:
 
     def _shown(self, x):
         h = self.s["hidden"].get(x["id"])
+        if x.get("ask"):
+            return not h or h["updated"] != x["ask"]["id"] or bool(h.get("until") and h["until"] < time.time())
         if h and time.time() - h.get("sent", 0) < WAKING:
             return False
+        if h and h.get("stopped"):
+            return x["running"] or x["updated"] > h["stopped"]
         return not h or h["updated"] != x["updated"] or bool(h.get("until") and h["until"] < time.time())
 
     def hide(self, chat, updated, later):
@@ -181,13 +193,23 @@ class Deck:
             self.s["hidden"].pop(chat, None)
             self._save()
 
-    def send(self, chat, text):
+    def stop(self, chat):
+        return self.send(chat, "Stop", stop=True)
+
+    def answer(self, chat, ask, yes, reason=""):
+        """The user's real answer to the permission request [ask] the card showed, and to no other."""
+        if not ask:
+            raise cs.SessionError("which request?")
+        return self.send(chat, "Yes, allow it" if yes else reason or "No", ask=ask, yes=yes)
+
+    def send(self, chat, text, stop=False, ask="", yes=False):
         if not text.strip():
             raise cs.SessionError("nothing to send")
         with self.lock:
-            if any(m["chat"] == chat for m in self.s["outbox"]):
+            if any(m["chat"] == chat and bool(m.get("ask")) == bool(ask) for m in self.s["outbox"]):
                 raise cs.SessionError("a reply to this chat is already on its way")
-            m = {"id": secrets.token_hex(6), "chat": chat, "text": text, "at": time.time() + self.undo}
+            m = {"id": secrets.token_hex(6), "chat": chat, "text": text, "at": time.time() + self.undo,
+                 "stop": stop, "ask": ask, "yes": yes}
             self.s["outbox"].append(m)
             self.s["failed"].pop(chat, None)
             self._save()
@@ -212,7 +234,7 @@ class Deck:
         rows = {x["id"]: x for x in cs.all_sessions()[0]}
         for m in due:
             x = rows.get(m["chat"])
-            if x and x["running"] and not x["idle"]:
+            if x and x["running"] and not x["idle"] and not m.get("stop") and not m.get("ask"):
                 continue   # busy: once it's free
             self._deliver(m, x)
 
@@ -226,8 +248,11 @@ class Deck:
         try:
             if not x:
                 raise cs.SessionError("this chat isn't there right now (is its machine reachable?)")
-            d = cs.tell(m["chat"], m["text"], restart=True)
-            if d["copy"]:
+            if m.get("ask"):
+                cs.answer(m["chat"], m["ask"], m["yes"], "" if m["yes"] else m["text"])
+            elif m.get("stop"):
+                cs.stop(m["chat"])
+            elif (d := cs.tell(m["chat"], m["text"], restart=True))["copy"]:
                 why = f"The chat was busy after all: a copy of it, {d['id']}, got your reply."
         except cs.SessionError as e:
             why = str(e)
@@ -236,6 +261,12 @@ class Deck:
             if why:
                 self.s["failed"][m["chat"]] = {"text": m["text"], "why": why}
                 self.s["hidden"].pop(m["chat"], None)
+            elif m.get("ask"):
+                self.s["hidden"][m["chat"]] = {"updated": m["ask"], "until": None, "sent": time.time()}
+            elif m.get("stop"):
+                # Its state file still changes as it goes down: gone until it runs again.
+                self.s["hidden"][m["chat"]] = {"updated": "", "until": None, "stopped": time.strftime(
+                    "%Y-%m-%dT%H:%M:%S", time.gmtime(time.time() + 30))}
             else:
                 # Answered: its old question must not come back while it wakes up.
                 self.s["hidden"][m["chat"]] = {"updated": x["updated"], "until": None, "sent": time.time()}
@@ -285,6 +316,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
             peer = ipaddress.ip_address(self.client_address[0])
             if peer.is_loopback or peer in self.open_to:
                 return True
+        return self._has_key()
+
+    def _own_machine(self):
+        """The agents run here too. One held at a permission prompt must not grant it to itself over HTTP, so a yes
+        from this machine needs the key even where the VPN's other devices don't."""
+        return ipaddress.ip_address(self.client_address[0]).is_loopback or self.client_address[0] in self.names
+
+    def _has_key(self):
         try:
             c = http.cookies.SimpleCookie(self.headers.get("Cookie") or "").get(SID)
         except http.cookies.CookieError:
@@ -333,6 +372,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self._login(str(body.get("key") or ""))
         if not self._signed_in():
             return self._reply(401, {"error": "sign in"})
+        if self.path == "/api/answer" and body.get("yes") is True and self._own_machine() and not self._has_key():
+            return self._reply(403, {"error": "To allow things from this PC itself, open the link that powos comms "
+                                              "swipe --link prints, once."})
         try:
             return self._reply(200, self._act(body))
         except cs.SessionError as e:
@@ -349,6 +391,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
         chat = str(b.get("chat") or "")
         if self.path == "/api/send":
             return {"id": self.deck.send(chat, str(b.get("text") or ""))}
+        if self.path == "/api/answer":
+            return {"id": self.deck.answer(chat, str(b.get("ask") or ""), b.get("yes") is True,
+                                           str(b.get("reason") or ""))}
+        if self.path == "/api/stop":
+            return {"id": self.deck.stop(chat)}
         if self.path == "/api/undo":
             return {"ok": self.deck.cancel(str(b.get("id") or ""))}
         if self.path in ("/api/clear", "/api/later"):
@@ -392,7 +439,9 @@ def cli(argv):
     if a.link:
         on = Deck().s.get("served") or {}   # where the running one is
         binds, a.port = list(dict.fromkeys(binds + on.get("binds", []))), on.get("port", a.port)
-        print("\n".join(f"http://{b}:{a.port}/" + ("" if on.get("open") else f"#{key()}") for b in binds))
+        print("\n".join(f"http://{b}:{a.port}/#{key()}" for b in binds))
+        if on.get("open"):
+            print("Other devices in the open network need no key: leave the # part out.", file=sys.stderr)
         return 0
     serve(binds, a.port, a.undo, a.notify, a.open)
     return 0

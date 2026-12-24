@@ -69,6 +69,8 @@ dialog header button{min-width:64px;min-height:44px;font-weight:600;color:var(--
 .rich p,.rich ul{margin-top:8px}.rich ul{padding-left:20px}
 .rich pre{margin-top:8px;padding:10px;border-radius:10px;background:#0005;overflow:auto;font-size:13.5px}
 .rich code{font-family:ui-monospace,monospace;font-size:.88em}
+.what{margin-top:12px;padding:12px;border-radius:12px;background:#0005;font:14px/1.5 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere}
+.why{margin-top:12px;font-size:15px;font-weight:500;opacity:.8}
 .ask code{font-family:ui-monospace,monospace;font-size:.86em}
 #write form{padding:0 16px calc(16px + env(safe-area-inset-bottom));display:grid;gap:12px}
 #asked{max-height:22dvh;overflow:auto;color:var(--dim);font-size:15px;overflow-wrap:anywhere}
@@ -91,10 +93,10 @@ textarea{width:100%;min-height:112px;padding:14px;border-radius:16px;border:2px 
   <div class="empty" id="empty" hidden><h2></h2><p></p></div>
 </main>
 <footer><div id="keys">
-  <button data-d="left"><svg viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></svg>Clear</button>
+  <button data-d="left"><svg viewBox="0 0 24 24"><path d="M20 12H4m7-7-7 7 7 7"/></svg>Stop</button>
   <button data-d="up"><svg viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></svg>Later</button>
   <button data-d="down"><svg viewBox="0 0 24 24"><path d="M12 4v16m-7-7 7 7 7-7"/></svg>Write</button>
-  <button data-d="right"><svg viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></svg>Send</button>
+  <button data-d="right"><svg viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></svg>Continue</button>
 </div></footer>
 <div id="toast" role="status" hidden><p></p><button>Undo</button><i></i></div>
 <dialog id="read"><header><h2></h2><button data-close>Close</button></header><div id="turns"></div></dialog>
@@ -152,29 +154,33 @@ function ago(iso){
 const hue=s=>{let h=7;for(const c of s)h=(h*31+c.charCodeAt(0))%360;return h}
 const cards=t=>deck[t].filter(c=>gone.get(c.id)!==c.updated)
 const question=c=>c.needs||c.detail||(c.state==="failed"?"It stopped unexpectedly.":"No summary. Tap to read the conversation.")
-const verdict={right:c=>c.lost?["Can't send","Its conversation is gone"]:c.reply?["Send",`“${c.reply}”`]:["Write","This one needs your own words"],
-  left:()=>["Clear","Nothing is sent"],up:()=>["Later","Back in 4 hours"],down:c=>c.lost?["Can't send","Its conversation is gone"]:["Write","Your own reply"]}
+const verdict={right:c=>c.ask?["Allow","Just this once"]:["Continue",`“${c.reply}”`],
+  left:c=>["Stop",c.running?"It stops working. The chat is kept":"Nothing is sent. The chat is kept"],up:()=>["Later","Back in 4 hours"],down:()=>["Write","Your own reply"]}
 
 function makeCard(c){
   const e=el("article","card");e.dataset.id=c.id;e.style.setProperty("--hue",hue(c.project))
   const who=el("div","who");who.append(el("h2","",c.name),el("p","",[c.project,c.host,ago(c.updated)].filter(Boolean).join("  ·  ")))
   const q=question(c), ask=el("div","ask"+(q.length>260?" l":q.length>110?" m":""))
-  if(c.failed)ask.append(el("div","bad",`Your last reply didn't arrive: ${c.failed.why}`))
-  if(c.lost)ask.append(el("div","bad","This conversation is no longer on disk, so it can't be answered. Clear it, and start a new chat if you still want this."))
-  ask.append(inline(el("div"),q))
-  if(!c.lost)context(c).then(text=>{
+  if(c.failed)ask.append(el("div","bad",`Your last swipe didn't go through: ${c.failed.why}`))
+  if(c.permission&&!c.ask)ask.append(el("div","bad","It's held at a permission prompt from before this deck could answer them. Continue makes it ask again, and then you can allow it here."))
+  if(c.ask){ask.classList.add("m");ask.append(...request(c.ask))}else ask.append(inline(el("div"),q))
+  context(c).then(text=>{
     if(!text||text.replace(/\s+/g," ").trim()===q.replace(/\s+/g," ").trim())return
     const x=el("div","ctx");x.append(el("b","","What it last said"),rich(text.slice(0,1500)));ask.append(x)
   })
   e.append(who,ask)
-  if(!c.lost){
-    const more=el("button","more","Read the conversation");more.dataset.act="read"
-    const slip=el("button","slip");slip.dataset.act="write"
-    slip.append(el("small","",c.reply?"Swipe right to send. Tap to change":"No quick answer for this one"),el("span","",c.reply||"Write your reply"))
-    e.append(more,slip)
-  }
+  const more=el("button","more","Read the conversation");more.dataset.act="read"
+  const slip=el("button","slip");slip.dataset.act="write"
+  slip.append(el("small","",c.ask?"Swipe right to allow it, just this once":"Swipe right to continue with. Tap to change"),el("span","",c.ask?"Tap to say no and tell it what to do":c.reply))
+  e.append(more,slip)
   e.append(el("div","verdict"))
   return e
+}
+// Everything that is being allowed, in full: this is what a yes says yes to.
+function request({tool,input}){
+  const {description,...rest}=input, only=Object.values(rest)
+  const body=only.length===1&&typeof only[0]==="string"?only[0]:Object.entries(rest).map(([k,v])=>`${k}: ${typeof v==="string"?v:JSON.stringify(v,null,1)}`).join("\n")
+  return [el("div","",`May it use ${tool}?`),...(body?[el("pre","what",body)]:[]),...(description?[el("div","why",`It says: ${description}`)]:[])]
 }
 const said=new Map()           // chat -> [its `updated`, a promise of what Claude last said there]
 function context(c){
@@ -184,6 +190,7 @@ function context(c){
 }
 let shown=""
 function render(force){
+  $('#keys [data-d="right"]').lastChild.data=cards(tab)[0]?.ask?"Allow":"Continue"
   for(const b of $$("nav button")){const t=b.dataset.tab;b.setAttribute("aria-selected",t===tab);b.querySelector("b").textContent=loaded?cards(t).length:""}
   const er=$("#errors");er.hidden=!deck.errors.length;er.textContent=deck.errors.length?"Not shown: "+deck.errors.join("; "):""
   const list=cards(tab), work=tab==="work"
@@ -193,9 +200,10 @@ function render(force){
   if(work){
     $("#work").replaceChildren(...list.map(c=>{
       const li=el("li");li.append(el("h3","",c.name),inline(el("p"),c.detail||c.project))
-      if(c.queued)li.append(el("p","q",`${c.queued.due?"Waiting until it's free":"Sending"}: “${c.queued.text}”`))
+      if(c.queued)li.append(el("p","q",c.queued.stop?"Stopping":`${!c.queued.due?"Sending":c.permission?"Can't get through: it's held at a permission prompt with work still going. Answer that on its computer, or stop it":"Waiting until it's free"}: “${c.queued.text}”`))
       const r=el("button","","Read");r.onclick=()=>openRead(c);li.append(r)
       const w=el("button","",c.queued?"Take back":"Write");w.onclick=()=>c.queued?takeBack(c.queued.id,c):openWrite(c);li.append(w)
+      if(!c.queued){const s=el("button","","Stop");s.onclick=()=>stop(c);li.append(s)}
       return li}))
     return
   }
@@ -203,7 +211,6 @@ function render(force){
   if(sig===shown&&!force)return
   shown=sig
   $("#stack").replaceChildren(...top.map((c,i)=>{const e=makeCard(c);if(i)e.classList.add("under"),e.inert=true;return e}).reverse())
-  $("#keys [data-d=right]").disabled=$("#keys [data-d=down]").disabled=!!top[0]?.lost
 }
 async function load(){
   if(busy||document.hidden)return
@@ -237,15 +244,30 @@ async function send(c,text){
 async function takeBack(id,c,text){
   try{
     const {ok}=await api("/api/undo",{id})
-    if(ok){if(text&&text!==c.reply)drafts.set(c.id,text);back(c);toast("Taken back, nothing was sent")}else toast("Too late, it was already sent")
+    if(ok){if(text&&text!==c.reply)drafts.set(c.id,text);back(c);toast("Taken back")}else toast("Too late, it already went through")
   }catch(e){toast(e.message)}
   load()
+}
+async function answer(c,yes,reason){
+  gone.set(c.id,c.updated);render(true)
+  try{
+    const {id}=await api("/api/answer",{chat:c.id,ask:c.ask.id,yes,reason})
+    drafts.delete(c.id)
+    toast(yes?`Allowing it for ${c.name}`:`Telling ${c.name} no`,()=>takeBack(id,c,reason),Math.max(1,deck.undo-.5))
+  }catch(e){back(c);toast(e.message||"Not sent")}
+}
+async function stop(c){
+  gone.set(c.id,c.updated);render(true)
+  try{
+    const {id}=await api("/api/stop",{chat:c.id})
+    toast(`Stopping ${c.name}`,()=>takeBack(id,c),Math.max(1,deck.undo-.5))
+  }catch(e){back(c);toast(e.message)}
 }
 async function hide(c,how){
   gone.set(c.id,c.updated);render(true)
   try{
     await api("/api/"+how,{chat:c.id,updated:c.updated})
-    toast(how==="later"?"Back in 4 hours":"Cleared, nothing sent",async()=>{back(c);try{await api("/api/show",{chat:c.id})}catch(e){toast(e.message)}},5)
+    toast(how==="later"?"Back in 4 hours":"Stopped. The chat is kept",async()=>{back(c);try{await api("/api/show",{chat:c.id})}catch(e){toast(e.message)}},5)
   }catch(e){back(c);toast(e.message)}
 }
 function openWrite(c,prefill){
@@ -253,7 +275,7 @@ function openWrite(c,prefill){
   $("#asked").textContent=question(c);t.value=drafts.get(c.id)??prefill??"";d.querySelector(".go").disabled=!t.value.trim();d.showModal();t.focus()
 }
 $("#write textarea").oninput=e=>{drafts.set($("#write").card.id,e.target.value);$("#write .go").disabled=!e.target.value.trim()}
-$("#write form").onsubmit=e=>{e.preventDefault();const d=$("#write"),v=d.querySelector("textarea").value.trim();if(v){d.close();send(d.card,v)}}
+$("#write form").onsubmit=e=>{e.preventDefault();const d=$("#write"),v=d.querySelector("textarea").value.trim();if(v){d.close();d.card.ask?answer(d.card,false,v):send(d.card,v)}}
 async function openRead(c){
   const d=$("#read"),t=$("#turns");d.querySelector("h2").textContent=c.name;d.card=c;t.replaceChildren(el("p","","Loading…"));d.showModal()
   try{
@@ -275,13 +297,11 @@ function paint(e,c,d,k){
 }
 function act(d,e=topCard()){
   const c=e&&cards(tab).find(c=>c.id===e.dataset.id);if(!c||busy)return
-  const writes=d==="down"||(d==="right"&&!c.reply)
-  if(c.lost&&(writes||d==="right"))return settle(e)
-  if(writes){settle(e);return openWrite(c,d==="down"?c.reply:"")}
+  if(d==="down"){settle(e);return openWrite(c)}
   busy=true;paint(e,c,d,1);e.classList.remove("settle");void e.offsetWidth;e.classList.add("fly")
   e.style.transform={right:"translateX(130%) rotate(14deg)",left:"translateX(-130%) rotate(-14deg)",up:"translateY(-130%)"}[d]
   navigator.vibrate?.(12)
-  setTimeout(()=>{busy=false;d==="right"?send(c,c.reply):hide(c,d==="up"?"later":"clear")},matchMedia("(prefers-reduced-motion:reduce)").matches?20:250)
+  setTimeout(()=>{busy=false;d==="right"?c.ask?answer(c,true):send(c,c.reply):d==="left"&&c.running?stop(c):hide(c,d==="up"?"later":"clear")},matchMedia("(prefers-reduced-motion:reduce)").matches?20:250)
 }
 for(const b of $$("#keys button"))b.onclick=()=>act(b.dataset.d)
 for(const b of $$("nav button"))b.onclick=()=>{tab=b.dataset.tab;render(true);load()}
@@ -307,12 +327,12 @@ function drop(e,cancelled){
   if(!drag||e.pointerId!==drag.id)return
   const m=where(e),g=drag,fast=m.n/Math.max(1,e.timeStamp-g.t)>.6;drag=null;busy=false
   if(cancelled)return settle(g.card)
-  if(!g.moved){if(g.act==="write")openWrite(g.c,g.c.reply);else if(!g.c.lost)openRead(g.c);return}
+  if(!g.moved){if(g.act==="write")openWrite(g.c,g.c.ask?"":g.c.reply);else openRead(g.c);return}
   m.n>110||(fast&&m.n>50)?act(m.d,g.card):settle(g.card)
 }
 $("#stack").addEventListener("pointerup",e=>drop(e));$("#stack").addEventListener("pointercancel",e=>drop(e,true))
 $("#stack").addEventListener("click",e=>{const a=e.target.closest("[data-act]");if(!a||e.detail)return   // keyboard only: taps are handled above
-  const c=cards(tab).find(c=>c.id===a.closest(".card").dataset.id);if(c)a.dataset.act==="write"?openWrite(c,c.reply):openRead(c)})
+  const c=cards(tab).find(c=>c.id===a.closest(".card").dataset.id);if(c)a.dataset.act==="write"?openWrite(c,c.ask?"":c.reply):openRead(c)})
 
 ;(async()=>{
   render()

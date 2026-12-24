@@ -203,9 +203,9 @@ Key facts an agent should CHECK before starting:
   `list_sessions`, `read_session`, `message_session`): list them with what each needs, read the last turns, wake a
   stopped one with a message (same chat, same memory). A running one takes Claude's own SendMessage. Other hosts:
   `~/.config/powos/claude-hosts` (`<name> <ssh target>` per line, key login, nothing installed there). ✅ local;
-  hosts tested with a stub ssh only. `powos comms swipe`: the same as a card deck for the phone (right sends the reply
-  on the card, left clears, up later, down writes one; 6 s undo; a busy chat gets it once it's free). Key sign-in,
-  this machine only unless `--bind <WireGuard IP>` ✅
+  hosts tested with a stub ssh only. `powos comms swipe`: the same as a card deck for the phone (right continues with
+  the reply on the card, left stops the chat, up later, down writes one; 6 s undo; a busy chat gets it once it's free;
+  on a permission request right really allows it, given the hook `lib/ai/comms/swipe-ask.py`). Key sign-in, this machine only unless `--bind <WireGuard IP>` ✅
 - Mobile mode `powos mobile` — copy OS to RAM so USB can unplug. 🚧 live remount not done; reboot needed.
 - Cloud backup `powos backup {status|push|pull|setup}` — git-based USB state backup. ✅ CLI exists.
 - Sync conflicts `powos sync {status|resolve|--keep-ram|--keep-usb|--merge}` — detection ✅, `--merge` basic ⚠️.
