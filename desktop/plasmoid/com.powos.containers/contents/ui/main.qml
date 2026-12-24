@@ -195,7 +195,7 @@ PlasmoidItem {
                  grouped: false, image: "", status: "", state: "", running: false,
                  scope: "user", run: 0, total: 0, cpu: 0, mem: 0,
                  net_rx: 0, net_tx: 0, blk_r: 0, blk_w: 0, hasStats: false,
-                 isOpen: false, ports: "", labelsJson: "{}", traefikUrl: "",
+                 gpuAccess: "", gpuObserved: "", isOpen: false, ports: "", labelsJson: "{}", traefikUrl: "",
                  activeTab: "logs", logText: "", procJson: "" }
     }
 
@@ -292,6 +292,8 @@ PlasmoidItem {
                     r.net_rx = cs.net_rx; r.net_tx = cs.net_tx
                     r.blk_r = cs.blk_r; r.blk_w = cs.blk_w; r.hasStats = true
                 }
+                r.gpuAccess = ci.gpu_access || "unknown (collector unavailable)"
+                r.gpuObserved = ci.gpu_observed || "unavailable"
                 r.ports = ci.ports || ""
                 r.traefikUrl = root.traefikHost(ci.labels)
                 r.isOpen = !!root.expanded[ci.name]
@@ -594,6 +596,12 @@ PlasmoidItem {
                                            + " · net ↓" + root.fmtBytes(model.net_rx) + " ↑" + root.fmtBytes(model.net_tx))
                                         : (model.status + (model.scope === "system" ? "  · system" : ""))
                                     opacity: 0.6; elide: Text.ElideRight; Layout.fillWidth: true
+                                    font: Kirigami.Theme.smallFont
+                                }
+                                PC3.Label {
+                                    text: "GPU access: " + model.gpuAccess + "\nObserved: " + model.gpuObserved
+                                    textFormat: Text.PlainText
+                                    wrapMode: Text.WrapAnywhere; Layout.fillWidth: true
                                     font: Kirigami.Theme.smallFont
                                 }
                                 TapHandler { onTapped: root.toggleExpand(model.name) }

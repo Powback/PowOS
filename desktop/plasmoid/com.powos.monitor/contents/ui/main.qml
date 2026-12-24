@@ -31,13 +31,11 @@ PlasmoidItem {
     Layout.minimumHeight: Kirigami.Units.gridUnit * 10
 
     property int maxSamples: 100                 // 100 × 3s = 5 min window
-    // GPU
-    property var histUtil: [];  property var histVram: []
-    property real vramTotal: 0
-    property real curUtil: 0;   property real curVram: 0
-    property real curTemp: 0;   property real curPower: 0
-    property var histGpuTemp: []; property var histPower: []
-    property real gpuClk: 0;    property real gpuMemClk: 0     // MHz
+    // GPU histories are keyed by UUID, never discovery order or model name.
+    property var gpus: []
+    property var gpuHistory: ({})
+    readonly property var noGpu: ({uuid: "sysfs", index: "", pci: "", name: "", util: NaN, vram: NaN, total: NaN, temp: NaN, power: NaN, clock: NaN,
+                                   memClock: NaN, hist_util: [], hist_vram: [], hist_temp: [], hist_power: []})
     property string ramInfo: ""                                 // "DDR5 6000 MT/s" from hwinfo cache
     // CPU
     property var histCpu: [];   property var histCpuTempS: []
@@ -77,7 +75,7 @@ PlasmoidItem {
         // GPU: util,vram used,vram total (MiB),temp,power (W),clock,memory clock (MHz) - a field the GPU doesn't report
         // is empty (shown as absent, not 0). NVIDIA (nvidia-smi), else AMD (amdgpu sysfs), else Qualcomm Adreno (kgsl:
         // phones; its memory is the system's, no power reading).
-        "{ nvidia-smi --query-gpu=utilization.gpu,memory.used,memory.total,temperature.gpu,power.draw,clocks.gr,clocks.mem --format=csv,noheader,nounits 2>/dev/null | head -1; " +
+        "{ python3 /usr/lib/powos/desktop_gpu.py 2>/dev/null; " +
         "for d in /sys/class/drm/card[0-9]*/device; do [ -r $d/gpu_busy_percent ] || continue; h=$(ls -d $d/hwmon/hwmon* 2>/dev/null | head -1); " +
         "echo \"$(cat $d/gpu_busy_percent),$(awk '{print int($1/1048576)}' $d/mem_info_vram_used 2>/dev/null),$(awk '{print int($1/1048576)}' $d/mem_info_vram_total 2>/dev/null)," +
         "$(awk '{print int($1/1000)}' $h/temp1_input 2>/dev/null),$(awk '{printf \"%.1f\", $1/1000000}' $h/power1_average 2>/dev/null)," +
@@ -248,19 +246,24 @@ PlasmoidItem {
             }
             prevRxB = n[0]; prevTxB = n[1]; prevNetMs = now
         }
-        var g = L[2].trim()
-        if (g !== "na" && g.indexOf(",") > 0) {
-            var f = g.split(",").map(function(s){ return parseFloat(s.trim()) })
-            if (f.length >= 5 && !isNaN(f[0])) {
-                // Absent fields stay NaN: the rows for them hide (an Adreno has no VRAM of its own, no power reading).
-                curUtil = f[0]; curVram = f[1]; vramTotal = f[2]; curTemp = f[3]; curPower = f[4]
-                if (f.length >= 7) { gpuClk = f[5]; gpuMemClk = f[6] }
-                histUtil = pushHist(histUtil, f[0])
-                if (!isNaN(f[1])) histVram = pushHist(histVram, f[1])
-                if (!isNaN(f[3])) histGpuTemp = pushHist(histGpuTemp, f[3])
-                if (!isNaN(f[4])) histPower = pushHist(histPower, f[4])
-            }
+        var g = L[2].trim(), samples = []
+        if (g.charAt(0) === "[") {
+            try { samples = JSON.parse(g) } catch (e) { samples = [] }
+        } else if (g !== "na" && g.indexOf(",") > 0) {
+            samples = [{uuid: "sysfs", index: "", pci: "", name: "GPU", values: g.split(",").map(function(s) { var n = parseFloat(s); return isNaN(n) ? null : n })}]
         }
+        var nextHistory = {}, nextGpus = []
+        for (var gi = 0; gi < samples.length; gi++) {
+            var gpu = samples[gi], old = gpuHistory[gpu.uuid] || {}, v = gpu.values
+            var entry = {uuid: gpu.uuid, index: gpu.index, pci: gpu.pci, name: gpu.name, values: v}
+            var keys = ["util", "vram", "total", "temp", "power", "clock", "memClock"]
+            for (var k = 0; k < keys.length; k++) {
+                entry[keys[k]] = v[k] === null ? NaN : v[k]
+                entry["hist_" + keys[k]] = v[k] === null ? [] : pushHist(old["hist_" + keys[k]] || [], v[k])
+            }
+            nextHistory[gpu.uuid] = entry; nextGpus.push(entry)
+        }
+        gpuHistory = nextHistory; gpus = nextGpus
         var t = parseFloat(L[3]); if (!isNaN(t) && t > 0) { curCpuTemp = t; histCpuTempS = pushHist(histCpuTempS, t) }
         var fq = parseFloat(L[4]); if (!isNaN(fq)) curFreq = fq
         var ld = parseFloat(L[5]); if (!isNaN(ld)) load1 = ld
@@ -374,24 +377,41 @@ PlasmoidItem {
                 Kirigami.Heading { level: 3; text: "Monitor"; Layout.fillWidth: true }
             }
 
-            GraphHeader {
-                label: "GPU " + root.curUtil.toFixed(0) + "%" + (root.gpuClk > 0 ? " · " + root.gpuClk.toFixed(0) + " MHz" : "")
-                value: (isNaN(root.curTemp) ? "" : root.curTemp.toFixed(0) + "°C")
-                       + (isNaN(root.curPower) ? "" : " · " + root.curPower.toFixed(0) + " W")
+            PC3.Label {
+                visible: root.gpus.length === 0
+                text: "GPU telemetry unavailable"
+                Layout.fillWidth: true
             }
-            Spark { series: root.histUtil; maxValue: 100 }
-            GraphHeader {
-                visible: !isNaN(root.curVram)
-                label: "VRAM " + fmtGiB(root.curVram) + " GiB"
-                value: (root.vramTotal > 0 ? "of " + fmtGiB(root.vramTotal) + " GiB" : "")
-                       + (root.gpuMemClk > 0 ? " · " + root.gpuMemClk.toFixed(0) + " MHz" : "")
+            Repeater {
+                model: root.gpus.length   // the count, so a card's rows stay and only their values change every 3 s
+                delegate: ColumnLayout {
+                    required property int index
+                    readonly property var modelData: root.gpus[index] || root.noGpu
+                    Layout.fillWidth: true
+                    PC3.Label {
+                        visible: modelData.uuid !== "sysfs"
+                        text: "GPU " + modelData.index + " · " + modelData.name + (root.gpus.length > 1 ? " · " + modelData.pci.replace(/^0+:/, "") : "")
+                        elide: Text.ElideMiddle; Layout.fillWidth: true
+                    }
+                    GraphHeader {
+                        label: "GPU " + (isNaN(modelData.util) ? "unavailable" : modelData.util.toFixed(0) + "%")
+                               + (modelData.clock > 0 ? " · " + modelData.clock.toFixed(0) + " MHz" : "")
+                        value: isNaN(modelData.temp) ? "" : modelData.temp.toFixed(0) + "°C"
+                    }
+                    Spark { series: modelData.hist_util; maxValue: 100 }
+                    GraphHeader {
+                        visible: !isNaN(modelData.vram)
+                        label: "VRAM " + fmtGiB(modelData.vram) + " GiB"
+                        value: (modelData.total > 0 ? "of " + fmtGiB(modelData.total) + " GiB" : "")
+                               + (modelData.memClock > 0 ? " · " + modelData.memClock.toFixed(0) + " MHz" : "")
+                    }
+                    Spark { visible: !isNaN(modelData.vram); series: modelData.hist_vram; maxValue: modelData.total > 0 ? modelData.total : 1; lineColor: Kirigami.Theme.positiveTextColor }
+                    GraphHeader { label: "TEMP gpu " + (isNaN(modelData.temp) ? "unavailable" : modelData.temp.toFixed(0) + "°C"); value: "cpu " + root.curCpuTemp.toFixed(0) + "°C" }
+                    Spark { series: modelData.hist_temp; series2: root.histCpuTempS; maxValue: 100; lineColor: Kirigami.Theme.negativeTextColor; lineColor2: Kirigami.Theme.neutralTextColor }
+                    GraphHeader { visible: !isNaN(modelData.power); label: "POWER " + modelData.power.toFixed(0) + " W"; value: "gpu board draw" }
+                    Spark { visible: !isNaN(modelData.power); series: modelData.hist_power; maxValue: 0 }
+                }
             }
-            Spark { visible: !isNaN(root.curVram); series: root.histVram; maxValue: root.vramTotal > 0 ? root.vramTotal : 1; lineColor: Kirigami.Theme.positiveTextColor }
-            GraphHeader { label: "TEMP gpu " + (isNaN(root.curTemp) ? "—" : root.curTemp.toFixed(0) + "°C"); value: "cpu " + root.curCpuTemp.toFixed(0) + "°C" }
-            Spark { series: root.histGpuTemp; series2: root.histCpuTempS; maxValue: 100
-                    lineColor: Kirigami.Theme.negativeTextColor; lineColor2: Kirigami.Theme.neutralTextColor }
-            GraphHeader { visible: !isNaN(root.curPower); label: "POWER " + root.curPower.toFixed(0) + " W"; value: "gpu board draw" }
-            Spark { visible: !isNaN(root.curPower); series: root.histPower; maxValue: 0 }
 
             Kirigami.Separator { Layout.fillWidth: true }
 
