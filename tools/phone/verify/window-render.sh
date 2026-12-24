@@ -95,6 +95,11 @@ asleep() { local kg; WAKE_UNREAD=
 # the start read Dozing + PIN lock (not woken), a re-read then came back as "awake", the hidden check ran on the dozing,
 # locked phone, timed out at 210 s and was recorded WINDOWS BROKEN. An unreadable state is never judged as awake.
 not_judgeable() { asleep && return 0; [ -n "$WAKE_UNREAD" ] || return 1; WAKE="unreadable (dumpsys power/window gave no answer)"; return 0; }
+# slow_link: 3 empty adb calls take over WR_SLOW_LINK_MS (700) each - the phone is away, on the VPN (12-24: 1.5-2.5 s a
+# call, ~0.05 at home; two builds were recorded WINDOWS BROKEN with their window drawn, out of time).
+slow_link() { local t0 t1; t0=$(python3 -c 'import time; print(int(time.time() * 1000))')
+  for _ in 1 2 3; do mt 15 "$A" shell true </dev/null >/dev/null 2>&1; done
+  t1=$(python3 -c 'import time; print(int(time.time() * 1000))'); LINK_MS=$(((t1 - t0) / 3)); [ "$LINK_MS" -gt "${WR_SLOW_LINK_MS:-700}" ]; }
 UNQ='import json,sys
 s=sys.stdin.read().strip()
 try:
@@ -331,6 +336,7 @@ except Exception: print('')"; }
     "$A" get-state >/dev/null 2>&1 || { log "window-render: NOT JUDGED (no phone: adb unreachable; timed out) - $OUT"; hclean; exit 2; }
     if [ -n "$NJ0" ] && [ -z "$WOKE" ]; then WAKE=$NJ0; fi
     if [ -n "$NJ0" ] && [ -z "$WOKE" ] || not_judgeable; then log "window-render: NOT JUDGED (the phone is $WAKE; timed out after ${WR_TIMEOUT_S:-210} s) - $OUT"; hclean; exit 2; fi
+    if slow_link; then log "window-render: NOT JUDGED (a slow link to the phone, $LINK_MS ms a call; timed out after ${WR_TIMEOUT_S:-210} s) - $OUT"; hclean; exit 2; fi
     log "FAIL: timeout (${WR_TIMEOUT_S:-210} s)"; log "window-render: FAIL (hidden: timeout) - $OUT"; hclean; exit 1; }
   trap htimeout TERM INT
   # The watchdog: TERMs us, then kills whatever adb call hangs (bash runs the trap only once its foreground child is

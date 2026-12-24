@@ -41,6 +41,8 @@ nosve() {
   a shell "chmod 755 $GUEST/usr/lib/powos-nosve.so; echo /usr/lib/powos-nosve.so > $GUEST/etc/ld.so.preload"
 }
 packages() {
+  # The mounts and the guest's resolv.conf: pacman needs both.
+  a push "$ROOT/targets/android/rooted/powos-start.sh" /data/powos/ >/dev/null; a shell "sh /data/powos/powos-start.sh" || true
   # shellcheck disable=SC2016 # expanded in the guest
   guest 'grep -q "^\[powos\]" /etc/pacman.conf || sed -i "0,/^\[core\]/s//[powos]\nSigLevel = Optional TrustAll\nServer = http:\/\/android.pow\/apk\/repo\n\n[core]/" /etc/pacman.conf
     pacman -Sy --noconfirm && pacman -S --noconfirm --needed powos/kwin powos/xwayland-kgsl xterm kcalc'
