@@ -145,8 +145,9 @@ else
     check "with the fix there is NOTHING to do -> no rpm-ostree, no network" \
           '[ "$(sim "$POST" seed)" = 0 ]'
 
-    # Only meaningful on script versions that gate cleanup on the markers.
-    if grep -q 'fixups/' "$HWS"; then
+    # Only meaningful on script versions that gate KARG cleanup on the markers we seed. A bare 'fixups/' is not
+    # that: v93 keeps one there for the BC-250's OpenCL ICD, which touches no kargs (CI 12-23, every image red).
+    if grep -qE "fixups/($(isv_hardware_fixups | paste -sd'|'))" "$HWS"; then
         check "markers matter: pre-applied kargs alone are not enough" \
               '[ "$(sim "$POST" noseed)" != 0 ]'
     else

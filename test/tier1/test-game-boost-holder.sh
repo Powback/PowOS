@@ -143,7 +143,10 @@ A=$T/apps/home/powos/.local/share/applications; mkdir -p "$A"
 printf '[Desktop Entry]\nExec=/x/run.sh\nStartupWMClass=steam_app_999999997\n' > "$A/launched.desktop"
 printf '[Desktop Entry]\nExec=/x/boostgame %%u\nStartupWMClass=other\n' > "$A/named.desktop"
 SteamGameId=999999997 sleep 60 & g=$!
-cp "$(command -v sleep)" $T/boostgame; $T/boostgame 60 & g2=$!
+# A copy of bash, not of sleep: Ubuntu 26.04's sleep is one multi-call binary (uutils) that exits under another name
+# (CI 12-24). It waits in a builtin, so no child of the same name shows up in the scan.
+cp "$BASH" $T/boostgame; mkfifo $T/idle; $T/boostgame -c 'read -rt 60 <> "$0"; :' $T/idle & g2=$!
+waitfor 10 grep -qx boostgame /proc/$g2/comm
 found() {  # found <app id>: what the holder's own lookup says
   sed '/^mkdir -p "$S"/,$!d; /^case "$1" in$/,$d' "$GB" > $T/lib.sh
   S=$T/state CPUCTL=$T/cpuctl APP=$1 GAME_BOOST_APPS_ROOT=$T/apps sh -c '. "$0"; game_class; game_pids' $T/lib.sh | sort -u | tr '\n' ' '; }
