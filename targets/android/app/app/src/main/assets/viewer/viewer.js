@@ -44,7 +44,7 @@ function prose(fragment) {
   for (const t of root.querySelectorAll("table")) { const s = el("div", { className: "scroll" }); t.replaceWith(s); s.append(t); }
   const web = [...root.querySelectorAll("img")].filter((i) => /^(https?:)?\/\//.test(i.getAttribute("src") ?? ""));
   if (web.length && !info.images) note(`${web.length} image${web.length > 1 ? "s" : ""} from the web not loaded.`, "Load", () => native({ do: "images" }));
-  for (const i of root.querySelectorAll("img:not([src^='data:'])")) if (!web.includes(i)) i.replaceWith(el("span", { className: "dim", textContent: `[${i.alt || "image"}]` }));
+  for (const i of root.querySelectorAll("img:not([src^='data:'])")) if (!info.images || !web.includes(i)) i.replaceWith(el("span", { className: "dim", textContent: `[${i.alt || "image"}]` }));
   return root;
 }
 
@@ -130,6 +130,7 @@ async function pdf(buf) {
     await page.render({ canvas, viewport: view }).promise;
     const layer = el("div", { className: "textLayer" });
     layer.style.setProperty("--total-scale-factor", scale);
+    for (const v of ["--scale-round-x", "--scale-round-y"]) layer.style.setProperty(v, "1px");
     await new js.TextLayer({ textContentSource: page.streamTextContent(), container: layer, viewport: page.getViewport({ scale }) }).render();
     if (p.drawn === mine) p.replaceChildren(canvas, layer);
   };
@@ -235,7 +236,7 @@ else {
     if (!view) fail(`${ext ? "." + ext : "This"} files can't be shown here.`);
     else {
       doc.replaceChildren(await view());
-      $("search").hidden = !!doc.querySelector("img:only-child, video, audio, iframe");
+      $("search").hidden = !!doc.querySelector(":scope > :is(.picture, .media, iframe)");
       if (source) {
         let raw = false;
         $("raw").hidden = false;

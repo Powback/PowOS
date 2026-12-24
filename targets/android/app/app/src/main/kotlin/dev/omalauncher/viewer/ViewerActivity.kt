@@ -12,12 +12,15 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import dev.omalauncher.ui.Palette
@@ -72,7 +75,15 @@ class ViewerActivity : ComponentActivity() {
                 if (mainFrame) message.data?.let { command(JSONObject(it)) { text -> reply.postMessage(text) } }
             }
         }
-        setContentView(web, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        val frame = FrameLayout(this)
+        frame.setBackgroundColor(Palette.background.toArgb())
+        frame.addView(web, ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
+        ViewCompat.setOnApplyWindowInsetsListener(frame) { v, insets ->
+            val i = insets.getInsets(WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout() or WindowInsetsCompat.Type.ime())
+            v.setPadding(i.left, i.top, i.right, i.bottom)
+            WindowInsetsCompat.CONSUMED
+        }
+        setContentView(frame)
         onBackPressedDispatcher.addCallback(
             this,
             object : OnBackPressedCallback(true) {
@@ -167,8 +178,6 @@ class ViewerActivity : ComponentActivity() {
             JSONObject()
                 .put("bg", css(Palette.background))
                 .put("fg", css(Palette.foreground))
-                .put("dim", css(Palette.muted))
-                .put("line", css(Palette.border.copy(alpha = 0.5f)))
                 .put("soft", css(Palette.surface))
                 .put("accent", css(Palette.accent))
         return JSONObject()
