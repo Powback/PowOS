@@ -2,6 +2,7 @@ package dev.omalauncher.viewer
 
 import android.content.Context
 import android.content.Intent
+import android.database.Cursor
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.util.Log
@@ -22,23 +23,25 @@ internal class ViewedFile(
             uri: Uri,
             given: String?,
         ): ViewedFile {
-            var name: String? = null
-            var size = -1L
-            if (uri.scheme == "content") {
-                try {
-                    context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use {
-                        if (it.moveToFirst()) {
-                            name = it.getString(0)
-                            if (!it.isNull(1)) size = it.getLong(1)
-                        }
-                    }
-                } catch (e: RuntimeException) { // whatever the other app's provider throws
-                    Log.w("viewer", "$uri: no name", e)
-                }
-            }
+            val (name, size) = if (uri.scheme == "content") nameAndSize(context, uri) else null to -1L
             val shown = name ?: uri.lastPathSegment?.substringAfterLast('/') ?: "file"
             return ViewedFile(uri, shown, mimeFor(shown, typeByUri(context, uri), given), size)
         }
+
+        private fun nameAndSize(
+            context: Context,
+            uri: Uri,
+        ): Pair<String?, Long> =
+            try {
+                context.contentResolver
+                    .query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)
+                    ?.use { if (it.moveToFirst()) row(it) else null }
+            } catch (e: RuntimeException) { // whatever the other app's provider throws
+                Log.w("viewer", "$uri: no name", e)
+                null
+            } ?: (null to -1L)
+
+        private fun row(c: Cursor): Pair<String?, Long> = c.getString(0) to (if (c.isNull(1)) -1L else c.getLong(1))
 
         private fun typeByUri(
             context: Context,

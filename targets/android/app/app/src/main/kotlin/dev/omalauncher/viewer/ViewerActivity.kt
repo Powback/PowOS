@@ -90,13 +90,13 @@ class ViewerActivity : ComponentActivity() {
                 override fun handleOnBackPressed() = finish()
             },
         )
-        show(uriOf(intent))
+        show(uriOf(intent), intent.type)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        show(uriOf(intent))
+        show(uriOf(intent), intent.type)
     }
 
     override fun onDestroy() {
@@ -108,10 +108,14 @@ class ViewerActivity : ComponentActivity() {
     @Suppress("DEPRECATION") // the typed getParcelableExtra is API 33
     private fun uriOf(i: Intent): Uri? = i.data ?: i.getParcelableExtra(Intent.EXTRA_STREAM)
 
-    private fun show(uri: Uri?) {
+    /** [type]: what the app that sent the file calls it. */
+    private fun show(
+        uri: Uri?,
+        type: String? = null,
+    ) {
         images = false
         web.settings.blockNetworkLoads = true
-        file = uri?.let { ViewedFile.of(this, it, intent.type) }
+        file = uri?.let { ViewedFile.of(this, it, type) }
         title = file?.name ?: "Viewer"
         web.loadUrl("$ORIGIN/index.html")
     }
@@ -207,11 +211,7 @@ class ViewerActivity : ComponentActivity() {
             val url = request.url
             if ("${url.scheme}://${url.host}" != ORIGIN) return if (images && url.scheme == "https") null else gone()
             return try {
-                when (val path = url.path.orEmpty().trimStart('/')) {
-                    "file" -> file?.let { fileResponse(it, request.requestHeaders["Range"] ?: request.requestHeaders["range"]) } ?: gone()
-                    "info.json" -> answer("application/json", ByteArrayInputStream(info().toByteArray()))
-                    else -> answer(typeOf(path), assets.open("viewer/$path"))
-                }
+                served(url.path.orEmpty().trimStart('/'), request.requestHeaders)
             } catch (e: java.io.IOException) {
                 Log.w(TAG, "$url: $e")
                 gone()
@@ -220,6 +220,15 @@ class ViewerActivity : ComponentActivity() {
                 gone()
             }
         }
+    }
+
+    private fun served(
+        path: String,
+        headers: Map<String, String>,
+    ) = when (path) {
+        "file" -> file?.let { fileResponse(it, headers["Range"] ?: headers["range"]) } ?: gone()
+        "info.json" -> answer("application/json", ByteArrayInputStream(info().toByteArray()))
+        else -> answer(typeOf(path), assets.open("viewer/$path"))
     }
 
     /** Video seeks by asking for a part of the file. */
