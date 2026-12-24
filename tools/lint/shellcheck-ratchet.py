@@ -74,7 +74,11 @@ def shellcheck_cmd(root):
             return [sc], False
     docker = shutil.which("docker")
     if docker and subprocess.run([docker, "version"], capture_output=True).returncode == 0:
-        return [docker, "run", "--rm", "-v", f"{root}:{root}", "-w", root, f"koalaman/shellcheck-alpine:v{SC_VERSION}",
+        # label=disable: on an SELinux host (a PowOS box lints its own checkout under /var/lib, var_lib_t) the
+        # container cannot read an unlabelled bind mount, and every file comes back "not visible in the container".
+        # Docker accepts the flag everywhere; relabelling the mount instead (:z) would rewrite the checkout's labels.
+        return [docker, "run", "--rm", "--security-opt", "label=disable", "-v", f"{root}:{root}", "-w", root,
+                f"koalaman/shellcheck-alpine:v{SC_VERSION}",
                 "sh", "-c", 'for f; do [ -f "$f" ] || { echo "$f: not visible in the container" >&2; exit 3; }; '
                 'shellcheck -S warning -f gcc "$f"; done; exit 0', "sh"], True
     return None, False
