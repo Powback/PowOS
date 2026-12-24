@@ -82,6 +82,23 @@ comms_pending_note() {
     printf 'You have %s unread message(s) in your PowOS comms inbox. Call the "read_inbox" tool to see them.' "$n"
 }
 
+_comms_help_sessions() {
+    cat <<'EOF'
+
+Your Claude chats (the ones `claude agents` shows and older ones), running or stopped:
+  powos comms sessions [text] [--needs] [--limit N] [--json]
+                                     List them; --needs: only those waiting for you.
+  powos comms session <id|name> [-n N]
+                                     The last N turns (default 6) of one.
+  powos comms tell <id|name> <message...|->
+                                     Wake a stopped one with a message: same chat, same memory. A
+                                     running one is refused (it would become two): claude attach <id>.
+  Other hosts: one "<name> <ssh target>" per line in ~/.config/powos/claude-hosts (key login);
+  their chats are <name>/<id>. The manager has the same as tools: list_sessions, read_session,
+  message_session (`powos ai manager`).
+EOF
+}
+
 comms_help() {
     cat <<'EOF'
 powos comms — inter-agent mailbox (talk between PowOS AI agents)
@@ -123,18 +140,6 @@ Usage:
                                      Block until a message arrives, then print it.
   powos comms agents                 List known inboxes and their unread depth.
 
-Your Claude chats (the ones `claude agents` shows and older ones), running or stopped:
-  powos comms sessions [text] [--needs] [--limit N] [--json]
-                                     List them; --needs: only those waiting for you.
-  powos comms session <id|name> [-n N]
-                                     The last N turns (default 6) of one.
-  powos comms tell <id|name> <message...|->
-                                     Wake a stopped one with a message: same chat, same memory. A
-                                     running one is refused (it would become two): claude attach <id>.
-  Other hosts: one "<name> <ssh target>" per line in ~/.config/powos/claude-hosts (key login);
-  their chats are <name>/<id>. The manager has the same as tools: list_sessions, read_session,
-  message_session (`powos ai manager`).
-
 Examples:
   powos comms send devops "CI is green, digest changed" --priority high
   powos comms watch --agent devops         # park until devops gets mail
@@ -151,7 +156,7 @@ EOF
 cmd_comms() {
     case "${1:-help}" in
         help|--help|-h|"")
-            comms_help ;;
+            comms_help; _comms_help_sessions ;;
         *)
             COMMS_ROOT="$COMMS_ROOT" python3 "$COMMS_SERVER" "$@" ;;
     esac
