@@ -746,3 +746,10 @@ clipboard/notifications. Paused host: hotkey, dictation, theme mirror, widget pi
   to its owned QProcess, latch quit while Starting, and disallow new starts after owner close. See
   docs/WEB_WINDOWS.md "Hung-client helper retirement"; source regression is structural, never substitutes for
   the unchanged XCB + Wayland `kwin-hung-client.sh` device gate.
+- KWin and plasmashell over a core in every app (12-24, kwin 0082): with nobody seeing the desktop KWin's render loop stands
+  still, so a closing animation never ends and keeps the closed window's buffer; after ~4 notifications Mesa has none free
+  and asks in a loop. `verify/kwin-idle-popups.sh` counts the closed windows KWin holds. CPU says nothing off screen:
+  plasmashell is frozen there, and a CPU check passed on two builds whose fix did nothing.
+- In the anland backend's initialize() there is no Workspace yet: `connect(workspace(), ...)` there is a connect to
+  nothing, without an error. Connect in `Application::workspaceCreated`.
+- A check for a fix runs on the broken build first. It must fail there.

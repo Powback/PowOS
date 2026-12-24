@@ -409,6 +409,12 @@ WindowBlur.kt, WallpaperBackdrop.kt, LiquidGlass.kt; page side shell/ui/nativegl
 
 ## Pitfalls hit
 - Inherited --p (and unregistered intermediates like --fade) restyled every cell per frame: register inherits:false.
+- A gesture that restyles hundreds of elements (12-24, gate `restyle-edges` SH5 names each edge's count and cause). Three
+  causes found: `.x:not(.shown) *` - a `*` under a class makes Chromium restyle everything under ANY element that toggles
+  that class (use a class of its own); an unregistered custom property changing per frame (`--r`, `--s`: register it
+  `inherits: false`); `pointer-events` / `visibility` on a big container (inherited: put it on the thing that covers it).
+- A trace of the phone counts restyles as `UpdateLayoutTree` elementCount; its causes need the browser gate
+  (`disabled-by-default-devtools.timeline.invalidationTracking`). One trace per browser: `traced()` in gate.mjs queues.
 - `:is()` can't hold pseudo-elements. Two rules setting `transition` on one element: the later wins.
 - Layout-affecting --p readers (dock height, frame top/bottom, clip-path) relaid the stage per frame.
 - A render reading `drawerDrag.value` re-renders per frame: use a computed boolean. A `useEffect` deps array reading
