@@ -171,7 +171,7 @@
 #   0081        ours (3.88): a finger aims in a game that holds the mouse (mouse look: Xwayland's pointer lock for the
 #               game's window): the first finger's motion is relative mouse motion, a tap a click, a finger beside it
 #               holds the button. The pointer follows touches into a Proton game's window, so the game can get the lock.
-#   0082        ours (3.89): no closing animations while the desktop has no consumer. The render loop is off then, so
+#   0082        ours (3.91): no closing animations while nobody sees the desktop (no consumer, or one that takes no frames). The render loop is off then, so
 #               the animation never ended and kept the closed window's buffer: after 4 of Plasma's notification
 #               popups its render thread asked for a free buffer in a loop (12-23: over one core whenever plasmashell
 #               was awake). The sliding-notification and sliding-popup effects now honour "skip close animation" too.
@@ -183,7 +183,7 @@
 pkgname=kwin
 pkgver=6.7.5
 _dirver=$(echo $pkgver | cut -d. -f1-3)
-pkgrel=3.89
+pkgrel=3.91
 pkgdesc='An easy to use, but flexible, Wayland compositor (PowOS: Anland backend for Android)'
 arch=(aarch64)
 url='https://kde.org/plasma-desktop/'
@@ -279,7 +279,7 @@ _patches=(0001-Add-support-for-Anland-display-daemon-kwin-6.7.patch
           0079-backends-anland-a-web-window-s-dialog-tells-its-own-size-and-modality.patch
           0080-backends-anland-a-window-task-s-own-icon-for-the-app.patch
           0081-backends-anland-a-finger-aims-in-a-game-that-holds-the-mouse.patch
-          0082-backends-anland-no-closing-animations-while-the-desktop-has-no-consumer.patch)
+          0082-backends-anland-no-closing-animations-while-nobody-sees-the-desktop.patch)
 source=(https://download.kde.org/stable/plasma/$_dirver/$pkgname-$pkgver.tar.xz
         "${_patches[@]}")
 sha256sums=('6baa910b732d93c48c90f9c1cc685cc93d0b8de0cdf138c24192c045bc3a48e2'

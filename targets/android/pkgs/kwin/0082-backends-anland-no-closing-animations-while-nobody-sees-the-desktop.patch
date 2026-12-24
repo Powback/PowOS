@@ -1,0 +1,310 @@
+From 03904c7fb1687455bd2db1c3934825119ba58efd Mon Sep 17 00:00:00 2001
+From: powos <powos@local>
+Date: Thu, 24 Dec 2026 00:21:26 +0100
+Subject: [PATCH] backends/anland: no closing animations while nobody sees the
+ desktop (a closed notification kept its buffer for good)
+
+---
+ src/backends/anland/anland_backend.cpp        | 57 +++++++++++++++++++
+ src/backends/anland/anland_backend.h          |  6 ++
+ src/backends/anland/anland_output.cpp         | 28 +++++++++
+ src/backends/anland/anland_output.h           | 10 ++++
+ src/effect/animationeffect.cpp                |  2 +-
+ .../slidingnotifications.cpp                  |  5 ++
+ src/plugins/slidingpopups/slidingpopups.cpp   |  4 ++
+ 7 files changed, 111 insertions(+), 1 deletion(-)
+
+diff --git a/src/backends/anland/anland_backend.cpp b/src/backends/anland/anland_backend.cpp
+index f9e260d..b46a76e 100644
+--- a/src/backends/anland/anland_backend.cpp
++++ b/src/backends/anland/anland_backend.cpp
+@@ -28,6 +28,7 @@
+ #include "wayland/textinput_v2.h"
+ #include "wayland/textinput_v3.h"
+ #include "wayland_server.h"
++#include "window.h"
+ #include "workspace.h"
+ 
+ #include <QDBusConnection>
+@@ -211,6 +212,15 @@ bool AnlandBackend::initialize()
+ 
+     // PowOS: windows as their own Android tasks - surfaces of the same daemon, and its control relay to the app.
+     m_windowTasks = new AnlandWindowTasks(this, m_socketPath);
++    // PowOS (0082): KWin makes its Workspace after the backend: a connect to it here is a connect to nothing.
++    connect(kwinApp(), &Application::workspaceCreated, this, [this]() {
++        connect(workspace(), &Workspace::windowAdded, this, [this](Window *window) {
++            if (desktopUnseen()) {
++                skipCloseAnimation(window);
++            }
++        });
++        updateCloseAnimations();
++    });
+ 
+     // Connect to KWin's clipboard change signal once.  The handler is guarded
+     // by m_inFallback so it only fires when a consumer is connected.
+@@ -587,6 +597,7 @@ void AnlandBackend::enterFallback()
+ 
+     m_consumerReady = false;
+     m_inFallback = true;
++    updateCloseAnimations();
+     // PowOS (0061): no desktop consumer decides the output now: the app's screen does (from the event loop - this runs
+     // inside the producer library).
+     QMetaObject::invokeMethod(this, [this]() {
+@@ -608,6 +619,51 @@ void AnlandBackend::enterFallback()
+     }
+ }
+ 
++// PowOS (kwin 0082): with no desktop consumer the RenderLoop is inhibited, so a closing animation never advances and
++// never ends - and it keeps the closed window with its last buffer. Plasma's notification popup is one client window
++// shown again each time: each showing kept one more of its (Mesa's) 4 buffers, and from the 4th on its render thread
++// asked KWin for a free one in a loop, ~4500 round trips a second, over one core for the whole time plasmashell was
++// awake (12-23, the OnePlus with any Linux window open). Nobody sees the desktop then: no closing animations.
++// The same with a consumer that stays connected but takes no frames (the screen off, its surface hidden: 12-24, every
++// notification of a session still held): the RenderLoop waits for the frame in flight (AnlandOutput::isUnseen).
++bool AnlandBackend::desktopUnseen() const
++{
++    return m_inFallback || m_outputs[0]->isUnseen();
++}
++
++void AnlandBackend::updateCloseAnimations()
++{
++    skipCloseAnimations(desktopUnseen());
++}
++
++void AnlandBackend::skipCloseAnimation(Window *window)
++{
++    if (!window->skipsCloseAnimation()) {
++        window->setSkipCloseAnimation(true);
++        m_closeSkipped.append(window);
++    }
++}
++
++void AnlandBackend::skipCloseAnimations(bool skip)
++{
++    if (!workspace()) {
++        return;
++    }
++    if (skip) {
++        for (Window *window : workspace()->windows()) {
++            skipCloseAnimation(window);
++        }
++        return;
++    }
++    // Only what this set: a window that asked for no closing animation itself keeps that.
++    for (const QPointer<Window> &window : std::as_const(m_closeSkipped)) {
++        if (window) {
++            window->setSkipCloseAnimation(false);
++        }
++    }
++    m_closeSkipped.clear();
++}
++
+ // PowOS (kwin 0059): try_exit_fallback() asks the daemon for a consumer once and never waits for the answer (its
+ // poll of up to 100 ms per 200 ms tick ran on this thread for as long as the desktop had no consumer - behind every
+ // full-screen game task: KWin stopped half the time, the game's frame callbacks came ~100 ms late 4-5 times a second).
+@@ -699,6 +755,7 @@ void AnlandBackend::onReconnectTimer()
+         workspace()->requestDpmsState(Workspace::DpmsState::On);
+     }
+     m_outputs[0]->resumeRendering();
++    updateCloseAnimations();
+     qCDebug(KWIN_ANLAND) << "reconnect: render loop resumed";
+     if (layer) {
+         layer->scheduleRepaint(nullptr);
+diff --git a/src/backends/anland/anland_backend.h b/src/backends/anland/anland_backend.h
+index ea84756..b114ba2 100644
+--- a/src/backends/anland/anland_backend.h
++++ b/src/backends/anland/anland_backend.h
+@@ -43,6 +43,7 @@ class EglBackend;
+ class EglDisplay;
+ class InputBackend;
+ class RenderDevice;
++class Window;
+ 
+ class KWIN_EXPORT AnlandBackend : public OutputBackend
+ {
+@@ -91,6 +92,7 @@ public:
+     void setEglBackend(AnlandEglBackend *backend);
+ 
+     bool notifyFramePresented();
++    void updateCloseAnimations(); // PowOS (0082): closing animations off while nobody sees the desktop, back on after
+ 
+     /** Re-run the Workspace output layout after an output changed its mode at
+      *  runtime (AnlandOutput::resize). The backend mutates the mode directly via
+@@ -151,6 +153,9 @@ private:
+     void onReconnectTimer();
+     void watchCtrl(); // PowOS (0059): the daemon's answer to the fallback's fd request wakes onReconnectTimer
+     void enterFallback();
++    void skipCloseAnimation(Window *window); // PowOS (0082): one window, remembered in m_closeSkipped
++    void skipCloseAnimations(bool skip); // PowOS (0082): all windows, while nobody sees the desktop
++    bool desktopUnseen() const; // PowOS (0082): no consumer, or one that takes no frames
+ 
+     // Clipboard sync — bidirectional bridge between KWin selection / consumer
+     void onClipboardChanged();
+@@ -205,6 +210,7 @@ private:
+ 
+     bool m_consumerReady = false;
+     bool m_inFallback = false;
++    QList<QPointer<Window>> m_closeSkipped; // PowOS (0082): windows whose closing animation the fallback turned off
+     QSize m_androidScreen; // PowOS (0061): setAndroidScreen
+     QSize m_publishedScreen; // PowOS: publishScreenSize's last size, published again when Xwayland (re)starts
+     bool m_noDrmDeviceMode = false;
+diff --git a/src/backends/anland/anland_output.cpp b/src/backends/anland/anland_output.cpp
+index 5c4394b..248e225 100644
+--- a/src/backends/anland/anland_output.cpp
++++ b/src/backends/anland/anland_output.cpp
+@@ -11,6 +11,7 @@
+ #include "core/renderbackend.h" // OutputFrame
+ #include "core/renderloop.h"
+ 
++#include <QTimer>
+ #include <chrono>
+ 
+ namespace KWin
+@@ -27,6 +28,13 @@ AnlandOutput::AnlandOutput(AnlandBackend *parent, const QString &name)
+         .model = QStringLiteral("anland"),
+         .internal = true,
+     });
++    // PowOS (0082)
++    m_unseenTimer = new QTimer(this);
++    m_unseenTimer->setSingleShot(true);
++    m_unseenTimer->setInterval(s_unseenAfter);
++    connect(m_unseenTimer, &QTimer::timeout, this, [this]() {
++        setUnseen(true);
++    });
+ }
+ 
+ AnlandOutput::~AnlandOutput()
+@@ -53,6 +61,7 @@ bool AnlandOutput::present(const QList<OutputLayer *> &layersToUpdate, const std
+         // The consumer will present the buffer and then signal buffer-ready;
+         // defer frame completion until then (see onConsumerReady()).
+         m_awaitingPresent = true;
++        m_unseenTimer->start(); // PowOS (0082)
+     } else {
+         // Nothing was handed to the consumer this frame, so no buffer-ready will
+         // arrive for it — complete it now so the RenderLoop never stalls.
+@@ -114,8 +123,25 @@ void AnlandOutput::completeFrame()
+     m_frame.reset();
+ }
+ 
++bool AnlandOutput::isUnseen() const
++{
++    return m_unseen;
++}
++
++void AnlandOutput::setUnseen(bool unseen)
++{
++    if (!unseen) {
++        m_unseenTimer->stop();
++    }
++    if (m_unseen != unseen) {
++        m_unseen = unseen;
++        m_backend->updateCloseAnimations();
++    }
++}
++
+ void AnlandOutput::onConsumerReady()
+ {
++    setUnseen(false);
+     if (m_awaitingPresent) {
+         m_awaitingPresent = false;
+         completeFrame();
+@@ -153,6 +179,7 @@ void AnlandOutput::resize(const QSize &newSize)
+     if (m_awaitingPresent) {
+         m_awaitingPresent = false;
+         m_frame.reset();
++        setUnseen(false); // PowOS (0082): no frame in flight to wait for
+     }
+ }
+ 
+@@ -171,6 +198,7 @@ void AnlandOutput::stopRendering()
+     if (m_awaitingPresent) {
+         m_awaitingPresent = false;
+         m_frame.reset();
++        setUnseen(false); // PowOS (0082): no frame in flight to wait for
+     }
+ 
+     if (!m_renderingInhibited) {
+diff --git a/src/backends/anland/anland_output.h b/src/backends/anland/anland_output.h
+index f99687c..c0ecfa6 100644
+--- a/src/backends/anland/anland_output.h
++++ b/src/backends/anland/anland_output.h
+@@ -16,8 +16,11 @@
+ #include "core/backendoutput.h"
+ 
+ #include <QObject>
++#include <chrono>
+ #include <memory>
+ 
++class QTimer;
++
+ namespace KWin
+ {
+ 
+@@ -74,6 +77,10 @@ public:
+     void setEglLayer(AnlandEglLayer *layer);
+     AnlandEglLayer *eglLayer() const;
+ 
++    /** PowOS (0082): a frame handed over that the consumer hasn't taken for this long: nobody sees the desktop. */
++    static constexpr std::chrono::milliseconds s_unseenAfter{500};
++    bool isUnseen() const;
++
+ private:
+     void completeFrame();
+ 
+@@ -84,6 +91,9 @@ private:
+     std::shared_ptr<OutputFrame> m_frame;
+     AnlandEglLayer *m_eglLayer = nullptr;
+     bool m_awaitingPresent = false;
++    QTimer *m_unseenTimer = nullptr; // PowOS (0082)
++    bool m_unseen = false;
++    void setUnseen(bool unseen);
+     // Tracks our RenderLoop::inhibit() so inhibit/uninhibit stay balanced
+     // (uninhibit() asserts the count is > 0). See onConsumerLost()/resumeRendering().
+     bool m_renderingInhibited = false;
+diff --git a/src/effect/animationeffect.cpp b/src/effect/animationeffect.cpp
+index d2638d9..61c774c 100644
+--- a/src/effect/animationeffect.cpp
++++ b/src/effect/animationeffect.cpp
+@@ -952,7 +952,7 @@ void AnimationEffect::_windowClosed(EffectWindow *w)
+     }
+     auto &[animations, rect] = it->second;
+     for (auto &animation : animations) {
+-        if (animation.keepAlive) {
++        if (animation.keepAlive && !w->skipsCloseAnimation()) {
+             animation.deletedRef = EffectWindowDeletedRef(w);
+         }
+     }
+diff --git a/src/plugins/slidingnotifications/slidingnotifications.cpp b/src/plugins/slidingnotifications/slidingnotifications.cpp
+index fc5cfdc..5883778 100644
+--- a/src/plugins/slidingnotifications/slidingnotifications.cpp
++++ b/src/plugins/slidingnotifications/slidingnotifications.cpp
+@@ -480,6 +480,11 @@ void SlidingNotificationsEffect::onWindowClosed(EffectWindow *window)
+         return;
+     }
+ 
++    if (window->skipsCloseAnimation()) {
++        m_animations.erase(window); // its intro animation holds the closed window too
++        return;
++    }
++
+     if (effects->hasActiveFullScreenEffect()) {
+         return;
+     }
+diff --git a/src/plugins/slidingpopups/slidingpopups.cpp b/src/plugins/slidingpopups/slidingpopups.cpp
+index fc931f2..22281d3 100644
+--- a/src/plugins/slidingpopups/slidingpopups.cpp
++++ b/src/plugins/slidingpopups/slidingpopups.cpp
+@@ -220,6 +220,10 @@ void SlidingPopupsEffect::slotWindowAdded(EffectWindow *w)
+ 
+ void SlidingPopupsEffect::slotWindowClosed(EffectWindow *w)
+ {
++    if (w->skipsCloseAnimation()) {
++        m_animations.erase(w);
++        return;
++    }
+     if (!w->isHidden()) {
+         slideOut(w);
+     }
+-- 
+2.50.1 (Apple Git-155)
+
