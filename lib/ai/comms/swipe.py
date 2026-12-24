@@ -148,12 +148,10 @@ class Deck:
             time.sleep(WATCH)
 
     def _view(self, rows, errors):
-        out = {"ask": [], "done": [], "work": [], "errors": errors, "undo": self.undo}
+        out = {"ask": [], "done": [], "work": [], "rest": [], "errors": errors, "undo": self.undo}
         waiting = {(m["chat"], bool(m.get("ask"))): m for m in self.s["outbox"]}
         for x in rows:
             ask = x.get("ask")
-            if (x["state"] == "chat" and not ask) or x["lost"]:
-                continue   # a plain old chat never asked for anything; a lost one can't be answered
             m = waiting.get((x["id"], True)) or (not ask and waiting.get((x["id"], False))) or None
             card = {k: x[k] for k in ("id", "name", "state", "running", "needs", "detail", "updated")}
             card.update(project=project(x["cwd"]), host=x["host"], reply=quick_reply(x),
@@ -165,10 +163,16 @@ class Deck:
                 card["updated"] = ask["id"]   # each request is its own card
             asks = x["state"] in ("blocked", "failed") or bool(card["needs"] or ask)
             busy = x["running"] and not x["idle"]
-            if m or (busy and not asks):
+            # Never asked for anything (a plain chat), or can't be answered (a lost one): listed, no card to swipe.
+            plain = x["state"] == "chat" and not ask
+            if m or (busy and not asks and not plain):
                 out["work"].append(card)
-            elif self._shown(x):
+            elif plain or x["lost"] or not self._shown(x):
+                if time.time() - self.s["hidden"].get(x["id"], {}).get("sent", 0) >= WAKING:
+                    out["rest"].append(dict(card, lost=x["lost"], open=plain and x["running"]))
+            else:
                 out["ask" if asks or card["failed"] else "done"].append(card)
+        out["rest"].sort(key=lambda c: c["updated"], reverse=True)
         return out
 
     def _shown(self, x):

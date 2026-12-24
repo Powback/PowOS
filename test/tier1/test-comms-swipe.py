@@ -240,6 +240,21 @@ class Swipe(unittest.TestCase):
         self.agents([self.row("b", "blocked", pid=os.getpid(), status="idle")])
         self.assertIn("b", self.ids("ask"))
 
+    def test_what_has_no_card_is_listed_under_other(self):
+        self.agents([self.row("a", "blocked"), dict(self.row("c", "blocked"), id="f" * 8, sessionId="f" * 8)])
+        c = self.deck.view()["ask"][0]
+        self.deck.hide(c["id"], c["updated"], False)   # swiped away; b and c: only on disk now; f: lost
+        rest = {x["id"][0]: x for x in self.deck.view()["rest"]}
+        self.assertEqual(sorted(rest), ["a", "b", "c", "f"])
+        self.assertEqual([i for i in "abcf" if rest[i]["lost"]], ["f"])
+        t = cs.find(cs.local_sessions(), "b" * 8)["transcript"]
+        with open(t, "a") as f:
+            f.write(json.dumps({"type": "user", "cwd": self.d}) + "\n")   # where it is resumed
+        self.deck.send("b" * 8, rest["b"]["reply"])
+        self.assertEqual(self.ids("work"), ["b"])
+        self.deck.deliver_due()
+        self.assertEqual(([x[0] for x in self.calls()], self.deck.s["failed"]), (["--bg"], {}))
+
     def test_a_lost_chat_has_no_card(self):
         self.agents([self.row("a", "blocked"), dict(self.row("a", "blocked"), id="f" * 8, sessionId="f" * 8)])
         self.assertEqual(self.ids("ask"), ["a"])

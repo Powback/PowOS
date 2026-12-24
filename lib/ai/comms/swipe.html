@@ -13,8 +13,8 @@ html,body{height:100%;overflow:hidden;overscroll-behavior:none;background:var(--
 body{display:grid;grid-template-rows:auto 1fr auto;height:100dvh;max-width:560px;margin:auto;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
 button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;touch-action:manipulation}
 :focus-visible{outline:3px solid var(--own);outline-offset:2px}
-nav{display:flex;gap:4px;padding:10px 12px}
-nav button{flex:1;min-height:44px;border-radius:12px;color:var(--dim);font-weight:600;font-size:15px}
+nav{display:flex;gap:2px;padding:10px 8px}
+nav button{flex:1 1 auto;min-height:44px;padding:0 6px;border-radius:12px;color:var(--dim);font-weight:600;font-size:14px;white-space:nowrap}
 nav button[aria-selected=true]{background:var(--panel);color:var(--ink)}
 nav b{font-variant-numeric:tabular-nums;margin-left:4px}
 main{position:relative;min-height:0}
@@ -46,6 +46,7 @@ main{position:relative;min-height:0}
 #work{position:absolute;inset:0;overflow:auto;padding:4px 12px 12px;list-style:none}
 #work li{padding:14px 4px;border-bottom:1px solid var(--line)}
 #work h3{font-size:16px}#work p{color:var(--dim);font-size:15px;overflow-wrap:anywhere}
+#work .two{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 #work .q{color:var(--own);margin-top:4px}
 #work button{min-height:44px;font-weight:600;text-decoration:underline;text-underline-offset:4px;margin-right:18px}
 footer{padding:4px 12px 4px}
@@ -86,6 +87,7 @@ textarea{width:100%;min-height:112px;padding:14px;border-radius:16px;border:2px 
   <button role="tab" data-tab="ask">Needs you<b></b></button>
   <button role="tab" data-tab="done">Finished<b></b></button>
   <button role="tab" data-tab="work">Working<b></b></button>
+  <button role="tab" data-tab="rest">Other<b></b></button>
 </nav>
 <main>
   <p class="note" id="errors" hidden></p>
@@ -107,7 +109,7 @@ textarea{width:100%;min-height:112px;padding:14px;border-radius:16px;border:2px 
 "use strict"
 const $=q=>document.querySelector(q), $$=q=>[...document.querySelectorAll(q)]
 const el=(t,c,x)=>{const e=document.createElement(t);if(c)e.className=c;if(x!=null)e.textContent=x;return e}
-let deck={ask:[],done:[],work:[],errors:[],undo:6}, tab="ask", loaded=false, busy=false, toastTimer, undoFn
+let deck={ask:[],done:[],work:[],rest:[],errors:[],undo:6}, tab="ask", loaded=false, busy=false, toastTimer, undoFn
 const gone=new Map()            // chat -> its `updated` when swiped: hidden here until the server's view agrees
 const drafts=new Map()
 
@@ -194,10 +196,21 @@ function render(force){
   $('#keys [data-d="right"]').lastChild.data=cards(tab)[0]?.ask?"Allow":"Continue"
   for(const b of $$("nav button")){const t=b.dataset.tab;b.setAttribute("aria-selected",t===tab);b.querySelector("b").textContent=loaded?cards(t).length:""}
   const er=$("#errors");er.hidden=!deck.errors.length;er.textContent=deck.errors.length?"Not shown: "+deck.errors.join("; "):""
-  const list=cards(tab), work=tab==="work"
+  const list=cards(tab), work=tab==="work"||tab==="rest"
   $("#work").hidden=!work;$("#stack").hidden=work;$("#keys").hidden=work||!list.length;$("#empty").hidden=true
   if(!loaded)return
-  if(!list.length)empty(...{ask:["You're all caught up","No chat is waiting for you."],done:["Nothing to review","Finished chats land here."],work:["Nothing is running","Chats show here while they work."]}[tab])
+  if(!list.length)empty(...{ask:["You're all caught up","No chat is waiting for you."],done:["Nothing to review","Finished chats land here."],work:["Nothing is running","Chats show here while they work."],rest:["Nothing here","Chats you swiped away and old ones land here."]}[tab])
+  if(tab==="rest"){
+    $("#work").replaceChildren(...list.map(c=>{
+      const li=el("li");li.append(el("h3","",c.name),el("p","",[c.project,c.host,ago(c.updated)].filter(Boolean).join("  ·  ")))
+      const q=c.needs||c.detail;if(q)li.append(inline(el("p","two"),q))
+      const add=(t,f)=>{const b=el("button","",t);b.onclick=f;li.append(b)}
+      if(c.lost){li.append(el("p","q","Its conversation is no longer on disk, so it can't be resumed"));return li}
+      if(c.open)li.append(el("p","q","Open in a terminal, answer it there"))
+      else{li.append(el("p","q",`Continue sends “${c.reply}”`));add("Continue",()=>send(c,c.reply));add("Write",()=>openWrite(c))}
+      add("Read",()=>openRead(c));return li}))
+    return
+  }
   if(work){
     $("#work").replaceChildren(...list.map(c=>{
       const li=el("li");li.append(el("h3","",c.name),inline(el("p"),c.detail||c.project))
@@ -307,7 +320,7 @@ function act(d,e=topCard()){
 for(const b of $$("#keys button"))b.onclick=()=>act(b.dataset.d)
 for(const b of $$("nav button"))b.onclick=()=>{tab=b.dataset.tab;render(true);load()}
 addEventListener("keydown",e=>{
-  if($("dialog[open]")||tab==="work"||e.metaKey||e.ctrlKey||e.altKey||e.repeat)return
+  if($("dialog[open]")||tab==="work"||tab==="rest"||e.metaKey||e.ctrlKey||e.altKey||e.repeat)return
   const d={ArrowRight:"right",ArrowLeft:"left",ArrowUp:"up",ArrowDown:"down"}[e.key];if(d){e.preventDefault();act(d)}
 })
 let drag
