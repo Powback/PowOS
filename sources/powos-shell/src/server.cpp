@@ -10,6 +10,7 @@
 #include <QImageReader>
 #include <QMimeDatabase>
 #include <QMutex>
+#include <QPixmap>
 #include <QPointer>
 #include <QProcess>
 #include <QRegularExpression>
@@ -235,6 +236,34 @@ void ShellServer::symbols(QWebEngineUrlRequestJob *job)
     job->reply("font/ttf", buffer);
 }
 
+/** [name]'s own file in the icon theme's folders or any data dir's hicolor, drawn at [size]; null when there is none. */
+static QPixmap iconFile(const QString &name, int size)
+{
+    QStringList roots;
+    const QStringList themes{QIcon::themeName(), QStringLiteral("breeze"), QStringLiteral("hicolor")};
+    for (const QString &base : QIcon::themeSearchPaths())
+        for (const QString &theme : themes)
+            roots << base + QLatin1Char('/') + theme;
+    for (const QString &data : QStandardPaths::standardLocations(QStandardPaths::GenericDataLocation))
+        roots << data + QStringLiteral("/icons/hicolor");
+    QString best;
+    int bestSize = -1;
+    for (const QString &root : std::as_const(roots)) {
+        QDirIterator it(root, {name + QStringLiteral(".svg"), name + QStringLiteral(".png")}, QDir::Files, QDirIterator::Subdirectories);
+        while (it.hasNext()) {
+            const QString file = it.next();
+            // "scalable" beats any size; else the largest "NN" or "NNxNN" folder on the way.
+            const QRegularExpressionMatch m = QRegularExpression(QStringLiteral("/(\\d+)(?:x\\d+)?/")).match(file);
+            const int s = file.contains(QLatin1String("/scalable/")) ? 100000 : m.hasMatch() ? m.captured(1).toInt() : 0;
+            if (s > bestSize)
+                bestSize = s, best = file;
+        }
+        if (!best.isEmpty())
+            break;
+    }
+    return best.isEmpty() ? QPixmap() : QIcon(best).pixmap(size, size);
+}
+
 void ShellServer::icon(QWebEngineUrlRequestJob *job)
 {
     const QUrl url = job->requestUrl();
@@ -264,11 +293,17 @@ void ShellServer::icon(QWebEngineUrlRequestJob *job)
                 break;
         }
     }
-    if (icon.isNull())
-        icon = QIcon::fromTheme(QStringLiteral("application-x-executable"));
+    QPixmap pixmap = icon.isNull() ? QPixmap() : icon.pixmap(size, size);
+    // Found but drawn empty (12-14: Konsole's utilities-terminal, debug-run, a flatpak's exported icon - a 0-byte PNG,
+    // a blank launcher tile): the icon's own file, from the theme's folders and every data dir's hicolor (flatpak's
+    // exports are only in XDG_DATA_DIRS), the largest first.
+    if (pixmap.isNull() && !path.isEmpty() && !path.contains(QLatin1Char('/')))
+        pixmap = iconFile(path, size);
+    if (pixmap.isNull())
+        pixmap = QIcon::fromTheme(QStringLiteral("application-x-executable")).pixmap(size, size);
     auto *buffer = new QBuffer(job);
     buffer->open(QIODevice::WriteOnly);
-    icon.pixmap(size, size).save(buffer, "PNG");
+    pixmap.save(buffer, "PNG");
     buffer->close();
     job->reply("image/png", buffer);
 }
