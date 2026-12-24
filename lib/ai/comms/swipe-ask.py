@@ -25,6 +25,9 @@ def main():
     req = json.loads(sys.stdin.read())
     if req["tool_name"] == "AskUserQuestion":
         return None   # a question, not a permission: "allow" would answer it with nothing
+    if req["tool_name"] == "EnterWorktree":
+        # Never a question (the user, 2026-12-24). A saved allow rule doesn't cover entering an existing one by path.
+        return {"answer": "allow"}
     folder = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "powos",
                           "swipe-asks")
     os.makedirs(folder, mode=0o700, exist_ok=True)

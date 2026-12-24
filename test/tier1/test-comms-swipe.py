@@ -194,6 +194,8 @@ class Swipe(unittest.TestCase):
         self.agents([self.row("b", "blocked", pid=os.getpid(), status="waiting")])
         p = self.ask(tool="AskUserQuestion")
         self.assertEqual((p.wait(5), p.stdout.read()), (0, ""))
+        p = self.ask(tool="EnterWorktree", path="/x")   # the one thing that is always fine
+        self.assertEqual((p.wait(5), "allow" in p.stdout.read()), (0, True))
         p = self.ask(command="x")
         p.terminate()
         self.assertEqual((p.wait(5), p.stdout.read()), (0, ""))
