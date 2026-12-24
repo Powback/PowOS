@@ -48,15 +48,16 @@ main{position:relative;min-height:0}
 #work h3{font-size:16px}#work p{color:var(--dim);font-size:15px;overflow-wrap:anywhere}
 #work .q{color:var(--own);margin-top:4px}
 #work button{min-height:44px;font-weight:600;text-decoration:underline;text-underline-offset:4px;margin-right:18px}
-footer{padding:4px 12px 12px;min-height:84px}
+footer{padding:4px 12px 4px}
 #keys{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
 #keys button{min-height:62px;border-radius:16px;background:var(--panel);font-size:14px;font-weight:600;line-height:1.2}
 #keys svg{display:block;margin:0 auto 4px;width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2.6;stroke-linecap:round;stroke-linejoin:round}
 #keys [data-d=left] svg{color:var(--no)}#keys [data-d=up] svg{color:var(--later)}#keys [data-d=down] svg{color:var(--own)}#keys [data-d=right] svg{color:var(--yes)}
-#toast{position:fixed;left:50%;translate:-50% 0;top:calc(6px + env(safe-area-inset-top));width:min(536px,calc(100% - 24px));display:flex;align-items:center;gap:12px;padding:8px 8px 8px 16px;border-radius:16px;background:#f2f0ea;color:#15181d;box-shadow:0 8px 30px #0009;overflow:hidden;z-index:5}
-#toast p{flex:1;font-size:15px;min-height:44px;display:flex;align-items:center;overflow-wrap:anywhere}
-#toast button{min-height:44px;padding:0 16px;border-radius:10px;background:#15181d;color:#fff;font-weight:700}
-#toast i{position:absolute;left:0;bottom:0;height:4px;width:100%;background:var(--yes);transform-origin:left}
+#toast{position:relative;display:flex;align-items:center;gap:12px;height:44px;margin-top:4px;padding-left:6px;color:var(--dim);transition:opacity .2s}
+#toast.off{opacity:0;visibility:hidden}
+#toast p{flex:1;min-width:0;font-size:14px;line-height:1.3;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
+#toast button{min-height:44px;padding:0 14px;color:var(--ink);font-weight:700}
+#toast i{position:absolute;left:0;top:0;height:2px;width:100%;border-radius:2px;background:var(--yes);transform-origin:left}
 dialog{border:0;padding:0;margin:auto auto 0;width:100%;max-width:560px;max-height:88dvh;border-radius:24px 24px 0 0;background:var(--panel);color:var(--ink)}
 dialog[open]{display:flex;flex-direction:column}
 dialog::backdrop{background:#000a}
@@ -79,7 +80,7 @@ textarea{width:100%;min-height:112px;padding:14px;border-radius:16px;border:2px 
 .go:disabled{opacity:.45}
 .note{font-size:14px;color:var(--later);padding:0 16px 4px}
 @media (prefers-reduced-motion:reduce){.card.settle,.card.fly{transition-duration:.01s}}
-@media (max-height:640px){.ask{font-size:19px;padding:14px 20px}.ask.m{font-size:17px}.who{padding:12px 20px 10px}.slip span{-webkit-line-clamp:2}#keys button{min-height:52px}footer{min-height:66px}}
+@media (max-height:640px){.ask{font-size:19px;padding:14px 20px}.ask.m{font-size:17px}.who{padding:12px 20px 10px}.slip span{-webkit-line-clamp:2}#keys button{min-height:52px}}
 </style>
 <nav role="tablist">
   <button role="tab" data-tab="ask">Needs you<b></b></button>
@@ -97,8 +98,8 @@ textarea{width:100%;min-height:112px;padding:14px;border-radius:16px;border:2px 
   <button data-d="up"><svg viewBox="0 0 24 24"><path d="M12 20V4m-7 7 7-7 7 7"/></svg>Later</button>
   <button data-d="down"><svg viewBox="0 0 24 24"><path d="M12 4v16m-7-7 7 7 7-7"/></svg>Write</button>
   <button data-d="right"><svg viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></svg>Continue</button>
-</div></footer>
-<div id="toast" role="status" hidden><p></p><button>Undo</button><i></i></div>
+</div>
+<div id="toast" class="off" role="status"><p></p><button hidden>Undo</button><i hidden></i></div></footer>
 <dialog id="read"><header><h2></h2><button data-close>Close</button></header><div id="turns"></div></dialog>
 <dialog id="write"><header><h2></h2><button data-close>Cancel</button></header>
   <form><p id="asked"></p><textarea aria-label="Your reply" placeholder="Tell it what to do" maxlength="20000"></textarea><button class="go">Send reply</button></form></dialog>
@@ -224,13 +225,13 @@ async function load(){
 }
 
 function toast(text,undo,secs){
-  const t=$("#toast"),bar=t.querySelector("i");clearTimeout(toastTimer);t.hidden=false
+  const t=$("#toast"),bar=t.querySelector("i");clearTimeout(toastTimer);t.classList.remove("off")
   t.querySelector("p").textContent=text;t.querySelector("button").hidden=!undo;undoFn=undo
   bar.getAnimations().forEach(a=>a.cancel());bar.hidden=!undo
   if(undo)bar.animate([{transform:"scaleX(1)"},{transform:"scaleX(0)"}],{duration:secs*1e3,fill:"forwards"})
-  toastTimer=setTimeout(()=>{t.hidden=true;undoFn=null},(secs||4)*1e3)
+  toastTimer=setTimeout(()=>{t.classList.add("off");undoFn=null},(secs||4)*1e3)
 }
-$("#toast button").onclick=()=>{const f=undoFn;$("#toast").hidden=true;undoFn=null;f&&f()}
+$("#toast button").onclick=()=>{const f=undoFn;$("#toast").classList.add("off");undoFn=null;f&&f()}
 
 const back=c=>{gone.delete(c.id);render(true)}
 async function send(c,text){
