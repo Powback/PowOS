@@ -333,7 +333,7 @@ run() {  # run <variant> <n>
   if [ "${VIA:-drawer}" = steam ]; then
     ( setsid -f steam "steam://rungameid/$APP" >"$T/open.out" 2>&1 </dev/null; echo "none (Steam's own launch, the Library's path)" > "$T/open.status" ) &
   else
-    ( open_task 400 "steam_app_$APP" > "$T/open.status" ) &
+    ( open_task 400 "steam_app_$APP" > "$T/open.status" ) </dev/null >/dev/null 2>&1 &
   fi
   cs_poll_launch
   if [ -n "${seen[restart]:-}" ]; then fail "restart-$v" "the running Steam was restarted for the launch (a new client ${seen[restart]} ms after the tap) instead of taking it"
@@ -382,7 +382,7 @@ run() {  # run <variant> <n>
 fetch() {
   local i seen_dl=
   pill "fetching what $GAME needs (untimed)"; bash /var/tmp/powos-bf-stop.sh --steam | head -1
-  mine=1; ( open_task 270 "steam_app_$APP" > "$T/open.status" ) &
+  mine=1; ( open_task 270 "steam_app_$APP" > "$T/open.status" ) </dev/null >/dev/null 2>&1 &
   for i in $(seq 260); do
     [ -d "$S/steamapps/downloading/$APP" ] && seen_dl=1
     [ -n "$seen_dl" ] && [ ! -d "$S/steamapps/downloading/$APP" ] && break

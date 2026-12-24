@@ -327,7 +327,9 @@ step_launch() {
   # ${LAUNCH_S:-360}, not $LAUNCH_S: a phone copy sourced without the default above ran "LAUNCH_S: unbound variable"
   # under set -u - the launch wait was skipped in 11 ms and Broforce counted as a FAIL (2026-10-29).
   local ls_=${LAUNCH_S:-360}
-  ( open_task $((ls_ + 10)) "steam_app_$APP" > "$T/open.status" ) &
+  # Its own output only: with ours inherited, a launch given up on (Steam asks the user) kept the caller's $(...) open
+  # until open_task's own 370 s ran out - the SKIP never came out, "FAIL timeout" did (12-24, KickingOtherSession).
+  ( open_task $((ls_ + 10)) "steam_app_$APP" > "$T/open.status" ) </dev/null >/dev/null 2>&1 &
   for i in $(seq $((ls_ * 2))); do W=$(gamewin); [ -n "$W" ] && [ "$(mapped "$W")" = IsViewable ] && break
     if [ "$up" = 1 ] && [ "$i" = $((${HANDOFF_S:-20} * 2)) ]; then
       if logged_since "$CL" "$cl0" "steam://rungameid/$APP"; then up=; echo "launch: Steam took the URL"
