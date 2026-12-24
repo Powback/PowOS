@@ -127,7 +127,9 @@ async function pdf(buf) {
     const dense = Math.min(devicePixelRatio * 1.5, 4096 / Math.max(p.shape.width * scale, p.shape.height * scale));
     const view = page.getViewport({ scale: scale * dense });
     const canvas = el("canvas", { width: view.width, height: view.height });
-    await page.render({ canvas, viewport: view }).promise;
+    // Not on the GPU: each GPU canvas is a layer of its own, and so is the text over it. Android's WebView then runs
+    // out of tile memory and leaves pages blank.
+    await page.render({ canvas: null, canvasContext: canvas.getContext("2d", { willReadFrequently: true }), viewport: view }).promise;
     const layer = el("div", { className: "textLayer" });
     layer.style.setProperty("--total-scale-factor", scale);
     for (const v of ["--scale-round-x", "--scale-round-y"]) layer.style.setProperty(v, "1px");
