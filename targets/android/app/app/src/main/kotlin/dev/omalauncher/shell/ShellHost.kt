@@ -117,6 +117,8 @@ class ShellHost(
     )
 
     init {
+        // tools/phone/cdp.sh reads and measures the pages through devtools: a socket only adb's shell and root can open.
+        WebView.setWebContentsDebuggingEnabled(true)
         native.windowFrame = bridge::webWindowFrame
         native.windowOverlay = bridge::webWindowOverlay
         // The control centre's controller overlay, as the user left it before this process (ControllerPad.restore).
@@ -455,6 +457,7 @@ class ShellHost(
             // A PowOS app's own files (`powos app install`: files/apps/<id>/current/ui/), for its islands on home
             // (shell/ui/island.tsx) - the same origin as the page, so it imports them as its own modules.
             if (path.startsWith("_app/")) return appFile(path.removePrefix("_app/"))
+            if (path.startsWith("_pack/")) return pack(path.removePrefix("_pack/"))
             val built = ShellCompiled.of(path, ::open, ::shipped)
             val stream = built?.inputStream() ?: open(path) ?: return notFound()
             return WebResourceResponse(if (built != null) "text/javascript" else mime(path), "utf-8", stream).apply {
@@ -522,9 +525,17 @@ class ShellHost(
     }
 
     /** The override folder's file while that layer is the newer shell ([ShellSource]), else the APK's own. */
-    private fun open(path: String): InputStream? {
-        if (ShellSource.shippedWins(context)) File(overrides, path).takeIf { it.isFile }?.let { return it.inputStream() }
-        return shipped(path)
+    private fun open(path: String): InputStream? = override(path) ?: shipped(path)
+
+    private fun override(path: String): InputStream? =
+        if (ShellSource.shippedWins(context)) File(overrides, path).takeIf { it.isFile }?.inputStream() else null
+
+    /** The modules a page starts with, in one answer (ShellPack). */
+    private fun pack(name: String): WebResourceResponse {
+        val pack = ShellPack.of(name, ::override, ::shipped) ?: return notFound()
+        return WebResourceResponse("application/octet-stream", null, ByteArrayInputStream(pack.bytes)).apply {
+            responseHeaders = mapOf("Cache-Control" to "no-store", "X-Powos-Stale" to JSONArray(pack.stale).toString())
+        }
     }
 
     /** The APK's own copy. */

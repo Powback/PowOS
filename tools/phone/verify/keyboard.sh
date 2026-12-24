@@ -21,8 +21,8 @@ check() { # check <name> <command for the PowOS session, its args carrying the m
   local name=$1 cmd=$2
   "$A" shell logcat -c
   echo "== $name: before $(ime)"
-  # Opened as a launcher tap opens a Linux app (the debug build's exec extra): the PowOS desktop comes to the front with it.
-  "$A" shell am start -n com.powos.app/dev.omalauncher.shell.ShellActivity --es exec "'$cmd'" >/dev/null
+  # In the session, as its user (the app's exec extra is for debuggable builds, which no device runs).
+  user "setsid -f $cmd </dev/null >/dev/null 2>&1" >/dev/null
   sleep 8
   echo "   open: $(ime); focus: $("$A" shell 'dumpsys window | grep -m1 mCurrentFocus' | tr -d '\r' | sed 's/.*u0 //')"
   "$A" shell "logcat -d -v time | grep -iE 'Android keyboard|SystemIME|setKeyboard|PowosKeyboard|launch:' | tail -5"

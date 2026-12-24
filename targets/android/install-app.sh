@@ -72,6 +72,10 @@ adb shell "su -c 'setprop pm.dexopt.install speed'" >/dev/null 2>&1 || true
 adb install -r "$apk"; rc=$?
 adb shell "su -c 'setprop pm.dexopt.install ${was:-speed-profile}'" >/dev/null 2>&1 || true
 [ $rc -eq 0 ] || exit $rc
+# Said when it didn't take: a debuggable APK is never compiled, and for two months nobody saw it (12-24).
+state=$(adb shell dumpsys package dexopt | tr -d '\r')
+how=$(sed -n '/\[com.powos.app\]/,/status=/s/.*\(status=[a-z-]*\).*/\1/p' <<<"$state")
+[ "$how" = status=speed ] || echo "install-app.sh: warning - the app isn't compiled (${how:-no dexopt state}): it runs interpreted, slowly" >&2
 # A one-shot re-base of the app (pm uninstall-system-updates + reinstall, e.g. powos-idle-sysupdate.sh) reinstalls
 # /data/local/tmp/powos-current.apk: keep it the APK just installed, or it would put an older build back.
 adb push "$apk" /data/local/tmp/powos-current.apk >/dev/null && adb shell chmod 0644 /data/local/tmp/powos-current.apk

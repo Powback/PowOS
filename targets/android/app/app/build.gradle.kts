@@ -56,6 +56,10 @@ android {
     // android.util.Log and friends are no-ops in JVM tests instead of throwing.
     testOptions { unitTests.isReturnDefaultValues = true }
 
+    // No lint inside the APK build: it runs for every build that isn't debuggable, and its one error is the targetSdk 28
+    // chosen above (side-loaded, never on the Play Store).
+    lint { checkReleaseBuilds = false }
+
     signingConfigs {
         create("release") {
             uploadKey?.let {
@@ -68,6 +72,12 @@ android {
     }
 
     buildTypes {
+        // The build every device gets (assembleDebug: the debug key, not minified) - but never a debuggable app: Android
+        // compiles no code of one ("verify" whatever is asked) and checks each JNI call, so all of PowOS's Kotlin ran
+        // interpreted on every phone until 12-24. What that flag gave: page devtools (ShellHost turns them on), run-as.
+        debug {
+            isDebuggable = false
+        }
         release {
             // Shrinks the APK and drops what the app doesn't use, like the owl module's unused parts.
             isMinifyEnabled = true

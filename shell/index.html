@@ -7,7 +7,8 @@
 <!--
   The shell is TypeScript (TSX), run as saved: es-module-shims loads each module through this fetch hook, which
   strips the types and compiles the JSX with Sucrase in the page - no build step between an edit and the screen. A file
-  unchanged since its build comes compiled already (dev/compile.mjs, ShellCompiled.kt): only its content type tells.
+  unchanged since its build comes compiled already (dev/compile.mjs, ShellCompiled.kt): only its content type tells -
+  and on the phone what the page starts with comes in one file (ShellPack.kt): ~200 requests a page took 20 s together.
   `npm run check` (tsc --noEmit) type-checks it all. The import map names the vendored libraries (vendor/VERSIONS).
 -->
 <script>
@@ -89,6 +90,8 @@
         alive = v;
         if (!v || boot.ready) return;
         boot.ready = true;
+        boot.readyMs = Math.round(performance.now());
+        pack = null; // its bytes: what loads from here on is asked for by itself
         try { const n = native(); if (n && n.postMessage) n.postMessage("ready " + mode); else if (n) n.ready(mode); } catch (_) {}
       },
     });
@@ -99,11 +102,29 @@
   })();
   // Room for every request of a slow start (ui/iconperf.ts counts the icon ones; the default 250 fills up).
   performance.setResourceTimingBufferSize?.(2000);
+  // The page's modules in one file: path -> its compiled code. Without the ones changed since the build (the host names
+  // them: they're fetched and compiled as saved). An older APK has none: every module by itself, as before.
+  let pack = window.PowosBoot && (async () => {
+    const small = ["statusbar", "windowbar", "windowgrip"].includes(window.__powosBoot.mode); // entry.ts's choice
+    const res = await fetch(`./_pack/${small ? "chrome" : "app"}`);
+    if (!res.ok) return null;
+    const stale = new Set(JSON.parse(res.headers.get("x-powos-stale") || "[]"));
+    const bytes = new Uint8Array(await res.arrayBuffer());
+    let at = bytes.indexOf(10) + 1;
+    const files = new Map();
+    for (const [path, , size] of JSON.parse(new TextDecoder().decode(bytes.subarray(0, at)))) {
+      if (!stale.has(path)) files.set(new URL(path, location.href).href, bytes.subarray(at, at + size));
+      at += size;
+    }
+    return files;
+  })().catch(() => null);
   window.esmsInitOptions = {
     // A module graph that didn't load (es-module-shims also raises it as a window error: deduplicated above).
     onerror: (e) => window.__powosBoot.report("module", e),
     shimMode: true,
     async fetch(url, options) {
+      const packed = (await pack)?.get(String(url));
+      if (packed) return new Response(new Blob([packed, "\n//# sourceURL=" + url], { type: "application/javascript" }));
       const res = await fetch(url, options);
       if (!/\.tsx?(\?|$)/.test(url) || !res.ok) return res;
       const source = await res.text();
