@@ -581,6 +581,8 @@ run)
     else f="(no base: every window file)"; fi
     [ -s "$Q/window-failed" ] && f="${f:+$f; }(windows broken since $(cut -c1-9 "$Q/window-failed"): every ship is checked)"
     [ -n "$f" ] || return 0
+    # The phone checks are paused: not judged, without starting the check to hear that (every minute, all night: 12-24).
+    ! checks_paused || return 2
     wl=$Q/done/window-render-${t:0:9}.log
     echo "$(date '+%F %T') ${t:0:9} $what: window files changed ($f) - device window check (--hidden)" > "$wl"
     # A copy to run: this checkout is reset under a running script (bash reads it as it goes).
