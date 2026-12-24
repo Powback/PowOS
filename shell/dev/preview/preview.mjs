@@ -239,7 +239,7 @@ async function boot(browser, t, viewport, frosted = false) {
   page.on("pageerror", (e) => errors.push(e.message.split("\n")[0]));
   await serve(page, t.name);
   await page.goto(`${ORIGIN}/index.html`, { waitUntil: "domcontentloaded" });
-  await page.waitForFunction(() => window.__powosAlive === true, { timeout: 15000, polling: 50 }).catch(() => errors.push("home not ready"));
+  await page.waitForFunction(() => window.__powosAlive === true, { timeout: +(process.env.READY_MS || 15000), polling: 50 }).catch(() => errors.push("home not ready"));
   const wp = fs.existsSync("/wallpaper.jpg") ? `${ORIGIN}/__wallpaper.jpg` : FALLBACK_WP;
   await page.evaluate(
     async (t, wp, frosted) => {
