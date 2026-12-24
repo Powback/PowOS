@@ -3,9 +3,10 @@
 # live emulator (f129: nothing covered this; a fix there could only be "proven" with a live, booted AVD, which is
 # slow and not what tier-1 is for). Sources emu.sh for real (its own functions, unmodified) via the
 # `bash -c 'source "$0" "$1"' /abs/path/to/emu.sh <subcmd>` trick: $0 becomes emu.sh's own path (so its
-# `here=$(dirname "$0")`/$ROOT compute correctly, unlike a plain `source` where $0 stays the caller's), $1 is a
-# harmless subcommand ("status": no real device needed, never touches booted/home_ready itself) so the script's
-# own case-dispatch at the bottom doesn't `exit` the test.
+# `here=$(dirname "$0")`/$ROOT compute correctly, unlike a plain `source` where $0 stays the caller's).
+# EMU_NO_DISPATCH=1 stops emu.sh running a subcommand at all: its dispatch block ends in `exit`, which ends this
+# shell before a single check runs, and every answer here is then "" (which is also what two of the checks
+# expect, so it half-passed).
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd -P); REPO=$(cd "$HERE/../.." && pwd -P)
 EMU_SH="$REPO/tools/emu/emu.sh"
@@ -49,7 +50,7 @@ trap cleanup EXIT
 run() {  # run <env assignments...> -- <shell to eval after sourcing>
   local envs=() rest
   while [ "$1" != -- ]; do envs+=("$1"); shift; done; shift
-  env "${envs[@]}" ANDROID_SDK_ROOT="$FAKE_SDK" bash -c '
+  env "${envs[@]}" EMU_NO_DISPATCH=1 ANDROID_SDK_ROOT="$FAKE_SDK" bash -c '
     set -uo pipefail
     source "$0" "$1" >/dev/null 2>&1
     ROOT="$2"
@@ -89,7 +90,7 @@ check "home_ready: alive + stable bar -> rc=0" "$rc" "0"
 # this only proves it doesn't false-positive early (not the whole timeout - that needs a live device, per f129's
 # own repro note). Backgrounded + killed after 3s (no `timeout`(1) dependency, and no bash "Alarm clock" job
 # notice on the signalled foreground pipeline): still running at 3s = still waiting, correctly.
-env FAKE_ALIVE=never FAKE_BAR='[[100,50]]' ANDROID_SDK_ROOT="$FAKE_SDK" bash -c '
+env FAKE_ALIVE=never FAKE_BAR='[[100,50]]' EMU_NO_DISPATCH=1 ANDROID_SDK_ROOT="$FAKE_SDK" bash -c '
     set -uo pipefail; source "$0" "$1" >/dev/null 2>&1; ROOT="$2"; home_ready; echo "rc=$?" > /tmp/powos-test-hr-$$.rc
   ' "$EMU_SH" status "$FAKE_ROOT" & hrp=$!
 sleep 3

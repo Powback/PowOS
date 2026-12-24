@@ -489,6 +489,11 @@ up_to_date() { local want=${EMU_COMMIT:-$(tip)} cur base cand=() f
   install "$want"
 }
 
+# Tier-1 (test-emu-boot-checks.sh) sources this file to call booted() and home_ready() against a fake adb:
+# define everything, dispatch nothing. The block below ends in `exit`, which ends the sourcing shell too - that
+# is what left every one of those checks answering "" since the block landed (12-24).
+[ -n "${EMU_NO_DISPATCH:-}" ] && return 0
+
 { # read whole before it runs: a file edited under a running update went on in "remove" (12-24)
 case "${1:-}" in
 create)
