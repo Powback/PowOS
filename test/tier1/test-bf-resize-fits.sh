@@ -8,7 +8,7 @@ ROOT=$(cd "$(dirname "$0")/../.." && pwd); V=$ROOT/tools/phone/verify
 pass=0 fail=0
 ok() { if [ "$2" = "$3" ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL $1: got '$2', want '$3'"; fi; }
 f=$(mktemp); trap 'rm -f "$f"' EXIT
-sed -n '/^fits() {/,/; }$/p; /^boxed() {/,/; }$/p; /^scaled() {/,/; }$/p; /^samebox() {/,/; }$/p; /^judge_fixed() {/,/; }$/p' "$V/game-resize.sh" > "$f"
+sed -n '/^fits() {/,/; }$/p; /^boxed() {/,/; }$/p; /^scaled() {/,/; }$/p; /^samebox() {/,/; }$/p; /^judge_fixed() {/,/; }$/p; /^live_frames() {/,/; }$/p' "$V/game-resize.sh" > "$f"
 ok "fits() found" "$(grep -c '^fits()' "$f")" 1
 . "$f"
 fit() { fits "$1" "$2" && echo yes || echo no; }
@@ -42,6 +42,21 @@ ok "Noita in the corner (no centred bars)" "$(j 1280x720 2268x2440 1280x720 2268
 ok "smaller than it could be" "$(j 1280x720 2268x2440 1280x720 2268x2440 2268x2440 letterbox-860/860 '')" " G3-letterbox-860/860-expected-letterbox-582/582"
 ok "its window was resized" "$(j 1280x720 2268x2440 2268x2440 2268x2440 2268x2440 '' '')" " G1-fixed-window-2268x2440-is-not-its-own-size-1280x720"
 ok "scaled into the old screen" "$(j 1280x720 1116x2484 1280x720 2268x2440 2268x2440 letterbox-582/582 '')" " G1-scaled-into-1116x2484-not-the-screen-2268x2440"
+# A still picture: only the game's own window's newest 5 s count, by its task's latest title.
+K='kwin_backend_anland: window task'
+L="$K 20 live, QSize(1, 2) for \"Steam Dialog\"
+$K 6 live, QSize(1116, 2484) pre-rotated 0 for \"Teardown\""
+ok "still, drawing" "$(live_frames "$L
+$K 6 frames: last 5 s 402 commits, 400 drawn (80 fps)" Teardown)" 402
+ok "still, stopped" "$(live_frames "$L
+$K 6 frames: last 5 s 0 commits, 3 drawn (0.6 fps)" Teardown)" 0
+ok "only another window draws" "$(live_frames "$L
+$K 20 frames: last 5 s 119 commits, 119 drawn" Teardown)" 0
+ok "no line at all" "$(live_frames "$L" Teardown)" 0
+ok "its task is another window's now" "$(live_frames "$L
+$K 6 live, QSize(1, 2) for \"Teardown has crashed\"
+$K 6 live, QSize(1, 2) for \"Steam\"
+$K 6 frames: last 5 s 99 commits, 99 drawn" Teardown)" 0
 ok "bf-resize wraps game-resize" "$(grep -c '^exec .*game-resize.sh' "$V/bf-resize.sh")" 1
 ok "fold-phone honours GRACE_S" "$(grep -c 'g=${GRACE_S:-130}' "$V/bf-fold-phone.sh")" 1
 echo "Results: $pass passed, $fail failed"

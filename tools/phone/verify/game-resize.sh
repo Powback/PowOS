@@ -146,8 +146,21 @@ judge_fixed() {  # judge_fixed <own> <shown in> <win> <screen> <root> <box> <bla
   fits "$2" "$4" || printf ' G1-scaled-into-%s-not-the-screen-%s' "$2" "$4"
   fits "$5" "$4" || fits "$5" "$m" || printf ' G1-root-%s-is-neither-the-screen-nor-%s' "$5" "$m"
   want=$(scaled "$3" "$4"); [ -n "$7" ] || [ "$6" = "$want" ] || samebox "$6" "$want" "$4" || printf ' G3-%s-expected-%s' "${6:-no-bars}" "${want:-no-bars}"; }
+# A still picture is not a stopped game: Besiege's "Besiege Together" pop-up, Teardown's "press any key" and Dwarf Fortress's
+# menu show the same pixels while the game draws on (the user left the call to us, 12-25). Then KWin's own count decides:
+# live_frames "<log lines>" <name>: the commits of the game's window in its newest "last 5 s" line of those lines (0 = none).
+live_frames() { printf '%s\n' "$1" | awk -v n="$2" 'match($0, /window task [0-9]+ /) { t = $3 + 0; for (i = 1; i <= NF; i++) if ($i == "task") { t = $(i + 1) + 0; break } }
+  / live, / { if (index($0, "\"" n)) own = t; else if (t == own) own = "" } / frames: last 5 s / && own != "" && t == own { for (i = 1; i <= NF; i++) if ($i ~ /^commits/) c = $(i - 1) } END { print c + 0 }'; }
+STILL_MIN=${STILL_MIN:-25}  # commits in 5 s a still but living game needs (5 fps); a frozen one has none
+drawing_on() {  # the lines are read after a fresh 5 s window: only what the game delivered since now counts
+  local n0 live new; n0=$("$A" shell "su -c 'wc -l < /data/powos/root/run/powos-app/hyprland.log'" | tr -d '\r ')
+  sleep 11
+  live=$("$A" shell "su -c 'head -n $n0 /data/powos/root/run/powos-app/hyprland.log | grep \"window task .* live, \" | tail -40'" | tr -d '\r')
+  new=$("$A" shell "su -c 'tail -n +$((n0 + 1)) /data/powos/root/run/powos-app/hyprland.log | grep -E \"window task .*( live, |frames: last 5 s)\"'" | tr -d '\r')
+  live_frames "$live
+$new" "$WIN_NAME"; }
 probe() {  # probe <label>
-  local st g c s wh bad= t0 dt on rt fx black=
+  local st g c s wh bad= t0 dt on rt fx n black=
   pill "$1: the game's window vs its screen"
   if "$P/shot.sh" "$OUT/$1-0.png" >/dev/null 2>&1; then
     wh=$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0:s=x "$OUT/$1-0.png")
@@ -174,7 +187,8 @@ probe() {  # probe <label>
     [ -n "$rt" ] && [ -n "$wh" ] && ! fits "$rt" "$wh" && bad+=" G1-root-${rt}-is-not-the-screen-${wh}"
   fi
   [ "${3:-0}" -ge 1 ] 2>/dev/null || bad+=" G3-no-full-screen-game-layer(${on:-?})"
-  [ "${c#changes=}" -ge 3 ] 2>/dev/null || bad+=" not-drawing"
+  if ! [ "${c#changes=}" -ge 3 ] 2>/dev/null; then n=0; [[ $st == *reaper=-* ]] || n=$(drawing_on)
+    if [ "${n:-0}" -ge "$STILL_MIN" ]; then log "  $1 a still picture, but the game delivers frames: $n in 5 s"; else bad+=" not-drawing(${n:-0}-frames-in-5s)"; fi; fi
   # Input after a rotation / fold (the user, 11-07: "rotating breaks the games"): the game's window is still KWin's
   # active one - its keys and the pad's events go to it (touch: G1's size = its input region).
   [[ $st == *focused=yes* ]] || bad+=" G2-input-not-the-game's($(echo "$st" | grep -o 'focused=[a-z]*'))"

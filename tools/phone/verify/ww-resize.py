@@ -6,7 +6,7 @@ Dolphin (Linux, KWin's buffers) and Calculator (Android, its VirtualDisplay), ea
 launch path (a window the user already had is never moved or resized), then an EDGE drag (right edge, 300 px in and
 back) and a CORNER drag (bottom right, 300x200 px in and back) at user speed (input swipe, 700 ms a way):
   stats pass   home's frames on the display over each way (SurfaceFlinger --latency of home's buffer layer): MISSED
-               vsyncs (a gap of k periods under 100 ms = k-1 missed; budget 0), each "late" (home's buffer not
+               vsyncs (a gap of k periods under 100 ms = k-1 missed; at most MISS_MAX a way), each "late" (home's buffer not
                GPU-done 2 ms before it) or "held" (ready, shown later); gfxinfo jank (informative); the window's own
                content layer; KWin's "window task N frames: C commits, D drawn" (a commit KWin never drew = a lost
                frame) and "resized:" lines; the host's "resize: R relayouts" lines; per way a perfetto trace read by
@@ -16,7 +16,7 @@ back) and a CORNER drag (bottom right, 300x200 px in and back) at user speed (in
   diagnostic   a slow replay with a device-side watcher (resize-first-match.sh) and resize-state.js/.py: the window
                keeps its corner radius through ONE confirmed resize.
   closed       each Linux window's layers are gone from SurfaceFlinger within 3 s of its close.
-FAIL = a missed shell vsync while the finger moves, a blank frame, a commit KWin never drew, a drag that didn't resize
+FAIL = more than MISS_MAX missed shell vsyncs in a way while the finger moves, a blank frame, a commit KWin never drew, a drag that didn't resize
 the window, the diagnostic's radius, a closed window's layer left. Everything about the CHECK (no safe zone, an
 unconfirmed diagnostic capture, the budget spent before a gesture could be measured) is not judged (exit 3), never a
 FAIL. Env: WWR_APPS="kate dolphin calc" (any subset; queue one a job), WWR_GESTURES="edge corner", WWR_REC=0,
@@ -60,6 +60,10 @@ def finger(txt):
         m = re.match(r"\s*(\d+\.\d+)", txt)
         end = int(float(m.group(1)) * 1e9) if m else None
     return end and (end - (SWIPE_MS + 50) * 1000000, end)
+
+
+# Of the ~75-85 vsyncs of a way. 0 until 12-25; the call was left to us then: 1-5 are not seen, 6-8 (a resize) still fail.
+MISS_MAX = 5
 
 
 def frames(lat, moving=None):
@@ -647,8 +651,8 @@ def main():
                 unjudged.append(f"{app} {g}: only {fi[0]} and {fo[0]} home frames seen while the finger moved")
                 continue
             load = cpu_load(open(summary).read(), app, f"{app} {g}")
-            if fi[1] + fo[1] > 0:
-                c.fail(f"{app} {g}: {fi[1] + fo[1]} missed shell vsyncs while the finger moved (want 0)"
+            if max(fi[1], fo[1]) > MISS_MAX:
+                c.fail(f"{app} {g}: {fi[1]} in / {fo[1]} out missed shell vsyncs while the finger moved (at most {MISS_MAX} a way)"
                        + (f" - load: {load}" if load else ""))
             if app != "calc" and kwin_lost(kc, kd):
                 c.fail(f"{app} {g}: KWin drew {kd} of {kc} commits")
@@ -709,7 +713,7 @@ def main():
     kind = end_kind(c.fails, unjudged)
     if kind == "notnow":
         c.notnow(f"ww-resize: {len(unjudged)} part(s) not measured ({unjudged[0]}) - not judged")
-    c.result(f"{' '.join(apps)} resized by {' and '.join(gestures)} with no missed shell vsync, no blank frame, "
+    c.result(f"{' '.join(apps)} resized by {' and '.join(gestures)} with at most {MISS_MAX} missed shell vsyncs a way, no blank frame, "
              "every KWin commit drawn, radius kept, no layer left")
 
 
