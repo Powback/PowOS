@@ -5,6 +5,7 @@
 //   profile [secs] [page]       the page JS CPU profile: self and inclusive ms/s per function
 //   net [secs=10]               per page: WebSocket frames (by socket URL) and requests per second
 //   raster [secs=10]            the busiest renderer/GPU/viz trace events (what draws per frame at rest)
+//   layers [secs=10] [page=home]  each layer the page repaints (element, size, rect, when) and its big layers
 //   idle [secs=20] [suffix]    what every page (or one) does while nothing happens: frames, paints, layouts, style
 //                              recalcs, script time, timers and the CSS/Web animations running - from a devtools.timeline
 //                              trace and Performance.getMetrics deltas. An idle page should show 0 frames and 0 paints.
@@ -387,4 +388,44 @@ if (cmd === "raster") {
   for (const [k, v] of top) console.log(`${(v.n / secs).toFixed(1).padStart(7)}/s ${(v.ms / secs).toFixed(1).padStart(7)} ms/s  ${k}`);
   process.exit(0);
 }
-console.log("usage: pages | eval <suffix> <expr> | idle [secs] [suffix]");
+if (cmd === "layers") {
+  // layers [secs=10] [page=home]: each repaint in the window - ms since the start, the painted layer's element, size
+  // and the painted rect - then the page's big layers. "#2" after a name: the element's second layer (its mask).
+  const secs = Number(a1 ?? 10);
+  const page = pages.find((p) => short(p.url) === (a2 ?? "home"));
+  if (!page) (console.log(`no page ${a2 ?? "home"}`), process.exit(1));
+  const s = new Session(page.webSocketDebuggerUrl);
+  await s.open;
+  type Layer = { layerId: string; backendNodeId?: number; width: number; height: number; drawsContent: boolean; invisible?: boolean };
+  const seen = new Map<string, Layer>();
+  const painted: { at: number; id: string; clip: { width: number; height: number } }[] = [];
+  let now: Layer[] = [];
+  const t0 = performance.now();
+  s.events.push((d) => {
+    if (d.method === "LayerTree.layerTreeDidChange" && d.params.layers) (now = d.params.layers).forEach((l) => seen.set(l.layerId, l));
+    if (d.method === "LayerTree.layerPainted") painted.push({ at: performance.now() - t0, id: d.params.layerId, clip: d.params.clip });
+  });
+  await s.send("DOM.enable");
+  await s.send("LayerTree.enable");
+  await new Promise((res) => setTimeout(res, secs * 1000));
+  const names = new Map<string, string>();
+  const nameOf = async (id: string) => {
+    if (names.has(id)) return names.get(id)!;
+    const l = seen.get(id);
+    const node = l?.backendNodeId ? (await s.send("DOM.describeNode", { backendNodeId: l.backendNodeId })).result?.node : null;
+    const at = node?.attributes ?? [];
+    const nth = [...seen.values()].filter((o) => l?.backendNodeId && o.backendNodeId === l.backendNodeId).indexOf(l!) + 1;
+    const name = `${node?.localName || node?.nodeName || "?"}.${(at[at.indexOf("class") + 1] ?? "").trim().split(/\s+/).join(".")}${nth > 1 ? `#${nth}` : ""} ${l?.width}x${l?.height}`;
+    names.set(id, name);
+    return name;
+  };
+  for (const p of painted) console.log(`${p.at.toFixed(0).padStart(6)} ms  ${await nameOf(p.id)}  rect ${Math.round(p.clip.width)}x${Math.round(p.clip.height)}`);
+  const big = now.filter((l) => l.drawsContent && l.width * l.height > 300000);
+  console.log(`${painted.length} paints in ${secs} s; ${now.length} layers at the end, big ones that draw:`);
+  for (const l of big) {
+    const why = (await s.send("LayerTree.compositingReasons", { layerId: l.layerId })).result?.compositingReasonIds ?? [];
+    console.log(`  ${await nameOf(l.layerId)}  ${why.join(",")}`);
+  }
+  process.exit(0);
+}
+console.log("usage: pages | eval <suffix> <expr> | idle [secs] [suffix] | layers [secs] [page]");

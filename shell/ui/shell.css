@@ -4170,6 +4170,10 @@ html[data-sideways] .home.dock-right:not(.wide) > .bar { margin-right: var(--sid
 .page-under, .page-windows { position: absolute; inset: 0; }
 /* Empty page space stays the page's own (presses, the marquee): the wrappers take no touches, their content does. */
 .page-under { pointer-events: none; }
+/* LH1c: a layer of its own, so its mask (the windows' holes, webwindows.tsx underWindows) is one too. On the phone it
+   was drawn into the page track's layer (4182x2115), mask and widgets together: each change of a hole rastered every
+   widget again - 12 tiles, 21-33 ms, in the ~50 ms a drag's first step froze (12-25, tools/phone/cdp.sh layers). */
+.page-under { will-change: transform; }
 .page-under > :not(.page-glass, .group-shadow, .seam) { pointer-events: auto; }
 /* Clipped to its page (PS2), upward to the screen's top: a maximised window's bar merged with the status bar (MB2). */
 .page-windows { overflow-x: clip; clip-path: inset(calc(-1 * var(--inset-top, 0px)) 0 0 0); pointer-events: none; }
