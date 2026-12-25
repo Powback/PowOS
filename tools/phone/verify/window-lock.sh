@@ -124,6 +124,9 @@ wl_wake() {
   # powos-queuewake: this wake is the queue's (idle.sh counts its Awake streak as served - no 120 s wait for a screen
   # the queue itself turned on). Polled, not slept: WL_UNLOCK_SH (its self-input mark 12 s: the unlock wait is up to ~9 s).
   "$1/adb.sh" shell "settings put system screen_brightness_mode 0; settings put system screen_brightness ${WAKE_BRIGHTNESS:-1}; settings put system screen_off_timeout 1800000; $WL_FACEUP_SH; date +%s > /data/local/tmp/powos-queuewake; $(self_input_for 12)input keyevent KEYCODE_WAKEUP; $WL_UNLOCK_SH" >/dev/null 2>&1
+  # at = when the wake is through, not when it was sent: over a slow link (adb 5-18 s) the wake itself came after "at" and
+  # read as the user's touch - 12-25 07:18 and 07:42 every check was stopped ~75 s in, with nobody at the phone.
+  sed -i.bak "s/^at=.*/at=$(date +%s)/" "$WL_WOKE" && rm -f "$WL_WOKE.bak"
   WL_DID=1   # this window woke it (queue.sh's wl_done logs it even after a touch restored the settings early)
   WL_WHY="woke the phone at minimum brightness for the checks (battery ${lvl:-?}%) - waiting for it to report free"
   echo "woke the phone at minimum brightness for the checks (idle ${i}s${lvl:+, battery ${lvl}%})"
@@ -137,8 +140,10 @@ wl_say() { [ -n "$1" ] && [ "$1" != "${WL_SAID:-}" ] || return 0; WL_SAID=$1; ec
   [ -z "${WL_WAITWHY:-}" ] || printf '%s\n' "${1#* waits for a free window: }" > "$WL_WAITWHY" 2>/dev/null || true; }
 # wl_touched <phone dir>: the phone was woken by wl_wake and a real input came since (idle.sh's input reading).
 wl_touched() { [ -s "$WL_WOKE" ] || return 1
-  local at i; at=$(sed -n 's/^at=//p' "$WL_WOKE"); i=$("$1/idle.sh" 2>/dev/null | sed -n 's/.*idle=\([0-9]*\).*/\1/p')
-  [ -n "$i" ] && [ -n "$at" ] && [ "$i" -lt $(( $(date +%s) - at )) ]; }
+  # now is read BEFORE idle.sh: its answer takes seconds on a slow link, and that wait isn't a touch.
+  local at i now; at=$(sed -n 's/^at=//p' "$WL_WOKE"); now=$(date +%s)
+  i=$("$1/idle.sh" 2>/dev/null | sed -n 's/.*idle=\([0-9]*\).*/\1/p')
+  [ -n "$i" ] && [ -n "$at" ] && [ "$i" -lt $(( now - at )) ]; }
 # wl_restore <phone dir>: the user's brightness, its mode and the screen-off timeout back exactly as saved (mode last:
 # auto brightness re-applies on top of the restored level). The save goes only once the restore went through.
 wl_restore() { [ -s "$WL_WOKE" ] || return 0

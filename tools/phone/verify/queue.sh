@@ -1201,6 +1201,7 @@ EOS
         # long as this job runs, the same way wl_sleep already restores sleep once the whole window ends.
         game=0; for a in "${cmd[@]}"; do basename -- "$a" 2>/dev/null | grep -qiE "$HW_ONLY" && game=1; done
         n=$(basename "$j" .job); log=$Q/done/$n.log; k=$((k + 1))
+        wl_hold "$phone"   # a job before this one gave the settings back (a touch): the screen would doze under this one
         # Warm hand-over: the next job drives the same game -> QUEUE_NEXT_APP tells this one (bf-pacing) to leave it
         # running ("WARM: ..." in its log) for the next to reuse; a game left warm for another app is closed first.
         # Only a check that takes the hand-over (bf-pacing.sh reads its warm marker) gets one: game-resize would take a
