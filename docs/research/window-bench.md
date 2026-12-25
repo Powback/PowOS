@@ -173,3 +173,29 @@ The emulator lane (plan 0.2) ran no job since 10-28: nobody queued one (`queue.s
 two jobs of 10-28 still wait). Its lock also held "1 dead-holder", left in the real `~/.cache/powos-emu.lock` by
 `test/tier1/test-emu-lock.sh`; on the Mac pid 1 fails `kill -0` (EPERM) so it was reclaimed, but as root it would block.
 Hardened on agent/windows-p0 (pid 1 / junk is never a holder; the test uses a private cache dir).
+
+## 12-25: resize still drops frames, four causes tested
+
+`ww-resize.sh` with `WWR_APPS=kate` on the OnePlus (inner screen, 120 Hz, glass paused, slow VPN so `POWCHECK_BUDGET_S=1440`).
+Missed shell vsyncs, in + out:
+
+| run | edge | corner |
+|---|---|---|
+| 09:00 app started before its speed compile | 83 | 96 |
+| 09:50 app speed-compiled and restarted | 94 | 68 |
+| 10:00 memory compacted right before (`vm/compact_memory`) | 103 | 60 |
+| 10:11 GPU floor 401 MHz (`devfreq/min_freq`) | 81 | - |
+| 10:16 the same | 93 | - |
+
+None of these moves the edge beyond the runs' own spread (81-103); the corner ran only three times, once per setup, too
+few to compare. The corner was not measured with the GPU floor, and at 10:16 the floor was already back at 124.8 MHz
+when the run ended, so 401 MHz is unlikely to help rather than disproved.
+
+What the traces show:
+- SurfaceFlinger composites 96-100 % of the frames on the GPU, with the blur paused.
+- The GPU sat at 220 MHz of 680 for nearly every sample of the 10:00 run.
+- `WebViewFunctor::drawGl` sleeps for about 3/4 of its time (09:50, corner-in); the trace doesn't name what wakes it.
+- `kcompactd0`/`kswapd0` were busy in the first drag of 09:50 only; the other drags missed frames without them.
+
+Next: a control with the same swipe and the same count but no window (a page swipe), to split what the window costs from
+what home and the measurement cost; then sched_waking in the trace config, to name what `drawGl` waits for.
