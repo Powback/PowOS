@@ -260,8 +260,10 @@ fi
 # to PowOS's native Mesa (Turnip/freedreno on the Adreno; x86 Mesa can't reach Android's KGSL GPU driver). Its x86
 # system (RootFS) is /usr/share/guestos/fex-mesa, which steam.install points at FEX's RootFS.
 # The client overwrites STEAM_COMPAT_FEX_CONFIG per game (its own FEX setting, empty), so this export only reaches what
-# Steam starts outside a game; the games' Vulkan thunk comes from steam-env's FEX_THUNKCONFIG.
+# Steam starts outside a game. The games' Vulkan thunk is FEX_THUNKCONFIG, read by FEX from the environment and left
+# alone by the client: only with POWOS_FEX_VULKAN_THUNK=1, x86 Proton hangs on it (steam-env: why).
 export STEAM_COMPAT_FEX_CONFIG=${STEAM_COMPAT_FEX_CONFIG:-TSOEnabled:1,Multiblock:1,ThunksDB_GL:1,ThunksDB_Vulkan:1}
+if [ "${POWOS_FEX_VULKAN_THUNK:-0}" = 1 ]; then export FEX_THUNKCONFIG="${FEX_THUNKCONFIG:-/usr/lib/powos-steam/fex-thunks.json}"; fi
 
 # The ~/.steam links Valve's launcher script makes, for the native client: games start through
 # ~/.steam/sdkarm64/steam-launch-wrapper ("Game process removed" at once without it).

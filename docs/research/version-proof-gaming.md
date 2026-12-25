@@ -59,7 +59,7 @@ and every fix is either independent of the version or says loudly that it no lon
 | sysvipc shim preload | Linux SysV IPC ABI | yes | - |
 | reg_guard (registry restore after f2fs NUL loss) | `WINE REGISTRY Version 2` header | yes now: any `Version <n>` (a header bump no longer reads as "broken") | - |
 | **Launch-option / env injections** | | | |
-| `steam-env` FEX_THUNKCONFIG | Valve's FEX reading `FEX_THUNKCONFIG` | checked against Valve's FEX binary each Steam start | `fix fex-env FEX_THUNKCONFIG not applied: Valve's FEX <v> doesn't know ...` |
+| `steam` FEX_THUNKCONFIG (POWOS_FEX_VULKAN_THUNK=1, off: x86 Proton hangs on it) | Valve's FEX reading `FEX_THUNKCONFIG` | checked against Valve's FEX binary each Steam start | `fix fex-env FEX_THUNKCONFIG not applied: Valve's FEX <v> doesn't know ...` |
 | `steam-env` TU_DEBUG=noubwc | Turnip's flag table | checked against `/usr/lib/libvulkan_freedreno.so` | `fix turnip TU_DEBUG=noubwc not applied: ... renamed or dropped upstream` |
 | `steam-env` MESA_EXTENSION_OVERRIDE=+GL_ARB_buffer_storage, MONO_DISABLE_SHM=1, PYTHONPATH | Mesa/Mono env names (stable for years) | yes (an unknown name is ignored; harmless once upstream fixes it) | - |
 | `STEAM_COMPAT_FEX_CONFIG` (TSOEnabled, Multiblock, ThunksDB_GL/Vulkan) | FEX option names | checked by fex-options-check (scans `steam`) | build-time message |

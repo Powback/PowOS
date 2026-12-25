@@ -3,7 +3,7 @@
 # Arch's steam PKGBUILD) stays as the STEAM_X86=1 fallback, through FEX.
 pkgname=steam
 pkgver=1.0.0.87
-pkgrel=53
+pkgrel=54
 pkgdesc="Steam: Valve's native ARM64 client (games through FEX) - PowOS phone build"
 arch=(any)
 url=https://steampowered.com/
@@ -55,7 +55,7 @@ package() {
   install -Dm755 "$srcdir/powos-steam-compat" "$pkgdir/usr/bin/powos-steam-compat"
   # Environment for Steam and every game it starts (FEX, pressure-vessel switches; see the file).
   install -Dm644 "$srcdir/steam-env" "$pkgdir/usr/lib/powos-steam/steam-env"
-  # FEX's thunk config for every x86 game (steam-env FEX_THUNKCONFIG): Vulkan through to PowOS's native Turnip.
+  # FEX's thunk config for x86 games (POWOS_FEX_VULKAN_THUNK=1, off): Vulkan through to PowOS's native Turnip.
   install -Dm644 "$srcdir/fex-thunks.json" "$pkgdir/usr/lib/powos-steam/fex-thunks.json"
   # Its overlay paths for pressure-vessel's loader, copied into each compatdata/<id>/fex-emu by /usr/bin/steam.
   install -Dm644 "$srcdir/fex-ThunksDB.json" "$pkgdir/usr/lib/powos-steam/fex-ThunksDB.json"
