@@ -69,7 +69,10 @@ wl_hold() {
   [ -z "${GO_ONLY:-}" ] || return 0
   [ -s "$WL_WOKE" ] && return 0
   HELD=1 wl_save "$1" || return 0
-  "$1/adb.sh" shell "settings put system screen_off_timeout 1800000; $WL_FACEUP_SH" >/dev/null 2>&1; }
+  # The user's 30 s can run out before the setting arrives (a slow link, 12-25 08:09: "the screen isn't awake" 40 s into
+  # the window): the window was given with the screen on, so it is put back on - a PIN keyguard stays (WL_UNLOCK_SH).
+  "$1/adb.sh" shell "settings put system screen_off_timeout 1800000; $WL_FACEUP_SH; dumpsys power | grep mWakefulness=Awake >/dev/null || { $(self_input_for 12)input keyevent KEYCODE_WAKEUP; $WL_UNLOCK_SH; }" >/dev/null 2>&1
+  sed -i.bak "s/^at=.*/at=$(date +%s)/" "$WL_WOKE" && rm -f "$WL_WOKE.bak"; }
 # WL_WHY (set by every call): why the phone isn't free / wasn't woken, in words stable across looks (no running
 # seconds), so window_lock logs it once per change (wl_say) - empty when GO_ONLY (the caller says why itself).
 # wl_may_wake <phone dir> <need_s> [idle.sh line] [game]: the queue's one "may the tools wake this phone" test - wl_wake's
