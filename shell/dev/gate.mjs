@@ -9837,6 +9837,9 @@ function rs5Summary(n, { handler, work, reads, post, forced }, extra) {
   return { n, readsP50: q(reads, 0.5), readsMax: Math.max(...reads), forcedMax: Math.max(...forced), forcedSum: forced.reduce((a, b) => a + b, 0), postP50: q(post, 0.5), handlerP50: r2(q(handler, 0.5)), handlerP90: r2(q(handler, 0.9)), workP50: r2(q(work, 0.5)), workP90: r2(q(work, 0.9)), workMax: r2(Math.max(...work)), ...extra, tick: r2(q(ticks, 0.5)), tickP90: r2(q(ticks, 0.9)) };
 }
 
+/** Home's launcher is up: built once home is idle (home.tsx warmLauncher), its every cell inside a cost scene's numbers. */
+const launcherBuilt = (page) => page.waitForFunction(() => document.querySelector(".launcher .app"), { timeout: 20000, polling: 50 });
+
 /** RS5 (node side): one ww-resize-cost pass of [RS5_MOVES] moves on [r]'s page, CDP metrics ([m]) around it, printed; traced when [how] says. */
 const RS5_MOVES = 60;
 async function rs5Pass(r, m, glass, how) {
@@ -9904,7 +9907,7 @@ function rs6Fails(by, vw, passes) {
  * moved window's hole was rewritten into every mask under it each step): the same window dragged by its bar repaints
  * the page's masks and the windows under it at the drag's edges only, and reads little layout.
  */
-const MOVE_EDGE = 10; // the three windows under it share a name: each painted at the lift, the drop's ghost and the end
+const MOVE_EDGE = 16; // the three windows under it share a name: each cut for the few frames before the lift, then at the end
 const MOVE_READS = 14; // a move's layout reads, the median (34 before the drag held the layout, 9 after: the bars under the finger)
 async function moveCost(r, m, paints) {
   const out = await rs5Pass(r, m, false, "bar drag");
@@ -17793,6 +17796,7 @@ try {
           });
           await r.page.reload();
           await r.page.waitForFunction(() => window.__powosAlive === true, { timeout: READY_MS, polling: 50 });
+          await launcherBuilt(r.page);
           const paints = await rs6Capture(r);
           await r.page.evaluate(`window.wwResizeCostIn = ${wwResizeCostIn}; window.__rs5 = { glass: ${rs5Glass}, moves: ${rs5Moves}, glassMs: ${rs5GlassMs}, summary: ${rs5Summary} }`);
           let reads = 0, forced = 0, post = 0;
@@ -17830,7 +17834,7 @@ try {
     runs.push(open(browser, `${ORIGIN}/index.html`, "ww-handles-unfolded", { width: 821, height: 883 }).then((r) => whenReady(r, () => wwHandlesScene(r))));
   // WB1-WB4: the window bench's page side - open/live/maximise/restore/close frame-timed, no blank frame (ww-bench-unfolded; the user 11-07).
   if (process.env.SHELL_PAGES !== "0")
-    runs.push(open(browser, `${ORIGIN}/index.html`, "ww-bench-unfolded", { width: 821, height: 883 }).then((r) => whenReady(r, async () => (await r.page.evaluate(WB_HELPERS), r.page.evaluate(wwBenchChecks)))));
+    runs.push(open(browser, `${ORIGIN}/index.html`, "ww-bench-unfolded", { width: 821, height: 883 }).then((r) => whenReady(r, async () => (await launcherBuilt(r.page), await r.page.evaluate(WB_HELPERS), r.page.evaluate(wwBenchChecks)))));
   // WX1: a tap on a divider / the ⇄ hint swaps the sides (ww-swap-unfolded; the user, 10-31 15:47-15:52).
   if (process.env.SHELL_PAGES !== "0")
     runs.push(open(browser, `${ORIGIN}/index.html`, "ww-swap-unfolded", { width: 821, height: 883 }).then((r) => whenReady(r, () => swapScene(r))));
