@@ -120,6 +120,8 @@ def steam_dialog(caption, resource_name, resource_class, fixed, transient):
     return fixed == "1" or transient == "1"
 
 
+# NOT_ASKING: "waiting for user response to ProcessingShaderCache" is Steam compiling shaders, with a Skip button; it goes
+# on by itself. Taken for a question it brought Steam's window in front of the game (RimWorld 12-25 18:22, 89 s).
 GAME_ACTION = re.compile(rb"^\[([0-9-]+ [0-9:]+)\] GameAction \[AppID (\d+), ActionID (\d+)\] : (.*?)\r?$", re.M)
 
 
@@ -145,6 +147,8 @@ def held_ask(game, log_path=None, since=None, min_age=0, now=None):
     msg = last.group(4).decode(errors="replace")
     if not msg.startswith("LaunchApp waiting for user response to "):
         return None
+    if msg.split()[6:7] == ["ProcessingShaderCache"]:
+        return None  # Steam's own work (NOT_ASKING)
     if since is not None or min_age:
         try:
             at = time.mktime(time.strptime(last.group(1).decode(), "%Y-%m-%d %H:%M:%S"))

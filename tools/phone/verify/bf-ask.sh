@@ -9,7 +9,7 @@
 # shellcheck shell=sh
 L=$HOME/.local/share/Steam/logs/console_log.txt
 line=$(tail -c 4194304 "$L" 2>/dev/null | grep -a "GameAction \[AppID ${APP:-274190}, ActionID " | tail -1)
-case $line in *"LaunchApp waiting for user response to "*) ;; *) echo "ask none"; exit 0 ;; esac
+case $line in *"response to ProcessingShaderCache"*) echo "ask none"; exit 0 ;; *"LaunchApp waiting for user response to "*) ;; *) echo "ask none"; exit 0 ;; esac
 t=$(printf '%s\n' "$line" | sed -nE 's/^\[([0-9-]+ [0-9:]+)\].*/\1/p')
 id=$(printf '%s\n' "$line" | sed -nE 's/.*ActionID ([0-9]+)\].*/\1/p')
 what=$(printf '%s\n' "$line" | sed -E 's/.*waiting for user response to //' | tr -d '\r' | cut -c1-80)

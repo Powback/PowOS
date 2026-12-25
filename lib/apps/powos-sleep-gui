@@ -488,6 +488,8 @@ class SteamLaunches(LogTail):
                     return False
                 l.update(state="launching", phase=self.PHASES.get(task, "Getting ready"))
             elif verb == "waiting for user response to":
+                if task == "ProcessingShaderCache":
+                    return False  # Steam compiling shaders: it goes on by itself (12-25 18:22: shown as a question, 89 s)
                 l["waiting"] = task
                 GLib.timeout_add_seconds(self.ASK_S, self.asking, appid, action, task)
                 return False

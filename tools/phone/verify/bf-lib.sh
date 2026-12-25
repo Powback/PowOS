@@ -204,7 +204,7 @@ open_task() {  # open_task <timeout s> <app id>: the drawer's / widget's launch 
 # within the second); status 1 when nothing. The user's question: a check never answers it, it SKIPs.
 steam_ask() {
   local line t age; line=$(tail -c 4194304 "$HOME/.local/share/Steam/logs/console_log.txt" 2>/dev/null | grep -a "GameAction \[AppID $APP, ActionID " | tail -1)
-  case $line in *"LaunchApp waiting for user response to "*) ;; *) return 1 ;; esac
+  case $line in *"response to ProcessingShaderCache"*) return 1 ;; *"LaunchApp waiting for user response to "*) ;; *) return 1 ;; esac
   t=$(printf '%s\n' "$line" | sed -nE 's/^\[([0-9-]+ [0-9:]+)\].*/\1/p')
   age=$(( $(date +%s) - $(date -d "$t" +%s 2>/dev/null || date +%s) )); [ "$age" -gt 5 ] || return 1
   printf '%s\n' "$line" | sed -E 's/.*waiting for user response to //' | tr -d '\r' | cut -c1-80; }

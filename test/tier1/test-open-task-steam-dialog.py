@@ -77,6 +77,9 @@ class HeldAsk(unittest.TestCase):
         self.assertIsNone(self.held(LOG_HELD, game="274190"))
         self.assertIsNone(self.held(LOG_HELD, game="1"))
 
+    def test_compiling_shaders_is_no_question(self):
+        self.assertIsNone(self.held(LOG_HELD.replace(b'SynchronizingCloud "syncfailed"', b'ProcessingShaderCache ""')))
+
     def test_line_from_before_this_steam_started_is_stale(self):
         t = time.mktime(time.strptime("2026-11-07 15:44:19", "%Y-%m-%d %H:%M:%S"))
         self.assertIsNotNone(self.held(LOG_HELD, since=t - 60))
