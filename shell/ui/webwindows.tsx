@@ -3453,6 +3453,9 @@ visualViewport?.addEventListener("resize", (e) => ((dragKept = null), markDirty(
  */
 let animsSeen: Animation[] | null = null;
 function frameAnimations(): Animation[] {
+  // Through a drag the page's own list of what animates around a window ([running]) says there is none: the document's
+  // whole list cost 0.5 ms a move on the phone (12-25, 5 % of a bar drag).
+  if ((dragged.size || resizing.size) && !running.size) return [];
   return animsSeen ?? (animsSeen = document.getAnimations());
 }
 

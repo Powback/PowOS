@@ -152,7 +152,7 @@ class ShellNative(
             val want = this.key ?: return dropped("no key handed over yet")
             if (key == null || line == null || line.length > MAX_GEOMETRY) return dropped("no key or line, or too long")
             if (!java.security.MessageDigest.isEqual(key.toByteArray(), want.toByteArray())) return dropped("stale key")
-            if (!line.startsWith("w.f ") || !GEOMETRY.matches(line.substring(4))) return dropped("not w.f numbers: ${line.take(160)}")
+            if (!line.startsWith("w.f ") || !geometryWords(line, 4)) return dropped("not w.f numbers: ${line.take(160)}")
             val to = windowFrame ?: return dropped("no web windows to take it")
             hurry()
             to.invoke(line.substring(4), true)
@@ -478,7 +478,20 @@ class ShellNative(
          * a-d/f in it (the default theme's 2a2a37) failed the match, every frame of every window was dropped without a
          * word, and each window stayed a hidden layer - title bar and frame drawn, the body empty (10-31 01:46).
          */
-        private val GEOMETRY = Regex("[0-9a-fA-F.+-]+( [0-9a-fA-F.+-]+)*")
+        internal fun geometryWords(
+            line: String,
+            from: Int,
+        ): Boolean {
+            // A scan, not a regex: it runs on every frame of a drag, and the page's frame waits for it.
+            var word = false
+            for (i in from until line.length) {
+                val c = line[i]
+                val digit = c in '0'..'9' || c in 'a'..'f' || c in 'A'..'F' || c == '.' || c == '+' || c == '-'
+                if (!digit && (c != ' ' || !word)) return false
+                word = digit
+            }
+            return word
+        }
 
         /** Longer than any real "w.f" (~200 chars a window). */
         private const val MAX_GEOMETRY = 32_768
