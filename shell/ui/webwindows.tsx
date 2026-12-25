@@ -1278,9 +1278,11 @@ function onPip(m: { id: number; on: boolean }) {
 
 /**
  * Where windows may be, viewport CSS px: the screen above home's foot (the dock and the bar - maximise and tiles stop
- * there, a desktop's reserved dock strip).
+ * there, a desktop's reserved dock strip). A drag's is the one read at its start ([holdLayout]).
  */
-export function workArea(): { left: number; top: number; right: number; bottom: number } {
+export const workArea = (): Rect4 => heldLayout?.work ?? readWork();
+type Rect4 = { left: number; top: number; right: number; bottom: number };
+function readWork(): Rect4 {
   // The pages' own box (a side dock's column is not theirs: PS1, a maximised window never reaches the next page). The
   // box, not the page on screen: mid-swipe the area stays where the page rests.
   const pages = document.querySelector(".pages")?.getBoundingClientRect();
@@ -1299,6 +1301,7 @@ export function workArea(): { left: number; top: number; right: number; bottom: 
  * bar is a window above home's) and a gap above the dock.
  */
 export function tileArea(): Area {
+  if (heldLayout) return heldLayout.area;
   const a = workArea();
   const inset = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--inset-top")) || 0;
   return { ...a, top: Math.max(a.top, inset), bottom: a.bottom - TILE_GAP };
@@ -1322,15 +1325,15 @@ function renderLayout(): HeldLayout {
   return layoutCache;
 }
 function readLayout(): HeldLayout {
-  const work = workArea();
+  const work = readWork();
   const strips = readStrips();
   const inset = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--inset-top")) || 0;
-  return { origin: pageOrigin(), work, inset, area: { ...work, top: Math.max(work.top, inset), bottom: work.bottom - TILE_GAP }, strips };
+  return { origin: readOrigin(), work, inset, area: { ...work, top: Math.max(work.top, inset), bottom: work.bottom - TILE_GAP }, strips };
 }
 
 /**
  * RS9 (12-01 Kate edge trace, docs/WEB_WINDOWS.md N4: 108 layout updates a frame, the page's main thread over a 120 Hz
- * frame): a resize drag reads no layout per move. The page's layout ([renderLayout], [clampPlace]'s) is read ONCE at
+ * frame): a resize or bar drag reads no layout per move. The page's layout ([renderLayout], [clampPlace]'s) is read ONCE at
  * the drag's start and held until its end - nothing a drag does moves the pages' box, the dock or the insets; a screen
  * change mid-drag (a fold, a rotation: the window's "resize") reads it again.
  */
@@ -1348,7 +1351,8 @@ addEventListener("resize", () => void (heldLayout &&= readLayout()));
  * dock or switcher, cameHere + toPage) got up to a page width added to its x (11-03: Steam "on the very right side so
  * I can't work with it", Plasma's task at x 2136 on a 2268-wide screen).
  */
-export function pageOrigin(): { x: number; y: number } {
+export const pageOrigin = (): { x: number; y: number } => heldLayout?.origin ?? readOrigin();
+function readOrigin(): { x: number; y: number } {
   const page = document.querySelector(".page:not(.away)");
   const r = (page?.closest(".pages") ?? page)?.getBoundingClientRect();
   return r ? { x: r.left, y: r.top } : { x: 0, y: 0 };
@@ -2967,7 +2971,7 @@ function liftEnd(id: number) {
 /** Once per page frame, before the geometry goes out: each lift's next phase when its overlap ran out. */
 function liftTick() {
   for (const [id, l] of lifts) {
-    if (l.phase !== "down" && !resizing.has(id)) {
+    if (l.phase !== "down" && !resizing.has(id) && !dragged.has(id)) {
       liftEnd(id);
       continue;
     }
@@ -2975,6 +2979,67 @@ function liftTick() {
     if (l.phase === "up") (l.phase = "lifted"), recut(id, l.page);
     else if (l.phase === "down") lifts.delete(id), resendGeometry();
   }
+}
+
+// ---- LH1 for a bar drag: a moved window's hole follows it just the same (12-25 on the phone, a Kate window over two
+// others: 33-43 of ~78 frames missed a move, 17-25 alone; a resize, lifted, 11-16): so it is lifted too.
+
+/** Windows whose bar drag is moving them (a finger past the slop, until it lets go), and if it holds the page's layout. */
+const dragged = new Map<number, boolean>();
+
+/**
+ * Window [id]'s bar drag moved it to (x, y): what it aims at ([aim]), and lifted while nothing of the page belongs over
+ * it. [was]: how it stood at the press - one dragged out of the tiles or a maximised frame can bring the dock back under
+ * the finger, so that drag holds no layout ([holdLayout]).
+ */
+function dragMoved(id: number, x: number, y: number, was: { tiled: boolean; max?: boolean }) {
+  if (!dragged.has(id)) {
+    const hold = !was.tiled && !was.max;
+    dragged.set(id, hold);
+    if (hold) holdLayout(true);
+    kick();
+  }
+  aim(id, x, y, !was.tiled);
+  const w = webWins.peek().find((v) => v.id === id);
+  if (w && !pageOver(w)) liftStart(id);
+  else liftEnd(id);
+}
+
+/** Something of the page belongs over window [w]: home's foot or a side dock (past the work area), or a ghost it hides. */
+function pageOver(w: WebWin): boolean {
+  const o = pageOrigin();
+  const b = frameBox(w);
+  const f = { x: b.x + o.x, y: b.y + o.y, w: b.w, h: b.h };
+  const a = workArea();
+  if (f.x < a.left || f.x + f.w > a.right || f.y + f.h > a.bottom) return true;
+  const g = ghostRect();
+  return !!g && within(g, f);
+}
+const within = (a: Box, b: Box) => a.x >= b.x && a.y >= b.y && a.x + a.w <= b.x + b.w && a.y + a.h <= b.y + b.h;
+/** The drop's ghost on the page, or null (none, or a floating one: the window's own frame). */
+function ghostRect(): Box | null {
+  const place = placeView.peek();
+  const on = dropView.peek() ?? snapView.peek() ?? parkView.peek() ?? (place?.kind === "region" ? place : null);
+  return on?.rect ?? null;
+}
+
+/** Windows closed under the finger: no pointer event ends their drag (their bar is gone). Before a tick measures. */
+function dropGone() {
+  for (const [id, held] of dragged) {
+    if (webWins.peek().some((w) => w.id === id)) continue;
+    dragged.delete(id);
+    if (held) holdLayout(false);
+  }
+}
+
+/** The bar drag of [id] is over (let go, cancelled, a second finger): its exact hole again, before what the drop does. */
+function dragOver(id: number) {
+  const held = dragged.get(id);
+  if (held === undefined) return;
+  dragged.delete(id);
+  if (held) holdLayout(false);
+  liftEnd(id);
+  resendGeometry();
 }
 
 /** Page [page]'s masks written again for window [id]'s lift (its hole out or back), its frame marked lifted or not. */
@@ -3089,14 +3154,14 @@ interface Kept {
 }
 let dragKept: Kept | null = null;
 function dragKeep(): Kept | null {
-  if (!resizing.size || running.size) return (dragKept = null);
+  if (!(resizing.size || dragged.size) || running.size) return (dragKept = null);
   const key = `${webWins.peek().map((w) => w.id)} ${barReveal.peek()}`;
   if (dragKept?.key !== key) dragKept = { ancestors: new Map(), tokens: null, entries: new Map(), key };
   return dragKept;
 }
 /** [w]'s entry: a drag's kept one, unless [w] is the one dragged or changed. */
 function keptEntry(w: WebWin): string | null {
-  if (!dragKept || resizing.has(w.id)) return entry(w);
+  if (!dragKept || resizing.has(w.id) || dragged.has(w.id)) return entry(w);
   const k = dragKept.entries.get(w.id);
   if (k?.w === w) return k.e;
   const e = entry(w);
@@ -3191,10 +3256,11 @@ function tick(ts: number) {
   raf = 0;
   ticks++;
   const t0 = performance.now();
+  if (dragged.size) dropGone();
   if (moving()) {
     dirty = false;
     liftTick();
-    if (resizing.size) measureAfterLayout(ts);
+    if (resizing.size || dragged.size) measureAfterLayout(ts);
     else send(ts);
   } else glueEnd();
   tickMs.push(performance.now() - t0);
@@ -3732,7 +3798,7 @@ function usePinch(win: WebWin) {
 function TitleBar({ win, auto = false }: { win: WebWin; auto?: boolean }) {
   // [group] (T2b modal parent): a modal dialog was up at the press - the drag moves the window and its dialogs as one
   // (their starts here), no tile drop, no tab join, no full screen; a tiled or maximised parent doesn't move at all.
-  const drag = useRef<{ px: number; py: number; x: number; y: number; moved: boolean; tiled: boolean; group?: Map<number, { x: number; y: number }> } | null>(null);
+  const drag = useRef<{ px: number; py: number; x: number; y: number; moved: boolean; tiled: boolean; max: boolean; group?: Map<number, { x: number; y: number }> } | null>(null);
   const lastTap = useRef(0);
   const merged = !!win.restore && !auto;
   const end = (e: PointerEvent, cancelled: boolean) => {
@@ -3741,6 +3807,7 @@ function TitleBar({ win, auto = false }: { win: WebWin; auto?: boolean }) {
     if (!d) return;
     e.stopPropagation();
     drag.current = null;
+    dragOver(win.id);
     if (d.group) return;
     if (cancelled || !d.moved) clearAim();
     if (cancelled) return;
@@ -3764,8 +3831,8 @@ function TitleBar({ win, auto = false }: { win: WebWin; auto?: boolean }) {
         // T2b modal parent: the press raises its modal dialog (and focuses it); a drag moves the pair together.
         const group = pressToModal(win.id) ? groupStarts(win.id) : undefined;
         if (!group) raise(win.id);
-        drag.current = { px: e.clientX, py: e.clientY, x: win.x, y: win.y, moved: false, tiled: tiledOn(win.id) != null, group };
-        oneFinger.set(win.id, () => ((drag.current = null), clearAim()));
+        drag.current = { px: e.clientX, py: e.clientY, x: win.x, y: win.y, moved: false, tiled: tiledOn(win.id) != null, max: !!win.restore, group };
+        oneFinger.set(win.id, () => ((drag.current = null), dragOver(win.id), clearAim()));
       }}
       onPointerMove={(e) => {
         const d = drag.current;
@@ -3780,7 +3847,7 @@ function TitleBar({ win, auto = false }: { win: WebWin; auto?: boolean }) {
         update(win.id, { ...clampPlace(d.x + dx, d.y + dy, win.w), restore: undefined });
         // GL1: a floating window docks; one dragged out of the tiles floats (the tiles fill the area: it would re-dock).
         // WT1: either one joins another window's bar as a tab.
-        aim(win.id, e.clientX, e.clientY, !d.tiled);
+        dragMoved(win.id, e.clientX, e.clientY, d);
       }}
       onPointerUp={(e) => end(e, false)}
       onPointerCancel={(e) => end(e, true)}
@@ -3891,6 +3958,7 @@ function tabPress(e: PointerEvent, id: number, shown: number) {
     removeEventListener("pointerup", up, true);
     removeEventListener("pointercancel", cancel, true);
     oneFinger.delete(shown);
+    dragOver(id);
   };
   const cancel = (ev: PointerEvent) => {
     if (ev.pointerId !== pid) return;
@@ -3909,7 +3977,7 @@ function tabPress(e: PointerEvent, id: number, shown: number) {
     if (!w) return;
     const o = pageOrigin();
     update(id, clampPlace(ev.clientX - o.x - grabX, ev.clientY - o.y - TITLE / 2, w.w));
-    aim(id, ev.clientX, ev.clientY);
+    dragMoved(id, ev.clientX, ev.clientY, { tiled: false, max: true });
   };
   const up = (ev: PointerEvent) => {
     if (ev.pointerId !== pid) return;

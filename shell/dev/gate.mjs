@@ -9665,7 +9665,7 @@ async function webWindowCheck() {
  * measure paused with its regions.
  */
 const RS5_READS = 0;
-async function wwResizeCostIn(n, glass) {
+async function wwResizeCostIn(n, glass, grab = ".ww-edge-se") {
   const S = await window.__gw.mod("./state.ts");
   const undoGlass = await window.__rs5.glass(glass);
   const W = await window.__gw.mod("./ui/webwindows.tsx");
@@ -9680,8 +9680,8 @@ async function wwResizeCostIn(n, glass) {
   await window.__gw.settled();
   const frame = () => new Promise((ok) => requestAnimationFrame(ok));
   try {
-    const edge = document.querySelector('.webwindow[data-wwid="914"] .ww-edge-se');
-    if (!edge) return { error: "no se edge on window 914" };
+    const edge = document.querySelector(`.webwindow[data-wwid="914"] ${grab}`);
+    if (!edge) return { error: `no ${grab} on window 914` };
     const r = edge.getBoundingClientRect();
     const [x0, y0] = [r.left + r.width / 2, r.top + r.height / 2];
     const pe = (type, k) => edge.dispatchEvent(new PointerEvent(type, { pointerId: 51, pointerType: "touch", isPrimary: true, clientX: x0 + k * 4, clientY: y0 + k * 3, bubbles: true }));
@@ -9840,14 +9840,15 @@ function rs5Summary(n, { handler, work, reads, post, forced }, extra) {
 /** RS5 (node side): one ww-resize-cost pass of [RS5_MOVES] moves on [r]'s page, CDP metrics ([m]) around it, printed; traced when [how] says. */
 const RS5_MOVES = 60;
 async function rs5Pass(r, m, glass, how) {
+  const grab = how === "bar drag" ? ".webwindow-title" : null;
   const a = await m();
   if (how === "trace") await r.page.tracing.start({ categories: ["devtools.timeline", "disabled-by-default-devtools.timeline", "disabled-by-default-devtools.timeline.invalidationTracking", "blink", "cc", "viz"] });
-  const out = await r.page.evaluate((n, g) => window.wwResizeCostIn(n, g), RS5_MOVES, glass);
+  const out = await r.page.evaluate((n, g, at) => window.wwResizeCostIn(n, g, at ?? undefined), RS5_MOVES, glass, grab);
   const tr = how === "trace" ? await r.page.tracing.stop() : null;
   const b = await m();
   const per = (k) => Math.round(((b[k] - a[k]) * 1000 * 100) / RS5_MOVES) / 100;
   const count = (k) => Math.round(((b[k] - a[k]) * 100) / RS5_MOVES) / 100;
-  console.log(`ww-resize-cost${glass ? ` (glass${how ? `, ${how}` : ""})` : ""}: ${JSON.stringify(out)} per frame script ${per("ScriptDuration")} style ${per("RecalcStyleDuration")} layout ${per("LayoutDuration")} task ${per("TaskDuration")} ms, layouts ${count("LayoutCount")} restyles ${count("RecalcStyleCount")}`);
+  console.log(`ww-resize-cost${grab ? " bar drag" : ""}${glass ? ` (glass${how ? `, ${how}` : ""})` : ""}: ${JSON.stringify(out)} per frame script ${per("ScriptDuration")} style ${per("RecalcStyleDuration")} layout ${per("LayoutDuration")} task ${per("TaskDuration")} ms, layouts ${count("LayoutCount")} restyles ${count("RecalcStyleCount")}`);
   if (tr) console.log(`ww-resize-cost trace self ms/move: ${traceTop(tr, RS5_MOVES)}`);
   return out;
 }
@@ -9898,6 +9899,22 @@ function rs6Fails(by, vw, passes) {
     ...(hole.length ? [`LH1: a resize move repainted page layers for the dragged window's hole: ${say(hole)} - lifted over home for the drag, its hole leaves the masks once (webwindows.tsx liftStart) and nothing under it repaints per move`] : []),
   ];
 }
+/**
+ * LH1 for a bar drag (12-25 on the phone: a move over two other windows missed 33-43 of ~78 frames, a resize 11-16 - the
+ * moved window's hole was rewritten into every mask under it each step): the same window dragged by its bar repaints
+ * the page's masks and the windows under it at the drag's edges only, and reads little layout.
+ */
+const MOVE_EDGE = 10; // the three windows under it share a name: each painted at the lift, the drop's ghost and the end
+const MOVE_READS = 14; // a move's layout reads, the median (34 before the drag held the layout, 9 after: the bars under the finger)
+async function moveCost(r, m, paints) {
+  const out = await rs5Pass(r, m, false, "bar drag");
+  if (out.error) return [`LH1: ${out.error}`];
+  const fails = await paints.judge((by, vw, passes) => {
+    const per = [...by].filter(([k, v]) => (RS6_FULL.test(k) || LH1_HOLE(k) || /^div\.webwindow\b/.test(k)) && v.n > MOVE_EDGE * passes);
+    return per.length ? [`LH1: a bar drag's moves repainted ${per.map(([k, v]) => `${k} ${v.n}x (max ${Math.round((v.max / vw) * 100)}% of the page)`).join(", ")} (want <= ${MOVE_EDGE} a drag): the moved window isn't lifted (webwindows.tsx dragMoved) or not its own layer (shell.css RS6)`] : [];
+  }, "ww-resize-cost bar drag");
+  return [...fails, ...(out.readsP50 > MOVE_READS ? [`RS5: ${out.readsP50} layout reads a bar drag's move (want <= ${MOVE_READS}): ${out.where?.join(", ")} (webwindows.tsx dragMoved holds the layout)`] : [])];
+}
 /** TB3: the title bar's layers (the bar, its held surface - a `::before`, the only one through a drag -, label, controls,
  *  its tabs) and how often each may paint a drag (the hold, the lift's switch, the end: 7 over 2 passes on 12-09). */
 const TB3_BAR = (k) => /\b(webwindow-title|ww-title-label|ww-controls-glass|ww-controls|ww-tabs?)\b/.test(k) || k === "::before";
@@ -9932,17 +9949,19 @@ async function rs6Capture(r, name = "ww-resize-cost RS6", judgeOf = rs6Fails) {
     return rs6Mask(l, layers) ? `${node} (mask)` : node;
   };
   return {
-    async judge() {
+    /** The passes so far judged (by [of]), and forgotten. */
+    async judge(of = judgeOf, as = name) {
       const vw = await r.page.evaluate(() => innerWidth * innerHeight);
       const by = new Map();
-      for (const e of marks.flat()) {
+      const passes = marks.splice(0);
+      for (const e of passes.flat()) {
         const at = await nameOf(layers.get(e.layerId));
         const t = by.get(at) ?? { n: 0, max: 0, mask: at.endsWith("(mask)") };
         by.set(at, { ...t, n: t.n + 1, max: Math.max(t.max, e.clip.width * e.clip.height) });
       }
       const list = [...by].map(([k, v]) => `${k} ${v.n}x max ${Math.round((v.max / vw) * 100)}%`).join("; ");
-      console.log(`${name} paints over ${marks.length} passes: ${list || "none"}`);
-      return judgeOf(by, vw, marks.length);
+      console.log(`${as} paints over ${passes.length} passes: ${list || "none"}`);
+      return of(by, vw, passes.length);
     },
   };
 }
@@ -17789,7 +17808,7 @@ try {
           }
           // 11-08, before the fix: 79 layout reads a move (each window's SwapHint and Handles reading the page's rects and
           // computed styles mid-render, after the window before it wrote its style: a forced layout each); after: 11.
-          return [...rs5ReadFails(reads), ...rs10Fails(forced), ...rs11Fails(post), ...(await paints.judge())];
+          return [...rs5ReadFails(reads), ...rs10Fails(forced), ...rs11Fails(post), ...(await paints.judge()), ...(await moveCost(r, m, paints))];
         }),
       ),
     );

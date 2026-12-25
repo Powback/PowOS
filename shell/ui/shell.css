@@ -4323,7 +4323,7 @@ html[data-sideways] .home.dock-right:not(.wide) > .bar { margin-right: var(--sid
 }
 .webwindow.ww-resizing.ww-snapped:not(.maximised) { outline-color: var(--color-accent); }
 .ww-outline-size { padding: 6px 12px; border-radius: 999px; font: var(--text-small) var(--font-body); color: var(--color-foreground); }
-/* LH1 (webwindows.tsx liftStart): while a resize drag lifts the app's layer over home's surface, nothing of the page shows
+/* LH1 (webwindows.tsx liftStart): while a resize or bar drag lifts the app's layer over home's surface, nothing of the page shows
    over its body and no hole is under its bar. The bar is drawn solid in the theme's surface (no wallpaper or widget
    pixels through its glass) and the size label sits in the bar,
    not over the body (under the app there). */
@@ -4342,8 +4342,9 @@ html[data-sideways] .home.dock-right:not(.wide) > .bar { margin-right: var(--sid
     width var(--spring-fast-ms) var(--spring-fast), height var(--spring-fast-ms) var(--spring-fast);
   animation: ww-drop-in var(--spring-fast-ms) var(--spring-fast);
 }
-/* A floating ghost follows the finger 1:1 (no spring lag between it and the drop). */
-.ww-drop.float { transition: none; }
+/* A floating ghost follows the finger 1:1 (no spring lag between it and the drop), its own layer: else
+   each move repainted the whole windows' layer (50x in a drag's 60 moves, gate ww-resize-cost 12-25). */
+.ww-drop.float { transition: none; will-change: transform; }
 @keyframes ww-drop-in { from { opacity: 0; } }
 /* TG3a: a parked window's strip on the screen's edge (webwindows.tsx ParkStrip): the shared glass, its app's icon, the
    drop's accent ring while a finger is on it. Rounded on the inner side only. */
@@ -4372,7 +4373,7 @@ html[data-sideways] .home.dock-right:not(.wide) > .bar { margin-right: var(--sid
 .ww-s9 { position: absolute; overflow: hidden; transform-origin: 0 0; will-change: transform; }
 .ww-s9-in { position: absolute; border-radius: var(--radius); box-shadow: var(--lift-window); }
 .ww-shadow.focused .ww-s9-in { box-shadow: var(--lift-window-focused); }
-.page-windows:has(.webwindow.ww-resizing) :is(.webwindow, .ww-shadow, .ww-shadow-cast, .webwindow > .webwindow-title) { will-change: transform; }
+.page-windows:has(.webwindow.ww-resizing, .webwindow[data-lifted]) :is(.webwindow, .ww-shadow, .ww-shadow-cast, .webwindow > .webwindow-title) { will-change: transform; }
 /* RS8 (gate ww-resize-cost 12-02: the dragged frame repainted its whole layer, 120x at 31% of the page over 120 moves -
    its rounded inset edge and the RS7 ring are drawn from its box, so each size change re-rastered all of it): while its
    shadow is a 9-slice the frame draws neither - the slice's pieces carry the ring and the edge (stretched along their
