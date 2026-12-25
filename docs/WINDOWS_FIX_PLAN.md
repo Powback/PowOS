@@ -135,6 +135,11 @@ The board shows window checks failing by timeout or waiting days for a free phon
     - No gain, on/off in turn: `will-change: transform` on `.page-under` itself (5.5 vs 5.7 moves, 6.0 vs 6.0 resizes),
       `will-change: opacity` there (6.2 vs 8.2, 5.6 vs 6.4, within the spread). The geometry call's thread at display
       priority: 12.6 vs 16.0 on resizes with nice set by hand, no clear change after it shipped.
+    - What limits the rest: the page's main thread, 8.4 ms a move and 9.4 ms a resize step against the 8.3 ms of a 120 Hz
+      frame. 3.7-4.0 ms of it is the after-layout measuring (the w.f call ~1.3 ms, the glass's regions 0.3-0.7), 1.4 ms
+      Chromium's layerize (73 layers on home), the rest renders, style and paint. Two cheap cuts (fa3422cd5: the w.f
+      line scanned, not matched by a regex; no document.getAnimations() a move), 7 each: alone moves 3.4 -> 2.6, resizes
+      4.0 -> 2.9; over a Calculator 2.4 -> 3.1 and 5.4 -> 5.0 (no change). Home's own page swipe misses 0-2.
     - Windows keep their layers at rest (LH1b): shipped, its own effect not separated (the freeze was still there).
   - 11-10 10:07 (kate, pill and RJ2 on): "blur owners: none; HWC layers CLIENT 11, DEVICE 15" - that count took both
     displays; the idle outer display's stale table alone has 8 CLIENT, so ~3 on the main one (the window's container
