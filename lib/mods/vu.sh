@@ -853,10 +853,34 @@ vu_activate_email() {
     vu_activate_run "$(vu_wineprefix)" "$@" -o_mail "$email"
 }
 
+# A missing or stale WAYLAND_DISPLAY (agent shells, ssh, a socket name from an
+# older login: kwin's socket is wayland-0 one boot and wayland-1 the next) leaves
+# vu.exe single-threaded at 0% CPU forever with no window and no error, which
+# looks exactly like the BF3 license stall. Take the live session's values.
+vu_fix_display_env() {
+    export XDG_RUNTIME_DIR="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
+    [[ -n "${WAYLAND_DISPLAY:-}" && -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]] && return 0
+    local pp v
+    pp="$(pgrep -x plasmashell | head -1)"
+    if [[ -n "$pp" && -r "/proc/$pp/environ" ]]; then
+        for v in WAYLAND_DISPLAY DISPLAY XAUTHORITY DBUS_SESSION_BUS_ADDRESS; do
+            local val; val="$(tr '\0' '\n' <"/proc/$pp/environ" | sed -n "s/^$v=//p" | head -1)"
+            [[ -n "$val" ]] && export "$v=$val"
+        done
+    fi
+    if [[ -n "${WAYLAND_DISPLAY:-}" && -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]]; then
+        export XDG_SESSION_TYPE=wayland
+        plog "Using the desktop session's display (WAYLAND_DISPLAY=$WAYLAND_DISPLAY)."
+    else
+        pwarn "No live Wayland socket found: the VU window has nowhere to open."
+    fi
+}
+
 vu_play_cmd() {
     vu_installed || { perr "VU not installed. Run: powos mods vu install"; return 1; }
     vu_apply_prefix_choice
     vu_write_wrapper   # rewrite so the launcher carries the current prefix choice and resolved gamepath
+    vu_fix_display_env
     if ! vu_has_d3dcompiler || ! vu_has_vcrun; then
         vu_has_d3dcompiler || pwarn "Native d3dcompiler_47 is missing — expect a blank WebUI."
         vu_has_vcrun       || pwarn "VC++ 2015-2022 runtime (vcrun2022) is missing — launcher will crash on startup."

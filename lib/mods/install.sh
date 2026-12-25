@@ -304,10 +304,13 @@ EOF
     local pp; pp="$(pgrep -x plasmashell | head -1)"
     local env_prefix=""
     if [[ -n "$pp" ]] && [[ -r "/proc/$pp/environ" ]]; then
-        local xa db
+        local xa db wd dp
         xa="$(tr '\0' '\n' </proc/$pp/environ | grep '^XAUTHORITY=' | head -1 | cut -d= -f2-)"
         db="$(tr '\0' '\n' </proc/$pp/environ | grep '^DBUS_SESSION_BUS_ADDRESS=' | head -1 | cut -d= -f2-)"
-        env_prefix="env XDG_RUNTIME_DIR=/run/user/$(id -u) WAYLAND_DISPLAY=wayland-0 DISPLAY=:0 XAUTHORITY=$xa DBUS_SESSION_BUS_ADDRESS=$db"
+        # The socket name changes between logins (wayland-0, wayland-1, …): never hard-code it.
+        wd="$(tr '\0' '\n' </proc/$pp/environ | grep '^WAYLAND_DISPLAY=' | head -1 | cut -d= -f2-)"
+        dp="$(tr '\0' '\n' </proc/$pp/environ | grep '^DISPLAY=' | head -1 | cut -d= -f2-)"
+        env_prefix="env XDG_RUNTIME_DIR=/run/user/$(id -u) WAYLAND_DISPLAY=${wd:-wayland-0} DISPLAY=${dp:-:0} XAUTHORITY=$xa DBUS_SESSION_BUS_ADDRESS=$db"
     fi
 
     plog "Running winetricks: vcrun2022 d3dcompiler_47 (may take a few minutes)…"
