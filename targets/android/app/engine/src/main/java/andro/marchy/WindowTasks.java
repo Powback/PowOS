@@ -532,7 +532,7 @@ public final class WindowTasks {
         // dock, a window activated the desktop way) brings that one back, never a second activity; one that
         // is full screen floats then on the unfolded home (it opened folded, or before apps floated).
         PowosWindowActivity existing = tasks.get(id);
-        boolean reusable = existing != null && existing.live() && !existing.getIntent().getBooleanExtra(PowosWindowActivity.EXTRA_FULLSCREEN, false);
+        boolean reusable = existing != null && reusable(existing.live(), fullScreen(existing), fullScreen);
         // Already the front task (KWin shows a window again right after it opened in its launch window): nothing to
         // raise. A raise is startActivityFromRecents, which sent every other floating task to the back (TO_BACK in
         // the TO_FRONT transition): opening Kate after Dolphin minimised Dolphin.
@@ -618,6 +618,16 @@ public final class WindowTasks {
     public static boolean moveTaskToWeb(boolean web, boolean hasTask, boolean isWeb, boolean fullScreen, boolean taskFullScreen,
             boolean claimed, boolean wanted) {
         return web && hasTask && !isWeb && !fullScreen && !taskFullScreen && !claimed && wanted;
+    }
+
+    /**
+     * [open]'s rule for a window that has a task: that task comes back ([live]), unless it is full screen
+     * ([taskFullScreen]) and the window isn't any more ([fullScreen], KWin's "open"): then it floats in a new one.
+     * A game still full screen keeps its task: a second one would find the window taken and go again, uncovering
+     * whatever was in front - Steam's store over Broforce, which then never drew (12-25 18:55:48).
+     */
+    public static boolean reusable(boolean live, boolean taskFullScreen, boolean fullScreen) {
+        return live && (!taskFullScreen || fullScreen);
     }
 
     /** Window [id]'s task data: the session in it too, so a new KWin's window 1 is a new task, not the old one's. */

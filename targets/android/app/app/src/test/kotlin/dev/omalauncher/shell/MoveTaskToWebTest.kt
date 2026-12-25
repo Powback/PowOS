@@ -79,4 +79,14 @@ class MoveTaskToWebTest {
         assertTrue(m.indexOf("WebWindowSource.offer(") in 0 until m.indexOf("a.replaced()"))
         assertTrue(m.contains("tasks.remove(id, a)"))
     }
+
+    /** A full-screen game shown again keeps its task (12-25: a second one uncovered Steam's store over Broforce). */
+    @Test
+    fun aFullScreenGameShownAgainKeepsItsTask() {
+        assertTrue(WindowTasks.reusable(true, true, true))
+        assertTrue(WindowTasks.reusable(true, false, false))
+        assertTrue(WindowTasks.reusable(true, false, true))
+        assertFalse(WindowTasks.reusable(true, true, false)) // not full screen any more: it floats in a new task
+        assertFalse(WindowTasks.reusable(false, true, true))
+    }
 }

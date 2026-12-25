@@ -313,6 +313,15 @@ cd "$S/steamrtarm64" || exit 1
 # Not running: a client started with steam://open/main opens on its main window (never -silent). Only with no
 # arguments: -shutdown, -silent and every other caller's options are left as they are.
 [ $# -eq 0 ] && set -- steam://open/main
+# A game's tap that has to start Steam first (cold) starts it out of sight, as powos-steam-resident does: the user asked
+# for the game. Steam's main window otherwise opened over the game's launch screen and took its focus (2026-12-25 18:55:
+# Broforce opened behind the store and never drew). A running client's windows are left as they are.
+cold_game() {  # <steam.pid's executable> <arguments>: 0 a game's link and no client running
+  case $1 in */steamrtarm64/steam | */FEX*) return 1 ;; esac
+  case $2 in steam://rungameid/* | steam://run/* | steam://launch/*) return 0 ;; esac
+  return 1
+}
+cold_game "$(readlink "/proc/${steam_pid:-0}/exe" 2>/dev/null)" "$*" && set -- -silent "$@"
 # A game launch forwarded into a running client waits until that client is logged on to Steam over a live link.
 # A client frozen out of sight (unified sleep) for a while loses its connection: Steam's server drops it, and the
 # client only notices at the thaw - which is this launch ("Disconnected By Remote Host", then a 9-19 s reconnect
