@@ -136,6 +136,11 @@ if [ "${1:-}" = --ensure ]; then
     # Its getevent reader too (a reused pid is only killed if it really is getevent).
     g=$(cat $d/powos-touchmon.gpid 2>/dev/null); case x$g in x|x*[!0-9]*) ;; *) tr '\0' ' ' < /proc/$g/cmdline 2>/dev/null | grep -q '^getevent' && kill $g 2>/dev/null ;; esac
     rm -f $d/powos-touchmon.pid $d/powos-touchmon.gpid $d/powos-lasttouch; l=
+    # Seeded once with Android's last activity (never older than the real touch). A fresh watcher writes nothing before
+    # the first touch, so without this the file stayed missing: every look restarted the watcher and fell back to the
+    # activity time, which a check's own unfold or wake resets - it read as the user (12-23..12-25, checks stopped).
+    ms=$(dumpsys power | sed -n 's/.*lastUserActivityTime=[^(]*(\([0-9]*\) ms ago).*/\1/p' | head -1)
+    case x$ms in x|x*[!0-9]*) ;; *) l=$(( now - ms / 1000 )); echo $l > $d/powos-lasttouch ;; esac
     nohup sh $d/powos-touchmon.sh >/dev/null 2>&1 &
     echo touchmon=restarted
   fi
