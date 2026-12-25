@@ -204,8 +204,9 @@ deploy)
   if [ -n "$kw" ]; then adb push -q "$kw" "/data/local/tmp/powos-apps/${kw##*/}"
   else echo "rooted.sh: no kwin package (targets/android/build-pkgs.sh kwin) - KWin not updated"; fi
   # waypipe (pkgs/waypipe: 0.11.3 + the ARGB video patch) and its TCP relay socat (pkgs/socat, on the rootfs's
-  # openssl): remote Linux windows on KWin (unit waypipe).
-  for n in waypipe socat; do
+  # openssl): remote Linux windows on KWin (unit waypipe). steam (pkgs/steam: /usr/bin/steam, steam-env, the games' Proton
+  # policy): built by every ship but never pushed here until 12-25 - the phone stayed on pkgrel 49 with 54 out.
+  for n in waypipe socat steam; do
     wp=$("$HERE/../tools/newest-pkgs.sh" "$HERE/../out/pkgs" $n)
     if [ -n "$wp" ]; then adb push -q "$wp" "/data/local/tmp/powos-apps/${wp##*/}"
     else echo "rooted.sh: no $n package (targets/android/build-pkgs.sh $n) - $n not updated"; fi

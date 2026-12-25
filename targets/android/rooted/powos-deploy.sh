@@ -392,8 +392,9 @@ if [ -d $A ]; then
   # waypipe and socat, our packages (pkgs/waypipe: 0.11.3 + the ARGB video patch; pkgs/socat: built on the rootfs's
   # openssl 3): remote Linux windows on KWin over TCP (docs/research/native-window-remoting.md §8.7). Tools; nothing
   # runs until something starts them.
-  # powos-units: pkg:waypipe pkg:socat
-  for n in socat waypipe; do
+  # steam (pkgs/steam): a running Steam keeps its environment; the new one applies from its next start.
+  # powos-units: pkg:waypipe pkg:socat pkg:steam
+  for n in socat waypipe steam; do
     for p in $A/$n-[0-9]*.pkg.tar.*; do
       [ -e "$p" ] || continue; older $n "$p" && continue
       cp "$p" $R/tmp/ && chroot $R /usr/bin/env -i PATH=/usr/bin:/usr/sbin /bin/sh -c "pacman -U --noconfirm --needed /tmp/${p##*/} >/dev/null && rm -f /tmp/${p##*/}" &&
@@ -414,7 +415,11 @@ if [ -d $A ]; then
   for f in powos-autosleep powos-sleep-common; do install -m 755 $A/$f $L/$f; done
   # Unified sleep (docs/UNIFIED-SLEEP.md): `powos sleep`, the system-tier sleeper (powos-start.sh starts it) and the
   # session's GUI watcher with its KWin script (powos-rooted-session starts it).
+  # A changed GUI watcher is restarted (TERM thaws what it froze; the session's `keep` starts the new file): before
+  # 12-25 the running one kept the old code until the next session.
+  cmp -s $A/powos-sleep-gui $L/powos-sleep-gui && sg_new= || sg_new=1
   for f in powos-sleep powos-sleepd powos-sleep-gui; do install -m 755 $A/$f $L/$f; done
+  [ -n "$sg_new" ] && pkill -TERM -f '^python3 /usr/bin/powos-sleep-gui' && echo "sleep-gui: restarted onto the new file"
   # `powos glasses` (docs/GLASSES.md): the smart glasses the app drives, through its run dir.
   install -m 755 $A/powos-glasses $L/powos-glasses
   # `powos pet` (the pet on home, the local.pet app): speaks through the app's module.
