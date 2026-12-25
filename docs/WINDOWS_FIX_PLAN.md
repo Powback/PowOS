@@ -121,6 +121,21 @@ The board shows window checks failing by timeout or waiting days for a free phon
   - 12-25, moving a window (title bar, 250 px in 700 ms) misses 17-25 of ~75 frames; home's page swipe 0-2. Ruled out by
     A/B, 6 moves each: the window on its own layer (21.8 vs 21.7), glass paused (31), the floating drop ghost hidden
     (23.5 vs 22.2), tracing, GPU clock at its maximum (16.8 vs 20.5). The page's main thread takes ~12 ms a frame there.
+  - 12-25, found and fixed (kate, 250 px in 700 ms; missed frames of ~75 a drag; tools: `cdp.sh layers`, a trace's
+    RasterTask by layer id, a MutationObserver through one drag):
+    - A moved window's hole was rewritten into every mask under it each step. It is lifted now as a resized one is
+      (`webwindows.tsx dragMoved`; not over the dock, nor while it hides its drop's ghost). Moves 17-25 -> 5-9; over
+      two other windows 33-43 before.
+    - What was left was one 33-67 ms freeze at the drag's first step: the page's masks are painted into the widgets'
+      layer, so the 3 changes of the hole around the lift rastered every widget again (12 tiles, 14-38 ms). The widgets
+      are a layer inside the masked element now (`.page-under-in`, LH1c). On/off in turn, 5 each: moves 3.8 vs 6.8,
+      resizes 4.4 vs 7.4.
+    - Live (8e5e109e4), alone: moves 2 3 3 3 6, resizes 4 5 4 4 3. Over a Calculator window: moves 2 2 3 2 3, resizes
+      3 7 4 9 4.
+    - No gain, on/off in turn: `will-change: transform` on `.page-under` itself (5.5 vs 5.7 moves, 6.0 vs 6.0 resizes),
+      `will-change: opacity` there (6.2 vs 8.2, 5.6 vs 6.4, within the spread). The geometry call's thread at display
+      priority: 12.6 vs 16.0 on resizes with nice set by hand, no clear change after it shipped.
+    - Windows keep their layers at rest (LH1b): shipped, its own effect not separated (the freeze was still there).
   - 11-10 10:07 (kate, pill and RJ2 on): "blur owners: none; HWC layers CLIENT 11, DEVICE 15" - that count took both
     displays; the idle outer display's stale table alone has 8 CLIENT, so ~3 on the main one (the window's container
     layers carry a corner radius: `cornerRadius` in WebWindows.place). RJ3 (`dragSquare`, HACK registered): square
@@ -406,6 +421,7 @@ Only after phases 1-4, so the numbers measure the real design.
 - [x] 6.1 Valid `ww-resize.sh` run with perfetto; `resize-trace.py` verdict written into `window-bench.md`.
   Done 12-25: FAIL. The check's 60-103 missed frames were over-counted; recounted under the finger it is 10-31 per
   drag. The tested setups (compile, memory, GPU clock) were compared on the old count, so they are open again.
+  After the drag fixes the same day: 2-6 a move, 3-9 a resize (phase 1's 12-25 entry).
 - [ ] 6.2 Act on the verdict: if SurfaceFlinger GPU composition, apply 1.6's decision; if the page's main thread, cut
   the top `home.frames` verdicts (`docs/research/shell-perf-traces.md` recipe).
 - [ ] 6.3 Resize (N4): gfxinfo janky frames 5 % or less over an edge drag; KWin commits about equal to drawn.
