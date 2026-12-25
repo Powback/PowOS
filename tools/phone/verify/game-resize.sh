@@ -114,6 +114,10 @@ t0=$(date +%s) steady=0; while [ $(($(date +%s) - t0)) -lt "${READY_S:-90}" ] &&
   if [ "${c#changes=}" -ge "${READY_N:-15}" ] 2>/dev/null; then steady=$((steady + 1)); [ $steady -ge 2 ] && break; else steady=0; fi
   touched && { stop; exit 3; }; done
 log "ready: $c after $(($(date +%s) - t0)) s; game args: $(ph args | tail -1)"
+# A game that holds at a "press any key" notice gets one Space, only when this check launched it: Teardown's warning is a few
+# words on black (12-26: every step G3-black-frame with the picture whole and centred), its menu shows the real picture.
+case $APP in 1167630) key=62 ;; *) key='' ;; esac; key=${START_KEY:-$key}
+if [ -n "$key" ] && [ "$mine" = 1 ]; then "$A" shell "$(self_input_for 14)input keyevent $key"; sleep "${START_KEY_S:-12}"; log "past the start notice: key $key"; fi
 bars() { python3 "$here/bars.py" "$1"; }  # flat pure-black rows/columns at each edge of a screencap (bars.py: why)
 # boxed "<bars line>" <WxH>: "letterbox-<top>/<bottom>" or "pillarbox-<left>/<right>" when both opposite edges are black
 # for > 1.5 % of that side and within a third of each other (a centred smaller picture), else nothing.
