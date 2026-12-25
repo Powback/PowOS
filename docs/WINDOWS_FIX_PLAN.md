@@ -421,7 +421,9 @@ Only after phases 1-4, so the numbers measure the real design.
 - [x] 6.1 Valid `ww-resize.sh` run with perfetto; `resize-trace.py` verdict written into `window-bench.md`.
   Done 12-25: FAIL. The check's 60-103 missed frames were over-counted; recounted under the finger it is 10-31 per
   drag. The tested setups (compile, memory, GPU clock) were compared on the old count, so they are open again.
-  After the drag fixes the same day: 2-6 a move, 3-9 a resize (phase 1's 12-25 entry).
+  After the drag fixes the same day: 2-6 a move, 5-6 a resize by this check (phase 1's 12-25 entry). It counts untraced
+  now and repeats the drag with the trace for the verdict: the trace itself made ~15 of the ~20 a way it reported. The
+  verdict on what is left: SurfaceFlinger's GPU composition (every display frame of a drag is GPU-composited).
 - [ ] 6.2 Act on the verdict: if SurfaceFlinger GPU composition, apply 1.6's decision; if the page's main thread, cut
   the top `home.frames` verdicts (`docs/research/shell-perf-traces.md` recipe).
 - [ ] 6.3 Resize (N4): gfxinfo janky frames 5 % or less over an edge drag; KWin commits about equal to drawn.

@@ -412,15 +412,17 @@ def main():
         if not os.path.getsize(path):
             os.remove(path)
 
-    def way(x1, y1, x2, y2, tag, HL, CL):
+    def way(x1, y1, x2, y2, tag, HL, CL, traced=False):
         p.root(f'dumpsys SurfaceFlinger --latency-clear "{HL}"; dumpsys SurfaceFlinger --latency-clear "{CL}"')
-        trace_on()
+        if traced:
+            trace_on()
         # The frames are read on the phone as the swipe returns: SurfaceFlinger keeps 127, and home goes on drawing.
         t = "/data/local/tmp/wwr-way"
         p.root(f"input swipe {x1} {y1} {x2} {y2} {SWIPE_MS}; "
                f"grep -m1 'now at' /proc/timer_list > {t}.t || cat /proc/uptime > {t}.t; "
                f'dumpsys SurfaceFlinger --latency "{HL}" > {t}.home; dumpsys SurfaceFlinger --latency "{CL}" > {t}.content')
-        trace_off(os.path.join(OUT, f"{tag}.pftrace"))
+        if traced:
+            trace_off(os.path.join(OUT, f"{tag}.pftrace"))
         for which, ext in (("home", "lat"), ("content", "lat"), ("t", "txt")):
             out = p.root(f"cat {t}.{which}; rm -f {t}.{which}").out
             open(os.path.join(OUT, f"{tag}-{which}.{ext}"), "w").write(out)
@@ -593,7 +595,6 @@ def main():
             if not resized(b0, b1, dx, dy):
                 c.fail(f"{app} {g}: the drag didn't resize it (body {b0} -> {b1})")
             gend = time.time()
-            procs = {w_: attrib(f"{app}-{g}-{w_}") for w_ in ("in", "out")}
             # KWin writes its frame line every 5 s: wait for the first one after the gesture's end (Linux), the host's
             # resize lines in logcat (Android) - each on its own deadline, not a fixed 5.2 / 1.5 s.
             if app != "calc":
@@ -615,6 +616,18 @@ def main():
             kr = ";".join(re.findall(r"resized: .*", kl)[-2:])
             hostl = ";".join(re.sub(r".*(window \d+: )", r"\1", ln) for ln in
                              [ln for ln in logcat().splitlines() if re.search(rf"window {wid}: (resize:|body outgrew)", ln)][-2:])
+            # Counted untraced, then the same drags again with the trace, only to say where the frames went: the trace itself
+            # costs frames (12-25, kate, the same build: 18-22 missed a way traced, 3-10 not).
+            procs = {}
+            if trace_on_ and left() > cost:
+                still(wid, 3)
+                a = zpt(wid, zone) or (px, py)
+                way(a[0], a[1], a[0] + dx, a[1] + dy, f"{app}-{g}-traced-in", HL, CL, True)
+                still(wid, 3)
+                q = zpt(wid, zone) or (a[0] + dx, a[1] + dy)
+                way(q[0], q[1], a[0], a[1], f"{app}-{g}-traced-out", HL, CL, True)
+                still(wid, 3)
+                procs = {w_: attrib(f"{app}-{g}-traced-{w_}") for w_ in ("in", "out")}
             note(f"{app} {g}: shell in {fi[0]} frames {fi[1]} missed ({fi[3]} late, {fi[4]} held; longest {fi[2]} ms), "
                  f"out {fo[0]} frames {fo[1]} missed ({fo[3]} late, {fo[4]} held; longest {fo[2]} ms); gfxinfo janky "
                  f"{jm and f'{jm.group(1)} ({jm.group(2)}%)' or '?'} p90 {p90 and p90.group(1) or '?'} p99 "
