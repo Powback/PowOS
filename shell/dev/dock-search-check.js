@@ -707,7 +707,8 @@ export async function dockSpeechRenders(position) {
   if (S.dock.value.length < 6) S.dock.value = S.recent.value.slice(0, 6);
   S.dockTry.value = position;
   S.searchTry.value = "dock";
-  await window.__gw.settled(() => document.querySelector(".home > .dock .dock-search"), ".home > .dock");
+  // The launcher too: built once home is idle (home.tsx warmLauncher), its cells' first render is no word's.
+  await window.__gw.settled(() => document.querySelector(".home > .dock .dock-search") && document.querySelector(".launcher .app"), ".home > .dock");
   const raf = () => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(() => ok())));
   const host = (s) => window.__mockEvents.emit("speech.state", s);
   scan.startScan("gate-dock-speech");
