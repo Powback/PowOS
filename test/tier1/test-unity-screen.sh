@@ -201,6 +201,15 @@ POWOS_WINDOW_MODE=own bro
 cmp -s "$T/bro/Saves/Options.xml" "$T/bro0" && ok "Broforce: a launch with own puts Options.xml back" || bad "wm bro restore" "$(cat "$T/err")"
 PATH="$T/bin:$PATH" sh "$US" --window 274190 own > /dev/null; PATH="$T/bin:$PATH" sh "$US" --window 274190 default > /dev/null
 [ "$(PATH="$T/bin:$PATH" sh "$US" --window 274190)" = borderless ] && ok "default after own: borderless again" || bad "default resets"
+# fixed (kwin 0085): stored for KWin; built in for Noita/Teardown, where borderless is the stored opt-out.
+us() { PATH="$T/bin:$PATH" sh "$US" --window "$@"; }
+us 274190 fixed > /dev/null; [ "$(us 274190)" = fixed ] && ok "fixed is stored" || bad "fixed setting"
+us 274190 default > /dev/null; [ "$(us 274190)" = borderless ] && ok "default after fixed: borderless" || bad "fixed resets"
+[ "$(us 881100)" = fixed ] && [ "$(us 1167630)" = fixed ] && ok "Noita, Teardown: fixed by default" || bad "fixed default"
+us 881100 borderless > /dev/null; [ "$(us 881100)" = borderless ] && ok "Noita: borderless stored as the opt-out" || bad "fixed opt-out"
+us 881100 default > /dev/null; [ "$(us 881100)" = fixed ] && ok "Noita: default is fixed again" || bad "fixed default again"
+FIXED_KWIN=$(sed -n 's/^+.*app == "\([0-9]*\)".*/\1/p' "$SCRIPT_DIR"/../../targets/android/pkgs/kwin/0085-*.patch | tr '\n' ' ')
+[ -n "$FIXED_KWIN" ] && grep -q "^WM_FIXED=\" $FIXED_KWIN\"" "$US" && ok "WM_FIXED = KWin's own list" || bad "WM_FIXED differs from kwin 0085" "$FIXED_KWIN"
 
 # Unreal window mode (G1/G2 for UE games): ABZU's own GameUserSettings.ini (1280x720 Fullscreen, not the desktop
 # resolution) -> WindowedFullscreen at the container's size at ANY scale, no -windowed; own puts its keys back and

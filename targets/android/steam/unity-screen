@@ -183,30 +183,40 @@ wm_setting() {
 try: m = json.load(open(sys.argv[1])).get("apps", {}).get(sys.argv[2], {}).get("window", "borderless")
 except Exception: m = "borderless"
 print("own" if m == "own" else "borderless")' "${POWOS_STEAM_COMPAT_STATE:-${XDG_DATA_HOME:-$HOME/.local/share}/powos/steam-compat.json}" "$1" 2>/dev/null || echo borderless; }
-#   unity-screen --window <appid> [borderless|own|default]   (none: print it) the setting (steam-compat.json); default =
-#                                                      borderless; own puts the game's own values back now when it
+# "fixed" = the game keeps drawing the size it started at: KWin leaves its window at that size and shows it scaled (kwin
+# 0085 reads this setting when the window opens). WM_FIXED: the games KWin treats so with nothing stored (its
+# anland_task_policy.h fixedRenderSize, same list). To this launcher fixed is borderless.
+WM_FIXED=" 881100 1167630 "
+wm_show() { # what applies to <appid>, as shown to the user
+  "${py:-python3}" -c 'import json,sys
+try: m = json.load(open(sys.argv[1])).get("apps", {}).get(sys.argv[2], {}).get("window", "")
+except Exception: m = ""
+print(m if m in ("own", "fixed", "borderless") else "fixed" if sys.argv[2] in sys.argv[3].split() else "borderless")' "${POWOS_STEAM_COMPAT_STATE:-${XDG_DATA_HOME:-$HOME/.local/share}/powos/steam-compat.json}" "$1" "$WM_FIXED"; }
+#   unity-screen --window <appid> [borderless|own|fixed|default]   (none: print it) the setting (steam-compat.json); default =
+#                                                      borderless (WM_FIXED: fixed); own puts the game's own values back now when it
 #                                                      isn't running (else at its next launch)
 if [ "${1:-}" = --window ]; then
   app=${2:-}; m=${3:-}
-  case $app in ''|*[!0-9]*) echo "usage: unity-screen --window <appid> borderless|own|default" >&2; exit 2 ;; esac
+  case $app in ''|*[!0-9]*) echo "usage: unity-screen --window <appid> borderless|own|fixed|default" >&2; exit 2 ;; esac
   py=$(command -v python3 || command -v python3.13)
-  [ -z "$m" ] && { wm_setting "$app"; exit 0; }  # no mode: print the setting
-  case $m in borderless|own|default) ;; *) echo "usage: unity-screen --window <appid> borderless|own|default" >&2; exit 2 ;; esac
+  [ -z "$m" ] && { wm_show "$app"; exit 0; }  # no mode: print the setting
+  case $m in borderless|own|fixed|default) ;; *) echo "usage: unity-screen --window <appid> borderless|own|fixed|default" >&2; exit 2 ;; esac
   "$py" -c "$(cat <<'PY'
 import json, os, sys
-p, app, m = sys.argv[1:4]  # the "apps" of steam-compat.json
+p, app, m, fixed = sys.argv[1:5]  # the "apps" of steam-compat.json
 try:
     s = json.load(open(p))
 except (OSError, ValueError):
     s = {}
 e = s.setdefault("apps", {}).setdefault(app, {})
-if m == "own": e["window"] = m
-else: e.pop("window", None)  # borderless is the default: nothing stored
+if m in ("own", "fixed") or m == "borderless" and app in fixed.split(): e["window"] = m
+else: e.pop("window", None)  # borderless is the default (but for WM_FIXED): nothing stored
 os.makedirs(os.path.dirname(p), exist_ok=True)
 with open(p + ".tmp", "w") as f: json.dump(s, f, indent=1)
 os.replace(p + ".tmp", p)
 PY
-)" "${POWOS_STEAM_COMPAT_STATE:-${XDG_DATA_HOME:-$HOME/.local/share}/powos/steam-compat.json}" "$app" "$m" || exit 1
+)" "${POWOS_STEAM_COMPAT_STATE:-${XDG_DATA_HOME:-$HOME/.local/share}/powos/steam-compat.json}" "$app" "$m" "$WM_FIXED" || exit 1
+  if [ "$(wm_show "$app")" = fixed ]; then echo "$app: window fixed (its own render size, scaled to the screen) - from its next launch"; exit 0; fi
   if [ "$m" != own ]; then echo "$app: window borderless (the default) - from its next launch (at render scale 100)"; exit 0; fi
   if pgrep -f "AppId=$app( |\$)" >/dev/null 2>&1; then
     echo "$app: window own - it is running: its own values are put back at its next launch"; exit 0; fi

@@ -178,6 +178,11 @@
 #   0083        ours (3.92): a client's "screen off" (PowerDevil's idle timeout; a user's own powerdevilrc overrides the
 #               default we install) is ignored on an output that can't switch its panel, as Android's can't. It unmapped
 #               every X11 window, so none reached the app as a window any more until the Plasma desktop was opened.
+#   0085        ours (3.94): a game with a fixed render size (steam-compat.json apps.<id>.window "fixed", `powos game <id>
+#               window fixed`; built in: Noita 881100, Teardown 1167630) keeps its X11 window at the size it chose - at map,
+#               in full screen, on rotate/fold - and its task shows it with 0017's fit (scaled, centred, black bars, input
+#               through the same scale). They kept drawing their first size in a corner of the resized window (12-25).
+#               While it is live the output (Xwayland's root) is at least the window's size: X clamps input to its root.
 # HACK: same pkgname as Arch's kwin with pkgrel 3.1 (makepkg allows only integer[.integer]; ".1" = ours), so every Plasma package's
 # "depends=(kwin)" is satisfied by ours and pacman sees it as newer than 6.7.5-3. The real fix is
 # getting the Anland backend upstream into KWin; until then each Plasma update means rebasing
@@ -186,7 +191,7 @@
 pkgname=kwin
 pkgver=6.7.5
 _dirver=$(echo $pkgver | cut -d. -f1-3)
-pkgrel=3.92
+pkgrel=3.94
 pkgdesc='An easy to use, but flexible, Wayland compositor (PowOS: Anland backend for Android)'
 arch=(aarch64)
 url='https://kde.org/plasma-desktop/'
@@ -283,11 +288,12 @@ _patches=(0001-Add-support-for-Anland-display-daemon-kwin-6.7.patch
           0080-backends-anland-a-window-task-s-own-icon-for-the-app.patch
           0081-backends-anland-a-finger-aims-in-a-game-that-holds-the-mouse.patch
           0082-backends-anland-no-closing-animations-while-nobody-sees-the-desktop.patch
-          0083-wayland-dpms-off-only-for-a-screen-KWin-can-switch.patch)
+          0083-wayland-dpms-off-only-for-a-screen-KWin-can-switch.patch
+          0085-backends-anland-a-game-with-a-fixed-render-size-keeps-its-window-s-size-and-its-task-scales-it.patch)
 source=(https://download.kde.org/stable/plasma/$_dirver/$pkgname-$pkgver.tar.xz
         "${_patches[@]}")
 sha256sums=('6baa910b732d93c48c90f9c1cc685cc93d0b8de0cdf138c24192c045bc3a48e2'
-            SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP)
+            SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP SKIP)
 
 prepare() {
   cd $pkgname-$pkgver

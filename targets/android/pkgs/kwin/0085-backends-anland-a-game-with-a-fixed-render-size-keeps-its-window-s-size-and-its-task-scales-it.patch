@@ -1,0 +1,394 @@
+From 1e36496024be7d69840ce4fd705742f8fadbf38f Mon Sep 17 00:00:00 2001
+From: Mats Bakken <mats@powback.com>
+Date: Fri, 25 Dec 2026 21:07:48 +0100
+Subject: [PATCH] backends/anland: a game with a fixed render size keeps its
+ window's size, its task scales it
+
+Noita (881100) and Teardown (1167630) keep drawing the size they started at whatever KWin resizes their X11 window to:
+the picture sat in the lower left corner of a screen-sized buffer, cut off on the cover (phone, 12-25).
+
+For such a game (AnlandTaskPolicy::fixedRenderSize: steam-compat.json's apps.<id>.window "fixed", or the built-in list)
+the window keeps the size the game chose - at map, on its own ConfigureRequests, in KWin's full screen, on every
+rotate/fold - and the task shows it with 0017's fit: scaled, centred, black bars, input through the same scale. While
+it is live the output (Xwayland's root) is at least as large as the window, as X clamps input to its root.
+---
+ src/backends/anland/anland_backend.cpp     |  3 +-
+ src/backends/anland/anland_task_policy.h   | 34 +++++++++
+ src/backends/anland/anland_window_task.cpp | 80 +++++++++++++++++++++-
+ src/backends/anland/anland_window_task.h   | 15 ++++
+ src/x11window.cpp                          | 39 +++++++++--
+ 5 files changed, 163 insertions(+), 8 deletions(-)
+
+diff --git a/src/backends/anland/anland_backend.cpp b/src/backends/anland/anland_backend.cpp
+index b46a76e..3aa8dca 100644
+--- a/src/backends/anland/anland_backend.cpp
++++ b/src/backends/anland/anland_backend.cpp
+@@ -305,8 +305,9 @@ QList<BackendOutput *> AnlandBackend::outputs() const
+     return ret;
+ }
+ 
+-void AnlandBackend::followWindowScreen(const QSize &screen)
++void AnlandBackend::followWindowScreen(const QSize &appScreen)
+ {
++    const QSize screen = m_windowTasks ? m_windowTasks->outputSizeFor(appScreen) : appScreen; // PowOS (0085)
+     if (!m_inFallback || m_outputs.isEmpty() || !screen.isValid() || screen == m_outputs[0]->modeSize()) {
+         return;
+     }
+diff --git a/src/backends/anland/anland_task_policy.h b/src/backends/anland/anland_task_policy.h
+index 4a788ce..85c5392 100644
+--- a/src/backends/anland/anland_task_policy.h
++++ b/src/backends/anland/anland_task_policy.h
+@@ -5,6 +5,7 @@
+ #pragma once
+ 
+ #include <cstdint>
++#include <string_view>
+ 
+ namespace KWin::AnlandTaskPolicy
+ {
+@@ -128,4 +129,37 @@ inline bool isAimTap(double farthest, long long heldMs)
+     return farthest <= tapSlop && heldMs <= tapMs;
+ }
+ 
++/**
++ * PowOS (0085): a game with a fixed render size - it keeps drawing the size it chose whatever its window is resized to,
++ * so KWin leaves its window at that size and the task shows it scaled to fit. [windowClass]: its WM_CLASS
++ * (steam_app_<id>, the only games that have the setting); [setting]: apps.<id>.window of powos-steam-compat's
++ * steam-compat.json (`powos game <id> window fixed|borderless|own`), empty when unset: the list here decides.
++ * HACK: a list of games, because nothing tells KWin that a client ignores a resize: it acks the configure and commits
++ * buffers of the full window size with its picture in a corner. The real fix is the game's (or Wine's: a virtual
++ * desktop / fullscreen hack that scales a fixed swapchain into the resized window).
++ */
++inline bool fixedRenderSize(std::string_view windowClass, std::string_view setting)
++{
++    constexpr std::string_view prefix = "steam_app_";
++    if (windowClass.substr(0, prefix.size()) != prefix) {
++        return false;
++    }
++    if (!setting.empty()) {
++        return setting == "fixed";
++    }
++    const std::string_view app = windowClass.substr(prefix.size());
++    return app == "881100" // Noita: 1280x720
++        || app == "1167630"; // Teardown: the size it launched at
++}
++
++/**
++ * PowOS (0085): a fixed-render-size window that just went full screen was given the screen's size by KWin. It goes back
++ * to the size it had when the app asked for the full screen ([askedByApp]: the game never chose the screen's size); a
++ * game that went full screen by itself keeps what it has now.
++ */
++inline bool restoresOwnSize(bool fixedRender, bool askedByApp)
++{
++    return fixedRender && askedByApp;
++}
++
+ } // namespace KWin::AnlandTaskPolicy
+diff --git a/src/backends/anland/anland_window_task.cpp b/src/backends/anland/anland_window_task.cpp
+index 000b537..9829a09 100644
+--- a/src/backends/anland/anland_window_task.cpp
++++ b/src/backends/anland/anland_window_task.cpp
+@@ -166,6 +166,9 @@ AnlandWindowTask::AnlandWindowTask(AnlandWindowTasks *tasks, Window *window, uin
+         tellDecoration(false);
+     });
+     tellDecoration(false);
++    if (fixedRender() && !window->isFullScreen()) {
++        m_ownClientSize = contentGeometry().size(); // PowOS (0085): before anything resizes it
++    }
+     // The window's own title bar dragged (a client-side one: Steam's, a GTK header bar) starts KWin's interactive move,
+     // on the hidden desktop where nothing shows it: the app moves the task instead (handOverMoveResize).
+     connect(window, &Window::interactiveMoveResizeStarted, this, &AnlandWindowTask::handOverMoveResize);
+@@ -854,6 +857,9 @@ void AnlandWindowTask::goLive()
+         }
+     }
+     fitWindow();
++    if (fixedRender()) {
++        m_tasks->refreshOutputSize(); // PowOS (0085)
++    }
+ }
+ 
+ void AnlandWindowTask::watchWindow(Window *window)
+@@ -1002,6 +1008,9 @@ void AnlandWindowTask::enterFallback()
+     // where it is (on the tasks desktop) until the task comes back or is closed.
+     qCInfo(KWIN_ANLAND) << "window task" << m_id << "in the background";
+     m_state = State::Fallback;
++    if (fixedRender()) {
++        m_tasks->refreshOutputSize(); // PowOS (0085)
++    }
+     m_backgroundSince = QDateTime::currentMSecsSinceEpoch();
+     // PowOS (0075): a full-screen task out of sight for longer than a fold's surface swap no longer holds windows back.
+     if (fullScreen() || appFullScreen()) {
+@@ -1101,7 +1110,7 @@ void AnlandWindowTask::releaseBuffers()
+ 
+ bool AnlandWindowTask::fitsWindow() const
+ {
+-    return m_window && m_window->isFullScreen() && !contentGeometry().isEmpty() && !taskSize().isEmpty();
++    return m_window && (m_window->isFullScreen() || fixedRender()) && !contentGeometry().isEmpty() && !taskSize().isEmpty();
+ }
+ 
+ qreal AnlandWindowTask::scale() const
+@@ -1425,6 +1434,18 @@ static bool sameSize(const QSizeF &a, const QSizeF &b)
+ 
+ void AnlandWindowTask::keepTaskSize()
+ {
++    if (fixedRender()) {
++        // PowOS (0085): never sized back to the task: what it takes itself (its settings) is its size, scaled anew.
++        if (!m_window->isDeleted() && !m_window->isFullScreen()) {
++            m_ownClientSize = contentGeometry().size();
++        }
++        if (m_state == State::Live) {
++            markStale();
++            scheduleRender();
++            m_tasks->refreshOutputSize();
++        }
++        return;
++    }
+     if (m_state != State::Live || !m_window || m_window->isDeleted() || m_window->isFullScreen() || m_bufferSize.isEmpty()) {
+         return;
+     }
+@@ -1503,6 +1524,11 @@ bool AnlandWindowTask::setAppFullScreen(bool on)
+     m_floatingTaskSize = on ? taskSize() : QSize();
+     // Kept through output changes while the task shows it full screen (as a game's own full-screen task, goLive).
+     m_window->setProperty("powosKeepFullScreenGeometry", on);
++    if (on && AnlandTaskPolicy::restoresOwnSize(fixedRender(), m_fullScreenAsked) && !m_ownClientSize.isEmpty()) {
++        // PowOS (0085): still inside X11Window::setFullScreen's geometry blocker (fullScreenChanged), so the client gets
++        // the full-screen state but never sees the screen's size.
++        m_window->moveResize(RectF(m_window->frameGeometry().topLeft(), contentToFrameSize(m_ownClientSize)));
++    }
+     qCInfo(KWIN_ANLAND) << "window task" << m_id << (on ? "full screen (the app's own)" : "floating again") << m_window->clientGeometry();
+     fitWindow();
+     scheduleRender();
+@@ -1514,6 +1540,10 @@ void AnlandWindowTask::fitWindow()
+     if (!m_window || m_bufferSize.isEmpty()) {
+         return;
+     }
++    if (fixedRender()) {
++        fitFixedRender();
++        return;
++    }
+     if (m_window->isFullScreen()) {
+         fitFullScreen();
+         return;
+@@ -1534,6 +1564,35 @@ void AnlandWindowTask::fitWindow()
+     }
+ }
+ 
++bool AnlandWindowTask::fixedRender() const
++{
++    return !m_isPopup && m_window && m_window->property("powosFixedRenderSize").toBool();
++}
++
++void AnlandWindowTask::fitFixedRender()
++{
++    // PowOS (0085): only its place (all of it inside the output, so Xwayland's root has every point of it; full screen
++    // it is at the output's top left already). The task's new size changes the scale it is shown at (scale()/viewport():
++    // fitsWindow), and input goes through the same one.
++    const QPointF at = insideOutput(m_window->frameGeometry().size());
++    if (!m_window->isFullScreen() && at != m_window->frameGeometry().topLeft()) {
++        m_window->moveResize(RectF(at, m_window->frameGeometry().size()));
++    }
++    qCInfo(KWIN_ANLAND) << "window task" << m_id << "fixed render size:" << contentGeometry().size() * m_window->targetScale()
++                        << "px shown in" << taskSize() << "at" << scale() / m_window->targetScale();
++    markStale();
++    scheduleRender();
++}
++
++QSize AnlandWindowTask::fixedRenderPixels() const
++{
++    if (!fixedRender() || m_window->isDeleted() || m_state != State::Live) {
++        return QSize();
++    }
++    const QSizeF frame = m_window->frameGeometry().size() * m_window->targetScale();
++    return QSize(qRound(frame.width()), qRound(frame.height()));
++}
++
+ QPointF AnlandWindowTask::insideOutput(const QSizeF &frame) const
+ {
+     // The task shows the window wherever it lies in KWin's space (viewport: its client area's top left), but its menus
+@@ -3093,6 +3152,24 @@ void AnlandWindowTasks::followScreen(const QSize &screen)
+     }
+ }
+ 
++QSize AnlandWindowTasks::outputSizeFor(const QSize &screen) const
++{
++    QSize size = screen;
++    if (screen.isValid()) {
++        for (const AnlandWindowTask *task : std::as_const(m_tasks)) {
++            size = size.expandedTo(task->fixedRenderPixels());
++        }
++    }
++    return size;
++}
++
++void AnlandWindowTasks::refreshOutputSize()
++{
++    QMetaObject::invokeMethod(this, [this]() {
++        m_backend->followWindowScreen(m_backend->androidScreen());
++    }, Qt::QueuedConnection);
++}
++
+ void AnlandWindowTasks::remove(AnlandWindowTask *task)
+ {
+     if (!m_tasks.remove(task->id())) {
+@@ -3100,6 +3177,7 @@ void AnlandWindowTasks::remove(AnlandWindowTask *task)
+     }
+     dropIcon(task->id()); // PowOS (0080)
+     task->deleteLater();
++    refreshOutputSize(); // PowOS (0085)
+     // After the window went back (the task's destructor).
+     QMetaObject::invokeMethod(this, &AnlandWindowTasks::dropTasksDesktopIfUnused, Qt::QueuedConnection);
+     QMetaObject::invokeMethod(this, &AnlandWindowTasks::retryHeld, Qt::QueuedConnection); // PowOS (0075)
+diff --git a/src/backends/anland/anland_window_task.h b/src/backends/anland/anland_window_task.h
+index 978630f..8ff8427 100644
+--- a/src/backends/anland/anland_window_task.h
++++ b/src/backends/anland/anland_window_task.h
+@@ -107,6 +107,8 @@ public:
+      * commits - with no new buffers per step. Before the app says one: the buffers' size.
+      */
+     void resizeTo(const QSize &taskSize);
++    /** PowOS (0085): the X px a live fixed-render-size window needs the output to have; empty for any other. */
++    QSize fixedRenderPixels() const;
+     /**
+      * The window of this (floating) task went full screen by itself (a game, a video, F11) - [on] - or left it: true
+      * when that changed. The app makes the same task cover the whole screen ("fullscreen <id> 1"), and float again at
+@@ -229,6 +231,10 @@ private:
+     // Where the window's frame of [frame] size lies inside its output (its popups are clamped to the output).
+     QPointF insideOutput(const QSizeF &frame) const;
+     void fitFullScreen();
++    // PowOS (0085): a game with a fixed render size (X11Window::manage: powosFixedRenderSize) - its window keeps the size
++    // the game chose; the task shows it scaled to fit, full screen or floating.
++    bool fixedRender() const;
++    void fitFixedRender();
+     bool fillsAsFullScreen();
+     void noteResized();
+     QSizeF wantedClientSize() const;
+@@ -306,6 +312,7 @@ private:
+     QList<int> m_resizeLatencies;
+     QTimer m_resizeReport;
+     QTimer m_refit; // sizes the window back to the task after it resized itself (keepTaskSize)
++    QSizeF m_ownClientSize; // PowOS (0085): fixedRender's size while not full screen, the game's own
+     int m_refits = 0; // in a row without the window keeping the task's size; gives up after 5
+     bool m_offered = false; // the consumer handed us a buffer to fill (buf_ready) and waits for it
+     // Frame pacing (one log line per 5 s while frames flow): commits, frames drawn, how long a commit waited for the
+@@ -441,6 +448,14 @@ public:
+      * in the same step as the output and Xwayland's root, not when its task's new size comes (setAndroidScreen).
+      */
+     void followScreen(const QSize &screen);
++    /**
++     * PowOS (0085): the output's size for the app's [screen]: at least as large as every live window kept at its game's
++     * own size. Xwayland clamps the pointer and touches to its root, so past it (a 1280x720 game on the 1116 px wide
++     * cover, one started unfolded and then folded) part of the picture could not be reached.
++     */
++    QSize outputSizeFor(const QSize &screen) const;
++    /** PowOS (0085): such a window came, went or changed its size: the output again (from the event loop). */
++    void refreshOutputSize();
+ 
+ public Q_SLOTS:
+     /** Shows the window (its KWin internal id) as its own Android task, or brings its task to the front. */
+diff --git a/src/x11window.cpp b/src/x11window.cpp
+index 02eeee3..f311153 100644
+--- a/src/x11window.cpp
++++ b/src/x11window.cpp
+@@ -33,6 +33,7 @@
+ #include "wayland_server.h"
+ #include "workspace.h"
+ #include "utils/xnativesnap.h"
++#include "backends/anland/anland_task_policy.h"
+ #include <KDecoration3/DecoratedWindow>
+ #include <KDecoration3/Decoration>
+ // KDE
+@@ -40,8 +41,12 @@
+ #include <KStartupInfo>
+ #include <KX11Extras>
+ // Qt
++#include <QFile>
++#include <QJsonDocument>
++#include <QJsonObject>
+ #include <QProcess>
+ #include <QScopeGuard>
++#include <QStandardPaths>
+ // xcb
+ #include <xcb/xcb_icccm.h>
+ // system
+@@ -340,6 +345,21 @@ bool X11Window::track(xcb_window_t w)
+     return true;
+ }
+ 
++/** PowOS (kwin 0085): the game keeps drawing the size it chose (AnlandTaskPolicy::fixedRenderSize; `powos game <id> window`). */
++static bool isFixedRenderSize(const QString &windowClass)
++{
++    if (!windowClass.startsWith(QLatin1String("steam_app_"))) {
++        return false;
++    }
++    QFile file(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + QStringLiteral("/powos/steam-compat.json"));
++    QString setting;
++    if (file.open(QIODevice::ReadOnly)) {
++        const QJsonObject apps = QJsonDocument::fromJson(file.readAll()).object().value(QLatin1String("apps")).toObject();
++        setting = apps.value(windowClass.mid(int(qstrlen("steam_app_")))).toObject().value(QLatin1String("window")).toString();
++    }
++    return AnlandTaskPolicy::fixedRenderSize(windowClass.toStdString(), setting.toStdString());
++}
++
+ bool X11Window::manage(xcb_window_t w, bool isMapped)
+ {
+     Q_ASSERT(m_client == XCB_WINDOW_NONE);
+@@ -547,8 +567,12 @@ bool X11Window::manage(xcb_window_t w, bool isMapped)
+         place(position);
+     }
+ 
++    // PowOS (kwin 0085): a game with a fixed render size is never made smaller than it asked (a 1280x720 one on the
++    // 1116 px wide cover screen: the picture was cut off); its Android task scales it.
++    const bool fixedRender = isFixedRenderSize(resourceClass());
++    setProperty("powosFixedRenderSize", fixedRender);
+     // Create client group if the window will have a decoration
+-    bool dontKeepInArea = false;
++    bool dontKeepInArea = fixedRender;
+     setColorScheme(readPreferredColorScheme(colorSchemeCookie));
+ 
+     readApplicationMenuServiceName(applicationMenuServiceNameCookie);
+@@ -589,7 +613,7 @@ bool X11Window::manage(xcb_window_t w, bool isMapped)
+ 
+     if (!session) { // has a better handling of this
+         setGeometryRestore(moveResizeGeometry()); // Remember restore geometry
+-        if (isMaximizable() && (width() >= area.width() || height() >= area.height())) {
++        if (!fixedRender && isMaximizable() && (width() >= area.width() || height() >= area.height())) {
+             // Window is too large for the screen, maximize in the
+             // directions necessary
+             const QSizeF ss = workspace()->clientArea(ScreenArea, this, area.center()).size();
+@@ -3284,7 +3308,8 @@ void X11Window::configureRequest(int value_mask, qreal rx, qreal ry, qreal rw, q
+ 
+         RectF geometry = RectF(new_pos, requestedFrameSize);
+         const RectF area = workspace()->clientArea(WorkArea, this, geometry.center());
+-        if (!from_tool && (!isSpecialWindow() || isToolbar()) && !isFullScreen() && area.contains(clientGeometry())) {
++        if (!from_tool && (!isSpecialWindow() || isToolbar()) && !isFullScreen() && area.contains(clientGeometry())
++            && !property("powosFixedRenderSize").toBool()) { // PowOS (kwin 0085)
+             geometry = keepInArea(geometry, area);
+         }
+ 
+@@ -3306,7 +3331,8 @@ void X11Window::configureRequest(int value_mask, qreal rx, qreal ry, qreal rw, q
+ 
+         if (requestedFrameSize != size()) { // don't restore if some app sets its own size again
+             RectF geometry = resizeWithChecks(moveResizeGeometry(), requestedFrameSize, xcb_gravity_t(gravity));
+-            if (!from_tool && (!isSpecialWindow() || isToolbar()) && !isFullScreen()) {
++            if (!from_tool && (!isSpecialWindow() || isToolbar()) && !isFullScreen()
++                && !property("powosFixedRenderSize").toBool()) { // PowOS (kwin 0085)
+                 // try to keep the window in its xinerama screen if possible,
+                 // if that fails at least keep it visible somewhere
+                 RectF area = workspace()->clientArea(MovementArea, this, geometry.center());
+@@ -3332,10 +3358,11 @@ RectF X11Window::resizeWithChecks(const RectF &geometry, qreal w, qreal h, xcb_g
+     qreal newy = geometry.y();
+     RectF area = workspace()->clientArea(WorkArea, this, geometry.center());
+     // don't allow growing larger than workarea
+-    if (w > area.width()) {
++    const bool fixedRender = property("powosFixedRenderSize").toBool(); // PowOS (kwin 0085): the size it asks for
++    if (!fixedRender && w > area.width()) {
+         w = area.width();
+     }
+-    if (h > area.height()) {
++    if (!fixedRender && h > area.height()) {
+         h = area.height();
+     }
+     QSizeF tmp = constrainFrameSize(QSizeF(w, h)); // checks size constraints, including min/max size
+-- 
+2.50.1 (Apple Git-155)
+

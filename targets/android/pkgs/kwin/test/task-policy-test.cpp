@@ -88,6 +88,23 @@ int main()
     CHECK(!isAimTap(60, 90));
     CHECK(!isAimTap(3, 600));
 
+    // 0085: a fixed render size - the built-in games, overridden by `powos game <id> window` (steam-compat.json).
+    CHECK(fixedRenderSize("steam_app_881100", ""));
+    CHECK(fixedRenderSize("steam_app_1167630", ""));
+    CHECK(!fixedRenderSize("steam_app_274190", ""));
+    CHECK(fixedRenderSize("steam_app_274190", "fixed"));
+    CHECK(!fixedRenderSize("steam_app_881100", "borderless"));
+    CHECK(!fixedRenderSize("steam_app_881100", "own"));
+    // Only a game's window, only a whole id.
+    CHECK(!fixedRenderSize("steam", "fixed"));
+    CHECK(!fixedRenderSize("", ""));
+    CHECK(!fixedRenderSize("steam_app_8811001", ""));
+    CHECK(!fixedRenderSize("steam_app_", ""));
+    // Full screen asked by the app: back to the size before it (Noita 1280x720). By the game itself: as it is now.
+    CHECK(restoresOwnSize(true, true));
+    CHECK(!restoresOwnSize(true, false));
+    CHECK(!restoresOwnSize(false, true));
+
     if (failures) {
         return 1;
     }
