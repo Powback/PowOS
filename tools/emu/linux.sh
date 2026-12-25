@@ -10,7 +10,8 @@
 # A test device (/data/powos/test-device): rooted.sh deploy then installs no owner secrets, settings, VPN or timers.
 # The Mac's emulator CPU has no SVE but its kernel says it has SVE2: nosve.c hides that from the Linux programs.
 # From a background shell (nice > 0) it starves: this script runs itself again over ssh at normal priority.
-# powos-units: deploy host=mac
+# It installs nothing on the Mac but this emulator's own disk and cache (units/mac/emu-linux-mac.json); the packages and
+# files below go into the emulator, a throwaway test device that is no host of units/.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd -P)
 ROOT=$(cd "$here/../.." && pwd -P)
