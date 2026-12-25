@@ -1254,6 +1254,11 @@ class Gui(dbus.service.Object):
         self.sampling.discard(pid)
         if self.pid_active(pid) or pid not in self.idle_since:
             return False
+        if self.refused.get(pid, (0, ""))[0] > time.time() or self.steam_launches.preparing():
+            # A launch woke it (Gui.Wake's hold) while it was being sampled: 294100 12-25 16:46:09, Steam frozen in the
+            # second its launch was handed over, asleep for the 24 s until the next launch asked again.
+            self.schedule()
+            return False
         dt = time.time() - before[0]
         cpu = 100.0 * (sum((stat(p) or {"ticks": 0})["ticks"] for p in pids) - before[1]) / CLK / dt
         busy = (self.unit_of(pid) or {}).get("busy") or {}

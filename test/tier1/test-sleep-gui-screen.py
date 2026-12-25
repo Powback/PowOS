@@ -145,6 +145,23 @@ class LaunchHold(unittest.TestCase):
         g.hold(100)
         self.assertGreater(g.refused[100][0], time.time() + 3000)
 
+    def test_wake_while_being_sampled_stops_the_freeze(self):
+        """294100 12-25 16:46:09: the launch's Wake came between consider() and sampled(); Steam was frozen anyway."""
+        from unittest import mock
+        for launch, froze in ((None, [100]), ("wake", []), ("preparing", [])):
+            g = self.gui()
+            g.idle_since, g.sampling, asked = {100: 0}, {100}, []
+            g.pid_active = lambda pid: False
+            g.freeze = lambda pid, cpu: asked.append(pid)
+            if launch == "wake":
+                g.Wake("steam")
+            elif launch == "preparing":
+                g.steam_launches = types.SimpleNamespace(preparing=lambda: ["294100 (Getting ready)"])
+            with mock.patch.object(GUI, "stat", lambda p: {"ticks": 0}), mock.patch.object(GUI, "io_bytes", lambda *a: 0):
+                g.sampled(100, [100], (time.time() - 5, 0, 0))
+            self.assertEqual(asked, froze, launch)
+            self.assertNotIn(100, g.sampling)
+
     def test_pending_launch_refuses_the_freeze(self):
         from unittest import mock
         g = self.gui()
