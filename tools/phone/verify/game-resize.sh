@@ -182,7 +182,9 @@ probe() {  # probe <label>
   [[ $st == *reaper=-* ]] && bad+=" game-gone"
   [ -n "$g" ] && [ -n "$wh" ] || bad+=" no-geometry"
   rt=$(echo "$st" | grep -o 'root=[0-9]*x[0-9]*' | cut -d= -f2); fx=$(fixed_line)
-  case $s in top=*) [ -n "$wh" ] && [ "$(echo "$s" | sed 's/^top=\([0-9]*\).*/\1/')" -ge "${wh#*x}" ] && black=yes ;; esac
+  # Wholly black = no row AND no column lit: a narrow picture between wide bars lights no row by itself (Dwarf Fortress
+  # 1116x2484 in 2484x1116, 12-26: a fifth of each row, whole and centred, read as black).
+  case $s in top=*) [ -n "$wh" ] && [ "$(echo "$s" | sed 's/^top=\([0-9]*\).*/\1/')" -ge "${wh#*x}" ] && [ "$(echo "$s" | sed 's/.*left=\([0-9]*\).*/\1/')" -ge "${wh%x*}" ] && black=yes ;; esac
   if [ -n "$fx" ] && [ -n "$g" ] && [ -n "$wh" ]; then
     own=${own:-${fx% *}}; log "  $1 fixed render size $own, scaled into ${fx#* }: bars expected $(scaled "$g" "$wh")"
     bad+=$(judge_fixed "$own" "${fx#* }" "$g" "$wh" "$rt" "$box" "$black"); box=
