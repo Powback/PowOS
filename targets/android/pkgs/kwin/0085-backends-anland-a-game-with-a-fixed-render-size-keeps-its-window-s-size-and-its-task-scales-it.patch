@@ -4,20 +4,21 @@ Date: Fri, 25 Dec 2026 21:07:48 +0100
 Subject: [PATCH] backends/anland: a game with a fixed render size keeps its
  window's size, its task scales it
 
-Noita (881100) and Teardown (1167630) keep drawing the size they started at whatever KWin resizes their X11 window to:
+Noita (881100), Teardown (1167630) and Dwarf Fortress (975370) keep drawing the size they started at whatever KWin resizes their X11 window to:
 the picture sat in the lower left corner of a screen-sized buffer, cut off on the cover (phone, 12-25).
 
 For such a game (AnlandTaskPolicy::fixedRenderSize: steam-compat.json's apps.<id>.window "fixed", or the built-in list)
 the window keeps the size the game chose - at map, on its own ConfigureRequests, in KWin's full screen, on every
-rotate/fold - and the task shows it with 0017's fit: scaled, centred, black bars, input through the same scale. While
+rotate/fold - goes full screen in its task when that first goes live (so the rules for a full-screen game hold: Steam's
+store stays behind it, no system bars) - and the task shows it with 0017's fit: scaled, centred, black bars, input through the same scale. While
 it is live the output (Xwayland's root) is at least as large as the window, as X clamps input to its root.
 ---
  src/backends/anland/anland_backend.cpp     |  3 +-
- src/backends/anland/anland_task_policy.h   | 34 +++++++++
- src/backends/anland/anland_window_task.cpp | 80 +++++++++++++++++++++-
- src/backends/anland/anland_window_task.h   | 15 ++++
- src/x11window.cpp                          | 39 +++++++++--
- 5 files changed, 163 insertions(+), 8 deletions(-)
+ src/backends/anland/anland_task_policy.h   | 35 +++++++++++
+ src/backends/anland/anland_window_task.cpp | 96 +++++++++++++++++++++++++++++-
+ src/backends/anland/anland_window_task.h   | 17 ++++++
+ src/x11window.cpp                          | 39 ++++++++++--
+ 5 files changed, 182 insertions(+), 8 deletions(-)
 
 diff --git a/src/backends/anland/anland_backend.cpp b/src/backends/anland/anland_backend.cpp
 index b46a76e..3aa8dca 100644
@@ -35,7 +36,7 @@ index b46a76e..3aa8dca 100644
          return;
      }
 diff --git a/src/backends/anland/anland_task_policy.h b/src/backends/anland/anland_task_policy.h
-index 4a788ce..85c5392 100644
+index 4a788ce..1430091 100644
 --- a/src/backends/anland/anland_task_policy.h
 +++ b/src/backends/anland/anland_task_policy.h
 @@ -5,6 +5,7 @@
@@ -46,7 +47,7 @@ index 4a788ce..85c5392 100644
  
  namespace KWin::AnlandTaskPolicy
  {
-@@ -128,4 +129,37 @@ inline bool isAimTap(double farthest, long long heldMs)
+@@ -128,4 +129,38 @@ inline bool isAimTap(double farthest, long long heldMs)
      return farthest <= tapSlop && heldMs <= tapMs;
  }
  
@@ -70,7 +71,8 @@ index 4a788ce..85c5392 100644
 +    }
 +    const std::string_view app = windowClass.substr(prefix.size());
 +    return app == "881100" // Noita: 1280x720
-+        || app == "1167630"; // Teardown: the size it launched at
++        || app == "1167630" // Teardown: the size it launched at
++        || app == "975370"; // Dwarf Fortress: its width stays the launch's, its logo cut off
 +}
 +
 +/**
@@ -85,7 +87,7 @@ index 4a788ce..85c5392 100644
 +
  } // namespace KWin::AnlandTaskPolicy
 diff --git a/src/backends/anland/anland_window_task.cpp b/src/backends/anland/anland_window_task.cpp
-index 000b537..9829a09 100644
+index 000b537..03bac5c 100644
 --- a/src/backends/anland/anland_window_task.cpp
 +++ b/src/backends/anland/anland_window_task.cpp
 @@ -166,6 +166,9 @@ AnlandWindowTask::AnlandWindowTask(AnlandWindowTasks *tasks, Window *window, uin
@@ -98,9 +100,11 @@ index 000b537..9829a09 100644
      // The window's own title bar dragged (a client-side one: Steam's, a GTK header bar) starts KWin's interactive move,
      // on the hidden desktop where nothing shows it: the app moves the task instead (handOverMoveResize).
      connect(window, &Window::interactiveMoveResizeStarted, this, &AnlandWindowTask::handOverMoveResize);
-@@ -854,6 +857,9 @@ void AnlandWindowTask::goLive()
+@@ -853,7 +856,11 @@ void AnlandWindowTask::goLive()
+             watchWindow(other);
          }
      }
++    fillFixedRender(); // PowOS (0085)
      fitWindow();
 +    if (fixedRender()) {
 +        m_tasks->refreshOutputSize(); // PowOS (0085)
@@ -108,7 +112,7 @@ index 000b537..9829a09 100644
  }
  
  void AnlandWindowTask::watchWindow(Window *window)
-@@ -1002,6 +1008,9 @@ void AnlandWindowTask::enterFallback()
+@@ -1002,6 +1009,9 @@ void AnlandWindowTask::enterFallback()
      // where it is (on the tasks desktop) until the task comes back or is closed.
      qCInfo(KWIN_ANLAND) << "window task" << m_id << "in the background";
      m_state = State::Fallback;
@@ -118,7 +122,7 @@ index 000b537..9829a09 100644
      m_backgroundSince = QDateTime::currentMSecsSinceEpoch();
      // PowOS (0075): a full-screen task out of sight for longer than a fold's surface swap no longer holds windows back.
      if (fullScreen() || appFullScreen()) {
-@@ -1101,7 +1110,7 @@ void AnlandWindowTask::releaseBuffers()
+@@ -1101,7 +1111,7 @@ void AnlandWindowTask::releaseBuffers()
  
  bool AnlandWindowTask::fitsWindow() const
  {
@@ -127,7 +131,7 @@ index 000b537..9829a09 100644
  }
  
  qreal AnlandWindowTask::scale() const
-@@ -1425,6 +1434,18 @@ static bool sameSize(const QSizeF &a, const QSizeF &b)
+@@ -1425,6 +1435,18 @@ static bool sameSize(const QSizeF &a, const QSizeF &b)
  
  void AnlandWindowTask::keepTaskSize()
  {
@@ -146,7 +150,7 @@ index 000b537..9829a09 100644
      if (m_state != State::Live || !m_window || m_window->isDeleted() || m_window->isFullScreen() || m_bufferSize.isEmpty()) {
          return;
      }
-@@ -1503,6 +1524,11 @@ bool AnlandWindowTask::setAppFullScreen(bool on)
+@@ -1503,6 +1525,11 @@ bool AnlandWindowTask::setAppFullScreen(bool on)
      m_floatingTaskSize = on ? taskSize() : QSize();
      // Kept through output changes while the task shows it full screen (as a game's own full-screen task, goLive).
      m_window->setProperty("powosKeepFullScreenGeometry", on);
@@ -158,7 +162,7 @@ index 000b537..9829a09 100644
      qCInfo(KWIN_ANLAND) << "window task" << m_id << (on ? "full screen (the app's own)" : "floating again") << m_window->clientGeometry();
      fitWindow();
      scheduleRender();
-@@ -1514,6 +1540,10 @@ void AnlandWindowTask::fitWindow()
+@@ -1514,6 +1541,10 @@ void AnlandWindowTask::fitWindow()
      if (!m_window || m_bufferSize.isEmpty()) {
          return;
      }
@@ -169,13 +173,28 @@ index 000b537..9829a09 100644
      if (m_window->isFullScreen()) {
          fitFullScreen();
          return;
-@@ -1534,6 +1564,35 @@ void AnlandWindowTask::fitWindow()
+@@ -1534,6 +1565,50 @@ void AnlandWindowTask::fitWindow()
      }
  }
  
 +bool AnlandWindowTask::fixedRender() const
 +{
 +    return !m_isPopup && m_window && m_window->property("powosFixedRenderSize").toBool();
++}
++
++void AnlandWindowTask::fillFixedRender()
++{
++    // PowOS (0085): such a game is full screen in its task, at its own size (setAppFullScreen puts it back). Left a plain
++    // window, no rule for a full-screen game held for it: Steam's store, up after the game on a cold start, opened in
++    // front of it and the system bars took 171 px (Noita, 12-25 23:15). Once: a window the user takes out of it stays so.
++    if (m_fixedFilled || !fixedRender() || m_window->isDeleted()) {
++        return;
++    }
++    m_fixedFilled = true;
++    if (!fullScreen() && !m_window->isFullScreen() && m_window->isFullScreenable()) {
++        setFullScreenAsked(true);
++        m_window->setFullScreen(true);
++    }
 +}
 +
 +void AnlandWindowTask::fitFixedRender()
@@ -205,7 +224,7 @@ index 000b537..9829a09 100644
  QPointF AnlandWindowTask::insideOutput(const QSizeF &frame) const
  {
      // The task shows the window wherever it lies in KWin's space (viewport: its client area's top left), but its menus
-@@ -3093,6 +3152,24 @@ void AnlandWindowTasks::followScreen(const QSize &screen)
+@@ -3093,6 +3168,24 @@ void AnlandWindowTasks::followScreen(const QSize &screen)
      }
  }
  
@@ -230,7 +249,7 @@ index 000b537..9829a09 100644
  void AnlandWindowTasks::remove(AnlandWindowTask *task)
  {
      if (!m_tasks.remove(task->id())) {
-@@ -3100,6 +3177,7 @@ void AnlandWindowTasks::remove(AnlandWindowTask *task)
+@@ -3100,6 +3193,7 @@ void AnlandWindowTasks::remove(AnlandWindowTask *task)
      }
      dropIcon(task->id()); // PowOS (0080)
      task->deleteLater();
@@ -239,7 +258,7 @@ index 000b537..9829a09 100644
      QMetaObject::invokeMethod(this, &AnlandWindowTasks::dropTasksDesktopIfUnused, Qt::QueuedConnection);
      QMetaObject::invokeMethod(this, &AnlandWindowTasks::retryHeld, Qt::QueuedConnection); // PowOS (0075)
 diff --git a/src/backends/anland/anland_window_task.h b/src/backends/anland/anland_window_task.h
-index 978630f..8ff8427 100644
+index 978630f..a7bf6aa 100644
 --- a/src/backends/anland/anland_window_task.h
 +++ b/src/backends/anland/anland_window_task.h
 @@ -107,6 +107,8 @@ public:
@@ -251,7 +270,7 @@ index 978630f..8ff8427 100644
      /**
       * The window of this (floating) task went full screen by itself (a game, a video, F11) - [on] - or left it: true
       * when that changed. The app makes the same task cover the whole screen ("fullscreen <id> 1"), and float again at
-@@ -229,6 +231,10 @@ private:
+@@ -229,6 +231,11 @@ private:
      // Where the window's frame of [frame] size lies inside its output (its popups are clamped to the output).
      QPointF insideOutput(const QSizeF &frame) const;
      void fitFullScreen();
@@ -259,18 +278,20 @@ index 978630f..8ff8427 100644
 +    // the game chose; the task shows it scaled to fit, full screen or floating.
 +    bool fixedRender() const;
 +    void fitFixedRender();
++    void fillFixedRender(); // full screen when it first goes live
      bool fillsAsFullScreen();
      void noteResized();
      QSizeF wantedClientSize() const;
-@@ -306,6 +312,7 @@ private:
+@@ -306,6 +313,8 @@ private:
      QList<int> m_resizeLatencies;
      QTimer m_resizeReport;
      QTimer m_refit; // sizes the window back to the task after it resized itself (keepTaskSize)
++    bool m_fixedFilled = false; // PowOS (0085): fillFixedRender ran
 +    QSizeF m_ownClientSize; // PowOS (0085): fixedRender's size while not full screen, the game's own
      int m_refits = 0; // in a row without the window keeping the task's size; gives up after 5
      bool m_offered = false; // the consumer handed us a buffer to fill (buf_ready) and waits for it
      // Frame pacing (one log line per 5 s while frames flow): commits, frames drawn, how long a commit waited for the
-@@ -441,6 +448,14 @@ public:
+@@ -441,6 +450,14 @@ public:
       * in the same step as the output and Xwayland's root, not when its task's new size comes (setAndroidScreen).
       */
      void followScreen(const QSize &screen);
@@ -391,4 +412,3 @@ index 02eeee3..f311153 100644
      QSizeF tmp = constrainFrameSize(QSizeF(w, h)); // checks size constraints, including min/max size
 -- 
 2.50.1 (Apple Git-155)
-

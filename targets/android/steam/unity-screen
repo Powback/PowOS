@@ -186,7 +186,7 @@ print("own" if m == "own" else "borderless")' "${POWOS_STEAM_COMPAT_STATE:-${XDG
 # "fixed" = the game keeps drawing the size it started at: KWin leaves its window at that size and shows it scaled (kwin
 # 0085 reads this setting when the window opens). WM_FIXED: the games KWin treats so with nothing stored (its
 # anland_task_policy.h fixedRenderSize, same list). To this launcher fixed is borderless.
-WM_FIXED=" 881100 1167630 "
+WM_FIXED=" 881100 1167630 975370 "
 wm_show() { # what applies to <appid>, as shown to the user
   "${py:-python3}" -c 'import json,sys
 try: m = json.load(open(sys.argv[1])).get("apps", {}).get(sys.argv[2], {}).get("window", "")

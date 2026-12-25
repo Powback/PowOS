@@ -179,7 +179,7 @@
 #               default we install) is ignored on an output that can't switch its panel, as Android's can't. It unmapped
 #               every X11 window, so none reached the app as a window any more until the Plasma desktop was opened.
 #   0085        ours (3.94): a game with a fixed render size (steam-compat.json apps.<id>.window "fixed", `powos game <id>
-#               window fixed`; built in: Noita 881100, Teardown 1167630) keeps its X11 window at the size it chose - at map,
+#               window fixed`; built in: Noita 881100, Teardown 1167630, Dwarf Fortress 975370) keeps its X11 window at the size it chose - at map,
 #               in full screen, on rotate/fold - and its task shows it with 0017's fit (scaled, centred, black bars, input
 #               through the same scale). They kept drawing their first size in a corner of the resized window (12-25).
 #               While it is live the output (Xwayland's root) is at least the window's size: X clamps input to its root.
@@ -191,7 +191,7 @@
 pkgname=kwin
 pkgver=6.7.5
 _dirver=$(echo $pkgver | cut -d. -f1-3)
-pkgrel=3.94
+pkgrel=3.95
 pkgdesc='An easy to use, but flexible, Wayland compositor (PowOS: Anland backend for Android)'
 arch=(aarch64)
 url='https://kde.org/plasma-desktop/'

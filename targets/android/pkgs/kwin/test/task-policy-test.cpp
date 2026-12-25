@@ -91,6 +91,7 @@ int main()
     // 0085: a fixed render size - the built-in games, overridden by `powos game <id> window` (steam-compat.json).
     CHECK(fixedRenderSize("steam_app_881100", ""));
     CHECK(fixedRenderSize("steam_app_1167630", ""));
+    CHECK(fixedRenderSize("steam_app_975370", ""));
     CHECK(!fixedRenderSize("steam_app_274190", ""));
     CHECK(fixedRenderSize("steam_app_274190", "fixed"));
     CHECK(!fixedRenderSize("steam_app_881100", "borderless"));

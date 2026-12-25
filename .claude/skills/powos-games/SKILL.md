@@ -421,7 +421,7 @@ Access, idle windows and on-device rules: the powos-phone skill (adb/root/idle/c
   test-unity-screen.sh (round trip, scale 50 untouched). Deploy: rooted (unity-screen copy + lib/game.sh).
 - Fixed render size (kwin 0085, 3.94, 12-25): a game that ignores resizes (Noita 1280x720, Teardown its launch size)
   draws its first size in the lower left of the resized window; KWin can't see it (full-size buffers). `powos game
-  <appid> window fixed` (steam-compat.json apps.<id>.window; built in for 881100 and 1167630, opt out with borderless)
+  <appid> window fixed` (steam-compat.json apps.<id>.window; built in for 881100, 1167630, 975370, opt out with borderless)
   = KWin never resizes its X window, the task scales it (0017's fit: centred, black bars, touch through the same scale).
   Read when the window opens: next launch. hyprland.log: "window task N fixed render size: WxH px shown in WxH at S";
   the output/root grows to the window while it is live (X clamps input to the root). A window size != screen is right
