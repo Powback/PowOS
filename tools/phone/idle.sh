@@ -1,6 +1,8 @@
 #!/bin/bash
 # Seconds since the user last touched the phone, and the screen state:
 #   "idle=<s> screen=<Awake|Dozing|Asleep> act=<s>"
+# " unread" at the end: the phone didn't answer in full (a dropped link). idle is then low or 0, so nothing new starts on
+# it, but it is no sign of a touch (wl_touched asks again).
 # Drive the phone (injected input, screenrecord journeys, installs that restart the session) only when idle>=120
 # and screen=Awake; never wake the screen with key events.
 #
@@ -229,7 +231,7 @@ rm -f $d/powos-touchmon.pid $d/powos-touchmon.gpid $d/powos-input.ev
 EOF
 "$here/adb.sh" shell 'touch /data/local/tmp/powos-touchmon.ask; su -c "sh /data/local/tmp/powos-touchmon.sh --ensure";
   dumpsys power | grep -m1 -E "^ *lastUserActivityTime="; dumpsys power | grep -m1 mWakefulness=' 2>/dev/null | tr -d '\r' |
-  awk '/^touch=/{split($0,t,"="); idle=t[2]}
+  awk '/^touch=/{split($0,t,"="); idle=t[2]; seen=1}
        /lastUserActivityTime=/{ if (match($0, /\(([0-9]+) ms ago\)/)) { s=substr($0, RSTART+1, RLENGTH-9); act=int(s/1000) } }
        /mWakefulness=/{split($0,b,"="); w=b[2]}
-       END{ if (idle == "" || idle == "unknown") idle = act; printf "idle=%d screen=%s act=%d\n", idle, w, act }'
+       END{ if (idle == "" || idle == "unknown") idle = act; printf "idle=%d screen=%s act=%d%s\n", idle, w, act, (seen && w != "") ? "" : " unread" }'

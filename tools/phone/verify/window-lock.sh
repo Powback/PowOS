@@ -144,8 +144,12 @@ wl_say() { [ -n "$1" ] && [ "$1" != "${WL_SAID:-}" ] || return 0; WL_SAID=$1; ec
 # wl_touched <phone dir>: the phone was woken by wl_wake and a real input came since (idle.sh's input reading).
 wl_touched() { [ -s "$WL_WOKE" ] || return 1
   # now is read BEFORE idle.sh: its answer takes seconds on a slow link, and that wait isn't a touch.
-  local at i now; at=$(sed -n 's/^at=//p' "$WL_WOKE"); now=$(date +%s)
-  i=$("$1/idle.sh" 2>/dev/null | sed -n 's/.*idle=\([0-9]*\).*/\1/p')
+  # A look the link dropped says idle=0 (" unread"): asked again, and with no answer at all it is not a touch - it stopped
+  # checks on a phone nobody had touched for 54 min (12-25 10:32).
+  local at i now out; at=$(sed -n 's/^at=//p' "$WL_WOKE"); now=$(date +%s); out=$("$1/idle.sh" 2>/dev/null)
+  case "$out" in *unread*) now=$(date +%s); out=$("$1/idle.sh" 2>/dev/null) ;; esac
+  case "$out" in *"screen= "*) return 1 ;; esac
+  i=$(printf '%s\n' "$out" | sed -n 's/.*idle=\([0-9]*\).*/\1/p')
   [ -n "$i" ] && [ -n "$at" ] && [ "$i" -lt $(( now - at )) ]; }
 # wl_restore <phone dir>: the user's brightness, its mode and the screen-off timeout back exactly as saved (mode last:
 # auto brightness re-applies on top of the restored level). The save goes only once the restore went through.
