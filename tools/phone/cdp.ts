@@ -5,7 +5,7 @@
 //   profile [secs] [page]       the page JS CPU profile: self and inclusive ms/s per function
 //   net [secs=10]               per page: WebSocket frames (by socket URL) and requests per second
 //   raster [secs=10]            the busiest renderer/GPU/viz trace events (what draws per frame at rest)
-//   layers [secs=10] [page=home]  each layer the page repaints (element, size, rect, when) and its big layers
+//   layers [secs=10] [page=home]  each layer the page repaints (element, size, [cc layer id], when) and its big layers
 //   idle [secs=20] [suffix]    what every page (or one) does while nothing happens: frames, paints, layouts, style
 //                              recalcs, script time, timers and the CSS/Web animations running - from a devtools.timeline
 //                              trace and Performance.getMetrics deltas. An idle page should show 0 frames and 0 paints.
@@ -415,13 +415,13 @@ if (cmd === "layers") {
     const node = l?.backendNodeId ? (await s.send("DOM.describeNode", { backendNodeId: l.backendNodeId })).result?.node : null;
     const at = node?.attributes ?? [];
     const nth = [...seen.values()].filter((o) => l?.backendNodeId && o.backendNodeId === l.backendNodeId).indexOf(l!) + 1;
-    const name = `${node?.localName || node?.nodeName || "?"}.${(at[at.indexOf("class") + 1] ?? "").trim().split(/\s+/).join(".")}${nth > 1 ? `#${nth}` : ""} ${l?.width}x${l?.height}`;
+    const name = `${node?.localName || node?.nodeName || "?"}.${(at[at.indexOf("class") + 1] ?? "").trim().split(/\s+/).join(".")}${nth > 1 ? `#${nth}` : ""} ${l?.width}x${l?.height} [${id}]`;
     names.set(id, name);
     return name;
   };
   for (const p of painted) console.log(`${p.at.toFixed(0).padStart(6)} ms  ${await nameOf(p.id)}  rect ${Math.round(p.clip.width)}x${Math.round(p.clip.height)}`);
-  const big = now.filter((l) => l.drawsContent && l.width * l.height > 300000);
-  console.log(`${painted.length} paints in ${secs} s; ${now.length} layers at the end, big ones that draw:`);
+  const big = [...seen.values()].filter((l) => l.drawsContent && l.width * l.height > 300000);
+  console.log(`${painted.length} paints in ${secs} s; ${now.length} layers at the end; big ones that drew in it:`);
   for (const l of big) {
     const why = (await s.send("LayerTree.compositingReasons", { layerId: l.layerId })).result?.compositingReasonIds ?? [];
     console.log(`  ${await nameOf(l.layerId)}  ${why.join(",")}`);

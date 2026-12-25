@@ -950,7 +950,11 @@ function CreationTile({ item }: { item: HomeItem }) {
  * AppCell renders on every frame of a window drag; its children are Pages' vnodes, unchanged, so Preact skips them).
  */
 function PageUnder({ n, children }: { n: number; children: ComponentChildren }) {
-  return <div class="page-under" style={underWindows(n)}>{children}</div>;
+  return (
+    <div class="page-under" style={underWindows(n)}>
+      <div class="page-under-in">{children}</div>
+    </div>
+  );
 }
 
 /** Dispatches a page's item to its tile (the map call site, never inside Tile itself - keeping Tile's own branching
