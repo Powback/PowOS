@@ -251,15 +251,19 @@ static int collect_dmabufs(struct consumer_state *s)
 
     LOGI("collecting %d dma-bufs via dequeue/queue", target);
 
-    /* PowOS: rounds of dequeue-and-HOLD (as many as the queue lets this side hold: target - min undequeued), then
-     * all queued back. One dequeue/queue at a time only saw new slots while SurfaceFlinger happened to keep the
-     * queued ones: a dequeue takes an allocated FREE buffer before it allocates a new slot, and a queued buffer that
-     * replaces an unlatched one (droppable: a window's queue has a dequeue timeout) is free again at once. 11-11
-     * 01:28 Besiege rotated on the inner screen (un-rotated 2440x2268 buffers): "only collected 3/5" every 0.9 s for
-     * 40 s, the task never live again, black. Holding them, the queue has to hand out new slots. */
+    /* PowOS: all `target` buffers are dequeued and HELD at once, then queued back: distinct by construction. A dequeue
+     * takes an allocated FREE buffer before it allocates a new slot, so held singly only the slots SurfaceFlinger
+     * happened to keep were new ones (11-11 01:28 Besiege, "only collected 3/5" for 40 s, black), and held up to the
+     * queue's own limit (target - min undequeued = 3 of 5) it still took SurfaceFlinger holding two (12-25 20:31
+     * RimWorld folded: it held one, "only collected 4/5" for 21 s, the task black and Steam let in front of it). So the
+     * limit is raised for the enumeration by what SurfaceFlinger keeps, and put back after: the slots beyond `target`
+     * never got a buffer and are the ones the queue drops. Refused, the rounds run at the old limit as before. */
     int min_undequeued = 0;
     api.query(win, ANATIVEWINDOW_QUERY_MIN_UNDEQUEUED_BUFFERS, &min_undequeued);
-    int hold_max = target - min_undequeued;
+    if (min_undequeued < 0)
+        min_undequeued = 0;
+    bool raised = min_undequeued > 0 && api.setBufferCount(win, target + min_undequeued) == 0;
+    int hold_max = raised ? target : target - min_undequeued;
     if (hold_max < 1)
         hold_max = 1;
     if (hold_max > MAX_COLLECT_BUFS)
@@ -333,6 +337,8 @@ static int collect_dmabufs(struct consumer_state *s)
         if (failed)
             break;
     }
+    if (raised && api.setBufferCount(win, target) != 0)
+        LOGE("the queue kept its %d slots after the enumeration", target + min_undequeued);
 
     if (found < target) {
         LOGE("only collected %d/%d", found, target);
