@@ -44,3 +44,12 @@ MONO_DISABLE_SHM=1
 # returns at once. Real fix: Valve's client skipping an evaluator run it already ran in this prefix, then this line
 # and sitecustomize.py go.
 PYTHONPATH=/usr/lib/powos-steam/py
+
+# HACK: .NET's double mapping of its own code off (W^X, on by default since .NET 7). CoreCLR rewrites small pieces of
+# running code - the GC write barriers, whenever the heap grows - through a second, writable mapping of the same pages;
+# FEX watches only the mapping the code runs from, keeps running its old translation, and objects go missing from the
+# GC's cards: 0xc0000005 in gc_heap::mark_through_cards_* seconds after the start (RimWorld 1.7, .NET 10, x86 Proton,
+# 2026-12-25: 3 of 3 runs; FEX_VECTORTSOENABLED + FEX_MEMCPYSETTSOENABLED didn't help; with this line it reached its
+# menu and ran on). Written in place, FEX sees it. .NET's own switch; also a faster start. Only .NET reads it.
+# Real fix: FEX tracking code writes through other mappings of the same memory, upstream.
+DOTNET_EnableWriteXorExecute=0
