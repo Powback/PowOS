@@ -2,7 +2,7 @@
 // Actual __ww.geometry() schema: dpr, count, then 24 words per entry; resizing is word 20 (1, or 2 = resizing and
 // lifted over home - LH1; 3 = lifted only, the drag's end).
 ((token, id) => {
-  if (!globalThis.__ww?.geometry || typeof globalThis.__glassDrag !== 'function') return 'ERR missing live schema';
+  if (!globalThis.__ww?.geometry) return 'ERR missing live schema';
   globalThis.__wwResizeProbe?.stop();
   let epoch = 0, previous = globalThis.__ww.lastResize, was = false;
   const timer = setInterval(() => {
@@ -16,7 +16,7 @@
     if (previous !== globalThis.__ww.lastResize || active !== was) epoch++;
     previous = globalThis.__ww.lastResize;
     was = active;
-    console.log(token + ' ' + JSON.stringify({at: Date.now(), active, epoch, off: globalThis.__glassDragOff}));
+    console.log(token + ' ' + JSON.stringify({at: Date.now(), active, epoch}));
     // Quote-free marker for the device watcher; the JSON line stays the validator's evidence.
     if (active) console.log(token + '_ACTIVE');
   }, 16);

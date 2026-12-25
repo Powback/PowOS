@@ -4325,7 +4325,7 @@ html[data-sideways] .home.dock-right:not(.wide) > .bar { margin-right: var(--sid
 .ww-outline-size { padding: 6px 12px; border-radius: 999px; font: var(--text-small) var(--font-body); color: var(--color-foreground); }
 /* LH1 (webwindows.tsx liftStart): while a resize drag lifts the app's layer over home's surface, nothing of the page shows
    over its body and no hole is under its bar. The bar is drawn solid in the theme's surface (no wallpaper or widget
-   pixels through an unblurred glass; the glass blur is off for the drag anyway, RJ2) and the size label sits in the bar,
+   pixels through its glass) and the size label sits in the bar,
    not over the body (under the app there). */
 .webwindow[data-lifted] > .webwindow-title.tile { background: var(--color-surface); backdrop-filter: none; }
 .webwindow[data-lifted] > .ww-outline { place-items: start center; }

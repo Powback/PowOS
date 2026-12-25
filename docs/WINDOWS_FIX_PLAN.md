@@ -115,6 +115,12 @@ The board shows window checks failing by timeout or waiting days for a free phon
     VerifyPillGlassTest). RJ2 stays for one A/B: `WWR_GLASS_PAUSE=0` keeps home's regions through the drag; the
     record pass logs "mid-drag: blur owners ...; HWC layers CLIENT n, DEVICE m". If on vs off shows no DEVICE gain, RJ2
     goes.
+  - 12-25 (the A/B, kate edge, no trace, frames counted under the finger only): RJ2 is gone. Six pairs in turn, missed
+    frames a resize: paused 14 11 12 17 18 17 (14.8), glass kept 5 6 7 10 6 10 (7.3); display frames GPU-composited
+    either way. The 100 layout reads a frame of the glass's measure (RS9) run again and are in that number.
+  - 12-25, moving a window (title bar, 250 px in 700 ms) misses 17-25 of ~75 frames; home's page swipe 0-2. Ruled out by
+    A/B, 6 moves each: the window on its own layer (21.8 vs 21.7), glass paused (31), the floating drop ghost hidden
+    (23.5 vs 22.2), tracing, GPU clock at its maximum (16.8 vs 20.5). The page's main thread takes ~12 ms a frame there.
   - 11-10 10:07 (kate, pill and RJ2 on): "blur owners: none; HWC layers CLIENT 11, DEVICE 15" - that count took both
     displays; the idle outer display's stale table alone has 8 CLIENT, so ~3 on the main one (the window's container
     layers carry a corner radius: `cornerRadius` in WebWindows.place). RJ3 (`dragSquare`, HACK registered): square

@@ -9955,12 +9955,10 @@ const rs5ReadFails = (reads) => (reads > RS5_READS ? [`RS5: ${reads} layout read
 /**
  * RS10: forced layouts (a read that found the DOM changed since the last layout: [rs10Probe]) over a drag's frames, the
  * move dispatched before the frame as on the phone - want 0 (the window tick measures after layout: webwindows.tsx
- * measureAfterLayout); and the glass's measures through the drag ([glass] the glass pass's count) - want 0 (RS9:
- * nativeglass.ts dragPaused, its measure after layout so not "forced", but 100 reads a frame on the phone).
+ * measureAfterLayout). The glass's own measures aren't judged: it stays on through a drag (12-25, WINDOWS_FIX_PLAN RJ2).
  */
-const rs10Fails = (forced, glass) => [
+const rs10Fails = (forced) => [
   ...(forced > 0 ? [`RS10: ${forced} forced layouts over a resize drag's ${RS5_MOVES} frames (want 0): a read before the frame's layout after the move's writes (the window tick measures after layout: webwindows.tsx measureAfterLayout)`] : []),
-  ...(glass > 0 ? [`RS9: the glass measured ${glass} times through a resize drag (want 0: nativeglass.ts dragPaused)`] : []),
 ];
 
 /** RS5: a trace's main-thread events summed by name, per move ([n] moves), the top [k]: where a move's ms go. */
@@ -17778,20 +17776,20 @@ try {
           await r.page.waitForFunction(() => window.__powosAlive === true, { timeout: READY_MS, polling: 50 });
           const paints = await rs6Capture(r);
           await r.page.evaluate(`window.wwResizeCostIn = ${wwResizeCostIn}; window.__rs5 = { glass: ${rs5Glass}, moves: ${rs5Moves}, glassMs: ${rs5GlassMs}, summary: ${rs5Summary} }`);
-          let reads = 0, forced = 0, glassMeasured = 0, post = 0;
+          let reads = 0, forced = 0, post = 0;
           for (const [glass, how] of [[false, ""], [true, ""], ...(process.env.GATE_PROFILE ? [[true, "trace"]] : [])]) {
             const out = await rs5Pass(r, m, glass, how);
             if (out.error) return [`RS5: ${out.error}`];
-            // RS9: the glass pass's too - its measure came after the frame's layout (not forced), but 100 reads a frame
-            // on the phone (108 layout updates a frame in the 12-01 trace) for regions a drag never sends.
-            reads = Math.max(reads, out.readsMax);
             forced = Math.max(forced, out.forcedSum);
+            // The reads are judged without glass: with it, its regions follow the frame through the drag, measured after
+            // the frame's layout (12-25 on the phone: 7 missed frames a resize with them, 15 with the glass paused).
+            if (glass) continue;
+            reads = Math.max(reads, out.readsMax);
             post = Math.max(post, out.postP50);
-            glassMeasured = Math.max(glassMeasured, out.glassMeasured ?? 0);
           }
           // 11-08, before the fix: 79 layout reads a move (each window's SwapHint and Handles reading the page's rects and
           // computed styles mid-render, after the window before it wrote its style: a forced layout each); after: 11.
-          return [...rs5ReadFails(reads), ...rs10Fails(forced, glassMeasured), ...rs11Fails(post), ...(await paints.judge())];
+          return [...rs5ReadFails(reads), ...rs10Fails(forced), ...rs11Fails(post), ...(await paints.judge())];
         }),
       ),
     );

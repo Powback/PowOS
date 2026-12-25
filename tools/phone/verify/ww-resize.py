@@ -14,13 +14,13 @@ back) and a CORNER drag (bottom right, 300x200 px in and back) at user speed (in
   record pass  screenrecord over the same gesture: a BLANK frame in the part of the body that stays inside the window
                (budget 0).
   diagnostic   a slow replay with a device-side watcher (resize-first-match.sh) and resize-state.js/.py: the window
-               keeps its corner radius and (paused) home's blur regions are off through ONE confirmed resize.
+               keeps its corner radius through ONE confirmed resize.
   closed       each Linux window's layers are gone from SurfaceFlinger within 3 s of its close.
 FAIL = a missed shell vsync while the finger moves, a blank frame, a commit KWin never drew, a drag that didn't resize
-the window, the diagnostic's radius/blur, a closed window's layer left. Everything about the CHECK (no safe zone, an
+the window, the diagnostic's radius, a closed window's layer left. Everything about the CHECK (no safe zone, an
 unconfirmed diagnostic capture, the budget spent before a gesture could be measured) is not judged (exit 3), never a
 FAIL. Env: WWR_APPS="kate dolphin calc" (any subset; queue one a job), WWR_GESTURES="edge corner", WWR_REC=0,
-WWR_TRACE=0, WWR_DIAGNOSTIC_ONLY=1, WWR_GLASS_PAUSE=0|1 (RJ2 A/B), WWR_BUDGET_S (270).
+WWR_TRACE=0, WWR_DIAGNOSTIC_ONLY=1, WWR_BUDGET_S (270).
 Exit 0 PASS, 1 FAIL, 3 not judged (folded / touched / a game up / over budget / inconclusive), 5 ENV.
 Migrated 12-01 from ww-resize.sh (35 days: 18 check FAILs - INCONCLUSIVE diagnostics and "budget: not measured"
 counted as FAILs - and 81 not-judged tries, 21 of them "SKIP folded": now be_on(screen=inner) forces the inner screen).
@@ -42,7 +42,7 @@ T = os.path.dirname(HERE)
 KLOG = "/run/powos-app/hyprland.log"
 GESTURES = {"edge": (".ww-edge-e", -300, 0), "corner": (".ww-edge-se", -300, -200)}
 # Diagnostic rejects that are the PRODUCT (resize-state.py): the rest are the capture's, not judged.
-DIAG_PRODUCT = ("lost its corner radius", "blur remains")
+DIAG_PRODUCT = ("lost its corner radius",)
 OWN = re.compile(r"com\.powos\.app|surfaceflinger|webview|system_server|app_process|logd|kwin|Xwayland|perfetto|traced|"
                  r"composer|allocator|android\.hardware", re.I)
 
@@ -181,7 +181,7 @@ def blank_scan(mp4, sample, sw):
 
 
 def diag_class(line, rc):
-    """resize-state.py's answer -> "valid" | "fail" (the product: radius lost, blur kept while paused) |
+    """resize-state.py's answer -> "valid" | "fail" (the product: radius lost) |
     "inconclusive" (the capture: not judged)."""
     if rc == 0 and line.startswith("VALID"):
         return "valid"
@@ -249,7 +249,6 @@ def main():
     diag_only = os.environ.get("WWR_DIAGNOSTIC_ONLY") == "1"
     rec_on = os.environ.get("WWR_REC", "1") == "1" and not diag_only
     trace_on_ = os.environ.get("WWR_TRACE", "1") == "1" and not diag_only
-    gp = os.environ.get("WWR_GLASS_PAUSE", "1")
     calc = os.environ.get("TEST_APP", "com.oneplus.calculator")
     cost = gesture_cost(rec_on, trace_on_, diag_only)
     unjudged = []
@@ -333,25 +332,8 @@ def main():
     def chk(where):
         c.stop_if_touched(where)
 
-    c.step("glass pause switch (RJ2 A/B)")
-    if gp not in ("0", "1"):
-        c.env(f"invalid resize switch WWR_GLASS_PAUSE={gp}")
-    prev = ev("typeof globalThis.__glassDragOff+':'+String(globalThis.__glassDragOff)")
-    restore_js = {"undefined:undefined": "delete globalThis.__glassDragOff", "boolean:true": "globalThis.__glassDragOff=true",
-                  "boolean:false": "globalThis.__glassDragOff=false"}.get(prev)
-    if not restore_js:
-        c.notnow(f"cannot save the glass override ({prev}) - not judged")
-
-    def put_glass_back():
-        r = ev(f"(()=>{{globalThis.__wwResizeProbe?.stop();{restore_js};return typeof globalThis.__glassDragOff+':'+String(globalThis.__glassDragOff)}})()", 8)
-        return f"glass override {r}" + ("" if r == prev else f" (wanted {prev})")
-    c.cleanup(put_glass_back, "glass override")
-    want = "true" if gp == "0" else "false"
-    eff = ev(f"(()=>{{globalThis.__glassDragOff={want};return String(globalThis.__glassDragOff)}})()")
-    open(os.path.join(OUT, "settings.txt"), "w").write(f"requested pause={gp}; glassDragOff={eff}; previous glass={prev}\n")
-    open(summary, "w").write(open(os.path.join(OUT, "settings.txt")).read())
-    if eff != want:
-        c.notnow(f"switch readback {eff} (wanted {want}) - an inconclusive A/B, not judged")
+    c.cleanup(lambda: ev("(globalThis.__wwResizeProbe?.stop(),'resize observer stopped')", 8), "resize observer")
+    open(summary, "w").close()
 
     # The host's logcat reader; its DEVICE pid on the first line (11-11: killing only the host's adb left 7 orphaned
     # device readers burning ~1 core). Cleanup kills both.
@@ -502,7 +484,7 @@ def main():
                 fe.write("timeout\n")
         chk(f"{tag} after diagnostic")
         ev("(globalThis.__wwResizeProbe?.stop(),'ok')")
-        r = subprocess.run([sys.executable, os.path.join(HERE, "resize-state.py"), cap, token, str(wid), gp],
+        r = subprocess.run([sys.executable, os.path.join(HERE, "resize-state.py"), cap, token, str(wid)],
                            capture_output=True, text=True)
         line = r.stdout.strip()
         note(f"{tag} {line}")

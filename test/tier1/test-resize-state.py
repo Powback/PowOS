@@ -34,9 +34,9 @@ def device_sh(script, env=None, timeout=3):
         return subprocess.run([MKSH, '-c', script], capture_output=True, text=True, timeout=timeout, env=env)
 
 
-def capture(round_=True, active=True, off=False):
+def capture(round_=True, active=True):
     radius = '    cornerRadius=< 33.15, 33.15 >\n' if round_ else ''
-    states = '\n'.join('T ' + json.dumps(dict(at=t, active=active, epoch=1, off=off)) for t in (999, 1050, 1101))
+    states = '\n'.join('T ' + json.dumps(dict(at=t, active=active, epoch=1)) for t in (999, 1050, 1101))
     return ('WWR_BEGIN 1000\nWWR_SF_BEGIN\n'
             '  Layer [11887] powos-ww-4#11887\n    bounds={0,0,100,100}\n' + radius +
             'WWR_SF_END\nWWR_END 1100\n' + states)
@@ -44,20 +44,16 @@ def capture(round_=True, active=True, off=False):
 
 class ResizeState(unittest.TestCase):
     def test_round(self):
-        self.assertIn('VALID', m.validate(capture(), 'T', 4, True))
-
-    def test_wrong_setting(self):
-        with self.assertRaises(ValueError):
-            m.validate(capture(off=True), 'T', 4, True)
+        self.assertIn('VALID', m.validate(capture(), 'T', 4))
 
     def test_outside_drag(self):
         with self.assertRaisesRegex(ValueError, 'outside'):
-            m.validate(capture(active=False), 'T', 4, True)
+            m.validate(capture(active=False), 'T', 4)
 
     def test_square_during_drag(self):
         # RJ3 (square corners while resizing) is gone: a drag keeps the window's radius.
         with self.assertRaisesRegex(ValueError, 'radius'):
-            m.validate(capture(False), 'T', 4, True)
+            m.validate(capture(False), 'T', 4)
 
     def test_device_logcat_reader_is_killed(self):
         # 11-11: killing only the host's adb left the device's logcat running (7 orphans, ~1 core of logd+logcat).
@@ -69,30 +65,29 @@ class ResizeState(unittest.TestCase):
     def test_no_corner_property_in_probe(self):
         self.assertNotIn('ww_drag_round', (V / 'ww-resize.py').read_text())
 
-    def test_blur(self):
-        with self.assertRaisesRegex(ValueError, 'blur remains'):
-            m.validate(capture().replace('bounds=', 'blurRegions.size()=8 bounds='), 'T', 4, True)
+    def test_blur_is_told_not_judged(self):
+        self.assertIn('blur=1', m.validate(capture().replace('bounds=', 'blurRegions.size()=8 bounds='), 'T', 4))
 
     def test_missing_container(self):
         with self.assertRaisesRegex(ValueError, 'container'):
-            m.validate(capture().replace('powos-ww-4#', 'powos-ww-4-linux#'), 'T', 4, True)
+            m.validate(capture().replace('powos-ww-4#', 'powos-ww-4-linux#'), 'T', 4)
 
     def test_regrab(self):
         text = capture().replace('"at": 1101, "active": true, "epoch": 1', '"at": 1101, "active": true, "epoch": 3')
         with self.assertRaisesRegex(ValueError, 'outside'):
-            m.validate(text, 'T', 4, True)
+            m.validate(text, 'T', 4)
 
     def test_invalid_state_schema(self):
         good = dict(at=999, active=True, epoch=1, off=False)
         invalid = [None, [], 'text', 42, {}, {'at': 999}]
         for field, value in [('at', '999'), ('at', None), ('at', True), ('at', 1.5),
-                             ('epoch', '1'), ('epoch', False), ('active', 1), ('off', None)]:
+                             ('epoch', '1'), ('epoch', False), ('active', 1)]:
             invalid.append({**good, field: value})
         for value in invalid:
             with self.subTest(value=value), self.assertRaisesRegex(ValueError, 'schema'):
-                m.validate(capture() + '\nT ' + json.dumps(value), 'T', 4, True)
+                m.validate(capture() + '\nT ' + json.dumps(value), 'T', 4)
         with self.assertRaisesRegex(ValueError, 'JSON'):
-            m.validate(capture() + '\nT {broken', 'T', 4, True)
+            m.validate(capture() + '\nT {broken', 'T', 4)
 
     def test_capture_delimiters(self):
         for text in (capture().replace('WWR_BEGIN 1000', 'WWR_BEGIN "1000"'),
@@ -101,7 +96,7 @@ class ResizeState(unittest.TestCase):
                      capture() + '\nWWR_BEGIN invalid',
                      capture().replace('WWR_END 1100', 'WWR_END 900')):
             with self.subTest(text=text), self.assertRaises(ValueError):
-                m.validate(text, 'T', 4, True)
+                m.validate(text, 'T', 4)
 
     def test_first_match_stops_idle_producer(self):
         # Producer emits once then blocks forever: no later write/SIGPIPE is available to reap it.
@@ -131,11 +126,11 @@ exit 0
 
     def test_inactive_device_capture(self):
         # Exact shape of both real files: only console states, no SF/timestamp markers.
-        text = 'home LOG :18 WWR_59_241_37939 {"at":1794346946854,"active":false,"epoch":0,"off":false}'
+        text = 'home LOG :18 WWR_59_241_37939 {"at":1794346946854,"active":false,"epoch":0}'
         with self.assertRaisesRegex(ValueError, 'no active resize observed'):
-            m.validate(text, 'WWR_59_241_37939', 59, True)
+            m.validate(text, 'WWR_59_241_37939', 59)
         with self.assertRaisesRegex(ValueError, 'inspect diagnostic.stderr'):
-            m.validate('WWR_ERROR no-confirmed-resize\n' + text, 'WWR_59_241_37939', 59, True)
+            m.validate('WWR_ERROR no-confirmed-resize\n' + text, 'WWR_59_241_37939', 59)
 
     def test_short_mode_and_owned_input_guards(self):
         script = (V / 'ww-resize.py').read_text()
@@ -153,7 +148,7 @@ exit 0
     def device_run(self, stream_active, watch_s='8', helper_edit=None):
         """Run diag_device_cmd's exact string through adb-shell -> su -c with stubbed device tools."""
         token = 'WWR_61_76_66555'
-        raw = 'home LOG :18 ' + token + ' {{"at":{},"active":{},"epoch":{},"off":false}}'
+        raw = 'home LOG :18 ' + token + ' {{"at":{},"active":{},"epoch":{}}}'
         with tempfile.TemporaryDirectory() as d:
             b = Path(d, 'bin'); b.mkdir()
             stubs = {
@@ -170,9 +165,9 @@ exit 0
             Path(d, 'stream').write_text(raw.format(990, 'false', 0) + '\n' + raw.format(995, 'true', 1) + '\n'
                                          + (token + '_ACTIVE\n' if stream_active else ''))
             # Verbatim lines of the real 23:11 capture (ww-resize-1110-2311), replayed as logcat's buffer.
-            real = ('home LOG :18 WWR_63_88_83918 {"at":1794348772161,"active":false,"epoch":0,"off":false}\n'
-                    'home LOG :18 WWR_63_88_83918 {"at":1794348778204,"active":true,"epoch":1,"off":false}\n'
-                    'home LOG :18 WWR_63_88_83918 {"at":1794348781179,"active":false,"epoch":2,"off":false}\n')
+            real = ('home LOG :18 WWR_63_88_83918 {"at":1794348772161,"active":false,"epoch":0}\n'
+                    'home LOG :18 WWR_63_88_83918 {"at":1794348778204,"active":true,"epoch":1}\n'
+                    'home LOG :18 WWR_63_88_83918 {"at":1794348781179,"active":false,"epoch":2}\n')
             Path(d, 'backlog').write_text(real * 40000)
             Path(d, 'dump').write_text(''.join(raw.format(t, 'true', 1) + '\n' for t in (999, 1050, 1101)))
             here = V
@@ -189,18 +184,18 @@ exit 0
         token, out = self.device_run(True)
         self.assertEqual(out.stderr, '')
         self.assertNotIn('WWR_ERROR', out.stdout)
-        self.assertIn('VALID', m.validate(out.stdout, token, 61, True))
+        self.assertIn('VALID', m.validate(out.stdout, token, 61))
 
     def test_device_command_no_marker_fails_closed(self):
         token, out = self.device_run(False, '1')
         self.assertRegex(out.stdout, r'WWR_WATCH (deadline|read timed out or ended)')
         with self.assertRaisesRegex(ValueError, 'no confirmed resize'):
-            m.validate(out.stdout, token, 61, True)
+            m.validate(out.stdout, token, 61)
 
     def test_device_command_reaches_live_lines_past_backlog(self):
         token, out = self.device_run(True, '2')
         self.assertIn('WWR_WATCH matched', out.stdout)
-        self.assertIn('VALID', m.validate(out.stdout, token, 61, True))
+        self.assertIn('VALID', m.validate(out.stdout, token, 61))
 
     def test_backlog_replay_reproduces_deadline(self):
         # The pre-fix watcher (no -T 1): stuck in the replayed buffer, the marker after it never reached in time.
@@ -208,7 +203,7 @@ exit 0
         self.assertIn('WWR_WATCH deadline', out.stdout)
         self.assertNotIn('WWR_WATCH matched', out.stdout)
         with self.assertRaisesRegex(ValueError, 'no confirmed resize'):
-            m.validate(out.stdout, token, 61, True)
+            m.validate(out.stdout, token, 61)
 
     def test_helper_embeds_in_single_quotes(self):
         # 74811a87 follow-up: a comment apostrophe ended su -c early (syntax error on the device shell).
@@ -223,7 +218,6 @@ exit 0
         script = '''let sample, records=[], markers=[]; globalThis.setInterval=f=>(sample=f,1); globalThis.clearInterval=()=>{};
 let entry=[4,...Array(12).fill(0),12,1,1,1,0,-1,-1,1,300,200,'ffffff'];
 globalThis.__ww={geometry:()=>[2.76,1,...entry].join(' '),lastResize:null};
-globalThis.__glassDrag=()=>{};globalThis.__glassDragOff=false;
 console.log=x=>x.endsWith('_ACTIVE')?markers.push(x):records.push(JSON.parse(x.slice(2)));
 ''' + observer + ''';
 sample();entry[20]=0;globalThis.__ww.lastResize={id:4};sample();

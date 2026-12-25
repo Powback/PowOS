@@ -5,7 +5,7 @@ import re
 import sys
 
 
-def validate(text, token, wid, pause):
+def validate(text, token, wid):
     def reject(why):
         raise ValueError(why)
     markers = re.findall(r'^WWR_(?:BEGIN|END|SF_BEGIN|SF_END)\b[^\n]*$', text, re.M)
@@ -29,10 +29,10 @@ def validate(text, token, wid, pause):
             state = json.loads(line.split(token + ' ', 1)[1])
         except ValueError:
             reject('invalid page state JSON')
-        if (type(state) is not dict or set(state) != {'at', 'active', 'epoch', 'off'}
+        if (type(state) is not dict or set(state) != {'at', 'active', 'epoch'}
                 or type(state['at']) is not int or state['at'] < 0
                 or type(state['epoch']) is not int or state['epoch'] < 0
-                or type(state['active']) is not bool or type(state['off']) is not bool):
+                or type(state['active']) is not bool):
             reject('invalid page state schema')
         if states and state['at'] < states[-1]['at']:
             reject('page clock moved backwards')
@@ -50,8 +50,6 @@ def validate(text, token, wid, pause):
         reject('gap in resize observation')
     if any(not s['active'] or s['epoch'] != a['epoch'] for s in span):
         reject('outside one confirmed resize')
-    if any(s['off'] is not (not pause) for s in span):
-        reject('wrong glass override')
     if text.count('WWR_SF_BEGIN\n') != 1 or text.count('WWR_SF_END\n') != 1:
         reject('incomplete SF capture')
     sf = text.split('WWR_SF_BEGIN\n', 1)[1].split('WWR_SF_END', 1)[0]
@@ -65,14 +63,12 @@ def validate(text, token, wid, pause):
     if radius <= 0:
         reject('window container lost its corner radius during the drag')
     blur = bool(re.search(r'blurRegions.size\(\)=[1-9]', sf))
-    if pause and blur:
-        reject('blur remains while pause requested')
-    return f'VALID diagnostic only: window={wid} pause={int(pause)} radius={radius} blur={int(blur)} capture={begin}..{end}'
+    return f'VALID diagnostic only: window={wid} radius={radius} blur={int(blur)} capture={begin}..{end}'
 
 
 if __name__ == '__main__':
     try:
-        print(validate(open(sys.argv[1]).read(), sys.argv[2], int(sys.argv[3]), bool(int(sys.argv[4]))))
+        print(validate(open(sys.argv[1]).read(), sys.argv[2], int(sys.argv[3])))
     except (ValueError, KeyError, IndexError) as e:
         print(f'INCONCLUSIVE diagnostic: {e}')
         sys.exit(1)

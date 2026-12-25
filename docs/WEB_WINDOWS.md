@@ -362,8 +362,8 @@ frame of drag latency; measure it before turning it on for drags (animations fir
   the emulator having no Linux session (ww-resize is `lanes: phone`, `needs: kwin`; it ran as a --try-emu trial) -
   ww-resize.py now reports a device without KWin as not judged instead of a 30 s FAIL.
   RS9 (12-09, page side of that trace): a resize move reads no layout. The ~100 reads a frame were nativeglass.ts's
-  measure, run every frame of the drag although RJ2's pause sends no region: paused, the glass loop now stops (the
-  drag's end measures afresh). The other 11 were the handler's clamp/work area (`renderLayout`, `clampPlace`): the
+  measure, run every frame of the drag although RJ2's pause sends no region: paused, the glass loop stopped (until
+  12-25: RJ2 is gone, the glass stays on through a drag - WINDOWS_FIX_PLAN). The other 11 were the handler's clamp/work area (`renderLayout`, `clampPlace`): the
   page's layout is read once at the drag's start and held to its end (`holdLayout`; a screen resize re-reads it). Gate
   `ww-resize-cost`: reads a move 11 / 100 (glass) -> 0 / 0, now asserted (RS5_READS 0, both passes); script a frame
   1.13 -> 0.81 ms with the glass. Still per move: the window tick's own reads in its rAF (pace's offsetWidth,

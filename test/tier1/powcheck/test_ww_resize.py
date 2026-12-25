@@ -49,7 +49,6 @@ class WwResizeDecisions(unittest.TestCase):
     def test_diagnostic_product_vs_capture(self):
         self.assertEqual(self.m.diag_class("VALID diagnostic only: window=4", 0), "valid")
         self.assertEqual(self.m.diag_class("INCONCLUSIVE diagnostic: window container lost its corner radius during the drag", 1), "fail")
-        self.assertEqual(self.m.diag_class("INCONCLUSIVE diagnostic: blur remains while pause requested", 1), "fail")
         # 11-10 22:43-23:15's check FAILs: the capture's own misses are not judged.
         for why in ("invalid capture delimiters or order", "device watcher observed no confirmed resize; inspect diagnostic.stderr",
                     "capture not bracketed by page state", "missing exact window container"):

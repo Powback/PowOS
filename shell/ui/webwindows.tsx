@@ -2900,14 +2900,8 @@ function resizeStart(id: number) {
   resizing.set(id, { cw: -1, ch: -1, frame: 0, last: -Infinity, lastAt: -Infinity, steps: 0, reqs: 0 });
   barHold(id);
   liftStart(id);
-  glassDrags.add(id);
-  glassDrag(true);
   kick();
 }
-
-/** RJ2: nativeglass.ts's blur regions off for a resize drag (its HACK note: they force SF GPU composition each frame). */
-const glassDrags = new Set<number>();
-const glassDrag = (on: boolean) => (globalThis as { __glassDrag?: (on: boolean) => void }).__glassDrag?.(on);
 
 /** The grab ended: the next "w.f" has the body's size as the app's (the final relayout); the counts kept for the gate. */
 function resizeEnd(id: number) {
@@ -2916,7 +2910,6 @@ function resizeEnd(id: number) {
   resizing.delete(id);
   holdLayout(false);
   barFree(id);
-  if (glassDrags.delete(id) && !glassDrags.size) glassDrag(false);
   unslice(id, webWins.peek().find((v) => v.id === id));
   // RS5c: the live frame committed (a new WebWin: the window's one render with it).
   if (liveSized.delete(id)) update(id, {});
