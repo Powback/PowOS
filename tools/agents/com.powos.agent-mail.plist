@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  Agent mail between the owner's devices taken and sent every 30 s: one `powos-account-sync mail` round (unit
+  units/mac/agent-mail-mac.json). Installed by tools/agents/agent-mail-deploy.sh, which fills in @HOME@ and @R@ (the
+  verify-runner checkout: never a worktree that may be removed). LimitLoadToSessionType Background: this Mac is headless.
+-->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.powos.agent-mail</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/bin/env</string>
+    <string>python3</string>
+    <string>@R@/lib/apps/powos-account-sync</string>
+    <string>mail</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>@R@</string>
+  <key>StartInterval</key>
+  <integer>30</integer>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>LimitLoadToSessionType</key>
+  <string>Background</string>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>LowPriorityIO</key>
+  <true/>
+  <key>Nice</key>
+  <integer>10</integer>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>@HOME@/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+  </dict>
+  <key>StandardOutPath</key>
+  <string>/dev/null</string>
+  <key>StandardErrorPath</key>
+  <string>@HOME@/.cache/powos-agent-mail/launchd.err</string>
+</dict>
+</plist>
