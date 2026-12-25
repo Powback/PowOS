@@ -2160,6 +2160,9 @@ class WebWindows(
             null
         }
 
+    /** [g]'s window is under the finger: resized, or lifted over home for its move ([lift]). */
+    private fun dragged(g: Geo): Boolean = (g.resizing || g.lifted) && g.visible && wins[g.id] != null
+
     private fun placeAll(
         t: SurfaceControl.Transaction,
         geos: List<Geo>,
@@ -2187,6 +2190,7 @@ class WebWindows(
             hideLayers(t, win)
         }
         publishBars()
+        DisplayBoost.frame(geos.any(::dragged))
     }
 
     /**

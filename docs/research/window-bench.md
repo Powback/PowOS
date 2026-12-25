@@ -212,3 +212,26 @@ What the traces show:
 
 Next: a control with the same swipe and the same count but no window (a page swipe), to split what the window costs from
 what home and the measurement cost; then sched_waking in the trace config, to name what `drawGl` waits for.
+
+## 12-25 night: why home's ready frame is shown late ("held") in a resize
+
+Read from the 12 traced drags of 23:36-23:49 (`~/.cache/powos-verify/ww-resize-1225-{2336,2341,2345}`), per display frame:
+SurfaceFlinger's start, its RenderEngine's CPU time, the GPU's time, and the end against the frame's deadline.
+
+SurfaceFlinger composites every drag frame on the GPU (home's glass is blur, the window has rounded corners), at rest as
+well as in a drag. It has ~10 ms from its wake-up. Of the vsyncs the display skipped, 131 had SurfaceFlinger's frame done
+after its deadline, 44 had it in time but started late (home's next frame wasn't there yet) and 9 neither.
+
+| SurfaceFlinger's RenderEngine ran on | frames | RenderEngine ms | GPU ms | start to done ms | against the deadline ms | vsyncs lost |
+|---|---|---|---|---|---|---|
+| a little core (dolphin, calc) | 236 | 5.3 | 4.6 | 15.4 | +5.7 | 70 |
+| a big core (dolphin, calc) | 485 | 1.7 | 4.7 | 10.7 | +1.2 | 36 |
+| a big core (kate) | 384 | 1.7 | 4.7 | 9.4 | -0.6 | 27 |
+
+- Medians. The core: in kate's run SurfaceFlinger's main and RenderEngine threads were allowed on cores 3-7 only, in
+  dolphin's and calc's on all (the affinity is in the trace's sched priority field, vendor-encoded). In earlier traces the
+  narrow mask comes and goes in ~300 ms pieces, right after the vendor's resource daemon (urcc) ran.
+- The GPU: 4.7 ms at its default 220 MHz of 680. With a 401 MHz floor (the 10:16 trace, kate edge in) 3.1-3.5 ms, and the
+  frame done 2.5 ms before its deadline.
+- Fix: `display-boost.sh` / `shell/DisplayBoost.kt` - both held for the drag only, rooted phones only. Not measured on the
+  phone yet.

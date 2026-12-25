@@ -257,6 +257,8 @@ class Runtime(
         // Rooted PowOS: a game in front gets the big cores' full clocks, a uclamp floor and the prime core for its frame
         // loop (shell/GameBoost.kt), back as it was when it leaves the front.
         if (RootedGuest.enabled) {
+            // A dragged window: SurfaceFlinger on the big cores and a GPU clock floor for as long as the drag lasts.
+            dev.omalauncher.shell.DisplayBoost.start(context)
             dev.omalauncher.shell.GameBoost.start(context) { id ->
                 runCatching { dev.omalauncher.system.RunningApps.linuxAppOf(linuxApps.toList(), id)?.categories }.getOrNull()
             }

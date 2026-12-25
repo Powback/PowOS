@@ -431,6 +431,8 @@ Only after phases 1-4, so the numbers measure the real design.
   verdict on what is left: SurfaceFlinger's GPU composition (every display frame of a drag is GPU-composited).
 - [ ] 6.2 Act on the verdict: if SurfaceFlinger GPU composition, apply 1.6's decision; if the page's main thread, cut
   the top `home.frames` verdicts (`docs/research/shell-perf-traces.md` recipe).
+  12-25 night: built, phone check owed - SurfaceFlinger on the big cores and a GPU clock floor while a window is
+  dragged (`shell/DisplayBoost.kt`; the numbers: `window-bench.md`, "12-25 night").
 - [ ] 6.3 Resize (N4): gfxinfo janky frames 5 % or less over an edge drag; KWin commits about equal to drawn.
 - [ ] 6.4 Page switch with a window: `pf0` 99 % or more, or a written reason why not.
 - [ ] 6.5 Open: Android open-to-shown p90 under 700 ms, Linux open-to-first-frame p90 under 500 ms (window-bench).
