@@ -154,7 +154,25 @@ class ShellNative(
             if (!java.security.MessageDigest.isEqual(key.toByteArray(), want.toByteArray())) return dropped("stale key")
             if (!line.startsWith("w.f ") || !GEOMETRY.matches(line.substring(4))) return dropped("not w.f numbers: ${line.take(160)}")
             val to = windowFrame ?: return dropped("no web windows to take it")
+            hurry()
             to.invoke(line.substring(4), true)
+        }
+
+        /** The thread [hurry] raised (its tid). */
+        @Volatile private var raised = 0
+
+        /**
+         * The page's frame waits on this call, so its thread (the WebView's JavaBridge) runs as the drawing does. At the
+         * default priority it sat on the little cores and waited longer for one than it worked (12-25, a resize drag:
+         * 56 ms runnable, 40 ms running, up to 5 ms a wait), every ms of it missing from the page's frame.
+         */
+        private fun hurry() {
+            val me = android.os.Process.myTid()
+            if (raised == me) return
+            raised = me
+            runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY) }
+                .onSuccess { Log.i(TAG, "w.f thread $me: display priority") }
+                .onFailure { Log.w(TAG, "w.f thread $me keeps its priority: $it") }
         }
 
         /** A dropped frame leaves every window's layer where it was (an empty body): said in the log, once a reason. */
