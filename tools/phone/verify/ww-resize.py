@@ -395,7 +395,7 @@ def main():
     open(TCFG, "w").write("\n".join([
         'buffers { size_kb: 32768 fill_policy: RING_BUFFER }', 'buffers { size_kb: 4096 fill_policy: DISCARD }',
         'data_sources { config { name: "linux.ftrace" ftrace_config { ftrace_events: "sched/sched_switch" ftrace_events: '
-        '"sched/sched_wakeup" ftrace_events: "power/cpu_frequency" atrace_categories: "gfx" atrace_categories: "view" '
+        '"sched/sched_wakeup" ftrace_events: "sched/sched_waking" ftrace_events: "power/cpu_frequency" atrace_categories: "gfx" atrace_categories: "view" '
         'atrace_categories: "webview" atrace_categories: "input" atrace_apps: "com.powos.app" } } }',
         'data_sources { config { name: "android.surfaceflinger.frametimeline" } }',
         'data_sources { config { name: "track_event" track_event_config { enabled_categories: "cc" enabled_categories: '

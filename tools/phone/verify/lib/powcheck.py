@@ -435,14 +435,23 @@ class Phone:
     def idle(self):
         """-> (idle seconds or None, screen state)"""
         out = self._run([self.idle_sh], 40).out
+        self.idle_unread = "unread" in out
         i = re.search(r"idle=(\d+)", out)
         s = re.search(r"screen=(\w+)", out)
         return (int(i.group(1)) if i else None), (s.group(1) if s else "")
 
     def touched(self):
         """A real touch since this Phone began (idle shorter than our run)."""
-        i, _ = self.idle()
-        return i is not None and i < time.time() - self.t0
+        # A look the link dropped reads as idle=0 (" unread"): asked again, and with no answer it is no touch (12-25
+        # 11:27: a run stopped as "a real touch" on a phone nobody had touched for 1.8 h). The run's age is read first:
+        # the answer takes seconds on a slow link.
+        i = scr = None
+        for _ in range(2):
+            age = time.time() - self.t0
+            i, scr = self.idle()
+            if not self.idle_unread:
+                break
+        return bool(scr) and i is not None and i < age
 
     # --- screenshots ---------------------------------------------------------------------------------------------
     def shot(self, path):

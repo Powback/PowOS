@@ -24,4 +24,14 @@ is "idle since before the wake" "$(look 'echo "idle=3246 screen=Awake act=5"')" 
 is "a real touch" "$(look 'echo "idle=3 screen=Awake act=3"')" touched
 is "dropped, then a real touch" "$(look "[ -e '$T/n' ] && echo 'idle=3 screen=Awake act=3' || { : > '$T/n'; echo 'idle=0 screen= act=0 unread'; }")" touched
 is "the watcher silent twice" "$(look 'echo "idle=4 screen=Awake act=4 unread"')" touched
+
+# The Python checks' own touch test (lib/powcheck.py) decides the same.
+py() { printf '#!/bin/bash\n%s\n' "$1" > "$T/p/idle.sh"; chmod +x "$T/p/idle.sh"
+  POWCHECK_IDLE="$T/p/idle.sh" python3 -c 'import sys; sys.path.insert(0, "tools/phone/verify/lib"); import powcheck
+p = powcheck.Phone(); p.t0 -= 60; print("touched" if p.touched() else "no")'; }
+is "powcheck: dropped look" "$(py 'echo "idle=0 screen= act=0 unread"')" no
+is "powcheck: idle since before the run" "$(py 'echo "idle=6502 screen=Awake act=5"')" no
+is "powcheck: a real touch" "$(py 'echo "idle=3 screen=Awake act=3"')" touched
+rm -f "$T/n"
+is "powcheck: dropped, then a real touch" "$(py "[ -e '$T/n' ] && echo 'idle=3 screen=Awake act=3' || { : > '$T/n'; echo 'idle=0 screen= act=0 unread'; }")" touched
 exit $fail
