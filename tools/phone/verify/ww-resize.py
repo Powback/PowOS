@@ -555,6 +555,10 @@ def main():
             continue
         new = p.wait(lambda: sorted(wwids() - before), 30, 1)
         if not new:
+            # An open window comes to the front instead of a second one opening (12-25: a Kate an earlier run left).
+            if any(w in before for w in wwids(key)):
+                unjudged.append(f"{app}: its window was already open - close it and run again")
+                continue
             c.fail(f"{app}: no web window within 30 s of its launch")
             continue
         wid = new[-1]
