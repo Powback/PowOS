@@ -48,7 +48,8 @@ ensure() {
   # job.sh globals: the image tag and compose project job_build uses (and job_down/cleanup after it).
   # shellcheck disable=SC2034
   JOB_TAG=gradle-pool JOB_PROJECT=powos-gradle-pool
-  if ! job_build apk "$ctx"; then rm -rf "$ctx" "$l"; return 3; fi
+  # The pool is one long-lived container with its own cap and queue, not a run: no slot.
+  if ! JOB_NO_SLOT=1 job_build apk "$ctx"; then rm -rf "$ctx" "$l"; return 3; fi
   rm -rf "$ctx"
   job_dc up -d --no-build gradle-pool >/dev/null 2>&1 || { job_dc up -d --no-build gradle-pool >&2; rm -rf "$l"; return 3; }
   # Once per Gradle home: seeded from the apk job's (dependencies + wrapper distributions: the first build downloads

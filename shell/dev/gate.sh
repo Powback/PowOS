@@ -121,8 +121,8 @@ trap 'exit 130' INT TERM HUP ALRM
 gate_slots() {
   [ -z "${GATE_SLOTS:-}" ] || { echo "$GATE_SLOTS"; return; }
   local want=${POW_JOB_CONTEXT:-pow58}
-  if [ "$want" != hub ] &&
-     perl -e 'alarm 5; exec @ARGV' docker --context "$want" version --format '{{.Server.Version}}' >/dev/null 2>&1; then
+  # job.sh's own check, in its own shell (this one sources job.sh later)
+  if [ "$want" != hub ] && bash -c '. "$1" && { job_answers "$2" || job_up "$2"; }' _ "$SHELL_DIR/../tools/jobs/job.sh" "$want"; then
     echo "${GATE_SLOTS_JOB:-6}"
   else echo 2; fi
 }

@@ -37,6 +37,12 @@ job_bounded() {
     $SIG{ALRM} = sub { kill -9, $p; kill 9, $p; exit 124 }; alarm $t; waitpid $p, 0; exit($? & 127 ? 1 : $? >> 8)' "$@"
 }
 
+# job_answers CTX: does its docker answer within 5 s? job_up CTX: is it up at all, by the scheduler's word (.58 only)?
+# Both, because a saturated .58 is up but slow: at load 200+ docker took 14-42 s to connect (2026-12-25).
+JOB_POW_SLOT=${POW_SLOT:-$HOME/Projects/PowStation/bin/pow-slot}
+job_answers() { job_bounded 5 docker --context "$1" version --format '{{.Server.Version}}' >/dev/null 2>&1; }
+job_up() { [ "$1" = pow58 ] && [ -x "$JOB_POW_SLOT" ] && job_bounded 20 "$JOB_POW_SLOT" ready >/dev/null 2>&1; }
+
 # job_context: sets JOB_CTX (once per process tree: exported as JOB_CTX_RESOLVED) and says which machine runs.
 job_context() {
   [ -z "$JOB_CTX" ] || return 0
@@ -48,7 +54,9 @@ job_context() {
   [ "$want" != hub ] || want=$hub
   local waited=0 deadline=$(( SECONDS + ${JOB_WAIT_S:-0} ))
   while :; do
-    if [ "$want" = "$hub" ] || job_bounded 5 docker --context "$want" version --format '{{.Server.Version}}' >/dev/null 2>&1; then
+    # A caller that waits for its machine (JOB_WAIT_S: the gate, which cannot pass on the hub) takes a slow one. The
+    # others go to the hub, which is faster then: tier1 took 21 min there, over 65 on .58 that night.
+    if [ "$want" = "$hub" ] || job_answers "$want" || { [ "${JOB_WAIT_S:-0}" -gt 0 ] && job_up "$want"; }; then
       JOB_CTX=$want; break
     fi
     # JOB_WAIT_S (a caller's choice, default 0): wait that long for the wanted machine before falling back.
@@ -123,11 +131,27 @@ job_stage() {
   done
 }
 
+# job_slot SVC: queue for .58 with every other project's jobs (PowStation bin/pow-slot, docs/COMPUTE.md): Nomad books the
+# cpus/memory this run really uses, before its image is built, until this script ends - its .58 hard cap (nomad.slice)
+# was shared but nobody queued for it. One slot per process tree: JOB_SLOT is exported (the gate's preview runs inside
+# the gate's). An agent run waits up to JOB_SLOT_WAIT_S (600), then goes ahead; a ship never waits. Never fails a run.
+job_slot() {
+  local svc=$1 want wait=${JOB_SLOT_WAIT_S:-600} prio=50 ps=$JOB_POW_SLOT
+  [ "$JOB_CTX" = pow58 ] && [ -z "${JOB_SLOT:-}" ] && [ -z "${JOB_NO_SLOT:-}" ] && [ -x "$ps" ] || return 0
+  # What a run uses, not its cpus: limit: a gate ~4 threads (6 run at once, gate.sh GATE_SLOTS_JOB, 11-25).
+  case $svc in gate) want="4 12g" ;; tier1) want="6 8g" ;; apk) want="8 12g" ;; *) return 0 ;; esac
+  [ "${GATE_PRIORITY:-}" != ship ] || { wait=0 prio=80; }
+  JOB_SLOT=$("$ps" acquire --cpus "${want% *}" --mem "${want#* }" --name "powos-$svc" --owner "pid:$$" \
+    --wait "$wait" --priority "$prio" --max 2h </dev/null) || JOB_SLOT=""
+  export JOB_SLOT=${JOB_SLOT:-none}
+}
+
 # job_build SVC SRCDIR: builds SVC's image from SRCDIR (its Dockerfile: tools/jobs/SVC.Dockerfile, copied in as
 # .jobs/Dockerfile) on JOB_CTX. Prints the build log only when it fails.
 job_build() {
   local svc=$1 old new log rc=0
   JOB_SRC=$2
+  job_slot "$svc"
   mkdir -p "$JOB_SRC/.jobs" && cp "$JOBS_DIR/$svc.Dockerfile" "$JOB_SRC/.jobs/Dockerfile"
   old=$(job_docker image inspect -f '{{.Id}}' "powos-jobs-$svc:$JOB_TAG" 2>/dev/null) || old=""
   log=$(mktemp)
