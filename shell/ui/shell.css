@@ -4368,12 +4368,15 @@ html[data-sideways] .home.dock-right:not(.wide) > .bar { margin-right: var(--sid
 .ww-shadow-cast { position: absolute; border-radius: var(--radius); box-shadow: var(--lift-window); }
 .ww-shadow.focused > .ww-shadow-cast { box-shadow: var(--lift-window-focused); }
 /* RS6 (webwindows.tsx sliceShadow): through a resize drag the shadow is 8 composited pieces of itself moved by transform;
-   the frames on the page are their own layers then too, so a move repaints no page-wide layer. */
+   the frames on the page are their own layers too (LH1b below), so a move repaints no page-wide layer. */
 .ww-shadow.sliced > .ww-shadow-cast { visibility: hidden; }
 .ww-s9 { position: absolute; overflow: hidden; transform-origin: 0 0; will-change: transform; }
 .ww-s9-in { position: absolute; border-radius: var(--radius); box-shadow: var(--lift-window); }
 .ww-shadow.focused .ww-s9-in { box-shadow: var(--lift-window-focused); }
-.page-windows:has(.webwindow.ww-resizing, .webwindow[data-lifted]) :is(.webwindow, .ww-shadow, .ww-shadow-cast, .webwindow > .webwindow-title) { will-change: transform; }
+/* LH1b: always, not from a drag's start. At rest they painted into the page's own layer with every widget, so the first
+   move took them out of it and re-rastered it whole (the phone 12-25: 12 tiles, 33 ms, in the ~50 ms every drag's first
+   step froze). */
+.page-windows :is(.webwindow, .ww-shadow, .ww-shadow-cast, .webwindow > .webwindow-title) { will-change: transform; }
 /* RS8 (gate ww-resize-cost 12-02: the dragged frame repainted its whole layer, 120x at 31% of the page over 120 moves -
    its rounded inset edge and the RS7 ring are drawn from its box, so each size change re-rastered all of it): while its
    shadow is a 9-slice the frame draws neither - the slice's pieces carry the ring and the edge (stretched along their
