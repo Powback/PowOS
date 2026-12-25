@@ -8,7 +8,7 @@ cd "$(dirname "$0")/../../.." || exit 1
 unset POWOS_DEVICE PHONE_SERIAL
 . tools/phone/verify/window-lock.sh
 A=tools/phone/adb.sh
-ts= stale=0
+ts='' stale=0
 for i in 1 2 3 4 5; do
   $A shell "$(self_input_for 14)input keyevent KEYCODE_WAKEUP; $WL_UNLOCK_SH; su -c 'kill \$(pidof com.powos.app)'; sleep 16" >/dev/null 2>&1
   r=
