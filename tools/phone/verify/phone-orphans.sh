@@ -12,14 +12,19 @@
 #   - [timeout [-k N] N] logcat [-T 1] -v time -s <tags>  where every tag is a check tag (Powos*, WindowTasks,
 #     Andromarchy, LaunchWindows, RenderWatch, WebWindowSource, ActivityTaskManager, ActivityStarter, chromium,
 #     com.powos.app) and it is orphaned (ppid 1, or its timeout parent is) - a reader someone runs by hand is not
+#   - bash /var/tmp/powos-<check>-phone.sh ...   a check's session side (any parent: adb gone, it runs on)
+#   - xwininfo [-id 0]   the window picker: it holds X's pointer until a click, and every Proton game hangs black
+#     meanwhile (wine's wait_grab_pointer; 12-25: one left by bf-lib.sh's launch message, no game drew for 3 h)
 # A match's children go with it (pkill -P); each pid's cmdline is re-read on the phone just before the kill.
 OP_WBD='^(timeout( -k [0-9]+)? [0-9]+ )?sh /data/local/tmp/wb-drawn[.]sh (read )?[^ ]+ [0-9]+$'
+OP_SIDE='^bash /var/tmp/powos-[a-z0-9-]+-phone[.]sh( |$)'
+OP_PICK='^xwininfo( -id (0x)?0+)? *$'
 OP_LOGCAT='^(timeout( -k [0-9]+)? [0-9]+ )?logcat( -T 1)? -v time -s( [^ ]+)+$'
 OP_TAG='^(Powos[A-Za-z]*|WindowTasks|Andromarchy|LaunchWindows|RenderWatch|WebWindowSource|ActivityTaskManager|ActivityStarter|chromium|com[.]powos[.]app)(:[VDIWEF])?$'
 
 # orphan_pick: one awk pass (a bash loop forking per line took > 2 min over the phone's ~1100 processes on a loaded Mac).
 orphan_pick() {
-  awk -v min="$1" -v wbd="$OP_WBD" -v lc="$OP_LOGCAT" -v tag="$OP_TAG" '
+  awk -v min="$1" -v wbd="$OP_WBD" -v side="$OP_SIDE" -v pick="$OP_PICK" -v lc="$OP_LOGCAT" -v tag="$OP_TAG" '
     function secs(e,   d, n, p) { d = 0; if (e ~ /-/) { d = substr(e, 1, index(e, "-") - 1); e = substr(e, index(e, "-") + 1) }
       n = split(e, p, ":"); if (n == 3) return d * 86400 + p[1] * 3600 + p[2] * 60 + p[3]
       if (n == 2) return d * 86400 + p[1] * 60 + p[2]; return 0 }
@@ -27,7 +32,7 @@ orphan_pick() {
     $1 ~ /^[0-9]+$/ { n++; P[n] = $1; PP[n] = $2; E[n] = secs($3); A[n] = argsof($0); PPof[$1] = $2; Aof[$1] = A[n] }
     END { for (i = 1; i <= n; i++) {
       if (E[i] <= min) continue
-      if (A[i] ~ wbd) { print P[i], E[i], A[i]; continue }
+      if (A[i] ~ wbd || A[i] ~ side || A[i] ~ pick) { print P[i], E[i], A[i]; continue }
       if (A[i] !~ lc) continue
       t = A[i]; sub(/.* -s /, "", t); k = split(t, T, " "); ok = 1
       for (j = 1; j <= k; j++) if (T[j] !~ tag) ok = 0
@@ -43,8 +48,8 @@ orphan_sweep() {
   ps=$(perl -e 'alarm shift; exec @ARGV' 15 "$adb" shell "su -c 'ps -A -o PID=,PPID=,ETIME=,ARGS='" 2>/dev/null | tr -d '\r') || return 0
   picked=$(orphan_pick "$min" <<< "$ps"); [ -n "$picked" ] || return 0
   pids=$(awk '{print $1}' <<< "$picked" | tr '\n' ' ')
-  # Re-check on the phone: the pid still runs wb-drawn.sh or logcat (not reused since the listing), then kill it.
-  perl -e 'alarm shift; exec @ARGV' 15 "$adb" shell "su -c 'for p in $pids; do c=\$(tr \"\\\\0\" \" \" < /proc/\$p/cmdline 2>/dev/null); case \$c in *wb-drawn.sh*|logcat*|timeout*logcat*) pkill -P \$p; kill \$p ;; esac; done'" >/dev/null 2>&1
+  # Re-check on the phone: the pid still runs one of these (not reused since the listing), then kill it.
+  perl -e 'alarm shift; exec @ARGV' 15 "$adb" shell "su -c 'for p in $pids; do c=\$(tr \"\\\\0\" \" \" < /proc/\$p/cmdline 2>/dev/null); case \$c in *wb-drawn.sh*|*/powos-*-phone.sh*|xwininfo*|logcat*|timeout*logcat*) pkill -P \$p; kill \$p ;; esac; done'" >/dev/null 2>&1
   while read -r pid age args; do echo "$(date +%T) phone orphan killed: pid $pid, ${age}s old (> ${min}s): $args" >> "$log"; done <<< "$picked"
 }
 

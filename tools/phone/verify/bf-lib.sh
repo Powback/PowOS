@@ -159,7 +159,9 @@ gamewin() { { xwininfo -root -tree 2>/dev/null | awk -v n="\"$WIN_NAME\"" -v p="
   || xdotool search --onlyvisible --class "^steam_app_$APP\$" 2>/dev/null | head -1 | awk '{printf "0x%x\n", $1}'; } \
   | head -1; }  # one id: Besiege (11-07) gave "0x5200003\n0x5200003" and bf-xframes.py died on it
 # (else Proton's class steam_app_<id>: a game whose title isn't its Steam name at all, e.g. ABZU's "AbzuGame")
-mapped() { xwininfo -id "$1" 2>/dev/null | awk '/Map State/ {print $3}'; }
+# Never without a window: `xwininfo -id 0` means "click one" - it grabs X's pointer and waits for good, and every Proton
+# game then hangs black in wine's wait_grab_pointer (12-25: a failed launch's message left one, no game drew for 3 h).
+mapped() { case ${1#0x} in ''|*[!0-9a-fA-F]*) return ;; *[!0]*) ;; *) return ;; esac; xwininfo -id "$1" 2>/dev/null | awk '/Map State/ {print $3}'; }
 active() { printf '%d' "$(xprop -root _NET_ACTIVE_WINDOW 2>/dev/null | awk '{print $NF}')" 2>/dev/null; }
 # cg2 <pid>: its cgroup v2 path (the "0::" line: since the 02:07 boot /proc/<pid>/cgroup also lists v1 hierarchies -
 # freezer, memory:/apps, cpuset, cpu, blkio - and the whole file read as the path made every freeze look missing:
@@ -344,7 +346,7 @@ step_launch() {
   LAUNCH=$(ms "$t0" "$(now)")
   if [ -z "$W" ] || [ "$(mapped "$W")" != IsViewable ]; then
     q=$(steam_ask) && { echo "SKIP Steam is asking: $q (the user's question - left unanswered)"; return 1; }
-    fail launch "no mapped $WIN_NAME window ${LAUNCH} ms after the launch (window '${W:-none}' $(mapped "${W:-0}")); steam $(steam_pid) frozen '$(cg)', reaper '$(reaper)' $(tree "$(reaper)" | wc -w) processes, watcher: $(watcher 3)"
+    fail launch "no mapped $WIN_NAME window ${LAUNCH} ms after the launch (window '${W:-none}' $(mapped "$W")); steam $(steam_pid) frozen '$(cg)', reaper '$(reaper)' $(tree "$(reaper)" | wc -w) processes, watcher: $(watcher 3)"
     return 1
   fi
   for _ in $(seq 60); do [ -s "$T/open.status" ] && break; touched; sleep 0.5; done

@@ -63,12 +63,23 @@ got=$(orphan_pick 300 <<'EOF'
   113     1     30:00 logcat -v time -s PowosShell:V *:E
   114     1     30:00 logcat -d -v time -s PowosShell:V
   115     1     30:00 sh /data/local/tmp/wb-drawn.sh read open:a 8000
+  116  1436     30:00 bash /var/tmp/powos-bf-fold-phone.sh start
+  117   116     30:00 xwininfo -id 0
+  118   900     30:00 xwininfo -root -tree
+  119   900     30:00 bash /var/tmp/other-phone.sh start
+  120   900     30:00 xwininfo -id 0x4200001
 EOF
 )
-want='101 104 105 110 115'
+want='101 104 105 110 115 116 117'
 [ "$(echo $(awk '{print $1}' <<< "$got"))" = "$want" ] && ok "picked $want" || bad "picked: $(echo $(awk '{print $1}' <<< "$got")) (want $want)" "$got"
 grep -q '^101 70201 sh /data/local/tmp/wb-drawn.sh test:x 15000$' <<< "$got" && ok "age from ETIME, args kept" || bad "line for 101" "$got"
 [ -z "$(orphan_pick 100000 <<< '  101     1  19:30:01 sh /data/local/tmp/wb-drawn.sh test:x 15000')" ] && ok "younger than the budget: kept" || bad "a young watcher was picked"
+
+echo "== 3b. a check never opens xwininfo's window picker (it holds X's pointer: every Proton game hangs black) =="
+got=$( xwininfo() { echo "ASKED $*" >> "$T/asked"; echo "  Map State: IsViewable"; }
+  eval "$(grep '^mapped()' "$V/bf-lib.sh")"
+  for w in "" 0 0x0 0x00 none; do mapped "$w"; done; mapped 0x4200001 )
+[ "$got" = IsViewable ] && [ "$(cat "$T/asked")" = "ASKED -id 0x4200001" ] && ok "no window, no xwininfo" || bad "mapped asked: $(cat "$T/asked")" "$got"
 
 echo "== 4. window-bench ends its own watchers by pid =="
 grep -q '^  drawn_stop$' "$V/window-bench.sh" && [ "$(grep -c 'drawn_stop$' "$V/window-bench.sh")" -ge 2 ] && ok "restore_bench and hard_stop run drawn_stop" || bad "drawn_stop not in both exit paths"
