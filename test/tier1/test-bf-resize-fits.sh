@@ -8,7 +8,7 @@ ROOT=$(cd "$(dirname "$0")/../.." && pwd); V=$ROOT/tools/phone/verify
 pass=0 fail=0
 ok() { if [ "$2" = "$3" ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL $1: got '$2', want '$3'"; fi; }
 f=$(mktemp); trap 'rm -f "$f"' EXIT
-sed -n '/^fits() {/,/; }$/p; /^boxed() {/,/; }$/p' "$V/game-resize.sh" > "$f"
+sed -n '/^fits() {/,/; }$/p; /^boxed() {/,/; }$/p; /^scaled() {/,/; }$/p; /^samebox() {/,/; }$/p; /^judge_fixed() {/,/; }$/p' "$V/game-resize.sh" > "$f"
 ok "fits() found" "$(grep -c '^fits()' "$f")" 1
 . "$f"
 fit() { fits "$1" "$2" && echo yes || echo no; }
@@ -33,6 +33,15 @@ ok "dark art one edge" "$(boxed 'top=0 bottom=900 left=0 right=0' 2268x2440)" ""
 ok "thin edges (< 1.5 %)" "$(boxed 'top=20 bottom=20 left=0 right=0' 2268x2440)" ""
 ok "black screen" "$(boxed 'top=2440 bottom=2440 left=2268 right=2268' 2268x2440)" ""
 ok "no screen size" "$(boxed 'top=420 bottom=420 left=0 right=0' '')" ""
+# A game KWin scales (kwin 0085, "fixed render size"): judged against where the scaled picture must be. Noita, 12-25 21:58.
+j() { judge_fixed "$@"; }
+ok "Noita unfolded" "$(j 1280x720 2268x2440 1280x720 2268x2440 2268x2440 letterbox-582/582 '')" ""
+ok "Noita cover, root as wide as it" "$(j 1280x720 1116x2484 1280x720 1116x2484 1280x2484 letterbox-928/928 '')" ""
+ok "Noita cover landscape" "$(j 1280x720 2484x1116 1280x720 2484x1116 2484x1116 pillarbox-250/250 '')" ""
+ok "Noita in the corner (no centred bars)" "$(j 1280x720 2268x2440 1280x720 2268x2440 2268x2440 '' '')" " G3-no-bars-expected-letterbox-582/582"
+ok "smaller than it could be" "$(j 1280x720 2268x2440 1280x720 2268x2440 2268x2440 letterbox-860/860 '')" " G3-letterbox-860/860-expected-letterbox-582/582"
+ok "its window was resized" "$(j 1280x720 2268x2440 2268x2440 2268x2440 2268x2440 '' '')" " G1-fixed-window-2268x2440-is-not-its-own-size-1280x720"
+ok "scaled into the old screen" "$(j 1280x720 1116x2484 1280x720 2268x2440 2268x2440 letterbox-582/582 '')" " G1-scaled-into-1116x2484-not-the-screen-2268x2440"
 ok "bf-resize wraps game-resize" "$(grep -c '^exec .*game-resize.sh' "$V/bf-resize.sh")" 1
 ok "fold-phone honours GRACE_S" "$(grep -c 'g=${GRACE_S:-130}' "$V/bf-fold-phone.sh")" 1
 echo "Results: $pass passed, $fail failed"

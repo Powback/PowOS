@@ -45,6 +45,7 @@ rot0=$("$A" shell settings get system accelerometer_rotation | tr -d '\r'); urot
 restore() { "$A" shell "cmd device_state state reset; settings put system user_rotation ${urot0:-0}; settings put system accelerometer_rotation ${rot0:-1}" >/dev/null 2>&1; }
 WL_TRAP='restore'
 . "$here/window-lock.sh"; window_lock "$NAME.sh" 120
+kf0=$("$A" shell "su -c 'wc -l < /data/powos/root/run/powos-app/hyprland.log'" | tr -d '\r ')  # before the launch: fixed_line
 # GAME_ENV=K=V[,K=V]: extra environment for THIS launch only (e.g. GAME_ENV=WINE_DISABLE_FULLSCREEN_HACK=1), the
 # bf-pacing env: way - ~/.config/powos/proton-settings.json (steam's user_settings.py reads it at the game's start).
 # Written just before the launch, removed as soon as the start returns and again on every exit: never the user's Steam
@@ -124,8 +125,27 @@ SETTLE_S=${SETTLE_S:-12}
 fits() {  # fits <win WxH> <screen WxH>: the same size within 1 % per side (G1: no scaling, not just the same shape)
   awk -v g="$1" -v s="$2" 'BEGIN { split(g, a, "x"); split(s, b, "x"); dw = a[1] - b[1]; dh = a[2] - b[2]
     ok = (b[1] + 0 > 0) && (b[2] + 0 > 0) && (dw * dw * 10000 <= b[1] * b[1]) && (dh * dh * 10000 <= b[2] * b[2]); exit !ok }'; }
+# A game that ignores every resize (Noita, Teardown; `powos game <id> window` = fixed, kwin 0085) keeps its OWN window size
+# and KWin scales it into the task. Its window is then never the screen's size, so G1/G3 ask what must hold instead:
+# scaled "<win WxH>" "<screen WxH>": where a centred, aspect-kept fit puts the bars, as boxed() words it ("" = none).
+scaled() { awk -v g="$1" -v s="$2" 'BEGIN { split(g, a, "x"); split(s, b, "x"); if (a[1] <= 0 || a[2] <= 0) exit
+    k = b[1] / a[1]; if (b[2] / a[2] < k) k = b[2] / a[2]; x = (b[1] - a[1] * k) / 2; y = (b[2] - a[2] * k) / 2
+    if (y * 1000 > b[2] * 15) printf "letterbox-%d/%d", y, y; else if (x * 1000 > b[1] * 15) printf "pillarbox-%d/%d", x, x }'; }
+# samebox "<measured>" "<expected>" <WxH>: the same kind of bars, each within 1.5 % of its side.
+samebox() { [ "${1%%-*}" = "${2%%-*}" ] && awk -v m="${1#*-}" -v e="${2#*-}" -v k="${1%%-*}" -v wh="$3" 'BEGIN { split(m, a, "/"); split(e, b, "/"); split(wh, d, "x")
+    t = (k == "letterbox" ? d[2] : d[1]) * 0.015; for (i = 1; i <= 2; i++) if (a[i] - b[i] > t || b[i] - a[i] > t) exit 1 }'; }
+# fixed_line: KWin's newest word on it since this check started: "<own WxH> <shown in WxH>", nothing for other games.
+fixed_line() { "$A" shell "su -c 'tail -n +$((${kf0:-0} + 1)) /data/powos/root/run/powos-app/hyprland.log | grep \"fixed render size\" | tail -1'" | tr -d '\r' |
+  sed -nE 's/.*QSizeF?\(([0-9]+)[0-9.]*, ([0-9]+)[0-9.]*\) px shown in QSize\(([0-9]+), ([0-9]+)\).*/\1x\2 \3x\4/p'; }
+own=  # that game's window size at the first probe: it may not change after
+judge_fixed() {  # judge_fixed <own> <shown in> <win> <screen> <root> <box> <black frame: yes|"">: what is wrong, G1/G3 words
+  local want m; m=$(awk -v a="$3" -v b="$4" 'BEGIN { split(a, x, "x"); split(b, y, "x"); printf "%dx%d", (x[1] > y[1] ? x[1] : y[1]), (x[2] > y[2] ? x[2] : y[2]) }')
+  fits "$3" "$1" || printf ' G1-fixed-window-%s-is-not-its-own-size-%s' "$3" "$1"
+  fits "$2" "$4" || printf ' G1-scaled-into-%s-not-the-screen-%s' "$2" "$4"
+  fits "$5" "$4" || fits "$5" "$m" || printf ' G1-root-%s-is-neither-the-screen-nor-%s' "$5" "$m"
+  want=$(scaled "$3" "$4"); [ -n "$7" ] || [ "$6" = "$want" ] || samebox "$6" "$want" "$4" || printf ' G3-%s-expected-%s' "${6:-no-bars}" "${want:-no-bars}"; }
 probe() {  # probe <label>
-  local st g c s wh bad= t0 dt on rt
+  local st g c s wh bad= t0 dt on rt fx black=
   pill "$1: the game's window vs its screen"
   if "$P/shot.sh" "$OUT/$1-0.png" >/dev/null 2>&1; then
     wh=$(ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0:s=x "$OUT/$1-0.png")
@@ -142,9 +162,15 @@ probe() {  # probe <label>
   sizes+=" $1=${g:--}/${wh:--}"
   [[ $st == *reaper=-* ]] && bad+=" game-gone"
   [ -n "$g" ] && [ -n "$wh" ] || bad+=" no-geometry"
-  [ -n "$g" ] && [ -n "$wh" ] && ! fits "$g" "$wh" && bad+=" G1-window-${g}-is-not-the-screen-${wh}-after-${SETTLE_S}s"
-  rt=$(echo "$st" | grep -o 'root=[0-9]*x[0-9]*' | cut -d= -f2)
-  [ -n "$rt" ] && [ -n "$wh" ] && ! fits "$rt" "$wh" && bad+=" G1-root-${rt}-is-not-the-screen-${wh}"
+  rt=$(echo "$st" | grep -o 'root=[0-9]*x[0-9]*' | cut -d= -f2); fx=$(fixed_line)
+  case $s in top=*) [ -n "$wh" ] && [ "$(echo "$s" | sed 's/^top=\([0-9]*\).*/\1/')" -ge "${wh#*x}" ] && black=yes ;; esac
+  if [ -n "$fx" ] && [ -n "$g" ] && [ -n "$wh" ]; then
+    own=${own:-${fx% *}}; log "  $1 fixed render size $own, scaled into ${fx#* }: bars expected $(scaled "$g" "$wh")"
+    bad+=$(judge_fixed "$own" "${fx#* }" "$g" "$wh" "$rt" "$box" "$black"); box=
+  else
+    [ -n "$g" ] && [ -n "$wh" ] && ! fits "$g" "$wh" && bad+=" G1-window-${g}-is-not-the-screen-${wh}-after-${SETTLE_S}s"
+    [ -n "$rt" ] && [ -n "$wh" ] && ! fits "$rt" "$wh" && bad+=" G1-root-${rt}-is-not-the-screen-${wh}"
+  fi
   [ "${3:-0}" -ge 1 ] 2>/dev/null || bad+=" G3-no-full-screen-game-layer(${on:-?})"
   [ "${c#changes=}" -ge 3 ] 2>/dev/null || bad+=" not-drawing"
   # Input after a rotation / fold (the user, 11-07: "rotating breaks the games"): the game's window is still KWin's
@@ -152,7 +178,7 @@ probe() {  # probe <label>
   [[ $st == *focused=yes* ]] || bad+=" G2-input-not-the-game's($(echo "$st" | grep -o 'focused=[a-z]*'))"
   # A wholly black screencap is no picture at all, not "no bars" (11-10 11:16 346010 unfolded-landscape: top=bottom=2268
   # of 2268 passed G3). bars() returns the full side when no row is lit.
-  case $s in top=*) [ -n "$wh" ] && [ "$(echo "$s" | sed 's/^top=\([0-9]*\).*/\1/')" -ge "${wh#*x}" ] && bad+=" G3-black-frame" ;; esac
+  [ -n "$black" ] && bad+=" G3-black-frame"
   [ -n "$box" ] && { if [ "${BARS:-verdict}" = note ]; then log "  $1 note: $box (BARS=note)"; else bad+=" G3-$box"; fi; }
   [ -n "$bad" ] && { fails=$((fails + 1)); log "  $1 bad:$bad"; }
   # logcat per step: the end-of-run dump had rotated away everything before the last step (11-11 01:15 346010: why
