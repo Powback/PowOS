@@ -38,7 +38,7 @@ OUT=${OUT:-$HOME/.cache/powos-verify/$NAME-$APP-$(date +%F_%H%M)}; mkdir -p "$OU
 # reached" (a FAIL with the step named), the game is closed in time. 11-10 09:40 (346010): start + ready took 2 min,
 # the queue killed it at 300 s "at step: closing the game" with the game left running. PROBE_S / CLOSE_S: a probe's
 # and the close's worst case.
-T0=$(date +%s) BUDGET_S=${BUDGET_S:-300} PROBE_S=${PROBE_S:-45} CLOSE_S=${CLOSE_S:-45}
+T0=$(date +%s) BUDGET_S=${BUDGET_S:-${QUEUE_BUDGET_S:-300}} PROBE_S=${PROBE_S:-45} CLOSE_S=${CLOSE_S:-45}
 left() { echo $(( T0 + BUDGET_S - $(date +%s) )); }
 room() { [ "$(left)" -ge $(( PROBE_S + CLOSE_S + ${1:-0} )) ]; }
 rot0=$("$A" shell settings get system accelerometer_rotation | tr -d '\r'); urot0=$("$A" shell settings get system user_rotation | tr -d '\r')
@@ -104,7 +104,12 @@ stop() { if [ "$mine" = 1 ]; then pill "closing the game"
 [[ $r == *FAIL* || $r != *mine=* ]] && { log "FAIL: ${WIN_NAME:-app $APP} didn't come up: $(echo "$r" | grep -m1 FAIL)"; stop; exit 1; }
 # Ready: the window drawing before the first probe (a game's own load screen after its window maps - Besiege, 32-bit
 # Unity under x86 Proton + FEX, sat on a black 1135x1365 window for minutes), at most READY_S (90) s; logged.
-t0=$(date +%s); while [ $(($(date +%s) - t0)) -lt "${READY_S:-90}" ] && room 60; do c=$(ph changes 3); [ "${c#changes=}" -ge 3 ] 2>/dev/null && break; touched && { stop; exit 3; }; done
+# Past its intro too: two readings in a row at READY_N (15) new pictures in 3 s. 12-25 16:15 (Broforce): 5 pictures in 3 s
+# was the studio logo while loading, and the first probe then met the game's own black cut to its menu (menu: 29 in 3 s).
+# A game that never draws that fast is probed after READY_S as before; the probes' own rules (G3-black-frame) are the same.
+t0=$(date +%s) steady=0; while [ $(($(date +%s) - t0)) -lt "${READY_S:-90}" ] && room 60; do c=$(ph changes 3)
+  if [ "${c#changes=}" -ge "${READY_N:-15}" ] 2>/dev/null; then steady=$((steady + 1)); [ $steady -ge 2 ] && break; else steady=0; fi
+  touched && { stop; exit 3; }; done
 log "ready: $c after $(($(date +%s) - t0)) s; game args: $(ph args | tail -1)"
 bars() { python3 "$here/bars.py" "$1"; }  # flat pure-black rows/columns at each edge of a screencap (bars.py: why)
 # boxed "<bars line>" <WxH>: "letterbox-<top>/<bottom>" or "pillarbox-<left>/<right>" when both opposite edges are black
