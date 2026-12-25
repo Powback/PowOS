@@ -149,6 +149,25 @@ if [ -n "$pregate" ]; then
   echo "pre-gated $stamp"
   exit 0
 fi
+# built_ahead DIR FILE...: this tree's modules compiled (dev/compile.mjs), into DIR: the pages' packs and the pushed
+# modules' own. Without them every page start after a push compiled the pushed modules on the phone, for good (12-25:
+# four files pushed over an APK took home from 4.3 s to 6 s). Never a reason not to push: the page compiles, as before.
+built_ahead() {
+  local d=$1 f; shift
+  command -v node >/dev/null && node dev/compile.mjs . "$d/all" >/dev/null 2>&1 || { echo "push.sh: modules not compiled ahead - the phone's pages compile them" >&2; return 0; }
+  mkdir -p "$d/js-built"
+  cp "$d"/all/pack-*.txt "$d/js-built/"
+  for f in "$@"; do [ -f "$d/all/$f.js" ] && mkdir -p "$d/js-built/$(dirname "$f")" && cp "$d/all/$f.js" "$d/js-built/$f.js"; done
+  rm -rf "$d/all"
+}
+if [ -z "${POWOS_PUSH_BUILT:-}" ] && ! reset_or_errors "$@" && ! only_test "$@"; then
+  mkdir -p "${XDG_CACHE_HOME:-$HOME/.cache}/powos-gate"   # under $HOME: Colima mounts only that into containers
+  POWOS_PUSH_BUILT=$(mktemp -d "${XDG_CACHE_HOME:-$HOME/.cache}/powos-gate/push-built.XXXXXX")
+  export POWOS_PUSH_BUILT
+  trap 'rm -rf "$POWOS_PUSH_BUILT"' EXIT
+  bf=(); while IFS= read -r f; do bf+=("$f"); done < <(shell_files "$@")
+  built_ahead "$POWOS_PUSH_BUILT" ${bf[@]+"${bf[@]}"}
+fi
 if [ "${1:-}" = "--vpn" ]; then
   shift
   addr=${POWOS_PHONE_ADDR:-10.13.13.7:5555}
@@ -245,9 +264,12 @@ if [ "${1:-}" = "--vpn" ]; then
       fi
     fi
   fi
-  exec docker run --rm -i --network container:wireguard -v "$HOME/.android:/root/.android" -v "$PWD:/shell" \
+  bt=(); [ -z "${POWOS_PUSH_BUILT:-}" ] || bt=(-v "$POWOS_PUSH_BUILT:/push-built" -e POWOS_PUSH_BUILT=/push-built)
+  rc=0
+  docker run --rm -i --network container:wireguard -v "$HOME/.android:/root/.android" -v "$PWD:/shell" ${bt[@]+"${bt[@]}"} \
     -e ANDROID_SERIAL="$addr" -e POWOS_GATE_DONE=1 -e POWOS_PUSH_COMMITS="${POWOS_PUSH_COMMITS:-}" -e POWOS_PUSH_LAYER="${POWOS_PUSH_LAYER:-}" android-app-dev-android-builder:latest \
-    bash -c 'adb connect "$ANDROID_SERIAL" >/dev/null 2>&1; sleep 1; bash /shell/push.sh "$@"' _ "$@"
+    bash -c 'adb connect "$ANDROID_SERIAL" >/dev/null 2>&1; sleep 1; bash /shell/push.sh "$@"' _ "$@" || rc=$?
+  exit $rc
 fi
 note="" test="" test_to="" silent=""
 args=()
@@ -351,13 +373,21 @@ tmp=/data/local/tmp/powos-shell-push.tar
 tarf=$(mktemp "${TMPDIR:-/tmp}/powos-shell-push.XXXXXX")
 tflags=(); tar --version 2>/dev/null | grep -q bsdtar && tflags=(--no-xattrs --no-mac-metadata --format ustar)
 COPYFILE_DISABLE=1 tar ${tflags[@]+"${tflags[@]}"} -cf "$tarf" "$@"
+built=()
+if [ -d "${POWOS_PUSH_BUILT:-/nonexistent}/js-built" ]; then
+  while IFS= read -r f; do built+=("$f"); done < <(cd "$POWOS_PUSH_BUILT" && find js-built -type f)
+  COPYFILE_DISABLE=1 tar ${tflags[@]+"${tflags[@]}"} -rf "$tarf" -C "$POWOS_PUSH_BUILT" js-built
+fi
+gzip -f "$tarf" && mv -f "$tarf.gz" "$tarf"   # a slow VPN: the packs are 4 MB, 1.3 MB zipped
 adb push -q "$tarf" "$tmp"
 rm -f "$tarf"
 moves=""
 for f in "$@"; do
   moves="$moves if [ -f shell/$f ]; then mkdir -p shell-prev/$(dirname "$f") && cp shell/$f shell-prev/$f; fi; mkdir -p shell/$(dirname "$f") && mv -f shell-staging/$f shell/$f || ok=0;"
 done
-as_app "cd files && rm -rf shell-staging && mkdir -p shell-staging && tar -xf $tmp -C shell-staging && echo > shell/.pushing && ok=1 && {$moves true; }; rm -f shell/.pushing; rm -rf shell-staging; [ \${ok:-0} = 1 ]" || {
+# The compiled modules, no copy kept for a rollback: one of another source is never served (ShellPack, ShellCompiled).
+for f in ${built[@]+"${built[@]}"}; do moves="$moves mkdir -p shell/$(dirname "$f") && mv -f shell-staging/$f shell/$f || ok=0;"; done
+as_app "cd files && rm -rf shell-staging && mkdir -p shell-staging && tar -xzf $tmp -C shell-staging && echo > shell/.pushing && ok=1 && {$moves true; }; rm -f shell/.pushing; rm -rf shell-staging; [ \${ok:-0} = 1 ]" || {
   as_app "rm -f files/shell/.pushing; rm -rf files/shell-staging"; adb shell "rm -f $tmp"
   echo "push.sh: staging or moving the files on the phone failed" >&2; exit 1; }
 adb shell "rm -f $tmp"

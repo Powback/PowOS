@@ -407,7 +407,7 @@ def main():
         with open(path, "wb") as f:
             z = subprocess.run([A, "exec-out", "su -c 'gzip -1 -c /data/misc/perfetto-traces/wwr.pftrace; "
                                 "rm -f /data/misc/perfetto-traces/wwr.pftrace'"], capture_output=True,
-                               timeout=max(5, min(60, left())))
+                               timeout=max(5, min(240, left())))
             g = subprocess.run(["gunzip"], input=z.stdout, capture_output=True)
             f.write(g.stdout)
         if not os.path.getsize(path):
