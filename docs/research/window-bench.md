@@ -187,7 +187,20 @@ Missed shell vsyncs, in + out:
 | 10:11 GPU floor 401 MHz (`devfreq/min_freq`) | 81 | - |
 | 10:16 the same | 93 | - |
 
-None of these moves the edge beyond the runs' own spread (81-103); the corner ran only three times, once per setup, too
+**These counts are too high, so don't compare setups with them.** The check read its frames up to 36 s after the drag
+and counted what home drew after the finger lifted, while part of the drag itself had already left the 128-frame list.
+Recounted from the saved traces, only while the finger moved (about 80 frames per drag, and only the part still in the list):
+
+| run | edge in | edge out | corner in | corner out |
+|---|---|---|---|---|
+| 09:00 | 17 | 31 | - | 24 |
+| 09:50 | 10 | 23 | 15 | 2 (57 ms seen) |
+| 10:00 | 12 | - | 14 | 15 |
+
+So the stutter is real, but it is 10-31 missed frames per drag, mostly single ones plus an occasional 50-80 ms pause.
+`ww-resize.py` now reads the list on the phone right after the drag and counts only the frames under the finger.
+
+By the old counts, none of the setups moves the edge beyond the runs' own spread (81-103); the corner ran only three times, once per setup, too
 few to compare. The corner was not measured with the GPU floor, and at 10:16 the floor was already back at 124.8 MHz
 when the run ended, so 401 MHz is unlikely to help rather than disproved.
 

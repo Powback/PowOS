@@ -48,9 +48,24 @@ OWN = re.compile(r"com\.powos\.app|surfaceflinger|webview|system_server|app_proc
 
 
 # --- the decisions (pure: test/tier1/test-powcheck.py runs them without a phone) ------------------------------------
-def frames(lat):
-    """SurfaceFlinger --latency text -> (presented, missed vsyncs, longest gap in motion ms, late, held). Gaps over
-    100 ms are idle (nothing to draw), neither missed nor a hitch."""
+SWIPE_MS = 700
+
+
+def finger(txt):
+    """`way`'s clock line ("now at N nsecs" of /proc/timer_list, CLOCK_MONOTONIC as the frames' own; or /proc/uptime's
+    seconds) read as the swipe returned -> the (first, last) ns the finger moved; None: not readable."""
+    m = re.search(r"now at (\d+)", txt)
+    end = int(m.group(1)) if m else None
+    if end is None:
+        m = re.match(r"\s*(\d+\.\d+)", txt)
+        end = int(float(m.group(1)) * 1e9) if m else None
+    return end and (end - (SWIPE_MS + 50) * 1000000, end)
+
+
+def frames(lat, moving=None):
+    """SurfaceFlinger --latency text -> (presented, missed vsyncs, longest gap in motion ms, late, held). [moving]: only
+    the frames shown between these two times, every gap between them a miss (12-25: without it half the count was
+    home's frames after the finger lifted, up to 36 s of them on a slow link). Without it gaps over 100 ms are idle."""
     rows = [ln.split() for ln in lat.splitlines() if ln.strip()]
     if not rows:
         return (0, 0, 0.0, 0, 0)
@@ -60,11 +75,13 @@ def frames(lat):
         p = 8333333
     a = sorted((tuple(map(int, r)) for r in rows[1:] if len(r) == 3 and all(x.isdigit() for x in r)
                 and 0 < int(r[1]) < (1 << 62)), key=lambda r: r[1])
+    if moving:
+        a = [r for r in a if moving[0] <= r[1] <= moving[1]]
     miss = late = held = 0
     mx = 0
     for x, y in zip(a, a[1:]):
         g = y[1] - x[1]
-        if g < 100e6:
+        if moving or g < 100e6:
             k = max(0, round(g / p) - 1)
             miss += k
             mx = max(mx, g)
@@ -416,10 +433,20 @@ def main():
     def way(x1, y1, x2, y2, tag, HL, CL):
         p.root(f'dumpsys SurfaceFlinger --latency-clear "{HL}"; dumpsys SurfaceFlinger --latency-clear "{CL}"')
         trace_on()
-        p.root(f"input swipe {x1} {y1} {x2} {y2} 700")
+        # The frames are read on the phone as the swipe returns: SurfaceFlinger keeps 127, and home goes on drawing.
+        t = "/data/local/tmp/wwr-way"
+        p.root(f"input swipe {x1} {y1} {x2} {y2} {SWIPE_MS}; "
+               f"grep -m1 'now at' /proc/timer_list > {t}.t || cat /proc/uptime > {t}.t; "
+               f'dumpsys SurfaceFlinger --latency "{HL}" > {t}.home; dumpsys SurfaceFlinger --latency "{CL}" > {t}.content')
         trace_off(os.path.join(OUT, f"{tag}.pftrace"))
-        for which, L in (("home", HL), ("content", CL)):
-            open(os.path.join(OUT, f"{tag}-{which}.lat"), "w").write(p.root(f'dumpsys SurfaceFlinger --latency "{L}"').out)
+        for which, ext in (("home", "lat"), ("content", "lat"), ("t", "txt")):
+            out = p.root(f"cat {t}.{which}; rm -f {t}.{which}").out
+            open(os.path.join(OUT, f"{tag}-{which}.{ext}"), "w").write(out)
+
+    def shown(tag, which):
+        """A way's frames while the finger moved."""
+        rd = lambda f: open(os.path.join(OUT, f"{tag}-{f}")).read()
+        return frames(rd(f"{which}.lat"), finger(rd("t.txt")))
 
     def attrib(tag):
         tr = os.path.join(OUT, f"{tag}.pftrace")
@@ -593,10 +620,10 @@ def main():
             jm = re.search(r"Janky frames: (\d+) \(([0-9.]+)%\)", gfx)
             p90 = re.search(r"90th percentile: (\d+ms)", gfx)
             p99 = re.search(r"99th percentile: (\d+ms)", gfx)
-            fi = frames(open(os.path.join(OUT, f"{app}-{g}-in-home.lat")).read())
-            fo = frames(open(os.path.join(OUT, f"{app}-{g}-out-home.lat")).read())
-            ci = frames(open(os.path.join(OUT, f"{app}-{g}-in-content.lat")).read())
-            co = frames(open(os.path.join(OUT, f"{app}-{g}-out-content.lat")).read())
+            fi = shown(f"{app}-{g}-in", "home")
+            fo = shown(f"{app}-{g}-out", "home")
+            ci = shown(f"{app}-{g}-in", "content")
+            co = shown(f"{app}-{g}-out", "content")
             kl = kwin_since(k0)
             kc, kd = kwin_frames(kl)
             kr = ";".join(re.findall(r"resized: .*", kl)[-2:])
@@ -617,6 +644,9 @@ def main():
                     out = "verdict: attribution timed out"
                 for ln in out.strip().splitlines()[-8:]:
                     note(f"{app} {g} {w_} trace: {ln}")
+            if min(fi[0], fo[0]) < 20:
+                unjudged.append(f"{app} {g}: only {fi[0]} and {fo[0]} home frames seen while the finger moved")
+                continue
             load = cpu_load(open(summary).read(), app, f"{app} {g}")
             if fi[1] + fo[1] > 0:
                 c.fail(f"{app} {g}: {fi[1] + fo[1]} missed shell vsyncs while the finger moved (want 0)"

@@ -234,6 +234,17 @@ if(!records[2].active || records[3].active) process.exit(1);
 '''
         subprocess.run(['node', '-e', script], check=True)
 
+    def test_only_frames_under_the_finger_count(self):
+        p = 8333333
+        at = [0, 1, 2, 4, 5, 60, 61, 80]  # a miss and a 55-frame stall under the finger, then home on its own
+        lat = "\n".join([str(p)] + [f"{(n + 200) * p} {(n + 200) * p} {(n + 199) * p}" for n in at])
+        end = (200 + 61) * p
+        moving = ww.finger(f"now at {end} nsecs")
+        self.assertEqual(moving, (end - 750000000, end))
+        self.assertEqual(ww.frames(lat, moving)[:2], (7, 1 + 54))
+        self.assertEqual(ww.finger("50457.37 352302.85")[1], 50457370000000)
+        self.assertIsNone(ww.finger(""))
+
 
 if __name__ == '__main__':
     unittest.main()
