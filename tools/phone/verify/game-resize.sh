@@ -102,6 +102,8 @@ stop() { if [ "$mine" = 1 ]; then pill "closing the game"
     log "closed: $("$A" shell "su -c 'sh /data/powos/powos-run.sh \"APP=$APP timeout 35 bash /var/tmp/powos-bf-stop.sh || echo stop: no answer in 35 s\"'" 2>&1 | tr -d '\r' | tail -1)"
   elif [[ $r == *mine=0* ]]; then log "the user's $WIN_NAME: $(ph refreeze | tail -1)"; fi; }
 [[ $r == *"user input"* ]] && { log "user input during the start"; exit 3; }
+# Steam holds the launch for a question (Firehawk's launch options, 12-25: five states probed with no game, 5 min each run).
+[[ $r == *"SKIP Steam is asking"* ]] && { log "SKIP: ${WIN_NAME:-app $APP}: $(echo "$r" | grep -m1 -o 'Steam is asking.*')"; stop; exit 5; }
 [[ $r == *FAIL* || $r != *mine=* ]] && { log "FAIL: ${WIN_NAME:-app $APP} didn't come up: $(echo "$r" | grep -m1 FAIL)"; stop; exit 1; }
 # Ready: the window drawing before the first probe (a game's own load screen after its window maps - Besiege, 32-bit
 # Unity under x86 Proton + FEX, sat on a black 1135x1365 window for minutes), at most READY_S (90) s; logged.
