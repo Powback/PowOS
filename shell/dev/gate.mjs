@@ -16217,7 +16217,7 @@ async function lw3Env() {
   return { S, W, powos: B.powos, wideHome: H.wideHome, g, els, wait: (ms) => new Promise((ok) => setTimeout(ok, ms)) };
 }
 
-/** LW3: a mock web-windows host, then a Linux launch: its placeholder at once (no host geometry), the launch sent. */
+/** LW3: a mock web-windows host, then a Linux launch: its placeholder at once (its bar in the geometry), the launch sent. */
 async function lw3Launch() {
   const { S, W, powos, wideHome, g, els } = await window.__lw3f.lw3Env();
   wideHome.value = true;
@@ -16242,7 +16242,8 @@ async function lw3Launch() {
     !(w?.pending && w.id < 0) && `a Linux launch made no placeholder window (${JSON.stringify(w)})`,
     !g.launched.includes("l:org.kde.dolphin") && "the placeholder's launch never reached the host (apps.launch)",
     !g.el?.querySelector(".ww-placeholder .ww-progress") && "the placeholder window shows no progress line",
-    W.geometry().split(" ")[1] !== "0" && `a placeholder's geometry went to the host: ${W.geometry()}`,
+    // Its bar is the host's to know (the status bar's row and taps: WebWindows.starting), under its own id.
+    W.geometry().split(" ")[2] !== String(w?.id) && `a placeholder's bar never reached the host: ${W.geometry()}`,
   ].filter(Boolean);
 }
 
@@ -16405,12 +16406,19 @@ async function lw3SteamLaunch() {
   const w = () => W.webWins.value.find((v) => v.key === key) ?? {};
   const phase = () => els(key)[0]?.querySelector(".ww-phase")?.textContent;
   const el = els(key)[0];
+  // "<dpr> <n> <entry>": the entry's word 17 maximised, 18-19 the title's end and the controls' start.
+  const merges = () => {
+    const [max, title, controls] = W.geometry().split(" ").slice(2 + 17, 2 + 20).map(Number);
+    return max === 1 && title > 0 && controls > title;
+  };
   const fills = window.__lw3f.lw3Fills(W, w());
   const placed = w().pending && w().steam && w().id < 0;
   const fails = [
     !placed && `a Steam-started launch made no placeholder window (${JSON.stringify(w())})`,
     !(w().restore && fills) && `the game's placeholder doesn't fill the work area: ${JSON.stringify(w())}`,
     phase() !== "Syncing saves" && `the placeholder shows no phase: "${phase()}"`,
+    // The user, 12-25 ("the title bar is covering the window tools"): the clock and icons move aside while it starts too.
+    !merges() && `a starting full-size window doesn't share the status bar's row (its title's end, its controls' start): ${W.geometry()}`,
     g.launched.length !== n && "a Steam-started launch was launched again by the page (Steam runs it)",
   ];
   fails.push(...(await window.__lw3f.lw3SteamPhase(key, at, phase, w)));

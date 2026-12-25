@@ -3194,7 +3194,8 @@ export function geometry(): string {
 
 /** Window [w]'s entry into [parts], its stack's hidden tabs first (none: it isn't shown). */
 function entriesOf(w: WebWin, parts: string[]) {
-  const e = w.pending || hiddenTab(w.id) ? null : keptEntry(w);
+  // A starting window (pending) too: the host has none for it yet, but its bar shares the status bar's row (WebWindows.starting).
+  const e = (w.pending && w.id >= 0) || hiddenTab(w.id) ? null : keptEntry(w);
   if (!e) return;
   for (const t of stackOf(w.id)?.ids ?? []) if (t !== w.id) parts.push(hiddenEntry(e, t));
   parts.push(e);
