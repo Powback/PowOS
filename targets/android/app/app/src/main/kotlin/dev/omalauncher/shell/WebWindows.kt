@@ -2170,7 +2170,6 @@ class WebWindows(
         // A full-screen Linux window keeps its own place ([linuxFullScreen]): neither placed nor hidden by the page.
         val shown = wins.values.filter { it.linuxFull }.mapTo(HashSet()) { it.id }
         pageAgrees(geos)
-        starting = geos.filter { it.id < 0 }
         for (g in geos.filterNot { it.id in shown }) {
             val win = wins[g.id] ?: continue
             shown += g.id
@@ -2195,13 +2194,6 @@ class WebWindows(
     }
 
     /**
-     * The page's own windows in its last "w.f": a launch still starting (id < 0, LW3), which has a bar like any other but
-     * no window here yet. Without them the clock and icons stayed under a starting game's title (the user, 12-25: "the
-     * title bar is covering the window tools").
-     */
-    private var starting: List<Geo> = emptyList()
-
-    /**
      * The status bar's share of the windows (ShadeHost.windowBars, spec G-R): each shown window's title bar on screen -
      * a maximised one's title and controls only, its middle being the status bar's (TB1/TB2) - and the top-most
      * maximised window's merge. Home's surface is at the screen's top left, so window px are display px (main thread).
@@ -2209,8 +2201,7 @@ class WebWindows(
     private fun publishBars() {
         val bars = ArrayList<Rect>()
         var merge: IntArray? = null
-        val shown = wins.values.mapNotNull { w -> w.geo?.takeIf { w.shown && !w.linuxFull } } + starting
-        for (g in shown.filter { it.visible }.sortedBy { it.z }) merge = barsOf(g, bars) ?: merge
+        for (win in wins.values.sortedBy { it.geo?.z ?: -1 }) merge = barsOf(win, bars) ?: merge
         dev.omalauncher.system.ShadeHost.current?.windowBars(bars, merge, ::barTouch)
     }
 
@@ -2227,11 +2218,13 @@ class WebWindows(
         e.recycle()
     }
 
-    /** The bar parts of a window at [g] into [out]; maximised, its merge (title end, controls start), else null. */
+    /** [win]'s bar parts on screen into [out]; maximised, its merge (title end, controls start), else null. */
     private fun barsOf(
-        g: Geo,
+        win: Win,
         out: MutableList<Rect>,
     ): IntArray? {
+        if (win.linuxFull) return null // full screen: no bar of its own on screen
+        val g = win.geo?.takeIf { win.shown && it.visible && win.mirror != null } ?: return null
         val f = g.frame
         // The bar is the element above its body (DOM: ui/webwindows.tsx TitleBar).
         val bottom = g.body.top

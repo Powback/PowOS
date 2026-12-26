@@ -967,10 +967,9 @@ span.menu-shortcut-icon { background: var(--soft-fill); }
 .menu-shortcuts.pending .pending-skel-row { flex: 1; }
 
 /* Home pages: tiles on a grid of square cells (grid.tsx computes the boxes). */
-/* Clipped to their box - but upward to the screen's top: a maximised web window's bar sits on the status bar (above the
-   pages' top, at --inset-top), merged with it (MB2). overflow: hidden there clipped that bar on the phone - not drawn
-   and not hit (elementFromPoint found no bar), so its title, buttons and drag were dead ("Maximised window's top bar
-   takes taps"). Sideways stays overflow's clip (no scroll container: the track's other pages never scroll in). */
+/* Clipped to their box - but upward to the screen's top: the window of an app that hides the status bar (a full-screen
+   video: webwindows.tsx maxArea) starts there, above the pages' top (at --inset-top). Sideways stays overflow's clip (no
+   scroll container: the track's other pages never scroll in). */
 .pages {
   position: relative;
   flex: 1;
@@ -4176,7 +4175,7 @@ html[data-sideways] .home.dock-right:not(.wide) > .bar { margin-right: var(--sid
    7.4, the longest gap 17-33 ms against 33-67. A will-change on .page-under itself (transform or opacity) did nothing. */
 .page-under-in { position: absolute; inset: 0; pointer-events: none; will-change: transform; }
 .page-under-in > :not(.page-glass, .group-shadow, .seam) { pointer-events: auto; }
-/* Clipped to its page (PS2), upward to the screen's top: a maximised window's bar merged with the status bar (MB2). */
+/* Clipped to its page (PS2), upward to the screen's top: an immersive app's window fills the whole screen (webwindows.tsx maxArea). */
 .page-windows { overflow-x: clip; clip-path: inset(calc(-1 * var(--inset-top, 0px)) 0 0 0); pointer-events: none; }
 .page-windows > * { pointer-events: auto; }
 .webwindow:not(.ww-divider) { border-radius: var(--radius); box-shadow: var(--lift-edge); }
@@ -4187,9 +4186,6 @@ html[data-sideways] .home.dock-right:not(.wide) > .bar { margin-right: var(--sid
   border-radius: var(--radius) var(--radius) 0 0; border-bottom-width: 0;
   font: var(--text-small) var(--font-body); color: var(--color-foreground); user-select: none;
 }
-.webwindow-title.merged { background: none; border: 0; border-radius: 0; padding: 0; }
-.webwindow-title.merged > .tile { height: 100%; border-radius: 0; display: flex; align-items: center; }
-.webwindow-title.merged > .ww-title-label { padding: 0 12px; }
 /* TB1 (docs/WEB_WINDOWS.md "Title bar: native parity"): a maximised window whose app is immersive - its bar leaves the
    layout (the body takes its room) and waits above the screen; a pull from the top slides it in OVER the app (no
    relayout), under the status bar's room, as AOSP's immersive header. Transform only (the compositor's). */

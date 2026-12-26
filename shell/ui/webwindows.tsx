@@ -883,6 +883,7 @@ function addMissing(list: HostWebWindow[], records: Map<number, WindowLayout>): 
   if (!add.length) return 0;
   add.forEach((w) => hostGave(w.id));
   webWins.value = [...webWins.peek(), ...add];
+  if (add.some((w) => w.restore)) reachSoon(); // a kept maximised frame may be another screen's, or from before [maxArea]
   return add.length;
 }
 
@@ -1212,6 +1213,7 @@ export function immersiveChanged(id: number, on: boolean) {
   if (!w || !!w.immersive === on) return;
   update(id, { immersive: on || undefined });
   const how = on ? immersiveFit(id, w) : immersiveBack(id, w);
+  reach(id); // maximised by the user: the whole screen while its app hides the status bar, below it again after
   if (!on) revealGone(id);
   console.info(`[ww] window ${id}: its app ${on ? "is immersive: its bar auto-hides" : "left immersive"}${how}`);
 }
@@ -1294,6 +1296,19 @@ function readWork(): Rect4 {
     if (r.height > 0 && r.top > innerHeight / 2) bottom = Math.min(bottom, r.top);
   }
   return { left, top: 0, right, bottom };
+}
+
+/**
+ * What maximised window [w] fills: the work area below the status bar - its own title bar is under the clock and icons,
+ * never over them (the user, 12-26: "fix the fullscreen size so that it didn't go over the titlebar"; until then the
+ * two bars shared one row). An app that hides the status bar itself (a full-screen video, a game: [barAutoHidden]) gets
+ * the whole screen, as there is no status bar then.
+ */
+export function maxArea(w?: Pick<WebWin, "immersive" | "ownFrame">): Rect4 {
+  const a = workArea();
+  if (w?.immersive && !w.ownFrame) return a;
+  const inset = heldLayout?.inset ?? (parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--inset-top")) || 0);
+  return { ...a, top: Math.max(a.top, inset) };
 }
 
 /**
@@ -1389,7 +1404,7 @@ function reachOf(w: WebWin): Partial<WebWin> | null {
 
 /** A maximised window's frame filling the work area now, or null: it does. */
 function maxFillOf(w: WebWin): Partial<WebWin> | null {
-  const a = workArea();
+  const a = maxArea(w);
   const o = pageOrigin();
   const fill = { x: a.left - o.x, y: a.top - o.y, w: a.right - a.left, h: a.bottom - a.top };
   const same = fill.x === w.x && fill.y === w.y && fill.w === w.w && fill.h === w.h;
@@ -1426,14 +1441,14 @@ const reachSoon = () => void (reachFrame ||= requestAnimationFrame(() => ((reach
 addEventListener("resize", reachSoon);
 wideHome.subscribe(reachSoon);
 
-/** Fills the work area, or goes back to where it was. */
+/** Fills its area ([maxArea]), or goes back to where it was. */
 export function toggleMaximise(id: number) {
   // A tile goes full screen as a free window (its tile closes up); restore brings back its floating frame.
   if (tiledOn(id) != null) untile(id, "float");
   const w = webWins.value.find((v) => v.id === id);
   if (!w) return;
   if (w.restore) return update(id, { ...w.restore, ...clampPlace(w.restore.x, w.restore.y, w.restore.w), restore: undefined });
-  const a = workArea();
+  const a = maxArea(w);
   const o = pageOrigin();
   update(id, { x: a.left - o.x, y: a.top - o.y, w: a.right - a.left, h: a.bottom - a.top, scale: 1, restore: { x: w.x, y: w.y, w: w.w, h: w.h } });
   raise(id);
@@ -1536,7 +1551,7 @@ function FullBar({ win, o }: { win: WebWin; o: { x: number; y: number } }) {
   const press = (f: () => void) => ({ onPointerDown: (e: PointerEvent) => e.stopPropagation(), onClick: (e: MouseEvent) => (e.stopPropagation(), f()) });
   return (
     <div class="webwindow-title tile ww-full-bar" style={{ top: `${rootTokens().inset - o.y}px`, height: `${TITLE}px` }} onPointerDown={(e) => e.stopPropagation()}>
-      <BarLabel win={win} aimed={null} merged={false} />
+      <BarLabel win={win} aimed={null} />
       <div class="ww-spacer" />
       <div class="ww-controls">
         {hasKeyboardButton(win.key, !!native.value && !!powos.webwindows?.keyboard) && (
@@ -1801,7 +1816,7 @@ function snapAlone(id: number, layout: Layout, i: number) {
   if (!w || i < 0) return;
   const r = tileRects({ layout, ids: [], rx: 0.5, ry: 0.5 }, tileArea())[i];
   const o = pageOrigin();
-  // Not "maximised" (no restore): a maximised window's bar merges into the status bar and squeezes it (TB1).
+  // Not "maximised" (no restore): a maximised window's bar sits at the work area's top ([maxArea]).
   update(id, { x: Math.round(r.x - o.x), y: Math.round(r.y - o.y), w: Math.round(r.w), h: Math.round(r.h), scale: 1, restore: undefined });
   raise(id);
   console.info(`[tiles] window ${id} alone: snapped to ${layout} tile ${i}, no tiling`);
@@ -2817,19 +2832,8 @@ function shown(el: HTMLElement): { clip: Clip; alpha: number } {
   return { clip, alpha };
 }
 
-/**
- * Maximised, the bar merges with the status bar: "<title's end> <controls' start>" (the status bar's between), else "-1 -1".
- * Never a tiled window's (the status bar spans the full screen while tiled - 10-31: its clock sat at x 234, laid out
- * to a lone tile's bar, when the last tile was made a maximised window), and only while that bar is on the strip.
- */
-function mergeOf(w: WebWin, el: HTMLElement): string {
-  // TB1: an auto-hidden bar is never on the strip (slid in, it sits under the status bar's room).
-  if (!w.restore || tiledOn(w.id) != null || barAutoHidden(w)) return "-1 -1";
-  const title = el.querySelector(".ww-title-label")?.getBoundingClientRect();
-  const controls = el.querySelector(".ww-controls")?.getBoundingClientRect();
-  const inset = rootTokens().inset || TITLE;
-  return title && controls && title.top < inset ? `${px(title.right)} ${px(controls.left)}` : "-1 -1";
-}
+/** The entry's <titleEnd> <controls>: no bar shares the status bar's row any more ([maxArea]); the words stay for the host's parser. */
+const NO_MERGE = "-1 -1";
 
 /**
  * One window's entry, or null (its page isn't in the DOM): "<id> <frame x y w h> <body x y w h> <clip l t r b>
@@ -2846,7 +2850,7 @@ export function entry(w: WebWin): string | null {
   const { clip, alpha } = shown(body);
   const visible = !document.querySelector(OVERLAYS) && alpha > 0.01 && clip[2] > clip[0] && clip[3] > clip[1];
   const rects = [f.left, f.top, f.width, f.height, b.left, b.top, b.width, b.height, ...clip].map(px);
-  return [w.id, ...rects, RADIUS * scale, visible ? 1 : 0, px(alpha), px(scale), maximisedWord(w), mergeOf(w, el), sizeOf(w, body), fillOf()].join(" ");
+  return [w.id, ...rects, RADIUS * scale, visible ? 1 : 0, px(alpha), px(scale), maximisedWord(w), NO_MERGE, sizeOf(w, body), fillOf()].join(" ");
 }
 
 /**
@@ -3129,7 +3133,7 @@ export const windowFrame = signal(0);
 export const windowsGliding = signal(false);
 
 /**
- * Fix plan 1.5: the root's tokens every window's entry reads ([mergeOf]'s --inset-top, [fillOf]'s --color-surface),
+ * Fix plan 1.5: the root's tokens every window's entry reads ([fillOf]'s --color-surface),
  * read once per measure ([geometry]) instead of a getComputedStyle of the root per window; outside one, read fresh.
  */
 let tokensSeen: { inset: number; surface: string } | null = null;
@@ -3194,8 +3198,7 @@ export function geometry(): string {
 
 /** Window [w]'s entry into [parts], its stack's hidden tabs first (none: it isn't shown). */
 function entriesOf(w: WebWin, parts: string[]) {
-  // A starting window (pending) too: the host has none for it yet, but its bar shares the status bar's row (WebWindows.starting).
-  const e = (w.pending && w.id >= 0) || hiddenTab(w.id) ? null : keptEntry(w);
+  const e = w.pending || hiddenTab(w.id) ? null : keptEntry(w);
   if (!e) return;
   for (const t of stackOf(w.id)?.ids ?? []) if (t !== w.id) parts.push(hiddenEntry(e, t));
   parts.push(e);
@@ -3804,7 +3807,7 @@ function TitleBar({ win, auto = false }: { win: WebWin; auto?: boolean }) {
   // (their starts here), no tile drop, no tab join, no full screen; a tiled or maximised parent doesn't move at all.
   const drag = useRef<{ px: number; py: number; x: number; y: number; moved: boolean; tiled: boolean; max: boolean; group?: Map<number, { x: number; y: number }> } | null>(null);
   const lastTap = useRef(0);
-  const merged = !!win.restore && !auto;
+  const max = !!win.restore && !auto;
   const end = (e: PointerEvent, cancelled: boolean) => {
     if (auto) releaseReveal(win.id);
     const d = drag.current;
@@ -3826,7 +3829,7 @@ function TitleBar({ win, auto = false }: { win: WebWin; auto?: boolean }) {
   const aimed = tabView.value?.target === win.id ? tabView.value : null;
   return (
     <div
-      class={`webwindow-title ${merged ? "merged" : "tile"}${aimed ? " ww-tab-target" : ""}`}
+      class={`webwindow-title tile${aimed ? " ww-tab-target" : ""}`}
       style={{ height: `${TITLE}px`, flex: `0 0 ${TITLE}px`, touchAction: "none" }}
       onPointerDown={(e) => {
         e.stopPropagation();
@@ -3856,10 +3859,10 @@ function TitleBar({ win, auto = false }: { win: WebWin; auto?: boolean }) {
       onPointerUp={(e) => end(e, false)}
       onPointerCancel={(e) => end(e, true)}
     >
-      <BarLabel win={win} aimed={aimed} merged={merged} />
+      <BarLabel win={win} aimed={aimed} />
       <div class="ww-spacer" />
-      <div class={merged ? "tile ww-controls-glass" : "ww-controls-glass"}>
-        <Controls id={win.id} restore={merged} keyboard={hasKeyboardButton(win.key, !!native.value && !!powos.webwindows?.keyboard)} />
+      <div class="ww-controls-glass">
+        <Controls id={win.id} restore={max} keyboard={hasKeyboardButton(win.key, !!native.value && !!powos.webwindows?.keyboard)} />
       </div>
     </div>
   );
@@ -3898,18 +3901,18 @@ function moveGroup(id: number, starts: Map<number, { x: number; y: number }>, dx
  * one: what the stack would look like).
  */
 /** The bar's title: its icon and name, or (a stack, or a tab drop aimed here) the tab strip. */
-function BarLabel({ win, aimed, merged }: { win: WebWin; aimed: { id: number; at: number } | null; merged: boolean }) {
+function BarLabel({ win, aimed }: { win: WebWin; aimed: { id: number; at: number } | null }) {
   const stack = stackOf(win.id);
-  if (stack || aimed) return <Tabs win={win} ids={stack?.ids ?? [win.id]} aimed={aimed} merged={merged} />;
+  if (stack || aimed) return <Tabs win={win} ids={stack?.ids ?? [win.id]} aimed={aimed} />;
   return (
-    <div class={`ww-title-label ${merged ? "tile" : ""}`}>
+    <div class="ww-title-label">
       {iconOf(win.key) && <img class="ww-icon" src={iconOf(win.key)!} alt="" draggable={false} />}
       <span>{win.label}</span>
     </div>
   );
 }
 
-function Tabs({ win, ids, aimed, merged }: { win: WebWin; ids: number[]; aimed: { id: number; at: number } | null; merged: boolean }) {
+function Tabs({ win, ids, aimed }: { win: WebWin; ids: number[]; aimed: { id: number; at: number } | null }) {
   const list = ids.map((id) => webWins.value.find((w) => w.id === id)).filter((w): w is WebWin => !!w);
   const items = list.map((w) => <Tab key={w.id} w={w} active={w.id === win.id} shown={win.id} />);
   const ghost = aimed && webWins.value.find((w) => w.id === aimed.id);
@@ -3921,7 +3924,7 @@ function Tabs({ win, ids, aimed, merged }: { win: WebWin; ids: number[]; aimed: 
       </div>
     ));
   }
-  return <div class={`ww-title-label ww-tabs ${merged ? "tile" : ""}`}>{items}</div>;
+  return <div class="ww-title-label ww-tabs">{items}</div>;
 }
 
 function Tab({ w, active, shown }: { w: WebWin; active: boolean; shown: number }) {

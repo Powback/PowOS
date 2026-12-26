@@ -1052,7 +1052,7 @@ the title bar's input was dead and full screen regressed.
 | resize | `Edge` | 8 DOM grabs; the top edge stops at the status bar (DB1) |
 | tile menu | `TileMenu` | DOM sheet over the window's body: it takes its taps by DOM order (gate-checked) |
 | dividers | `DividerEl` | DOM handle; the drag goes to the edges, let go: `dividerRatio` (only `MIN_TILE` limits it, a light pull to the half) or, within `DROP_PX` of an edge, the squeezed side to the dock (`divided`) |
-| merged bar | `TitleBar` merged + `barsOf` | maximised: the bar's middle is transparent, its title and controls glass pieces; the page sends `titleEnd`/`controls`, the host gives `ShadeHost.windowBars` the bar rects and merge, unchanged |
+| maximised bar | `maxArea` | a maximised window starts below the status bar, its own title bar under the clock and icons (the user, 12-26: full size must not go over the bar; until then the two shared one row). Its app hiding the status bar itself (a full-screen video: `barAutoHidden`) gets the whole screen. `titleEnd`/`controls` are always `-1` |
 | glass under windows | `nativeglass.ts cutOut` | a blur region is shrunk off a window above it that spans a side, else dropped (HACK: one rounded rect per region) - a widget under a window never blurs the app |
 | input | `Body` → `webwindows.input` → `WebWindows.input/forward` | the DOM hit test decides (anything above the body wins). One call site: Android = v0 injection on its display; Linux = `linuxClaim`: the gesture's DOWN replayed from the watched gesture, then every native event of the gesture (all pointers) to KWin (`linuxInput`). HACK: moves between the DOWN and the page's answer (~1 frame) aren't replayed. A gesture that ended before the page's answer (a quick tap, adb `input tap`) is kept 500 ms (`LATE_CLAIM_MS`) and replayed as down + up - before 11-10 such taps reached nothing (ww-popups: 15 gestures logged, 0 XI2 touches) |
 | raise / focus | `Body`/`TitleBar` pointerdown → `raise` | one implementation for both kinds: the window goes last in `webWins` = top in the DOM = top layer (z in the same `w.f`), and the press is forwarded (Android: the injected touch moves the top focused display to the window's VD, S0c; Linux: KWin `focus`) |
@@ -1109,8 +1109,8 @@ Unfolded, `powos_web_windows` = 1, Chrome open as a window:
   behind=0 ... clip ...` once a second; on the PowOS AI page and with a folder open the window is `hidden`.
 - tap the tile button → the DOM menu over Chrome takes the tap (Left half tiles it); Calculator tiled left/right/
   quarter lays out at the tile's size (`helper resize` lines per settle).
-- drag the bar (moves, stops at the status bar), an edge (resizes), double tap (maximise: the bar merges with the
-  status bar), full screen (a real full-screen task on display 0: `window N: its app (task T) is a full-screen app`).
+- drag the bar (moves, stops at the status bar), an edge (resizes), double tap (maximise: up to the status bar's
+  bottom, never over it), full screen (a real full-screen task on display 0: `window N: its app (task T) is a full-screen app`).
 
 ### Not yet
 

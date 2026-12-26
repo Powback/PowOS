@@ -13300,7 +13300,7 @@ function TILE_HELPERS() {
   // SC1: the last window of a split is full screen (the work area, with no host), no tiling left.
   const lastAlone = (W, id, page) => {
     const last = W.webWins.value.find((w) => w.id === id);
-    const a = W.workArea();
+    const a = W.maxArea();
     const fails = W.tiledOn(id) != null || W.tilings.value[page] ? ["SC1: a split down to one window is still a tiling"] : [];
     const full = last?.restore && Math.abs(last.w - (a.right - a.left)) <= 1 && Math.abs(last.h - (a.bottom - a.top)) <= 1;
     return full ? fails : [...fails, `SC1: the last window of a split isn't full screen (${last?.w}x${last?.h}, restore ${!!last?.restore})`];
@@ -13964,13 +13964,12 @@ async function webWindowTileLayoutCheck() {
     const ok = [near(l.left, a.left), near(r.right, a.right), ...[l, r].flatMap((b) => [near(b.top, a.top), near(b.bottom, a.bottom)])].every(Boolean);
     return ok ? [] : [`TG1: 2 tiles don't fill the area ${JSON.stringify(a)}: ${[l, r].map((b) => `${b.left | 0},${b.top | 0} ${b.width | 0}x${b.height | 0}`).join(" | ")}`];
   };
-  // TL2 + the status bar: a bar with a close on each tile, none maximised (a merged bar squeezes the status bar).
+  // TL2 + the status bar: a bar with a close on each tile, none maximised.
   const bars = (ids) =>
     ids.flatMap((id) => {
       const f = frame(id);
       const no = f?.querySelector(".webwindow-title .ww-close") ? [] : [`TL2: tile ${id} has no title bar with a close`];
-      const merged = f?.querySelector(".webwindow-title.merged") || f?.classList.contains("maximised");
-      return merged ? [...no, `status bar: tile ${id} is maximised, its bar merged into the status bar (squeezes it)`] : no;
+      return f?.classList.contains("maximised") ? [...no, `TL2: tile ${id} is maximised`] : no;
     });
   // TG2: the divider, dragged to just past the minimum tile from the right edge, stays there (no snap to two thirds).
   const dragDivider = async () => {
@@ -14980,7 +14979,7 @@ async function fullStaysHostless() {
   await fresh();
   fails.push(...wins.filter(({ id }) => !press(id)).map(({ id }) => `MX1: window ${id} has no full screen button`));
   await window.__gw.frames(2);
-  const a = W.workArea();
+  const a = W.maxArea();
   const fills = (w) => !!w?.restore && Math.abs(w.w - (a.right - a.left)) <= 1 && Math.abs(w.h - (a.bottom - a.top)) <= 1;
   const notFull = (what) => wins.filter(({ id }) => !fills(win(id))).map(({ id, key }) => `MX1 ${key}: ${what} (${json(id)})`);
   fails.push(...notFull("not full screen after its button"));
@@ -16145,8 +16144,7 @@ async function wwHidden(ww) {
 
 /** Maximise fills the work area (the pages' box, above the dock) and restores the frame it had. */
 async function wwMaximise(ww, W) {
-  // MB2: as on the phone, the status bar's inset (45.6 CSS px there): the pages start below it, the maximised bar
-  // above it - the device condition the pages' clip hid the bar in (the gate's own inset was 0).
+  // As on the phone, the status bar's inset (45.6 CSS px there): a maximised window starts below it (the gate's own is 0).
   const root = document.documentElement;
   const was = root.style.getPropertyValue("--inset-top");
   root.style.setProperty("--inset-top", "46px");
@@ -16161,51 +16159,44 @@ async function wwMaximise(ww, W) {
 
 async function wwMaximiseAt(ww, W) {
   W.toggleMaximise(903);
-  const a = W.workArea();
+  const a = W.maxArea();
   const m = W.webWins.value.find((w) => w.id === 903);
   ww.expect(!!m?.restore && Math.abs(m.w - (a.right - a.left)) <= 1 && Math.abs(m.h - (a.bottom - a.top)) <= 1, `full screen: ${JSON.stringify(m)} doesn't fill the work area ${JSON.stringify(a)}`);
-  await window.__wwg.wwMergedBar(ww, 903);
+  await window.__wwg.wwBarBelow(ww, 903);
+  // An app that hides the status bar itself (a video full screen) has the whole screen, and gives the bar back after.
+  const topOf = () => Math.round(document.querySelector('.webwindow[data-wwid="903"]').getBoundingClientRect().top);
+  W.immersiveChanged(903, true);
+  await ww.frame();
+  ww.expect(topOf() === 0, `a full-screen video's window starts at ${topOf()}, not the screen's top`);
+  W.immersiveChanged(903, false);
+  await ww.frame();
+  ww.expect(topOf() === 46, `after a full-screen video the window starts at ${topOf()}, not below the status bar (46)`);
   W.toggleMaximise(903);
   const r = W.webWins.value.find((w) => w.id === 903);
   ww.expect(!r?.restore && r?.w === 360 && r?.h === 300, `restore: ${JSON.stringify(r)} isn't back at 360x300`);
 }
 
 /**
- * MB1 (the user, "Maximised window's top bar takes taps": its buttons, title and drag dead): maximised, the bar's merge
- * ("w.f" 17-18) is what the status bar strip takes and hands to home's page (ShadeHost.windowClaims, routed by
- * system/BarHits.kt) - every control of the bar and its title must lie in [frame left, title end) or [controls, frame
- * right): one outside them is SystemUI's status bar's tap, never the window's.
+ * The user, 12-26 ("I wanted you to fix the fullscreen size so that it didn't go over the titlebar"): a maximised window
+ * lies wholly below the status bar - its frame, its title and every button - and claims none of the status bar's row
+ * ("w.f" 17-18: no merge), and its buttons are hit where they show (the phone, 11-02: they were dead under the strip).
  */
-async function wwMergedBar(ww, id) {
+async function wwBarBelow(ww, id) {
   await ww.frame();
   const e = ww.sentFor(id);
-  if (!ww.expect(!!e && e[16] === 1, `MB1: window ${id} isn't maximised in w.f (${e?.[16]})`)) return;
-  const [titleEnd, controls] = [e[17], e[18]];
-  if (!ww.expect(titleEnd >= 0 && controls > titleEnd, `MB1: maximised window ${id}'s bar has no merge (title end ${titleEnd}, controls ${controls})`)) return;
-  const [left, right] = [e[0], e[0] + e[2]];
+  if (!ww.expect(!!e && e[16] === 1, `window ${id} isn't maximised in w.f (${e?.[16]})`)) return;
+  ww.expect(e[1] >= 46, `maximised window ${id} starts at ${e[1]}: over the status bar (46 high)`);
+  ww.expect(e[17] === -1 && e[18] === -1, `maximised window ${id} claims the status bar's row (${e[17]}, ${e[18]})`);
   const bar = document.querySelector(`.webwindow[data-wwid="${id}"] .webwindow-title`);
-  if (!ww.expect(!!bar, `MB1: maximised window ${id} has no bar`)) return;
-  const parts = [...bar.querySelectorAll("button, [role=button], .ww-title-label")].filter((el) => el.getBoundingClientRect().width > 0);
-  ww.expect(parts.length >= 2, `MB1: the maximised bar shows ${parts.length} controls (want its title and buttons)`);
-  const claims = [[left, titleEnd], [controls, right]];
+  const parts = [...(bar?.querySelectorAll("button, [role=button], .ww-title-label") ?? [])].filter((el) => el.getBoundingClientRect().width > 0);
+  ww.expect(parts.length >= 2, `the maximised bar shows ${parts.length} controls (want its title and buttons)`);
   for (const el of parts) {
     const r = el.getBoundingClientRect();
-    const inside = claims.some(([l, rt]) => r.left >= l - 1 && r.right <= rt + 1);
-    ww.expect(inside, `MB1: ${el.getAttribute("aria-label") || el.className} (${Math.round(r.left)}..${Math.round(r.right)}) is outside the bar's claims ${JSON.stringify(claims)}: the status bar's tap, not the window's`);
-    window.__wwg.wwBarHit(ww, bar, el);
+    const hit = document.elementFromPoint((r.left + r.right) / 2, (r.top + r.bottom) / 2);
+    const name = el.getAttribute("aria-label") || el.className;
+    ww.expect(r.top >= 46, `${name} at y ${Math.round(r.top)} is over the status bar`);
+    ww.expect(!!hit && bar.contains(hit), `${name} isn't hit where it shows`);
   }
-}
-
-/**
- * MB2 (the phone, round 1102-1925: the merged bar neither drawn nor hit): what the status bar strip hands to home's page
- * at [el]'s centre lands on the bar - not clipped away by the pages, whose box starts below the status bar.
- */
-function wwBarHit(ww, bar, el) {
-  const r = el.getBoundingClientRect();
-  const [cx, cy] = [(r.left + r.right) / 2, (r.top + r.bottom) / 2];
-  const hit = document.elementFromPoint(cx, cy);
-  const what = hit ? String(hit.className || hit.tagName).trim() : "nothing";
-  ww.expect(!!hit && bar.contains(hit), `MB2: ${el.getAttribute("aria-label") || el.className} at (${Math.round(cx)},${Math.round(cy)}) on the status bar isn't hit (${what}): the pages' clip hides the maximised bar`);
 }
 
 /** In the page: the LW3 run's modules, its mock host's log, its windows' elements by app key. */
@@ -16217,7 +16208,7 @@ async function lw3Env() {
   return { S, W, powos: B.powos, wideHome: H.wideHome, g, els, wait: (ms) => new Promise((ok) => setTimeout(ok, ms)) };
 }
 
-/** LW3: a mock web-windows host, then a Linux launch: its placeholder at once (its bar in the geometry), the launch sent. */
+/** LW3: a mock web-windows host, then a Linux launch: its placeholder at once (no host geometry), the launch sent. */
 async function lw3Launch() {
   const { S, W, powos, wideHome, g, els } = await window.__lw3f.lw3Env();
   wideHome.value = true;
@@ -16242,8 +16233,7 @@ async function lw3Launch() {
     !(w?.pending && w.id < 0) && `a Linux launch made no placeholder window (${JSON.stringify(w)})`,
     !g.launched.includes("l:org.kde.dolphin") && "the placeholder's launch never reached the host (apps.launch)",
     !g.el?.querySelector(".ww-placeholder .ww-progress") && "the placeholder window shows no progress line",
-    // Its bar is the host's to know (the status bar's row and taps: WebWindows.starting), under its own id.
-    W.geometry().split(" ")[2] !== String(w?.id) && `a placeholder's bar never reached the host: ${W.geometry()}`,
+    W.geometry().split(" ")[1] !== "0" && `a placeholder's geometry went to the host: ${W.geometry()}`,
   ].filter(Boolean);
 }
 
@@ -16406,19 +16396,12 @@ async function lw3SteamLaunch() {
   const w = () => W.webWins.value.find((v) => v.key === key) ?? {};
   const phase = () => els(key)[0]?.querySelector(".ww-phase")?.textContent;
   const el = els(key)[0];
-  // "<dpr> <n> <entry>": the entry's word 17 maximised, 18-19 the title's end and the controls' start.
-  const merges = () => {
-    const [max, title, controls] = W.geometry().split(" ").slice(2 + 17, 2 + 20).map(Number);
-    return max === 1 && title > 0 && controls > title;
-  };
   const fills = window.__lw3f.lw3Fills(W, w());
   const placed = w().pending && w().steam && w().id < 0;
   const fails = [
     !placed && `a Steam-started launch made no placeholder window (${JSON.stringify(w())})`,
     !(w().restore && fills) && `the game's placeholder doesn't fill the work area: ${JSON.stringify(w())}`,
     phase() !== "Syncing saves" && `the placeholder shows no phase: "${phase()}"`,
-    // The user, 12-25 ("the title bar is covering the window tools"): the clock and icons move aside while it starts too.
-    !merges() && `a starting full-size window doesn't share the status bar's row (its title's end, its controls' start): ${W.geometry()}`,
     g.launched.length !== n && "a Steam-started launch was launched again by the page (Steam runs it)",
   ];
   fails.push(...(await window.__lw3f.lw3SteamPhase(key, at, phase, w)));
@@ -16440,7 +16423,7 @@ async function lw3SteamPhase(key, at, phase, w) {
 
 /** SL1: window [w] fills the work area (within a px). */
 function lw3Fills(W, w) {
-  const a = W.workArea();
+  const a = W.maxArea();
   return Math.abs(w.w - (a.right - a.left)) <= 1 && Math.abs(w.h - (a.bottom - a.top)) <= 1;
 }
 
@@ -16703,7 +16686,7 @@ function glueSetup(S) {
 const GLUE_HELPERS = `(window.__glue = { setup: ${glueSetup} }, [])`;
 
 /** [webWindowMaskCheck]'s helpers into the page (window.__wwg); evaluates to [] (no problems) as a gate step. */
-const WW_HELPERS = `(window.__wwg = { ${[wwHelpers, wwFound, wwCuts, wwMenu, wwRaise, wwStacked, wwSwipe, wwHidden, wwMaximise, wwMaximiseAt, wwMergedBar, wwBarHit].map((f) => `${f.name}: ${f}`).join(", ")} }, [])`;
+const WW_HELPERS = `(window.__wwg = { ${[wwHelpers, wwFound, wwCuts, wwMenu, wwRaise, wwStacked, wwSwipe, wwHidden, wwMaximise, wwMaximiseAt, wwBarBelow].map((f) => `${f.name}: ${f}`).join(", ")} }, [])`;
 
 /** In the page, loaded afresh after desktopsCheck: the stored windows go back on their pages (page 2's hidden). */
 async function desktopsReloaded() {
