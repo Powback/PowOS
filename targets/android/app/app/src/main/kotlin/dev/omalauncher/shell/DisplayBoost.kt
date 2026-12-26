@@ -5,15 +5,15 @@ import android.os.Handler
 import android.os.HandlerThread
 import android.os.Process
 import android.os.SystemClock
-import android.system.Os
 import android.util.Log
 import java.io.File
-import java.io.FileOutputStream
+import java.io.OutputStream
+import kotlin.concurrent.thread
 
 /**
  * Rooted PowOS: while a web window is dragged (resized or moved), SurfaceFlinger's threads stay on the big cores and the
  * GPU keeps a floor under its clock, so each display frame is composited in time (assets/display-boost.sh has the
- * numbers and what it sets). A root holder started once with the app waits on a pipe; a drag is one line written to it,
+ * numbers and what it sets). A root holder started once with the app reads its stdin; a drag is one line written to it,
  * not a root command: the app's one root shell may be busy for longer than the drag lasts.
  */
 object DisplayBoost {
@@ -41,7 +41,7 @@ object DisplayBoost {
 
     private val lease = Lease()
     private var handler: Handler? = null
-    private var pipe: FileOutputStream? = null
+    private var pipe: OutputStream? = null
 
     /** Starts the holder (once; rooted PowOS only). */
     @Synchronized
@@ -55,17 +55,13 @@ object DisplayBoost {
 
     private fun open(app: Context) {
         val script = File(app.filesDir, "display-boost.sh")
-        val fifo = File(app.filesDir, "display-boost.pipe")
         script.writeBytes(app.assets.open("display-boost.sh").use { it.readBytes() })
-        // A new pipe each start: an older app process's holder keeps the old one, reads its end and puts its values back.
-        fifo.delete()
-        Os.mkfifo(fifo.path, 384) // 0600
         val state = File(app.filesDir, "display-boost.state")
-        val r = andro.marchy.RootShell.run("setsid sh '${script.path}' '${fifo.path}' '${state.path}' </dev/null >/dev/null 2>&1 &", null, 10_000)
-        check(r.code == 0) { "holder not started: ${r.code} ${r.output}" }
-        // Waits for the holder to open its end.
-        pipe = FileOutputStream(fifo)
-        Log.i(TAG, "holder ready")
+        // Its stdin, not a named pipe: the app isn't given one (12-26: the pipe was never there, so no drag was boosted).
+        // The app gone, the holder reads the end and puts its values back.
+        val p = ProcessBuilder("su", "-c", "exec sh '${script.path}' '${state.path}'").redirectErrorStream(true).start()
+        pipe = p.outputStream
+        thread(name = "$TAG-log", isDaemon = true) { p.inputStream.bufferedReader().forEachLine { Log.i(TAG, it) } }
     }
 
     /** Every page frame, main thread: whether a window is being dragged. */
@@ -74,7 +70,10 @@ object DisplayBoost {
         val line = lease.step(drag, SystemClock.uptimeMillis()) ?: return
         h.post {
             val p = pipe ?: return@post
-            runCatching { p.write("$line\n".toByteArray()) }.onFailure {
+            runCatching {
+                p.write("$line\n".toByteArray())
+                p.flush()
+            }.onFailure {
                 Log.w(TAG, "holder gone: $it")
                 pipe = null
             }

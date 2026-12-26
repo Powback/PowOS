@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# display-boost.sh <pipe> <state> - the root holder of the display boost while a window is dragged (shell/DisplayBoost.kt).
+# display-boost.sh <state> - the root holder of the display boost while a window is dragged (shell/DisplayBoost.kt).
 #
 # HACK: during a window drag every display frame is composited by SurfaceFlinger on the GPU (glass, rounded corners) and
 # must be done ~10 ms after SurfaceFlinger wakes. Two things the vendor leaves low made it late, and a late one is a
@@ -12,9 +12,9 @@
 # Both only while a drag lasts, back as they were after. Real fix: SurfaceFlinger telling the scheduler and the GPU
 # governor its deadline (AOSP's power hint sessions, off in this vendor's build), or a vendor scene PowOS may ask for.
 #
-# The app writes a line to <pipe>: "1" a drag is on (again every second), "0" it is over. No line for LEASE_S while on,
+# The app writes a line to its stdin: "1" a drag is on (again every second), "0" it is over. No line for LEASE_S while on,
 # or the app gone (end of file): put back. Shell builtins only, so a drag costs no forks.
-PIPE=$1 STATE=$2
+STATE=$1
 SET=${DISPLAY_BOOST_CPUSET:-/dev/cpuset/sf}/cpus
 GPU=${DISPLAY_BOOST_GPU:-/sys/class/kgsl/kgsl-3d0/devfreq}
 CPU=${DISPLAY_BOOST_CPU:-/sys/devices/system/cpu}
@@ -62,10 +62,13 @@ if read -r a b c 2>/dev/null < "$STATE"; then
   back
 fi
 trap 'back; exit 0' TERM INT HUP
-exec 3< "$PIPE" || exit 1
+exec 3<&0
+echo "holder ready (cores ${big:-none}, GPU floor ${floor:-none})"
 while read -r m <&3; do
+  [ "$m" = 1 ] && said=
   while [ "$m" = 1 ]; do
     boost
+    [ -z "$said" ] && said=1 && echo "boost: cores $cpus -> ${set_is:-as they were}, GPU floor ${floor:-none}"
     # shellcheck disable=SC3045  # Android's sh is mksh: it has read -t
     read -t $LEASE_S -r m <&3 || m=
   done

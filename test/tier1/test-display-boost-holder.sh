@@ -17,11 +17,13 @@ rest() { echo 0-7 > $T/sf/cpus; echo 124800000 > $T/gpu/min_freq; echo ${1:-6800
 now() { echo "$(cat $T/sf/cpus) $(cat $T/gpu/min_freq)"; }
 is() { [ "$(now)" = "$1" ]; }
 export DISPLAY_BOOST_CPUSET=$T/sf DISPLAY_BOOST_GPU=$T/gpu DISPLAY_BOOST_CPU=$T/cpu DISPLAY_BOOST_LEASE_S=1
-start() { ${DISPLAY_BOOST_SH:-bash} "$DB" $T/pipe $T/state & h=$!; exec 4> $T/pipe; }
+start() { ${DISPLAY_BOOST_SH:-bash} "$DB" $T/state < $T/pipe > $T/said & h=$!; exec 4> $T/pipe; }
 ON="3,4,5,6,7 401000000" OFF="0-7 124800000"
 
 rest; start
 echo 1 >&4; waitfor 5 is "$ON"; ok "a drag boosts" "$(now)" "$ON"
+waitfor 2 grep -q boost: $T/said; ok "it says so" "$(cat $T/said)" "holder ready (cores 3,4,5,6,7, GPU floor 401000000)
+boost: cores 0-7 -> 3,4,5,6,7, GPU floor 401000000"
 echo 0 >&4; waitfor 5 is "$OFF"; ok "its end puts back" "$(now)" "$OFF"
 echo 1 >&4; waitfor 5 is "$ON"; waitfor 6 is "$OFF"; ok "a silent app: the lease puts back" "$(now)" "$OFF"
 for _ in 1 2 3 4 5; do echo 1 >&4; sleep 0.4; done; ok "said again, it holds past the lease" "$(now)" "$ON"
