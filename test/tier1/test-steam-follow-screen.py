@@ -122,7 +122,7 @@ class WideDesktop(unittest.TestCase):
         r = self.reg.read_bytes()
         self.assertIn(b'\n[Software\\\\Wine\\\\Explorer] ', r)
         self.assertIn(b'\n"Desktop"="PowOS"\n', r)
-        self.assertIn(b'\n"PowOS"="1920x1080"\n', r)
+        self.assertIn(b'\n"PowOS"="1920x1080"\n"Default"="1920x1080"\n', r)
         self.assertIn(b'"a"=dword:00000001', r)
         o = self.opts.read_bytes()
         self.assertIn(b'<mode value="2"/>\n\t\t</display>', o)

@@ -335,8 +335,11 @@ def wide_desktop(reg, size):
     new = b"\n".join(out).rstrip(b"\n") + b"\n"
     if size:
         t = int(time.time())
-        new += b'\n%s %d\n%s\n\n%s %d\n"%s"="%s"\n' % (EXPLORER, t, ours, DESKTOPS, t, DESKTOP_NAME, size.encode())
-        if ours in s and b'"%s"="%s"' % (DESKTOP_NAME, size.encode()) in s:
+        # "Default" too: the only one Wine reads the desktop's own mode from (win32u get_default_desktop_size). Without
+        # it that mode is the phone's, and the borderless game put the desktop back to the upright size.
+        sizes = b'"%s"="%s"\n"Default"="%s"\n' % (DESKTOP_NAME, size.encode(), size.encode())
+        new += b'\n%s %d\n%s\n\n%s %d\n%s' % (EXPLORER, t, ours, DESKTOPS, t, sizes)
+        if ours in s and all(l in s.split(b"\n") for l in sizes.split(b"\n")):
             return "already %s" % size
     elif ours not in s:
         return "none"
