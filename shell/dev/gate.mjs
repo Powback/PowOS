@@ -12625,7 +12625,7 @@ async function webWindowPipLeave() {
  */
 async function tbSteps(page) {
   const fails = [];
-  for (const step of [tbSetup, tbAuto, tbReveal, tbHold, tbBack, tbFull]) fails.push(...(await page.evaluate(step)));
+  for (const step of [tbSetup, tbAuto, tbReveal, tbQuick, tbHold, tbBack, tbFull]) fails.push(...(await page.evaluate(step)));
   return fails;
 }
 
@@ -12653,17 +12653,18 @@ async function tbSetup() {
   const slidIn = (p) => !!p && p.bar.top >= p.f.top - 1 && p.bar.bottom > p.f.top + 20 && near(p.body.top, p.f.top);
   const word = (id) => W.entry(W.webWins.value.find((w) => w.id === id))?.split(" ")[17];
   const fire = (el, type, at, id) => el.dispatchEvent(new PointerEvent(type, { pointerId: id, pointerType: "touch", isPrimary: true, clientX: at.x, clientY: at.y, bubbles: true, cancelable: true }));
-  const pull = async (id, from, by) => {
+  const pull = async (id, from, by, moves = 4) => {
     const body = document.querySelector(`.webwindow[data-wwid="${id}"] > .webwindow-body`);
     const r = body.getBoundingClientRect();
     const x = r.left + r.width / 2;
     fire(body, "pointerdown", { x, y: r.top + from }, 31);
-    for (let i = 1; i <= 4; i++) (fire(body, "pointermove", { x, y: r.top + from + (by * i) / 4 }, 31), await window.__gw.frames(1));
+    for (let i = 1; i <= moves; i++) (fire(body, "pointermove", { x, y: r.top + from + (by * i) / moves }, 31), await window.__gw.frames(1));
     fire(body, "pointerup", { x, y: r.top + from + by }, 31);
   };
   const was = { page: S.page.value, ms: R.BAR_REVEAL.ms, after: R.BAR_REVEAL.afterApp, ww: powos.webwindows };
   const back = [];
-  powos.webwindows = { ...(powos.webwindows ?? {}), input: async () => true, toWindow: async (id) => (back.push(id), true), close: async () => true };
+  const sent = [];
+  powos.webwindows = { ...(powos.webwindows ?? {}), input: async (_, action) => (sent.push(action), true), toWindow: async (id) => (back.push(id), true), close: async () => true };
   Object.assign(R.BAR_REVEAL, { ms: 700, afterApp: 100 });
   S.page.value = 0;
   const done = () => {
@@ -12672,7 +12673,7 @@ async function tbSetup() {
     Object.assign(R.BAR_REVEAL, { ms: was.ms, afterApp: was.after });
     S.page.value = was.page;
   };
-  window.__tb = { S, W, until, parts, laidOut, hidden, slidIn, word, fire, pull, back, done, P: S.pages.value[0] };
+  window.__tb = { S, W, until, parts, laidOut, hidden, slidIn, word, fire, pull, back, sent, done, P: S.pages.value[0] };
   return [];
 }
 
@@ -12714,6 +12715,18 @@ async function tbReveal() {
   if (Math.abs(before.top - after.top) + Math.abs(before.height - after.height) > 1) fails.push("TB1: the slid-in bar relaid the app out (it must overlay it)");
   if (!(await until(() => hidden(parts(981)), 2500))) fails.push("TB1: the slid-in bar never auto-hid again");
   if (word(981) !== "2") fails.push("TB1: hidden header did not reclaim the first edge pull");
+  return fails;
+}
+
+/** TB1 (12-26): a quick pull with no move before its UP slides the bar in too, and the app never gets it as a tap. */
+async function tbQuick() {
+  const { until, parts, hidden, slidIn, pull, sent } = window.__tb;
+  const fails = [];
+  sent.length = 0;
+  await pull(981, 4, 200, 0);
+  if (!(await until(() => slidIn(parts(981)), 1000))) fails.push("TB1: a quick pull with no move before its UP didn't slide the bar in");
+  if (sent.join(" ") !== "down cancel") fails.push(`TB1: the app got "${sent.join(" ")}" for the pull, not "down cancel"`);
+  if (!(await until(() => hidden(parts(981)), 2500))) fails.push("TB1: after a quick pull the bar never auto-hid again");
   return fails;
 }
 

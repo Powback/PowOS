@@ -79,12 +79,17 @@ export function edgeDown(id: number, e: { pointerId: number; clientY: number }, 
   else appPressed(id);
 }
 
-/** The press moved to [y]: pulled down past [REVEAL_PULL], its window's bar slides in (the app still gets the touch). */
-export function edgeMove(pointerId: number, y: number) {
+/**
+ * The press moved to [y]: pulled down past [REVEAL_PULL], its window's bar slides in. True then: the pull is the bar's,
+ * so the app's touch is cancelled - given its UP too, it took the pull for a tap (12-26: a full-screen app left full
+ * screen, a video would pause).
+ */
+export function edgeMove(pointerId: number, y: number): boolean {
   const p = pulls.get(pointerId);
-  if (!p || y - p.y <= REVEAL_PULL) return;
+  if (!p || y - p.y <= REVEAL_PULL) return false;
   pulls.delete(pointerId);
   revealBar(p.id);
+  return true;
 }
 
 export function edgeEnd(pointerId: number) {

@@ -4523,6 +4523,22 @@ function WindowShadow({ win, z, focused }: { win: WebWin; z: number; focused: bo
 /** How far past the frame its shadow's element reaches (its blur and offset fit in it). */
 const SHADOW_PAD = 64;
 
+type TouchAction = "down" | "move" | "up" | "cancel";
+
+/** A finger on [win]'s body [el], to its app in the app's own pixels. */
+function sendTouch(win: WebWin, el: HTMLDivElement | null, e: PointerEvent, touch: { action: TouchAction; finger: number }) {
+  e.stopPropagation();
+  const r = el?.getBoundingClientRect();
+  // The body's on-screen scale as measured (its own scale times every ancestor's: the page's zoom, a swipe), the same
+  // as entry()'s: dividing by win.scale alone put presses in the wrong place at a page zoom (x0.53).
+  const s = el && el.offsetWidth ? r!.width / el.offsetWidth : (win.scale ?? 1);
+  // TT1: the touch's own time (epoch ms) - the host injects it with that eventTime, so a quick tap stays a tap.
+  // Read back from now, not from performance.timeOrigin: performance.now() stands still while the phone sleeps, so that
+  // sum fell behind by all the sleep since the page loaded, and past 5 s the host drops it (TouchTime.MAX_AGE_MS).
+  const t = Date.now() - (performance.now() - e.timeStamp);
+  if (r && win.id >= 0) void powos.webwindows?.input(win.id, touch.action, { x: (e.clientX - r.left) / s, y: (e.clientY - r.top) / s, finger: touch.finger, t });
+}
+
 /**
  * The app's place. Live, it paints NOTHING: the page is transparent over it and the app's layer (under home's buffer)
  * shows there. Until its first frame it is a solid placeholder (the app's icon and a quiet progress line on the theme's
@@ -4532,22 +4548,10 @@ const SHADOW_PAD = 64;
 function Body({ win, body }: { win: WebWin; body: { current: HTMLDivElement | null } }) {
   // PZ1: its fingers down now (pointer id -> finger 0, 1, ...: the lowest free), each sent to the app as that finger.
   const pressed = useRef(new Map<number, number>());
-  const toApp = (e: PointerEvent, action: "down" | "move" | "up" | "cancel", finger = 0) => {
-    e.stopPropagation();
-    const el = body.current;
-    const r = el?.getBoundingClientRect();
-    // The body's on-screen scale as measured (its own scale times every ancestor's: the page's zoom, a swipe), the same
-    // as entry()'s: dividing by win.scale alone put presses in the wrong place at a page zoom (x0.53).
-    const s = el && el.offsetWidth ? r!.width / el.offsetWidth : (win.scale ?? 1);
-    // TT1: the touch's own time (epoch ms) - the host injects it with that eventTime, so a quick tap stays a tap.
-    // Read back from now, not from performance.timeOrigin: performance.now() stands still while the phone sleeps, so that
-    // sum fell behind by all the sleep since the page loaded, and past 5 s the host drops it (TouchTime.MAX_AGE_MS).
-    const t = Date.now() - (performance.now() - e.timeStamp);
-    if (r && win.id >= 0) void powos.webwindows?.input(win.id, action, { x: (e.clientX - r.left) / s, y: (e.clientY - r.top) / s, finger, t });
-  };
+  const toApp = (e: PointerEvent, action: TouchAction, finger = 0) => sendTouch(win, body.current, e, { action, finger });
   const down = (e: PointerEvent) => {
     const p = pressed.current;
-    // TB1: a press at an auto-hidden bar's edge may be a pull that slides it in (the app gets the touch too, as Android's).
+    // TB1: a press at an auto-hidden bar's edge may be a pull that slides it in (the app has the touch until then: [edgeMove]).
     if (barAutoHidden(win) && body.current) edgeDown(win.id, e, body.current.getBoundingClientRect().top, rootTokens().inset);
     // A new touch: fingers whose up this body never saw end first (the app's gesture never keeps a stale finger).
     if (e.isPrimary && p.size) (p.clear(), toApp(e, "cancel"));
@@ -4572,7 +4576,15 @@ function Body({ win, body }: { win: WebWin; body: { current: HTMLDivElement | nu
   // T2b: a modal dialog of this window is up - the press raises it (optimistic), the app gets none of it.
   const press = (e: PointerEvent) => (pressToModal(win.id) ? e.stopPropagation() : down(e));
   bodyFinger.set(win.id, press);
+  // TB1: the pull that slides the bar in is taken from the app. Asked at the UP too: a quick swipe on a busy page can
+  // have no move between its DOWN and UP.
+  const pulled = (e: PointerEvent) => {
+    if (!edgeMove(e.pointerId, e.clientY)) return false;
+    if (pressed.current.size) (pressed.current.clear(), toApp(e, "cancel"));
+    return true;
+  };
   const end = (e: PointerEvent, action: "up" | "cancel") => {
+    if (action === "up" && pulled(e)) return;
     edgeEnd(e.pointerId);
     const n = pressed.current.get(e.pointerId);
     if (n === undefined) return;
@@ -4590,7 +4602,7 @@ function Body({ win, body }: { win: WebWin; body: { current: HTMLDivElement | nu
       style={{ flex: 1, touchAction: "none", ...previewOf(win.id) }}
       onPointerDown={press}
       onPointerMove={(e) => {
-        edgeMove(e.pointerId, e.clientY);
+        if (pulled(e)) return;
         const n = pressed.current.get(e.pointerId);
         if (n !== undefined && !(n === 0 && appDragMove(win.id, e))) toApp(e, "move", n);
       }}
