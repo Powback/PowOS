@@ -298,6 +298,89 @@ def _follow_screen():
         follow_screen(os.path.join(data, "pfx", "user.reg"))
 
 
+# A game that keeps the size it started at for good and can't draw an upright picture: Teardown 1167630 started on the
+# folded phone made a 1064x2366 window and drew its 16:9 menu in the middle of it - a stamp on the unfolded screen
+# (12-26). Its own Windows desktop of a wide size (Wine's virtual desktop, HKCU\Software\Wine\Explorer) makes every
+# launch the same wide picture, which KWin scales to the screen (kwin 0085). Inside it the game's own "windowed" mode
+# would show a title bar on the desktop's blue, so its options file says borderless (<mode value="2"/>, the mode its own
+# menu lists with the desktop's one size). `powos game <appid> window own`: neither, and a desktop set here is taken out.
+WIDE_DESKTOP = {"1167630": ("1920x1080", "drive_c/users/steamuser/AppData/Local/Teardown/options.xml")}
+EXPLORER = b"[Software\\\\Wine\\\\Explorer]"
+DESKTOPS = b"[Software\\\\Wine\\\\Explorer\\\\Desktops]"
+DESKTOP_NAME = b"PowOS"
+
+
+def _write(path, out):
+    tmp = path + ".powos-tmp"
+    with open(tmp, "wb") as f:
+        f.write(out)
+        f.flush()
+        os.fsync(f.fileno())
+    os.chmod(tmp, os.stat(path).st_mode & 0o7777)
+    os.replace(tmp, path)
+
+
+def wide_desktop(reg, size):
+    """user.reg [reg] with the game's desktop at [size] ("WxH"; None: ours taken out). Returns what it did."""
+    with open(reg, "rb") as f:
+        s = f.read()
+    out, sec, ours = [], b"", b'"Desktop"="%s"' % DESKTOP_NAME
+    if b"\n" + EXPLORER in s and ours not in s:
+        return "kept: the prefix has a desktop setting of its own"
+    for line in s.split(b"\n"):
+        if line.startswith(b"["):
+            sec = line.split(b"]")[0] + b"]"
+        if sec not in (EXPLORER, DESKTOPS):
+            out.append(line)
+    new = b"\n".join(out).rstrip(b"\n") + b"\n"
+    if size:
+        t = int(time.time())
+        new += b'\n%s %d\n%s\n\n%s %d\n"%s"="%s"\n' % (EXPLORER, t, ours, DESKTOPS, t, DESKTOP_NAME, size.encode())
+        if ours in s and b'"%s"="%s"' % (DESKTOP_NAME, size.encode()) in s:
+            return "already %s" % size
+    elif ours not in s:
+        return "none"
+    _write(reg, new)
+    return "set %s" % size if size else "taken out"
+
+
+def borderless_option(path):
+    """Teardown's options.xml: display mode 1 (windowed) -> 2 (borderless); any other choice is left alone."""
+    try:
+        with open(path, "rb") as f:
+            s = f.read()
+    except OSError:
+        return "no options file yet"
+    a = s.find(b"<display>")
+    b = s.find(b"</display>", a)
+    if a < 0 or b < 0 or b'<mode value="1"/>' not in s[a:b]:
+        return "kept"
+    _write(path, s[:a] + s[a:b].replace(b'<mode value="1"/>', b'<mode value="2"/>') + s[b:])
+    return "borderless"
+
+
+def _window_setting(app):
+    p = os.environ.get("POWOS_STEAM_COMPAT_STATE") or os.path.join(
+        os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share"), "powos/steam-compat.json")
+    try:
+        with open(p) as f:
+            return json.load(f).get("apps", {}).get(app, {}).get("window", "")
+    except (OSError, ValueError, AttributeError):
+        return ""
+
+
+def _wide_desktop():
+    app = os.environ.get("SteamAppId") or os.environ.get("SteamGameId") or ""
+    data = os.environ.get("STEAM_COMPAT_DATA_PATH", "")
+    if app not in WIDE_DESKTOP or not os.path.isfile(os.path.join(data, "pfx", "user.reg")):
+        return
+    size, options = WIDE_DESKTOP[app]
+    own = _window_setting(app) == "own"
+    did = wide_desktop(os.path.join(data, "pfx", "user.reg"), None if own else size)
+    opt = "left" if own else borderless_option(os.path.join(data, "pfx", options))
+    sys.stderr.write("PowOS user_settings: %s's own desktop: %s; its window mode: %s\n" % (app, did, opt))
+
+
 if __name__ == "user_settings":  # Proton's own import (sitecustomize.py loads it under another name, for its functions)
     try:
         _iscript()
@@ -305,5 +388,9 @@ if __name__ == "user_settings":  # Proton's own import (sitecustomize.py loads i
         sys.stderr.write("PowOS user_settings: %s\n" % e)
     try:
         _follow_screen()
+    except Exception as e:
+        sys.stderr.write("PowOS user_settings: %s\n" % e)
+    try:
+        _wide_desktop()
     except Exception as e:
         sys.stderr.write("PowOS user_settings: %s\n" % e)

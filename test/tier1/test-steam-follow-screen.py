@@ -92,5 +92,58 @@ class FollowScreen(unittest.TestCase):
         self.assertIn(b'"EmulateModeset"="N"', (data / "pfx/user.reg").read_bytes())
 
 
+OPTS = b'<registry>\n\t<options>\n\t\t<display>\n\t\t\t<index value="0"/>\n\t\t\t<mode value="1"/>\n\t\t</display>\n\t\t<gfx><mode value="1"/></gfx>\n'
+
+
+class WideDesktop(unittest.TestCase):
+    """Teardown 1167630: a wide Wine desktop of its own and the game borderless in it, through Proton's own import."""
+
+    def setUp(self):
+        self.t = Path(tempfile.mkdtemp())
+        self.data = self.t / "compatdata/1167630"
+        self.reg = self.data / "pfx/user.reg"
+        self.opts = self.data / "pfx" / us.WIDE_DESKTOP["1167630"][1]
+        self.opts.parent.mkdir(parents=True)
+        self.reg.write_bytes(HEAD + b"\n" + X11 + TAIL)
+        self.opts.write_bytes(OPTS)
+
+    def launch(self, app="1167630", window=None):
+        state = self.t / "steam-compat.json"
+        state.write_text('{"apps": {"%s": {"window": "%s"}}}' % (app, window) if window else "{}")
+        code = ("import importlib.util,sys; s=importlib.util.spec_from_file_location('user_settings', sys.argv[1]);"
+                "m=importlib.util.module_from_spec(s); s.loader.exec_module(m)")
+        env = dict(os.environ, STEAM_COMPAT_DATA_PATH=str(self.data), HOME=str(self.t), SteamAppId=app,
+                   POWOS_STEAM_COMPAT_STATE=str(state))
+        subprocess.run([sys.executable, "-c", code, str(PKG / "user_settings.py"), "waitforexitandrun"], env=env,
+                       check=True, capture_output=True)
+
+    def test_set_once_and_borderless(self):
+        self.launch()
+        r = self.reg.read_bytes()
+        self.assertIn(b'\n[Software\\\\Wine\\\\Explorer] ', r)
+        self.assertIn(b'\n"Desktop"="PowOS"\n', r)
+        self.assertIn(b'\n"PowOS"="1920x1080"\n', r)
+        self.assertIn(b'"a"=dword:00000001', r)
+        o = self.opts.read_bytes()
+        self.assertIn(b'<mode value="2"/>\n\t\t</display>', o)
+        self.assertIn(b'<gfx><mode value="1"/></gfx>', o)  # only the display's
+        self.launch()
+        self.assertEqual(self.reg.read_bytes(), r)
+
+    def test_own_takes_it_out(self):
+        self.launch()
+        self.launch(window="own")
+        self.assertNotIn(b"Explorer", self.reg.read_bytes())
+        self.assertIn(b'"a"=dword:00000001', self.reg.read_bytes())
+
+    def test_users_desktop_and_other_games_left_alone(self):
+        self.launch(app="346010")
+        self.assertNotIn(b"Explorer", self.reg.read_bytes())
+        mine = b'\n[Software\\\\Wine\\\\Explorer] 1\n"Desktop"="Mine"\n'
+        self.reg.write_bytes(HEAD + X11 + mine)
+        self.launch()
+        self.assertTrue(self.reg.read_bytes().endswith(mine))
+
+
 if __name__ == "__main__":
     unittest.main()
