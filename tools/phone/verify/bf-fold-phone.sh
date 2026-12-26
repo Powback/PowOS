@@ -34,13 +34,20 @@ candidates() {
     xdotool search --class "^steam_app_$APP\$" 2>/dev/null | awk '{printf "0x%x\n", $1}'; } | sort -u | while read -r w; do
     xwininfo -id "$w" 2>/dev/null | awk -v w="$w" '/Width:/{x=$2} /Height:/{y=$2} /Map State:/{m=$3} END{if (x) printf "%d %s %dx%d %s\n", x*y, w, x, y, m}'; done | sort -rn; }
 gamewin() { local c; c=$(candidates); { awk '$4 == "IsViewable" {print $2; exit}' <<<"$c"; awk 'NF {print $2; exit}' <<<"$c"; } | head -1; }
+# holds <a> <w>: window <a> is <w> or one it sits in (Wine's own desktop holds the game: KWin's active window is the desktop).
+holds() {
+  local a=$1 w=$2 n
+  for n in 1 2 3 4; do
+    [ $((a)) = $((w)) ] && return 0
+    w=$(xwininfo -id "$w" -children 2>/dev/null | awk '/Parent window id:/ {print $4}'); [ -n "$w" ] || return 1
+  done; return 1; }
 case ${1:-state} in
 state)
   w=$(gamewin); g=-
   [ -n "$w" ] && g=$(xwininfo -id "$w" 2>/dev/null | awk '/-geometry/{print $2}')
   s=$(sed -n 's/^0:://p' "/proc/$(cat ~/.steam/steam.pid 2>/dev/null)/cgroup" 2>/dev/null); case $s in */powos/sleep/*) f=yes ;; *) f=no ;; esac
   r=$(xwininfo -root 2>/dev/null | awk '/Width:/{w=$2} /Height:/{h=$2} END{print w "x" h}')
-  a=$(xprop -root _NET_ACTIVE_WINDOW 2>/dev/null | awk '{print $NF}'); fa=no; [ -n "$w" ] && [ -n "$a" ] && [ $((a)) = $((w)) ] 2>/dev/null && fa=yes
+  a=$(xprop -root _NET_ACTIVE_WINDOW 2>/dev/null | awk '{print $NF}'); fa=no; [ -n "$w" ] && [ -n "$a" ] && holds "$a" "$w" && fa=yes
   echo "reaper=$(reaper | grep . || echo -) win=${w:--} geom=$g frozen=$f focused=$fa root=$r wins=$(candidates | awk '{printf "%s%s:%s:%s", (NR > 1 ? "," : ""), $2, $3, substr($4, 1, 6)}')" ;;
 start)
   powos sleep never --remove steam >/dev/null 2>&1  # the real setup: Steam sleepable (games: "pause")
