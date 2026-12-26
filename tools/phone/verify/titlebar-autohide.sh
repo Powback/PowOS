@@ -158,11 +158,19 @@ require_page load
 FRAME=$(model); say "window before full screen: $FRAME"
 [ "$MODE" = floating ] && [ "${FRAME%% *}" != 0 ] && bad "control: the window isn't floating ($FRAME)"
 until_ 8 laid || bad "control: $MODE, not immersive - its bar isn't laid out (bar '$(part .webwindow-title)', body '$(part .webwindow-body)')"
+# The user, 12-26: full size "didnt go over the titlebar" - a maximised window starts at the status bar's bottom, and its
+# app's own full screen (a video) has the whole screen: "<frame top> <status bar bottom>" in CSS px; pictures of all three.
+tops() { wwel "$WID" "e=>[e.getBoundingClientRect().top,parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--inset-top'))||0].map(Math.round).join(' ')"; }
+below() { local t; t=$(tops); [ -n "$t" ] && [ "${t#* }" -gt 0 ] && [ "${t% *}" = "${t#* }" ]; }
+if [ "$MODE" = maximised ]; then until_ 4 below || bad "full size: the window starts at $(tops) (window top, status bar bottom): over the status bar"
+  say "full size: window top, status bar bottom = $(tops)"; "$T/shot.sh" "$OUT/full-size.png" >/dev/null 2>&1; fi
 mark_native || { bad "precondition native timestamp: invalid/failed device date (see native-errors.log); no native verdict"; wwc_end; }
 c=$(wwbody "$WID"); set -- $c; cx=$(( ($1 + $3) / 2 )) cy=$(( ($2 + $4) / 2 ))
 sh_ "input tap $cx $cy"; say "tapped the page at $cx $cy (full screen)"
 require_page enter
 until_ 4 hid || bad "hide: 2 s after the app went full screen its bar isn't auto-hidden (bar '$(part .webwindow-title)', body '$(part .webwindow-body)')"
+[ "$(tops | cut -d' ' -f1)" = 0 ] || bad "hide: the app's full screen starts at $(tops), not the screen's top"
+"$T/shot.sh" "$OUT/app-full-screen.png" >/dev/null 2>&1
 logged "hides its status bar (immersive)" || bad "hide: the host never logged the app's immersive request"
 logged "TB1: status bar hidden" || bad "hide: the host never hid the status bar"
 if [ "$MODE" = floating ]; then
@@ -184,6 +192,8 @@ tap_diagnostics after-exit
 require_page exit
 until_ 4 laid || bad "leave: 2 s after the app left full screen its bar isn't back (bar '$(part .webwindow-title)')"
 until_ 4 'logged "TB1: status bar back"' || bad "leave: the host never showed the status bar again"
+[ "$MODE" != maximised ] || until_ 4 below || bad "leave: the window is at $(tops) after its app's full screen, not below the status bar"
+"$T/shot.sh" "$OUT/after.png" >/dev/null 2>&1
 if [ "$MODE" = floating ]; then
   m=$(model); say "window after full screen: $m"
   [ "$m" = "$FRAME" ] || bad "FS1 leave: the window isn't back at its floating frame ('$FRAME' -> '$m')"
