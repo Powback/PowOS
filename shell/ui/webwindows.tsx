@@ -2806,13 +2806,24 @@ interface Ancestor {
 /** RS5: one [geometry]'s ancestors, read once for all its windows (they share the page, the track, home ...). */
 let ancestorsSeen: Map<HTMLElement, Ancestor> | null = null;
 
+/**
+ * A page's clip, upward to the screen's top as its CSS clip-path: the window of an app that hides the status bar starts
+ * there ([maxArea]); cut at the page's own top, a full-screen video kept a black strip where the bar was (12-26).
+ */
+function pageClip(page: HTMLElement): DOMRect {
+  const r = page.getBoundingClientRect();
+  const top = Math.min(0, r.top);
+  return new DOMRect(r.left, top, r.width, r.bottom - top);
+}
+
 function readAncestor(a: HTMLElement): Ancestor {
   const cs = getComputedStyle(a);
   // Its own page's area always clips it (PS2), whatever the page's overflow.
   const page = a.classList.contains("page");
   const x = page || cs.overflowX !== "visible";
   const y = page || cs.overflowY !== "visible";
-  return { box: x || y ? a.getBoundingClientRect() : null, x, y, alpha: cs.visibility === "hidden" || cs.display === "none" ? 0 : parseFloat(cs.opacity) || 0 };
+  const box = page ? pageClip(a) : x || y ? a.getBoundingClientRect() : null;
+  return { box, x, y, alpha: cs.visibility === "hidden" || cs.display === "none" ? 0 : parseFloat(cs.opacity) || 0 };
 }
 
 /** One ancestor's share of [shown]: its opacity (0: hidden), and its clip into [clip]. */

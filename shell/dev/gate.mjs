@@ -16163,17 +16163,24 @@ async function wwMaximiseAt(ww, W) {
   const m = W.webWins.value.find((w) => w.id === 903);
   ww.expect(!!m?.restore && Math.abs(m.w - (a.right - a.left)) <= 1 && Math.abs(m.h - (a.bottom - a.top)) <= 1, `full screen: ${JSON.stringify(m)} doesn't fill the work area ${JSON.stringify(a)}`);
   await window.__wwg.wwBarBelow(ww, 903);
+  await window.__wwg.wwVideoFull(ww, W);
+  W.toggleMaximise(903);
+  const r = W.webWins.value.find((w) => w.id === 903);
+  ww.expect(!r?.restore && r?.w === 360 && r?.h === 300, `restore: ${JSON.stringify(r)} isn't back at 360x300`);
+}
+
+/** Maximised window 903 while its app is full screen, and after. */
+async function wwVideoFull(ww, W) {
   // An app that hides the status bar itself (a video full screen) has the whole screen, and gives the bar back after.
   const topOf = () => Math.round(document.querySelector('.webwindow[data-wwid="903"]').getBoundingClientRect().top);
   W.immersiveChanged(903, true);
   await ww.frame();
   ww.expect(topOf() === 0, `a full-screen video's window starts at ${topOf()}, not the screen's top`);
+  // w.f's clip (words 8-11 after the id): its app's picture isn't cut at the page's top.
+  ww.expect(ww.sentFor(903)?.[9] === 0, `a full-screen video's picture is cut at ${ww.sentFor(903)?.[9]}`);
   W.immersiveChanged(903, false);
   await ww.frame();
   ww.expect(topOf() === 46, `after a full-screen video the window starts at ${topOf()}, not below the status bar (46)`);
-  W.toggleMaximise(903);
-  const r = W.webWins.value.find((w) => w.id === 903);
-  ww.expect(!r?.restore && r?.w === 360 && r?.h === 300, `restore: ${JSON.stringify(r)} isn't back at 360x300`);
 }
 
 /**
@@ -16686,7 +16693,7 @@ function glueSetup(S) {
 const GLUE_HELPERS = `(window.__glue = { setup: ${glueSetup} }, [])`;
 
 /** [webWindowMaskCheck]'s helpers into the page (window.__wwg); evaluates to [] (no problems) as a gate step. */
-const WW_HELPERS = `(window.__wwg = { ${[wwHelpers, wwFound, wwCuts, wwMenu, wwRaise, wwStacked, wwSwipe, wwHidden, wwMaximise, wwMaximiseAt, wwBarBelow].map((f) => `${f.name}: ${f}`).join(", ")} }, [])`;
+const WW_HELPERS = `(window.__wwg = { ${[wwHelpers, wwFound, wwCuts, wwMenu, wwRaise, wwStacked, wwSwipe, wwHidden, wwMaximise, wwMaximiseAt, wwVideoFull, wwBarBelow].map((f) => `${f.name}: ${f}`).join(", ")} }, [])`;
 
 /** In the page, loaded afresh after desktopsCheck: the stored windows go back on their pages (page 2's hidden). */
 async function desktopsReloaded() {

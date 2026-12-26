@@ -168,6 +168,7 @@ mark_native || { bad "precondition native timestamp: invalid/failed device date 
 c=$(wwbody "$WID"); set -- $c; cx=$(( ($1 + $3) / 2 )) cy=$(( ($2 + $4) / 2 ))
 sh_ "input tap $cx $cy"; say "tapped the page at $cx $cy (full screen)"
 require_page enter
+D=${D:-$(wwhost "$WID" display)}   # the test app's branch sets none (tap_diagnostics names it)
 until_ 4 hid || bad "hide: 2 s after the app went full screen its bar isn't auto-hidden (bar '$(part .webwindow-title)', body '$(part .webwindow-body)')"
 [ "$(tops | cut -d' ' -f1)" = 0 ] || bad "hide: the app's full screen starts at $(tops), not the screen's top"
 "$T/shot.sh" "$OUT/app-full-screen.png" >/dev/null 2>&1
