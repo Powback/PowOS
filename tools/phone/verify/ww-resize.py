@@ -105,9 +105,17 @@ def kwin_frames(lines):
     return c, d
 
 
-def kwin_lost(commits, drawn):
-    """More commits than KWin drew (5% + 1 slack: a line's 5 s window straddles the gesture's ends)."""
-    return commits > 0 and commits - drawn > commits // 20 + 1
+DRAWN_MS = 50
+
+
+def kwin_lost(lines):
+    """The KWin frame lines where a window's change stayed undrawn: none drawn, or drawn over DRAWN_MS late (p90).
+
+    Not commits > drawn: KWin counts every damage signal of a window, several fall in one drawn frame, and that frame
+    shows them all (Dolphin 12-26: 114 commits in 57 frames, each drawn within 20 ms, read as half its frames lost)."""
+    return [m.group(0) for m in
+            re.finditer(r"frames: last 5 s (\d+) commits, (\d+) drawn[^\n]*?p90 (\d+) ms", lines)
+            if int(m.group(1)) > 0 and (int(m.group(2)) == 0 or int(m.group(3)) > DRAWN_MS)]
 
 
 def resized(b0, b1, dx, dy):
@@ -654,8 +662,9 @@ def main():
             if max(fi[1], fo[1]) > MISS_MAX:
                 c.fail(f"{app} {g}: {fi[1]} in / {fo[1]} out missed shell vsyncs while the finger moved (at most {MISS_MAX} a way)"
                        + (f" - load: {load}" if load else ""))
-            if app != "calc" and kwin_lost(kc, kd):
-                c.fail(f"{app} {g}: KWin drew {kd} of {kc} commits")
+            lost = kwin_lost(kl) if app != "calc" else []
+            if lost:
+                c.fail(f"{app} {g}: KWin left changes undrawn or drew them over {DRAWN_MS} ms late: {lost[0]}")
             if rec_on and left() < 30:
                 unjudged.append(f"{app} {g}: record pass not run ({int(left())} s left)")
             elif rec_on:

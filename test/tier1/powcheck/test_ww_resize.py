@@ -31,9 +31,11 @@ class WwResizeDecisions(unittest.TestCase):
         kl = ("x window task 3 frames: last 5 s 40 commits, 40 drawn\nx window task 3 resized: 16 commits\n"
               "x window task 3 frames: last 5 s 30 commits, 27 drawn")
         self.assertEqual(self.m.kwin_frames(kl), (70, 67))
-        self.assertFalse(self.m.kwin_lost(70, 67))  # 3 <= 70//20+1
-        self.assertTrue(self.m.kwin_lost(70, 60))
-        self.assertFalse(self.m.kwin_lost(0, 0))
+        line = "window task 26 frames: last 5 s %d commits, %d drawn (3.2 fps); commit -> drawn median 10 ms, p90 %d ms, max 20 ms\n"
+        self.assertFalse(self.m.kwin_lost(line % (114, 57, 19)))  # several changes in one drawn frame: none lost
+        self.assertTrue(self.m.kwin_lost(line % (12, 0, 0)))
+        self.assertTrue(self.m.kwin_lost(line % (12, 11, 298)))
+        self.assertFalse(self.m.kwin_lost(line % (0, 2, 0)))
 
     def test_resized_follows_half_the_finger(self):
         self.assertTrue(self.m.resized([0, 0, 1000, 800], [0, 0, 850, 800], -300, 0))
