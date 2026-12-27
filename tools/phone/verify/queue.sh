@@ -310,12 +310,21 @@ screen_wrong() { local l; l=$(grep -E '^([0-9:]+ )?(INVALID|SKIP|FAIL)' "$1" 2>/
 # checks' own e2e_setup does) and resets it right after the job (vfold_reset). Only inside a window: the phone is idle
 # there, and idle.sh takes an mOverrideState change as the tools' own, not a touch. 11-14: four inner-screen checks
 # waited 17 h for a folded phone. QUEUE_VIRTUAL_FOLD=0: the old hold (the queue never folds anything).
+# $Q/vfold: a forced posture on file, so a runner that died with it (the Mac's panic, 12-27 21:45: the folded phone stayed
+# "unfolded" for 25 min) is undone by the next one (undo_dead).
 VFOLD=0
 vfold() { local w=$1 s; [ "${QUEUE_VIRTUAL_FOLD:-1}" = 1 ] || return 0; s=$(screen_now); [ -n "$s" ] && [ "$s" != "$w" ] || return 0
   perl -e 'alarm shift; exec @ARGV' 15 "$phone/adb.sh" shell "cmd device_state state $([ "$w" = inner ] && echo 3 || echo 0)" >/dev/null 2>&1 || return 0
-  VFOLD=1; rm -f "$Q/screen.now"; sleep 4; echo "$(date +%T) virtual $w screen for the job (device_state override, reset after it)"; }
+  VFOLD=1; touch "$Q/vfold"; rm -f "$Q/screen.now"; sleep 4; echo "$(date +%T) virtual $w screen for the job (device_state override, reset after it)"; }
 vfold_reset() { [ "$VFOLD" = 1 ] || return 0; VFOLD=0
-  perl -e 'alarm shift; exec @ARGV' 15 "$phone/adb.sh" shell "cmd device_state state reset" >/dev/null 2>&1; rm -f "$Q/screen.now"; }
+  perl -e 'alarm shift; exec @ARGV' 15 "$phone/adb.sh" shell "cmd device_state state reset" >/dev/null 2>&1 && rm -f "$Q/vfold"; rm -f "$Q/screen.now"; }
+# undo_dead: what a runner that died mid-check left on the phone - the forced fold, the brightness and screen timeout -
+# put back, unless someone else holds the verify lock now (their window: they put it back).
+undo_dead() { [ -e "$Q/vfold" ] || [ -s "$WL_WOKE" ] || return 0
+  wl_stale "verify-queue"; [ ! -d "${WL_LOCK:-$HOME/.cache/powos-verify.lock}" ] || return 0
+  echo "$(date +%T) an earlier runner died mid-check: undoing what it left on the phone"
+  [ ! -e "$Q/vfold" ] || { VFOLD=1; vfold_reset; }
+  wl_sleep "$phone"; }
 # screen_held <job name>: (the job's vars sourced) it needs the screen that's off - one line why, returns 0.
 # With virtual fold on, nothing is held for its screen (vfold forces it in the window).
 screen_held() { local w=${screen:-${wscreen:-}} s; [ -n "$w" ] || return 1; [ "${QUEUE_VIRTUAL_FOLD:-1}" = 1 ] && return 1; s=$(screen_now)
@@ -884,7 +893,7 @@ wait)  # queue.sh wait <job-id|prefix> [max_s=1500]: block until that job has a 
 run)
   [ -n "$REPO" ] || { echo "queue.sh run: not in a PowOS checkout"; exit 2; }
   # Nothing queued (launchd starts it at load): gone again at once.
-  ls "$Q"/*.job >/dev/null 2>&1 || exit 0
+  [ -e "$Q/vfold" ] || ls "$Q"/*.job >/dev/null 2>&1 || exit 0
   # ONE runner, ever (launchd's or a hand-started one): the lock dir $Q/runner.lock holds its pid (exec keeps it, so
   # the private copy below already holds it). A dead holder's lock is taken over; a live one's: exit at once.
   L=$Q/runner.lock
@@ -1088,6 +1097,7 @@ EOS
   # A game a job of an earlier runner started and nobody closed (killed mid-job, re-exec, the phone not answering at
   # the job's end): closed now, from the game ledger (game_adopt); the first start fills the ledger from util.log.
   jw_seed; game_adopt "runner start" || :
+  undo_dead
   # The runner stays while anything is queued (a "test now" needs one waiting): a window that didn't come is waited for again.
   while ls "$Q"/*.job >/dev/null 2>&1; do
     verify_tree
