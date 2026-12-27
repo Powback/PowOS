@@ -271,3 +271,11 @@ What `ww-resize.sh` counts: display frames missed while the finger moves, drag i
   prime core (`/sys/kernel/msm_performance/parameters/cpu_max_freq`). The one starved pair of drags (41 and 31 missed)
   was at the lowest cap. It is the vendor's heat policy; PowOS leaves it alone and must fit under it.
 - **The verify pill's clock laid out the top-most window every second, in every measured drag.** It shows whole minutes now.
+
+## 12-27 evening: a finger isn't where the page's hit test says
+
+- **The phone's WebView moves a touch to the nearest element that answers a click**, some 20 px around. An element with
+  pointer handlers only doesn't count. `elementFromPoint` said a window's edge zone, the pointerdown's target was home's
+  bar 7 px below, and the launcher opened. A click listener on the zone (and on the app's body) settles it; tried on the
+  phone with and without, one run each. Neither the page gate nor `elementFromPoint` shows it: log the event's target.
+- **The bench runs in six parts** (`--round R --part K --of 6`); whole, it can't fit its clock.

@@ -508,8 +508,8 @@ set -- $RUN; if [ $# -ge 2 ] && phase switch; then
   if [ -n "$i1" ] && [ -n "$i2" ]; then
     OC0=$(sh_ "date +\"%m-%d %H:%M:%S.000\"")
     # Side by side enough that each one's bar shows beside the other, both over the rest: as cascaded, the upper left one
-    # of two covers the other's bar whole, and the tap went to the wrong window (12-27, "switch dolphin -").
-    ev "$WW.then(([m])=>{for(const [id,x,y] of [[${i1#w},48,72],[${i2#w},248,192]]){const w=m.webWins.value.find(v=>v.id===id);m.placeWindow(id,{x,y,w:w.w,h:w.h});m.raise(id)}return 'ok'})" >/dev/null; sleep 0.6
+    # of two covers the other's bar whole, and the tap went to the wrong window (12-27, "switch dolphin -"). The bar's middle shows: its right half is buttons.
+    ev "$WW.then(([m])=>{for(const [id,x,y] of [[${i1#w},48,72],[${i2#w},338,192]]){const w=m.webWins.value.find(v=>v.id===id);m.placeWindow(id,{x,y,w:w.w,h:w.h});m.raise(id)}return 'ok'})" >/dev/null; sleep 0.6
     for pair in "$i1 $i2 $1" "$i2 $i1 $2"; do set -- $pair; chk switch
       ev "$WW.then(([m])=>(m.raise(${2#w}),'ok'))" >/dev/null; sleep 0.5
       p=$(vispt "$1" .webwindow-title); [ -n "$p" ] || { note "switch: $1's bar not on screen (under the other)"; continue; }

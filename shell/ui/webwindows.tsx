@@ -4415,6 +4415,13 @@ function tapUnder(other: ReturnType<typeof otherUnder>): number | null {
 }
 
 /**
+ * On an element that must get every finger pressed on it. The phone's WebView moves a touch to the nearest element that
+ * answers a click (its touch adjustment, ~20 px around), and one with pointer handlers only is not such an element: a
+ * press on a window's bottom edge, 7 px above home's bar, was the bar's and opened the launcher (12-27).
+ */
+const takesTouch = () => {};
+
+/**
  * A resize grab (RZ2): an invisible zone OUTSIDE the frame - 32 dp along each edge, 48x48 dp off each corner - so it
  * never covers the app or the bar's buttons (the bottom corners also reach CORNER_IN in, under their drawn grips: GR1,
  * and so does the bottom edge of a window that stands on home's bar: GR2, [zoneIn]); a higher window's content is over a lower window's zones (z order: the
@@ -4436,6 +4443,7 @@ function Edge({ id, side, height, inward }: { id: number; side: (typeof EDGES)[n
     <div
       class={`ww-edge ww-edge-${side}`}
       style={{ height, top: inward && `calc(100% - ${inward})` }}
+      onClick={takesTouch}
       onPointerDown={(e) => {
         e.stopPropagation();
         // What it lies over and which sides it grabs are read once, before the press changes anything: read again after
@@ -4722,6 +4730,7 @@ function Body({ win, body }: { win: WebWin; body: { current: HTMLDivElement | nu
       class={`webwindow-body ${win.live ? "live" : "placeholder"}`}
       ref={body}
       style={{ flex: 1, touchAction: "none", ...previewOf(win.id) }}
+      onClick={takesTouch}
       onPointerDown={press}
       onPointerMove={(e) => {
         if (pulled(e)) return;
