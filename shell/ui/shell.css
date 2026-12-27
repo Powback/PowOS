@@ -4393,7 +4393,8 @@ html[data-sideways] .home.dock-right:not(.wide) > .bar { margin-right: var(--sid
 /* The snapped tile size's accent: the shadow's own class (WindowShadow), not a :has() on the frame - toggling that
    repainted `.page-under` and the AI panel at each snap (gate RS6 FAIL, 5x a drag). */
 .ww-shadow.sliced.ww-snapped .ww-s9-in { outline-color: var(--color-accent); }
-.webwindow.ww-resizing :is(.ww-grip, .ww-outline-size) { will-change: transform; }
+/* The front window's grips always, not from the press: made there they were 4 of the new tiles its first frame waits on. */
+.webwindow:is(.ww-resizing, .focused) .ww-grip, .webwindow.ww-resizing .ww-outline-size { will-change: transform; }
 /* TB3 (webwindows.tsx barHold): through a resize drag the bar's surface is its ::before at one fixed width (the widest
    the frame can reach), clipped by the bar's own overflow clip as the bar follows the frame; the bar paints nothing
    itself, its label and controls are layers of their own (the controls follow the frame's edge by offset) - a move

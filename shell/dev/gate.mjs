@@ -10068,7 +10068,8 @@ async function webWindowResizeCheck() {
     pe("pointerdown", 0);
     for (let k = 1; k <= FRAMES; k++) (pe("pointermove", k), await frame());
     pe("pointerup", FRAMES);
-    await frame(), await frame(), await frame();
+    // The end comes END_FRAMES (2) after the finger's last move is shown (webwindows.tsx resizeLetGo), then as before.
+    await frame(), await frame(), await frame(), await frame(), await frame();
     // Each line: "w.f <id> <dpr> <n> <entry>..."; an entry is 24 words, its last four "<resizing> <app w> <app h> <fill>".
     const ours = (t) => [...Array(Math.floor(t.length / 24)).keys()].map((i) => t.slice(i * 24, i * 24 + 24)).find((e) => e[0] === "903");
     const mine = window.__ww.sent.slice(from).map((l) => ours(l.split(" ").slice(4))).filter(Boolean);

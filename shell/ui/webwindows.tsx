@@ -2940,6 +2940,39 @@ function resizeEnd(id: number) {
 }
 let lastResize: { id: number; steps: number; reqs: number } | null = null;
 
+/**
+ * Drags let go whose [resizeEnd] comes [END_FRAMES] page frames later, by window id. It puts the whole shadow, the
+ * bar and the frame's own ring back, ~25 new tiles in one frame: with the finger's last move in that same frame, the
+ * window reached its final place 50-70 ms late (the phone, 12-27: each outward edge drag's last stall). The last move
+ * shows first now, and the rest is made while nothing moves.
+ */
+const ending = new Map<number, number>();
+const END_FRAMES = 2;
+/** The page may draw no frame (the screen off): the end at the latest after this long (ms). */
+const END_MS = 100;
+
+/** The finger let go of window [id]'s resize: [settle]d once its last move has been drawn. */
+function resizeLetGo(id: number) {
+  if (!resizing.has(id) || ending.has(id)) return;
+  let left = END_FRAMES;
+  const tick = () => {
+    if (!ending.has(id)) return;
+    if (--left > 0) return void requestAnimationFrame(tick);
+    settle(id);
+  };
+  ending.set(id, window.setTimeout(() => settle(id), END_MS));
+  requestAnimationFrame(tick);
+}
+
+/** Window [id]'s drag ends now, if it was let go: its time is up, or it is grabbed again. */
+function settle(id: number) {
+  if (!ending.has(id)) return;
+  clearTimeout(ending.get(id));
+  ending.delete(id);
+  if (resizeView.peek()?.id === id) resizeView.value = null;
+  resizeEnd(id);
+}
+
 // ---- LH1: a resize drag's window lifted over home's surface: no hole in the page follows it -------------------------
 // The phone's resize traces (11-11, ww-resize-1111-00*): every move rewrote the CSS masks that cut the dragged window's
 // hole - `.page-under`'s mask layer and each lower window's frame (its own content, 360 paints at 16% of the page over
@@ -4371,8 +4404,7 @@ function Edge({ id, side, height }: { id: number; side: (typeof EDGES)[number]; 
     if (!s) return;
     e.stopPropagation();
     start.current = null;
-    resizeView.value = null;
-    resizeEnd(id);
+    resizeLetGo(id);
     // RZ8: a tap (never past the slop) over a lower window's body is that window's switch, as before RZ8.
     if (s.under != null && e.type === "pointerup" && Math.hypot(e.clientX - s.px, e.clientY - s.py) < SLOP) raise(s.under);
   };
@@ -4391,6 +4423,7 @@ function Edge({ id, side, height }: { id: number; side: (typeof EDGES)[number]; 
         if (tiledOn(id) != null) untile(id, "keep");
         start.current = { px: e.clientX, py: e.clientY, x: win.x, y: win.y, w: win.w, h: win.h, side: sideAt(side, e), under: tapUnder(e) };
         hapticTick();
+        [...ending.keys()].forEach(settle);
         resizeView.value = { id, snapped: "" };
         resizeStart(id);
         oneFinger.set(id, () => ((start.current = null), (resizeView.value = null), resizeEnd(id)));
@@ -4731,7 +4764,7 @@ function appDragMove(id: number, e: PointerEvent): boolean {
 /** An app's own frame drag's first move: a tiled window untiled; a resize's app size paced from now (RS1). */
 function appDragBegins(id: number, edges: string) {
   if (tiledOn(id) != null) untile(id, "keep");
-  if (edges !== "move") resizeStart(id);
+  if (edges !== "move") (settle(id), resizeStart(id));
 }
 
 /** The press ended: an app's own frame drag ends with it (let go at an edge: tiled, as the bar's). True: it was one. */
@@ -4741,7 +4774,7 @@ function appDragEnd(id: number, e: PointerEvent, cancelled: boolean): boolean {
   appDrags.delete(id);
   clearTimeout(d.hold);
   e.stopPropagation();
-  if (d.edges !== "move") (resizeEnd(id), (resizeView.value = null));
+  if (d.edges !== "move") resizeLetGo(id);
   if (!cancelled && d.moved && d.edges === "move") {
     const slot = snapSlot(e.clientX, e.clientY);
     if (slot) tile(id, slot);
