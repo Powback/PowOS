@@ -419,7 +419,8 @@ if [ -d $A ]; then
   # 12-25 the running one kept the old code until the next session.
   cmp -s $A/powos-sleep-gui $L/powos-sleep-gui && sg_new= || sg_new=1
   for f in powos-sleep powos-sleepd powos-sleep-gui; do install -m 755 $A/$f $L/$f; done
-  [ -n "$sg_new" ] && pkill -TERM -f '^python3 /usr/bin/powos-sleep-gui' && echo "sleep-gui: restarted onto the new file"
+  # No `-TERM`: with it Android's toybox pkill never restarted the watcher (12-27); TERM is its default.
+  [ -n "$sg_new" ] && pkill -f '^python3 /usr/bin/powos-sleep-gui' && echo "sleep-gui: restarted onto the new file"
   # `powos glasses` (docs/GLASSES.md): the smart glasses the app drives, through its run dir.
   install -m 755 $A/powos-glasses $L/powos-glasses
   # `powos pet` (the pet on home, the local.pet app): speaks through the app's module.
