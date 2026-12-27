@@ -4124,8 +4124,10 @@ html[data-sideways] .home.dock-right:not(.wide) > .bar { margin-right: var(--sid
 /* As many per row as the home grid's columns (the user, 12-11: "WHY IS IT ONLY 3 IN WIDTH??" - a fixed 76 px cell fit 3
    on the S25), the tiles sized to share the width. */
 /* Never narrower than a tile (the user, 12-14: "the search result icons are like 1px wide"): --scols is home's column
-   count, ~26 on a 2560 px desktop screen (desktop.ts: one per 100 px), shared across the launcher's narrow column. */
-.launcher-search-results .scr-apps > .scr-row { --w: max(64px, calc((100% - (var(--scols, 4) - 1) * var(--gap)) / var(--scols, 4))); flex: 0 0 var(--w); width: var(--w); }
+   count, ~26 on a 2560 px desktop screen (desktop.ts: one per 100 px), shared across the launcher's narrow column. The
+   floor is 64 px there, less where home's own columns are narrower (the phone's 6 on 404 px: 55 px tiles, which a plain
+   64 px floor put 4 in a row from 12-24 to 12-27, gate launcher-search-instant). */
+.launcher-search-results .scr-apps > .scr-row { --w: max(min(64px, 100vw / var(--scols, 4) - 3 * var(--gap)), calc((100% - (var(--scols, 4) - 1) * var(--gap)) / var(--scols, 4))); flex: 0 0 var(--w); width: var(--w); }
 .launcher-search-results .scr-row { display: flex; flex-direction: column; align-items: center; gap: 6px; text-align: center; min-width: 0; }
 .launcher-search-results .scr-row-text { display: block; max-width: 100%; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 /* A tile's name and source: one line each, ellipsized - a narrow tile cut a long name mid-letter ("Messa", "Androi"). */
