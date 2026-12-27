@@ -66,10 +66,68 @@ def finger(txt):
 MISS_MAX = 5
 
 
-def frames(lat, moving=None):
+# The page's side of a way: each size the windows took and each move of the finger, in the page's own clock (ms). A
+# ResizeObserver and a push: no layout read, nothing of a frame's work.
+HOLDS_JS = """(()=>{globalThis.__wwHolds?.stop();const n=[],now=()=>+performance.now().toFixed(1);
+const ro=new ResizeObserver(()=>n.push(['s',now()]));document.querySelectorAll('.webwindow').forEach(e=>ro.observe(e));
+const h=e=>n.push([e.type[7],e.type==='pointerup'?+e.timeStamp.toFixed(1):now()]);const T=['pointerdown','pointermove','pointerup'];
+T.forEach(t=>addEventListener(t,h,{capture:true,passive:true}));
+globalThis.__wwHolds={n,stop(){ro.disconnect();T.forEach(t=>removeEventListener(t,h,true))}};return 'ok'})()"""
+HOLDS_READ = "(()=>{const h=globalThis.__wwHolds;if(!h)return '[]';h.stop();delete globalThis.__wwHolds;return JSON.stringify(h.n)})()"
+UP_NS = 12_000_000  # the finger's up to `way`'s clock line: `input` exits (the phone's trace, 12-27: 10 ms)
+HOLD_MS, HOLD_MOVES = 40, 4
+
+
+def holds(log, end):
+    """The page's log of a way (HOLDS_JS) -> [(from, to)] ns when the window kept its size on purpose: the finger moved
+    on (HOLD_MOVES moves reached the page) and no size changed - the snap to a half, third or quarter of the screen
+    (webwindows.tsx snapLen, 16 px each side). 12-27: the bench's window opens 378 px wide, a half is 374, so every drag
+    back out ended with 100 ms of a window standing still, counted as 5-7 missed frames. A page that hangs gets no
+    moves, so its gap stays a miss."""
+    log = [e for e in log if isinstance(e, list) and len(e) == 2]
+    down = next((i for i, e in enumerate(log) if e[0] == "d"), None)
+    up = next((i for i, e in enumerate(log) if e[0] == "u" and down is not None and i > down), None)
+    if up is None:
+        return []
+    zero = end - UP_NS - log[up][1] * 1e6
+    out, at, moves = [], log[down][1], 0
+    for kind, t in log[down + 1:up + 1]:
+        if kind == "m":
+            moves += 1
+            continue
+        if t - at >= HOLD_MS and moves >= HOLD_MOVES:
+            out.append((zero + at * 1e6, zero + t * 1e6))
+        at, moves = t, 0
+    return out
+
+
+def page_log(txt):
+    """The page's log as read, or none."""
+    try:
+        log = json.loads(txt)
+        return log if isinstance(log, list) else []
+    except ValueError:
+        return []
+
+
+SHOWN_NS = 25_000_000  # a page frame's size to its frame on the screen
+
+
+def unheld(x, y, held):
+    """The part (ns) of the gap between two frames shown at x and y that no hold explains. A hold's last size is on the
+    screen SHOWN_NS after the page set it, its next one by two frames past that."""
+    for a, b in held:
+        a, b = a + SHOWN_NS, b + SHOWN_NS + 16_700_000
+        if x < b and y > a:
+            return max(0, a - x) + max(0, y - b)
+    return y - x
+
+
+def frames(lat, moving=None, held_on_purpose=()):
     """SurfaceFlinger --latency text -> (presented, missed vsyncs, longest gap in motion ms, late, held). [moving]: only
     the frames shown between these two times, every gap between them a miss (12-25: without it half the count was
-    home's frames after the finger lifted, up to 36 s of them on a slow link). Without it gaps over 100 ms are idle."""
+    home's frames after the finger lifted, up to 36 s of them on a slow link). Without it gaps over 100 ms are idle.
+    [held_on_purpose]: [holds]' spans, whose frames aren't due."""
     rows = [ln.split() for ln in lat.splitlines() if ln.strip()]
     if not rows:
         return (0, 0, 0.0, 0, 0)
@@ -84,7 +142,7 @@ def frames(lat, moving=None):
     miss = late = held = 0
     mx = 0
     for x, y in zip(a, a[1:]):
-        g = y[1] - x[1]
+        g = unheld(x[1], y[1], held_on_purpose)
         if moving or g < 100e6:
             k = max(0, round(g / p) - 1)
             miss += k
@@ -443,6 +501,7 @@ def main():
 
     def way(x1, y1, x2, y2, tag, HL, CL, traced=False):
         p.root(f'dumpsys SurfaceFlinger --latency-clear "{HL}"; dumpsys SurfaceFlinger --latency-clear "{CL}"')
+        ev(HOLDS_JS)
         if traced:
             trace_on()
         # The frames are read on the phone as the swipe returns: SurfaceFlinger keeps 127, and home goes on drawing.
@@ -457,11 +516,13 @@ def main():
         for which, ext in (("home", "lat"), ("content", "lat"), ("t", "txt")):
             out = p.root(f"cat {t}.{which}; rm -f {t}.{which}").out
             open(os.path.join(OUT, f"{tag}-{which}.{ext}"), "w").write(out)
+        open(os.path.join(OUT, f"{tag}-page.json"), "w").write(ev(HOLDS_READ) or "[]")
 
     def shown(tag, which):
         """A way's frames while the finger moved."""
         rd = lambda f: open(os.path.join(OUT, f"{tag}-{f}")).read()
-        return frames(rd(f"{which}.lat"), finger(rd("t.txt")))
+        moving = finger(rd("t.txt"))
+        return frames(rd(f"{which}.lat"), moving, holds(page_log(rd("page.json")), moving[1]) if moving else ())
 
     def attrib(tag):
         tr = os.path.join(OUT, f"{tag}.pftrace")

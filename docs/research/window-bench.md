@@ -258,3 +258,9 @@ What `ww-resize.sh` counts: display frames missed while the finger moves, drag i
 |---|---|---|---|---|---|---|
 | b704f1d43 (12:48) | 8/1 | 6/9 | 7/6 | 3/3 | pass | pass |
 | 3d279eee5 (13:52) | 3/1 | 0/2 | 3/2 | 10/3 | 11/8 | 2/3 |
+| 0b294eece (14:16) | 3/9 | 0/4 | 1/6 | 0/4 | 1/7 | 1/4 |
+
+- **What was left of the outward edge was the check's.** The bench's window opens 378 px wide, half the screen is 374, and
+  a side within 16 px of a half snaps to it: each drag back out ended with ~100 ms of a window standing still on purpose.
+  Eight drags recorded frame by frame (finger, width, display) had one pause each, the snap's, and one real stall (67 ms,
+  at the first move). `ww-resize.py` (`holds`) no longer counts vsyncs where moves reached the page and the size stayed.

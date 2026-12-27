@@ -27,6 +27,32 @@ class WwResizeDecisions(unittest.TestCase):
         self.assertEqual(self.m.frames(""), (0, 0, 0, 0, 0))
         self.assertEqual(self.m.frames(f"{p}\n0 9223372036854775807 0\n"), (0, 0, 0, 0, 0))  # pending rows dropped
 
+    def test_a_snap_is_no_missed_frame(self):
+        p, end = 8_333_333, 2_000_000_000
+        up = 1000.0  # page ms of the finger's up
+        zero = end - self.m.UP_NS - up * 1e6
+        log = [["d", 300.0]]
+        for i in range(84):  # a move every 8.33 ms; the size follows until 850 ms, then the snap holds it
+            t = 305 + i * 8.33
+            log.append(["m", t])
+            if t < 850:
+                log.append(["s", t + 1])
+        log.append(["u", up])
+        held = self.m.holds(log, end)
+        self.assertEqual(len(held), 1)
+        ns = lambda ms: int(zero + ms * 1e6)  # noqa: E731
+        seen = [ns(320 + i * 8.3333) for i in range(68)]  # shown until 878 ms, the last size + ~25, one more at the end
+        lat = lambda ts: f"{p}\n" + "\n".join(f"0 {t} {t}" for t in ts)  # noqa: E731
+        moving = (ns(250), end)
+        self.assertGreater(self.m.frames(lat([*seen, ns(990)]), moving)[1], 5)
+        self.assertEqual(self.m.frames(lat([*seen, ns(990)]), moving, held)[1], 0)
+        # A stall while the size follows is still one.
+        self.assertEqual(self.m.frames(lat([*seen[:20], *seen[27:]]), moving, held)[1], 7)
+        # A page that hung: no moves reached it, so nothing was held on purpose.
+        hung = [e for e in log if e[0] != "m" or e[1] < 850]
+        self.assertEqual(self.m.holds(hung, end), [])
+        self.assertEqual(self.m.holds([], end), [])
+
     def test_kwin(self):
         kl = ("x window task 3 frames: last 5 s 40 commits, 40 drawn\nx window task 3 resized: 16 commits\n"
               "x window task 3 frames: last 5 s 30 commits, 27 drawn")
