@@ -118,6 +118,10 @@ lock_ports() {
 # new session kills its whole process group). Its own persistent mount namespace with PowOS as its root - the same
 # pivot_root as powos-session.sh - made once per boot, running the supervisor (lib/apps/powos-supervisor: SpacetimeDB
 # and other manifests under /usr/lib/powos/apps/services, budgets, idle unload). Never without the port lock above.
+# Its mounts are slaves of Android's, not private: the app's run dir, widgets and apps are bound into PowOS only when a
+# session starts (powos-session.sh appbind; at boot the app's data is still locked), and reach a tier started before that
+# this way. Private, the tier kept an empty /run/powos-app of its own: agent mail from another device was taken, but its
+# "the manager has mail" marker landed where the app never looks, so nobody answered (2026-12-27).
 # Off: touch /data/powos/system-tier.off (rooted.sh system off); its state: rooted.sh system status.
 system_tier() {
   # (the real file: /usr/bin/powos-supervisor is a link that only resolves inside PowOS)
@@ -128,7 +132,7 @@ system_tier() {
   lock_ports || { echo "system tier: not started (no port lock)"; return 1; }
   export L="$R/usr/lib/ld-linux-aarch64.so.1 --library-path $R/usr/lib" R
   setsid nsenter -t 1 -m -- unshare -m sh -c '
-    $L $R/usr/bin/mount --make-rprivate / && $L $R/usr/bin/mount --rbind $R $R && cd $R && mkdir -p .oldroot &&
+    $L $R/usr/bin/mount --make-rslave / && $L $R/usr/bin/mount --rbind $R $R && cd $R && mkdir -p .oldroot &&
       $L $R/usr/bin/pivot_root . .oldroot || exit 1
     exec /usr/bin/env -i PATH=/usr/bin:/usr/sbin LANG=C.UTF-8 /bin/sh -c "umount -l /.oldroot; exec /usr/bin/powos-supervisor"
   ' > /dev/null 2>&1 < /dev/null &
