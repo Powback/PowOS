@@ -5114,6 +5114,20 @@ async function homeBlankFold() {
   ];
 }
 
+/** In the page: a home that stays blank is still reported, once (ui/homedrawn.ts: two looks 3 s apart, then a third 1 s on). */
+async function homeBlankTold() {
+  const G = window.__gw, boot = window.__powosBoot, was = boot.report, told = [];
+  boot.report = (kind) => told.push(kind);
+  const gone = document.createElement("style");
+  gone.textContent = ".home .dock, .home .bar { display: none !important; }";
+  document.head.append(gone);
+  await G.until(() => told.length, 9000);
+  await G.sleep(3500);
+  gone.remove();
+  boot.report = was;
+  return told.join() === "blank" ? [] : [`a home that stays blank: reported [${told}] (want blank, once)`];
+}
+
 /**
  * In the page: home's dock and bar hidden (as a sheet over them, or a bug, would), then each full-screen sheet opened
  * over it through its own signal - Settings, Settings › style, edit mode, the launcher in place, the AI page, the shade:
@@ -18283,7 +18297,7 @@ try {
   // The blank-home detector (ui/homedrawn.ts) quiet under every full-screen sheet over home (false "home is blank": 10-31
   // 14:14 the AI page, 20:05 Settings › style), still loud for a home whose dock and bar are gone; the pull window never.
   if (process.env.SHELL_PAGES !== "0") {
-    runs.push(open(browser, `${ORIGIN}/index.html`, "home-blank-covered", { width: 404, height: 900 }).then((r) => whenReady(r, async () => [...(await r.page.evaluate(homeBlankFold)), ...(await r.page.evaluate(homeBlankCovered)), ...(await r.page.evaluate(homeStateWrong))])));
+    runs.push(open(browser, `${ORIGIN}/index.html`, "home-blank-covered", { width: 404, height: 900 }).then((r) => whenReady(r, async () => [...(await r.page.evaluate(homeBlankFold)), ...(await r.page.evaluate(homeBlankCovered)), ...(await r.page.evaluate(homeBlankTold)), ...(await r.page.evaluate(homeStateWrong))])));
     runs.push(open(browser, `${ORIGIN}/index.html?mode=pull`, "home-blank-pull", { width: 404, height: 900 }).then((r) => whenReady(r, async () => {
       const why = await r.page.evaluate(async () => (await window.__gw.mod("./ui/homedrawn.ts")).homeBlank());
       return why ? [`the pull window reports home blank: "${why}"`] : [];

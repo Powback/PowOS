@@ -16,6 +16,8 @@ import { hostScreen } from "../hosts/wide.ts";
 
 const TOL = 0.05;
 const EVERY_MS = 3000;
+/** Twice blank is looked at once more this long after: a fold's sizes settle within ~0.6 s (24 folds on the phone, 12-27). */
+const SURE_MS = 1000;
 
 const onScreen = (sel: string, w: number, h: number) =>
   [...document.querySelectorAll<HTMLElement>(sel)].some((el) => {
@@ -107,16 +109,19 @@ export function watchHomeDrawn() {
   (window as unknown as { __powosHomeBlank?: () => string }).__powosHomeBlank = homeBlank;
   (window as unknown as { __powosHomeState?: () => ReturnType<typeof homeState> }).__powosHomeState = homeState;
   let prev = "", told = "", last = 0;
+  const report = () => {
+    const why = homeBlank();
+    if (!why || why === told) return;
+    told = why;
+    const boot = (window as unknown as { __powosBoot?: { report: (kind: string, err: unknown) => void } }).__powosBoot;
+    boot?.report("blank", new Error(`home is blank: ${why} | state ${JSON.stringify(homeState())}`));
+  };
   const look = () => {
     const why = homeBlank(), now = performance.now();
     if (!inARow(last, now)) prev = "";
     last = now;
     // Twice in a row: a fold's resize lands before window.screen catches up (wide.ts screenNow), never one check.
-    if (why && prev && why !== told) {
-      told = why;
-      const boot = (window as unknown as { __powosBoot?: { report: (kind: string, err: unknown) => void } }).__powosBoot;
-      boot?.report("blank", new Error(`home is blank: ${why} | state ${JSON.stringify(homeState())}`));
-    }
+    if (why && prev && why !== told) setTimeout(report, SURE_MS);
     if (!why) told = "";
     prev = why;
   };
