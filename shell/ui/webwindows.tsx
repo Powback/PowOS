@@ -1486,13 +1486,13 @@ powos.on("webwindows.control", (m: { id: number; action: string }) => {
 function cutAll(box: HTMLElement | null, here: WebWin[]) {
   if (!box) return;
   here.forEach((w, i) => {
-    const above = here.slice(i + 1).filter(holed);
+    const over = here.slice(i + 1);
     const frame = box.querySelector<HTMLElement>(`.webwindow[data-wwid="${w.id}"]`);
     const f = fitted(w);
-    if (frame && !w.quick) setMask(frame, holes(above, { x: f.x, y: f.y, s: w.scale ?? 1 }));
+    if (frame && !w.quick) setMask(frame, holes(over.filter((v) => holed(v, 1 + 2 * i)), { x: f.x, y: f.y, s: w.scale ?? 1 }));
     const shadow = box.querySelector<HTMLElement>(`.ww-shadow[data-wwid="${w.id}"]`);
     const b = frameBox(w);
-    if (shadow) setMask(shadow, holes(above, { x: b.x - SHADOW_PAD, y: b.y - SHADOW_PAD, s: 1 }));
+    if (shadow) setMask(shadow, holes(over.filter((v) => holed(v, 2 + 2 * i)), { x: b.x - SHADOW_PAD, y: b.y - SHADOW_PAD, s: 1 }));
   });
 }
 
@@ -2959,39 +2959,62 @@ let lastResize: { id: number; steps: number; reqs: number } | null = null;
  * landed on ("webwindows.lifted <id> <frame>"), and the hole switches on that.
  */
 const LIFT_FRAMES = 3;
-/** "up": lifted, hole still cut; "lifted": no hole; "down": hole back, still lifted ([LIFT_FRAMES] ticks). */
-type Lift = { phase: "up" | "lifted" | "down"; frames: number; page: number; hole: Box };
+/**
+ * "up": lifted, hole still cut; "lifted": the hole leaves the masks; "down": it comes back, still lifted
+ * ([LIFT_FRAMES] ticks more). [free]: the first so many masks of the page ([underWindows]' is 0, [cutAll]'s follow)
+ * are without it: one mask a page frame, not all at once - each is 3-4 tiles, and together with the drag's other new
+ * layers they were ~45 tiles in one frame, a 70-90 ms stall at the press and one at the release (the phone, 12-27).
+ * While lifted a hole shows nothing the window doesn't cover, bar the strip it has left in those few frames.
+ */
+type Lift = { phase: "up" | "lifted" | "down"; frames: number; page: number; hole: Box; free: number };
 const lifts = new Map<number, Lift>();
-/** [w]'s hole is cut from the page's masks (every window but a lifted one). */
-const holed = (w: WebWin) => lifts.get(w.id)?.phase !== "lifted";
+/** [w]'s hole is cut from the page's mask number [k] (every window's but a lifted one's, see [Lift]). */
+const holed = (w: WebWin, k: number) => k >= (lifts.get(w.id)?.free ?? 0);
+/** How many masks page [page]'s top window's hole is cut from: the page's own, and each lower window's and its shadow's. */
+const masksUnder = (page: number) => 1 + 2 * Math.max(0, windowsHere(page).length - 1);
 
 /**
- * [w]'s hole in the page's masks: its frame's box. While its layer is on its way up it stays the one at the press: each
+ * [w]'s hole in the page's masks: its frame's box. Until each mask is without it, it stays the one at the press: each
  * move of those [LIFT_FRAMES] rewrote every mask under it, ~50 tiles in the drag's first frames (the phone 12-27: each
  * drag began with a 50-90 ms hitch), to be dropped whole right after.
  */
 const holeOf = (w: WebWin): Box => {
   const l = lifts.get(w.id);
-  return l?.phase === "up" ? l.hole : frameBox(w);
+  return l && l.phase !== "down" ? l.hole : frameBox(w);
 };
 
-/** Window [id]'s drag began: lifted when it is the top window on its page, floating (not maximised, quick). [hole]: its frame at the press. */
-function liftStart(id: number, hole?: Box) {
+/** Window [id] if a drag of it may lift it: the top window on its page, floating (not maximised, quick). */
+function liftable(id: number): WebWin | undefined {
   const w = webWins.peek().find((v) => v.id === id);
-  if (!w || w.restore || w.quick || w.full || lifts.has(id)) return;
-  const here = windowsHere(w.page);
-  if (here[here.length - 1]?.id !== id) return;
-  lifts.set(id, { phase: "up", frames: LIFT_FRAMES, page: w.page, hole: hole ?? frameBox(w) });
+  if (!w || w.restore || w.quick || w.full) return undefined;
+  return windowsHere(w.page).at(-1)?.id === id ? w : undefined;
 }
 
-/** The drag ended: the exact hole now (this frame), the lift dropped [LIFT_FRAMES] page frames later ([liftTick]). */
+/** Window [id]'s drag began: lifted when it can be ([liftable]). [hole]: its frame at the press. */
+function liftStart(id: number, hole?: Box) {
+  const w = liftable(id);
+  const l = lifts.get(id);
+  if (!w || (l && l.phase !== "down")) return;
+  // Grabbed again while it lands: still over home's surface, so its holes leave from where that got to.
+  if (l) return void Object.assign(l, { phase: "lifted", hole: hole ?? frameBox(w) });
+  lifts.set(id, { phase: "up", frames: LIFT_FRAMES, page: w.page, hole: hole ?? frameBox(w), free: 0 });
+}
+
+/** The drag ended: the exact hole back, a mask a page frame from the next on, then the lift dropped ([liftTick]). */
 function liftEnd(id: number) {
   const l = lifts.get(id);
   if (!l || l.phase === "down") return;
   if (l.phase === "up") return void (lifts.delete(id), recut(id, l.page));
   l.phase = "down";
   l.frames = LIFT_FRAMES;
+}
+
+/** Lift [l] of window [id]: one more mask without its hole (lifted), or with it again (down). false: none left to do. */
+function liftStep(id: number, l: Lift): boolean {
+  if (l.phase === "up" || (l.phase === "lifted" ? l.free >= masksUnder(l.page) : l.free === 0)) return false;
+  l.free += l.phase === "lifted" ? 1 : -1;
   recut(id, l.page);
+  return true;
 }
 
 /** Once per page frame, before the geometry goes out: each lift's next phase when its overlap ran out. */
@@ -3001,8 +3024,8 @@ function liftTick() {
       liftEnd(id);
       continue;
     }
-    if (--l.frames > 0) continue;
-    if (l.phase === "up") (l.phase = "lifted"), recut(id, l.page);
+    if (liftStep(id, l) || --l.frames > 0) continue;
+    if (l.phase === "up") (l.phase = "lifted"), liftStep(id, l);
     else if (l.phase === "down") lifts.delete(id), resendGeometry();
   }
 }
@@ -3073,7 +3096,7 @@ function dragOver(id: number) {
 /** Page [page]'s masks written again for window [id]'s lift (its hole out or back), its frame marked lifted or not. */
 function recut(id: number, page: number) {
   const frame = document.querySelector<HTMLElement>(`.webwindow[data-wwid="${id}"]`);
-  if (frame) frame.toggleAttribute("data-lifted", lifts.get(id)?.phase === "lifted");
+  if (frame) frame.toggleAttribute("data-lifted", !!lifts.get(id)?.free);
   const box = frame?.closest<HTMLElement>(".page-windows") ?? null;
   cutAll(box, windowsHere(page));
   const under = box?.closest(".page")?.querySelector<HTMLElement>(":scope > .page-under");
@@ -4897,7 +4920,7 @@ export function holes(cut: WebWin[], at: { x: number; y: number; s: number }): R
 /** The page's own content (widgets, apps, its glass) masked where its windows are: grid.tsx's .page-under. */
 export function underWindows(page: number): Record<string, string> | undefined {
   return holes(
-    webWins.value.filter((w) => w.page === page && !w.minimised && !w.full && !hiddenTab(w.id) && holed(w)),
+    webWins.value.filter((w) => w.page === page && !w.minimised && !w.full && !hiddenTab(w.id) && holed(w, 0)),
     { x: 0, y: 0, s: 1 },
   );
 }
