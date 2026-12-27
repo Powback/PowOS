@@ -113,6 +113,11 @@ if [ -z "${SW:-}" ] || [ "$sw" = none ]; then
 elif [ $DRY = 1 ]; then
   say "dry-run: Steam's main window $SW is up in web window $sw: would click up to 2 menus, nothing opened or closed"; exit 0
 fi
+# On its own home page: with home on another one nothing of it is on screen (12-27: "Steam's window body isn't on
+# screen", home had been left two pages on). Home goes back to where it was at the end.
+page0=$(ev "importShim('./state.ts').then(m=>String(m.page.value))")
+ev "Promise.all([importShim('./state.ts'),importShim('./ui/webwindows.tsx')]).then(([s,w])=>{const i=s.pages.value.indexOf(w.webWins.value.find(v=>v.id===${sw#w})?.page);if(i>=0)s.page.value=i;return String(i)})" >/dev/null; sleep 1
+page_back() { case $page0 in ''|*[!0-9]*) ;; *) ev "importShim('./state.ts').then(m=>{m.page.value=$page0;return 'ok'})" >/dev/null ;; esac; }
 # The window's scale: its web window body (device px) against the X window's width.
 body=$(wwbody "$sw")
 scale=$(python3 -c "import sys; l,t,r,b=map(float,sys.argv[1].split()); print('%.4f' % ((r-l)/float(sys.argv[2])))" "$body" "$SWW" 2>/dev/null || echo 1)
@@ -143,7 +148,7 @@ over0=$(xover); [ -z "$over0" ] || bad "X stacking: window(s) over Steam's main 
 open0=$(menus)
 [ -z "$open0" ] || { say "a Steam menu is open already ($open0): closed first ($(menu_close "$(echo "$open0" | head -1)"))"; sleep 1; }
 # A menu this opened never stays open: closed on the way out (whatever ended the run).
-trap 'm=$(menus | head -1); [ "${opened:-0}" -gt 0 ] && [ -n "$m" ] && menu_close "$m" >/dev/null 2>&1; us "pkill -f ww-xiw.py; rm -f /tmp/ww-xiw.py /tmp/ww-xiw.log" >/dev/null; restore_steam' EXIT
+trap 'm=$(menus | head -1); [ "${opened:-0}" -gt 0 ] && [ -n "$m" ] && menu_close "$m" >/dev/null 2>&1; us "pkill -f ww-xiw.py; rm -f /tmp/ww-xiw.py /tmp/ww-xiw.log" >/dev/null; page_back; restore_steam' EXIT
 
 # A passive X input log for the scan (x-input-watch.py: XI2 raw events on the root, Enter/Focus on Steam's window, the
 # X focus at each press; it sends and grabs nothing): which hop drops a tap that home gave KWin - KWin -> Xwayland (no

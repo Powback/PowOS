@@ -12484,6 +12484,11 @@ async function grabCascade(g) {
   await window.__grab.grabPress(g, [bx - 90, by], [0, 0]);
   const top = g.W.webWins.value.at(-1).id;
   fails.push(top !== 906 && `RZ7: a tap on the lower window's bar strip under the higher one's zone left ${top} on top (want 906)`, !kept() && `RZ7: the bar tap resized the higher window (${high().w}x${high().h})`);
+  // The oldest of three closed: the next one opens where none stands (12-27: exactly over the newest).
+  const two = [1, 2].map((i) => ({ id: 907 + i, key: `a:gate.c${i}`, label: "C", page: P, x: 48 + 32 * i, y: 72 + 32 * i, w: 300, h: 260, live: true }));
+  g.W.webWins.value = two;
+  const next = g.W.cascade();
+  fails.push(two.some((w) => w.x === next.x && w.y === next.y) && `a new window opens exactly over another (${next.x},${next.y})`);
   return fails.filter(Boolean);
 }
 
@@ -15261,6 +15266,49 @@ async function gripDragScene(r) {
 }
 
 /**
+ * GR2: a window standing on home's bar resizes from its bottom edge. Its zone was all outside the frame, so under the
+ * bar: a drag up from there opened the launcher (ww-shadow on the phone, 12-27). A real finger 6 px inside the bottom
+ * edge drags it up: shorter, the launcher closed. A window higher up keeps those 6 px for its app.
+ */
+async function bottomEdgeScene(r) {
+  const put = (lift) =>
+    r.page.evaluate(async (up) => {
+      const S = await window.__gw.mod("./state.ts");
+      const W = await window.__gw.mod("./ui/webwindows.tsx");
+      S.page.value = 0;
+      W.webWins.value = [{ id: 962, key: "a:gate.foot", label: "Foot", page: S.pages.value[0], x: 120, y: 160, w: 300, h: 300, live: true }];
+      await window.__gw.settled();
+      const at = () => document.querySelector('.webwindow[data-wwid="962"]').getBoundingClientRect();
+      W.update(962, { y: 160 + W.workArea().bottom - up - at().bottom });
+      await window.__gw.settled();
+      const f = at();
+      const x = f.left + f.width / 2;
+      const hit = (y) => String(document.elementFromPoint(x, y)?.closest(".ww-edge, .webwindow-body")?.className);
+      return { x, bottom: f.bottom, h: f.height, near: hit(f.bottom - 6), last: hit(f.bottom - 1), deep: hit(f.bottom - 24) };
+    }, lift);
+  const high = await put(60);
+  const fails = high.near.includes("webwindow-body") ? [] : [`GR2: 6 px inside a window clear of the bar hits ${high.near} (want its app)`];
+  const low = await put(0);
+  if (!low.near.includes("ww-edge-s") || !low.last.includes("ww-edge-s")) fails.push(`GR2: a window on the bar: 6 px in hits ${low.near}, 1 px in ${low.last} (want its bottom edge's zone)`);
+  if (!low.deep.includes("webwindow-body")) fails.push(`GR2: 24 px in hits ${low.deep} (want its app)`);
+  const cdp = await r.page.target().createCDPSession();
+  await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
+  const touch = (type, pts) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: pts });
+  await touch("touchStart", [{ x: low.x, y: low.bottom - 6, id: 1 }]);
+  for (let i = 1; i <= 6; i++) await touch("touchMove", [{ x: low.x, y: low.bottom - 6 - 12 * i, id: 1 }]);
+  await touch("touchEnd", []);
+  const end = await r.page.evaluate(async () => {
+    await window.__gw.settled();
+    const h = document.querySelector('.webwindow[data-wwid="962"]').getBoundingClientRect().height;
+    (await window.__gw.mod("./ui/webwindows.tsx")).webWins.value = [];
+    return { h, open: !!document.querySelector(".home.open") };
+  });
+  if (!(end.h < low.h - 40)) fails.push(`GR2: dragged up 72 px, the window is ${end.h} px high (was ${low.h})`);
+  if (end.open) fails.push("GR2: the drag opened the launcher");
+  return fails;
+}
+
+/**
  * SH1 (the user, 11-23: "The shadow is not positioned correctly when I'm resizing a window"): a window's drop shadow
  * sits on its frame on EVERY frame of a resize drag - each edge and corner, out and in, down to the smallest window
  * (under RS6's 9-slice size: the whole shadow again) and back, with the window re-rendered mid-drag (a host event,
@@ -17905,6 +17953,9 @@ try {
   // GR1: a real finger on the journey's grip point resizes live, every step (ww-grip-drag; e2e round 193 steps 29-32).
   if (process.env.SHELL_PAGES !== "0")
     runs.push(open(browser, `${ORIGIN}/index.html`, "ww-grip-drag", { width: 821, height: 883 }).then((r) => whenReady(r, () => gripDragScene(r))));
+  // GR2: a window standing on home's bar resizes from its bottom edge (ww-bottom-edge; the phone, 12-27).
+  if (process.env.SHELL_PAGES !== "0")
+    runs.push(open(browser, `${ORIGIN}/index.html`, "ww-bottom-edge", { width: 821, height: 883 }).then((r) => whenReady(r, () => bottomEdgeScene(r))));
   // SH1: a window's shadow on its frame every frame of a resize drag - all sides, smallest size, a render and a remount mid-drag (ww-shadow-track; the user, 11-23).
   if (process.env.SHELL_PAGES !== "0")
     runs.push(open(browser, `${ORIGIN}/index.html`, "ww-shadow-track", { width: 821, height: 883 }).then((r) => whenReady(r, () => shadowTrackScene(r))));

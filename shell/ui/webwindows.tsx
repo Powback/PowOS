@@ -332,10 +332,16 @@ function steamPlaceholder(l: SteamLaunch): number {
   return id;
 }
 
-/** A new window's default frame (page px): half the screen wide, cascaded by the windows there are. */
-function cascade(): { x: number; y: number; w: number; h: number } {
+/**
+ * A new window's default frame (page px): half the screen wide, cascaded: the next of 6 places, 32 px apart, where no
+ * window stands. By their number alone, one opened after an older one was closed lay exactly over the newest and hid it
+ * (window-bench's storm, 12-27: "no uncovered spot on its bar").
+ */
+export function cascade(): { x: number; y: number; w: number; h: number } {
   const n = webWins.value.length;
-  return { x: 48 + 32 * (n % 6), y: 72 + 32 * (n % 6), w: Math.round(innerWidth * 0.5), h: Math.round(innerHeight * 0.6) };
+  const taken = new Set(webWins.value.map((w) => `${w.x},${w.y}`));
+  const at = [0, 1, 2, 3, 4, 5].map((i) => 32 * ((n + i) % 6)).map((d) => ({ x: 48 + d, y: 72 + d }));
+  return { ...(at.find((p) => !taken.has(`${p.x},${p.y}`)) ?? at[0]), w: Math.round(innerWidth * 0.5), h: Math.round(innerHeight * 0.6) };
 }
 
 /**
@@ -4409,11 +4415,12 @@ function tapUnder(other: ReturnType<typeof otherUnder>): number | null {
 
 /**
  * A resize grab (RZ2): an invisible zone OUTSIDE the frame - 32 dp along each edge, 48x48 dp off each corner - so it
- * never covers the app or the bar's buttons (the bottom corners also reach CORNER_IN in, under their drawn grips: GR1); a higher window's content is over a lower window's zones (z order: the
+ * never covers the app or the bar's buttons (the bottom corners also reach CORNER_IN in, under their drawn grips: GR1,
+ * and so does the bottom edge of a window that stands on home's bar: GR2, [zoneIn]); a higher window's content is over a lower window's zones (z order: the
  * DOM's hit test). The frame follows the finger, the app's size paced ([pace]: RS1), the final on release; a haptic
  * tick on the grab, the live size outline ([resizeView]) while it lasts, tile sizes snapped to ([snapLen]: RZ4).
  */
-function Edge({ id, side, height }: { id: number; side: (typeof EDGES)[number]; height?: string }) {
+function Edge({ id, side, height, inward }: { id: number; side: (typeof EDGES)[number]; height?: string; inward?: string }) {
   const start = useRef<(Grab & { side: string; under: number | null }) | null>(null);
   const stop = (e: PointerEvent) => {
     const s = start.current;
@@ -4427,7 +4434,7 @@ function Edge({ id, side, height }: { id: number; side: (typeof EDGES)[number]; 
   return (
     <div
       class={`ww-edge ww-edge-${side}`}
-      style={{ height }}
+      style={{ height, top: inward && `calc(100% - ${inward})` }}
       onPointerDown={(e) => {
         e.stopPropagation();
         // What it lies over and which sides it grabs are read once, before the press changes anything: read again after
@@ -4514,10 +4521,21 @@ function zoneHeight(win: WebWin, side: string): string | undefined {
   if (side.startsWith("s")) {
     const room = Math.max(0, innerHeight - strips.bottom - (top + win.h * k));
     // GR1: a bottom corner's square starts CORNER_IN screen px inside the frame (shell.css), so it keeps that part.
-    const inset = side.length === 2 ? CORNER_IN : 0;
+    const inset = side.length === 2 ? CORNER_IN : zoneIn(win, side);
     return room < zone ? `${(room + inset) / k}px` : undefined;
   }
   return undefined;
+}
+
+/**
+ * GR2: how far (screen px) the bottom edge's zone reaches in over the frame: CORNER_IN for a window standing on home's
+ * foot (its bar or dock), 0 for any other. The zone below such a window is the bar's: a drag up from there opened the
+ * launcher and the window's bottom edge could never be moved again (ww-shadow on the phone, 12-27).
+ */
+function zoneIn(win: WebWin, side: string): number {
+  if (side !== "s") return 0;
+  const { origin, area } = renderLayout();
+  return area.bottom - (origin.y + win.y + win.h * (win.scale ?? 1)) < CORNER_IN ? CORNER_IN : 0;
 }
 
 /** RZ1: a corner's grip - a short arc hugging the frame's rounded corner, outside it (drawn; the zone takes the press). */
@@ -4561,13 +4579,13 @@ function SwapHint({ win }: { win: WebWin }) {
  */
 /** The top/bottom zones' heights near the system strips ([zoneHeight]), as one string: [Handles] re-renders only
  *  when one of them changes, not on every frame of a drag. */
-const zoneKey = (win: WebWin) => EDGES.map((side) => zoneHeight(win, side) ?? "").join("|");
+const zoneKey = (win: WebWin) => EDGES.map((side) => `${zoneHeight(win, side) ?? ""}/${zoneIn(win, side) / (win.scale ?? 1)}`).join("|");
 
 const Handles = memo(function Handles({ id, zones }: { id: number; zones: string }) {
-  const heights = zones.split("|");
+  const at = zones.split("|").map((z) => z.split("/"));
   return (
     <>
-      {EDGES.map((side, i) => <Edge key={side} id={id} side={side} height={heights[i] || undefined} />)}
+      {EDGES.map((side, i) => <Edge key={side} id={id} side={side} height={at[i][0] || undefined} inward={at[i][1] === "0" ? undefined : `${at[i][1]}px`} />)}
       {CORNERS.map((c) => <Grip key={c} corner={c} />)}
     </>
   );
