@@ -120,6 +120,8 @@ export async function pageSwipeRenders() {
     { id: 42, label: "Two", key: "a:camera", icon: null, snapshot: "/icons/none.png" },
   ];
   if (!ev) return { fails: ["no __mockEvents (mock bridge) to send host events with"], cells: 0, recents: 0, changed: 0 };
+  // Home's launcher is built once, after a pause (home.tsx warmLauncher): its cells' first render is no swipe's.
+  await window.__gw.until(() => document.querySelector(".launcher-clip"), 8000);
   ev.emit("apps.running", runningNow());
   ev.emit("recents.tasks", { tasks: tasksNow() });
   await settled();
