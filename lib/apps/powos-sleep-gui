@@ -83,6 +83,10 @@ LINK_S = int(os.environ.get("POWOS_SLEEP_LINK_S", "5"))
 # again. Measured 2026-11-05 14:47: the server drops a frozen client's link 79 s after the freeze.
 LINK_PULSE_S = int(os.environ.get("POWOS_SLEEP_LINK_PULSE_S", "50"))
 LINK_PULSE_MS = int(os.environ.get("POWOS_SLEEP_LINK_PULSE_MS", "1500"))
+# ... a pulse in which Steam opens a window of its own (a notification) lasts this long: refrozen in the middle of it, the
+# client took its web helper for hung at the next pulse and killed it, the user's Steam window with it (its
+# steamui_html.txt "Restart webhelper process, counter 2", 11-14 01:58 and 12-27 21:54, each right after a toast).
+LINK_POPUP_MS = int(os.environ.get("POWOS_SLEEP_LINK_POPUP_MS", "10000"))
 # ... also for LINK_DARK_S (wall clock) after the screen went dark: the user pockets the phone and comes back to a game
 # tap seconds after waking it, too soon for the screen-on reconnect (Steam's backoff is 7-22 s + ~2 s CM list; measured
 # 2026-11-11: reconnect-ahead took 5.0-25.6 s, the tap's handoff 9.6 s, tap -> frame 30.0 s vs 21.4 s with a live link).
@@ -206,6 +210,14 @@ def unit_root(u):
     """A unit's root process (its pidfile), or None."""
     r = rd(os.path.expanduser(u["pidfile"] or "/nonexistent")).strip()
     return int(r) if r.isdigit() and os.path.isdir(f"/proc/{r}") else None
+
+
+def steam_popup_since(t):
+    """Whether Steam opened a window of its own (a notification) since wall time [t]: its UI log is written then."""
+    try:
+        return os.stat(os.path.expanduser("~/.local/share/Steam/logs/steamui_html.txt")).st_mtime >= t
+    except OSError:
+        return False
 
 
 def steam_link(path):
@@ -1046,17 +1058,20 @@ class Gui(dbus.service.Object):
                 elif now - self.pulse_at.setdefault(root, now) >= LINK_PULSE_S > 0:
                     self.pulse_at[root] = now
                     self.thaw(root, "link keepalive", quiet=True)
-                    GLib.timeout_add(LINK_PULSE_MS, self.pulse_end, u, root)
+                    GLib.timeout_add(LINK_PULSE_MS, self.pulse_end, u, root, time.time())
         for root in [r for r in self.pulse_at if r not in self.frozen and not os.path.isdir(f"/proc/{r}")]:
             self.pulse_at.pop(root, None)
         return True
 
-    def pulse_end(self, u, root):
+    def pulse_end(self, u, root, popup_from=None):
         """A keepalive pulse's end: frozen again unless something happened meanwhile - focus, a launch's Wake (its
         hold), a launch Steam is preparing, a game started, the client gone; those leave it awake under its normal
         rules. A launch that arrived during the pulse found the client awake (no sleep cgroup), so nothing asked for
         it to stay: refrozen, Steam ran that launch 1.5 s per pulse (557340 11-18 21:52: tap 1 s after a pulse,
-        launch 134 s)."""
+        launch 134 s). A notification Steam opened since [popup_from]: once more after LINK_POPUP_MS."""
+        if popup_from is not None and steam_popup_since(popup_from):
+            GLib.timeout_add(LINK_POPUP_MS, self.pulse_end, u, root)
+            return False
         held = self.refused.get(root, (0, None))[0] > time.time() or bool(self.steam_launches.preparing())
         if os.path.isdir(f"/proc/{root}") and root not in self.frozen and not self.pid_active(root) and not held \
                 and "SteamLaunch" not in " ".join(cmdline(p) for p in tree(root)):

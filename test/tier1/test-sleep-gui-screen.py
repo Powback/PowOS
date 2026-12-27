@@ -327,6 +327,27 @@ class LinkWatch(unittest.TestCase):
         self.assertEqual(g.calls[-1], ("freeze", True))
         self.assertIn(100, g.frozen)
 
+    def test_pulse_lets_a_notification_finish(self):
+        """Steam opened a notification in the pulse: awake LINK_POPUP_MS longer, once (12-27 21:54: refrozen in the
+        middle of it, Steam killed its web helper at the next pulse - and the user's Steam window with it)."""
+        mock = __import__("unittest").mock
+        self.timers = []
+        g = self.gui(frozen_for=GUI.LINK_PULSE_S + 1)
+        with tempfile.TemporaryDirectory() as home, self.patched(link=0), \
+                mock.patch.dict(GUI.os.environ, {"HOME": home}), mock.patch.object(GUI.os.path, "isdir", lambda p: True):
+            log = Path(home, ".local/share/Steam/logs/steamui_html.txt")
+            log.parent.mkdir(parents=True); log.write_text("PopupHTMLWindow")
+            __import__("os").utime(log, (time.time() - 60,) * 2)  # an old notification: a normal pulse
+            g.link_watch()
+            __import__("os").utime(log, (time.time() + 1,) * 2)
+            ms, end, args = self.timers.pop()
+            self.assertFalse(end(*args))
+            self.assertNotIn(100, g.frozen)
+            ms, end, args = self.timers.pop()
+            self.assertEqual(ms, GUI.LINK_POPUP_MS)
+            end(*args)
+        self.assertEqual((g.calls[-1], self.timers), (("freeze", True), []))
+
     def test_pulse_left_awake_by_a_launch(self):
         self.timers = []
         g = self.gui(frozen_for=GUI.LINK_PULSE_S + 1)
