@@ -7369,8 +7369,8 @@ const agentRawEvents = (id, base) => [
 /** Its transcript: tool calls with raw hints and output, the hand-back with its summary. */
 const agentRawConvo = () => [
   { kind: "user", text: "make back go to the focused window" },
-  { kind: "tool", name: "Bash", hint: "cd ~/pw/quickpage-back", ok: true, out: "/Users/macback/pw/quickpage-back" },
-  { kind: "tool", name: "Bash", hint: "tail -3 /tmp/qpb-gate.log", ok: true, out: "gate rc=0" },
+  { kind: "tool", name: "Bash", hint: "cd ~/pw/quickpage-back", title: "Go to the back gesture's tree", ok: true, out: "/Users/macback/pw/quickpage-back" },
+  { kind: "tool", name: "Bash", hint: "tail -3 /tmp/qpb-gate.log", title: "Read the gate's verdict", ok: true, out: "gate rc=0" },
   { kind: "assistant", text: "Back now goes to the focused window." },
   { kind: "tool", name: "SubagentHandback", hint: "back follows the focused window, gate green", ok: true },
 ];
@@ -7409,6 +7409,8 @@ async function agentActivityCheck(page) {
   await page.screenshot({ path: "/cache/agent-activity.png" });
   const convo = await page.evaluate(agentRawSend, [id, [], agentRawConvo()]);
   for (const l of convo.split("\n").filter((x) => bad.test(x))) fails.push(`agent-activity convo: raw row "${l}"`);
+  // The user, 12-14: "instead of just ran a command it shows the title you give it".
+  if (!convo.includes("Read the gate's verdict")) fails.push(`agent-activity convo: a step doesn't show its call's title:\n${convo}`);
   if (!/Handed back: back follows the focused window/.test(convo)) fails.push(`agent-activity convo: the hand-back isn't its summary:\n${convo}`);
   if (!/Back now goes to the focused window/.test(convo)) fails.push("agent-activity convo: the reply is missing");
   return fails;

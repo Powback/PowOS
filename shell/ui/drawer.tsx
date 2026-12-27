@@ -606,6 +606,17 @@ export function Drawer() {
 type Shown = typeof searchSections.value & { answer: SearchResult | null; hints: SearchResult[]; placeholders: SearchGroup[]; web: SearchResult | null };
 
 /**
+ * The results on screen by id, as the last search made them. Each keystroke makes every result anew; a row renders again
+ * only when what it shows changed ([sameRow]; 12-27, gate needless-renders: 388 needless renders over a few keys), so
+ * its tap opens the newest result of its id, never the one it was drawn from.
+ */
+const newest = new Map<string, SearchResult>();
+const openNewest = (r: SearchResult) => openSearchResult(newest.get(r.id) ?? r);
+const SHOWS = ["id", "label", "source", "icon", "detail"] as const;
+const sameRow = (a: { result: SearchResult }, b: { result: SearchResult }) =>
+  SHOWS.every((k) => a.result[k] === b.result[k]) && a.result.action?.label === b.result.action?.label;
+
+/**
  * The launcher's search results. Also: the inline answer (math, a conversion) nearest the bar's side, a placeholder card
  * per source still answering (contacts, files: never a blank wait), the "Allow" row and "Search the web for …" last.
  */
@@ -613,6 +624,8 @@ function SearchResults({ sections, pending }: { sections: Shown; pending: boolea
   const list = useRef<HTMLDivElement>(null);
   const seen = useRef(new WeakSet<Element>());
   const bottomUp = resultsBottomUp();
+  newest.clear();
+  for (const x of [...sections.apps, ...sections.groups.flatMap((g) => g.items)]) newest.set(x.id, x);
   useLayoutEffect(() => {
     if (bottomUp && list.current) list.current.scrollTop = list.current.scrollHeight;
   }, [bottomUp, sections]);
@@ -676,7 +689,7 @@ function AppTiles({ apps: found, bottomUp }: { apps: SearchResult[]; bottomUp: b
  * An app among the search results: a tap opens it; held, its menu; held and moved, the launcher's one drag (apps.tsx
  * dragHome - onto home, or over an app into a window, as every launcher tile). Rows that aren't an installed app: a tap.
  */
-function AppResultRow({ result }: { result: SearchResult }) {
+const AppResultRow = memo(function AppResultRow({ result }: { result: SearchResult }) {
   const app = result.id.startsWith("app:") ? byKey.value.get(result.id.slice(4)) : undefined;
   // The click opens it (a tap, Enter, a check's .click()); not the click that ends a hold - that one was the menu's.
   const held = useRef(false);
@@ -689,14 +702,14 @@ function AppResultRow({ result }: { result: SearchResult }) {
     app ? (e) => dragHome(app.key, e) : null,
   );
   const down = press.onPointerDown;
-  const open = () => (held.current ? void (held.current = false) : openSearchResult(result));
+  const open = () => (held.current ? void (held.current = false) : openNewest(result));
   return (
     <button type="button" class="scr-row" data-search-result={result.id} data-key={app?.key} {...press} onPointerDown={(e) => ((held.current = false), down(e))} onClick={open}>
       <SearchIcon icon={result.icon} label={result.label} />
       <span class="scr-row-text"><span class="scr-name">{result.label}</span><span class="scr-sub muted">{result.source}</span></span>
     </button>
   );
-}
+}, sameRow);
 
 /**
  * The search results' pieces that arrive: a group (with its rows), a group's new row, the note. Never the apps' tiles:
@@ -705,18 +718,18 @@ function AppResultRow({ result }: { result: SearchResult }) {
  */
 const ARRIVALS = ".search-group, .search-group-row, .scr-note, .search-answer, .search-web";
 
-function SearchRow({ result }: { result: SearchResult }) {
+const SearchRow = memo(function SearchRow({ result }: { result: SearchResult }) {
   const row = (
-    <button type="button" class="search-group-row" data-search-result={result.id} onClick={() => openSearchResult(result)}>
+    <button type="button" class="search-group-row" data-search-result={result.id} onClick={() => openNewest(result)}>
       <span class="search-group-label">{result.label}</span>
       {result.detail && <span class="search-group-detail">{result.detail}</span>}
     </button>
   );
   if (!result.action) return row;
   // A contact: the row opens its card, its end button calls.
-  const act = result.action;
-  return <div class="search-row-with-action">{row}<button type="button" class="search-row-action" data-search-action={result.id} onClick={() => openSearchResult({ ...result, open: () => act.run() })}>{act.label}</button></div>;
-}
+  const act = () => (newest.get(result.id) ?? result).action?.run();
+  return <div class="search-row-with-action">{row}<button type="button" class="search-row-action" data-search-action={result.id} onClick={() => openSearchResult({ ...result, open: act })}>{result.action.label}</button></div>;
+}, sameRow);
 
 /** The inline answer: the value large, what was worked out under it; a tap copies the value. */
 function MathAnswerRow({ result }: { result: SearchResult }) {
@@ -729,15 +742,15 @@ function MathAnswerRow({ result }: { result: SearchResult }) {
 }
 
 /** A source still answering: its card with placeholder rows, at the place its results will take. */
-function PlaceholderGroup({ group }: { group: SearchGroup }) {
+const PlaceholderGroup = memo(function PlaceholderGroup({ group }: { group: SearchGroup }) {
   return (
     <section class="search-group search-placeholder" data-search-placeholder={group.id} aria-busy="true">
       <div class="search-group-head"><SearchIcon icon={group.icon} label={group.label} /><span class="search-group-name">{group.label}</span></div>
       <div class="search-placeholder-row pending-skel-row" /><div class="search-placeholder-row pending-skel-row" />
     </section>
   );
-}
+}, (a, b) => a.group.id === b.group.id && a.group.label === b.group.label && a.group.icon === b.group.icon);
 
-function SearchIcon({ icon, label }: { icon?: string; label: string }) {
+const SearchIcon = memo(function SearchIcon({ icon, label }: { icon?: string; label: string }) {
   return icon ? <AppIcon src={icon} label={label} /> : <span class="scr-ico" aria-hidden="true">{label.trim().slice(0, 1).toUpperCase()}</span>;
-}
+});
