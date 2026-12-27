@@ -391,7 +391,9 @@ def main():
     def layer(rx):
         lst = p.root("dumpsys SurfaceFlinger --list").out
         m = re.findall(r"^RequestedLayerState\{(" + rx + r"[^{}]*#[0-9]+)(?: parentId.*)?\}$", lst, re.M)
-        return m[-1] if m else ""
+        # The newest one, by its number: the list isn't in order, and home's last surface stays in it for a while (12-27
+        # 22:39: #53715 was read with #54274 on screen - "0 home frames seen").
+        return max(m, key=lambda n: int(n.rsplit("#", 1)[1]), default="")
 
     def klines():
         v = sess(f"wc -l < {KLOG}", True).strip().splitlines()
