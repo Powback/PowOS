@@ -156,8 +156,15 @@ const SWIPE_STATE = new Set(["sliding", "dragging", "live", "away", "seated"]);
 const tokens = (v: string | null) => new Set((v ?? "").split(/\s+/).filter(Boolean));
 /** A class token in [a] but not [b] that isn't a swipe's own state. */
 const gained = (a: Set<string>, b: Set<string>) => [...a].some((t) => !b.has(t) && !SWIPE_STATE.has(t));
+/**
+ * The windows' layer over a home page. A window is the host's as a whole ([claimWindows]), so nothing in it is one of
+ * home's scrollers: not walked, and its changes start no walk. A drag of a window's edge adds and removes its shadow's
+ * slices, and each of those made the whole walk run in the middle of the drag (the phone, 12-27: 2.5-10 ms a time).
+ */
+const WINDOWS_LAYER = ".page-windows";
 /** Whether a mutation could change which elements scroll: a node added / removed, or a class beyond a swipe's state. */
 function reshapes(m: MutationRecord): boolean {
+  if ((m.target as Element).closest?.(WINDOWS_LAYER)) return false;
   if (m.type !== "attributes") return true;
   const was = tokens(m.oldValue);
   const now = tokens((m.target as Element).getAttribute("class"));
@@ -223,7 +230,10 @@ function homeScrollers(home: Element) {
   const found: { el: Element; axes: Axes }[] = [];
   axesOf = new WeakMap();
   // Hidden subtrees are walked too: an inline style that shows one again isn't a change this observer sees.
-  for (const el of home.querySelectorAll("*")) {
+  const walk = document.createTreeWalker(home, NodeFilter.SHOW_ELEMENT, (n) =>
+    (n as Element).matches(WINDOWS_LAYER) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT);
+  while (walk.nextNode()) {
+    const el = walk.currentNode as Element;
     const axes = scrollAxes(el);
     if (axes) found.push({ el, axes }), axesOf.set(el, axes);
   }

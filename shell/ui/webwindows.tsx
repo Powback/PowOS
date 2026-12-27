@@ -4363,13 +4363,12 @@ function sideAt(side: string, e: PointerEvent): string {
  * window's top zone covered the whole visible strip of the one under it - its bar and its close button: a tap there
  * grabbed the newer window instead (window-bench 11-08: the storm's closes missed, the apps stayed open and their next
  * launches only raised them - "NOT LOADING storm 6 kate"). Now a button under the press is pressed, else that window
- * comes on top (a bar tap's switch). true: passed on (no resize).
+ * comes on top (a bar tap's switch). true: passed on (no resize). [other]: what the press lies over ([otherUnder]).
  * RZ8 (ww-shadow.sh 11-23: Chrome under the Calculator's west zones - its w and nw drags raised Chrome, nothing
  * resized): over another window's BODY the zone is the window on top's, as on any desktop - a drag resizes it; only a
  * tap there (never past [SLOP]) still brings that window on top ([tapUnder]).
  */
-function zonePassedOn(e: PointerEvent): boolean {
-  const other = otherUnder(e);
+function zonePassedOn(other: ReturnType<typeof otherUnder>): boolean {
   if (!other || !other.under.closest(".webwindow-title")) return false;
   const button = other.under.closest<HTMLElement>("button");
   if (button && other.el.contains(button)) button.click();
@@ -4385,9 +4384,9 @@ function otherUnder(e: PointerEvent): { under: Element; el: HTMLElement } | null
   return under && el ? { under, el } : null;
 }
 
-/** RZ8: the window a zone press [e] lies over (its body: [zonePassedOn] took its bar), raised if the press is a tap. */
-function tapUnder(e: PointerEvent): number | null {
-  const id = Number(otherUnder(e)?.el.dataset.wwid);
+/** RZ8: the window a zone press lies over (its body: [zonePassedOn] took its bar), raised if the press is a tap. */
+function tapUnder(other: ReturnType<typeof otherUnder>): number | null {
+  const id = Number(other?.el.dataset.wwid);
   return Number.isFinite(id) && id > 0 ? id : null;
 }
 
@@ -4414,14 +4413,18 @@ function Edge({ id, side, height }: { id: number; side: (typeof EDGES)[number]; 
       style={{ height }}
       onPointerDown={(e) => {
         e.stopPropagation();
-        if (zonePassedOn(e)) return;
+        // What it lies over and which sides it grabs are read once, before the press changes anything: read again after
+        // the raise and the grips they made a second style pass and hit test (the phone, 12-27: 5-13 ms on the press).
+        const other = otherUnder(e);
+        const sides = sideAt(side, e);
+        if (zonePassedOn(other)) return;
         const win = webWins.value.find((w) => w.id === id);
         if (!win) return;
         raise(id);
         flashGrips(id);
         capture(e);
         if (tiledOn(id) != null) untile(id, "keep");
-        start.current = { px: e.clientX, py: e.clientY, x: win.x, y: win.y, w: win.w, h: win.h, side: sideAt(side, e), under: tapUnder(e) };
+        start.current = { px: e.clientX, py: e.clientY, x: win.x, y: win.y, w: win.w, h: win.h, side: sides, under: tapUnder(other) };
         hapticTick();
         [...ending.keys()].forEach(settle);
         resizeView.value = { id, snapped: "" };

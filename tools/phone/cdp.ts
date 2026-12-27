@@ -6,6 +6,7 @@
 //   net [secs=10]               per page: WebSocket frames (by socket URL) and requests per second
 //   raster [secs=10]            the busiest renderer/GPU/viz trace events (what draws per frame at rest)
 //   layers [secs=10] [page=home]  each layer the page repaints (element, size, [cc layer id], when) and its big layers; its tile rasters by layer
+//   long [secs=10] [page=home]    each main-thread task of 12 ms or more and what it was made of (a frame that came late)
 //   idle [secs=20] [suffix]    what every page (or one) does while nothing happens: frames, paints, layouts, style
 //                              recalcs, script time, timers and the CSS/Web animations running - from a devtools.timeline
 //                              trace and Performance.getMetrics deltas. An idle page should show 0 frames and 0 paints.
@@ -388,8 +389,8 @@ if (cmd === "raster") {
   for (const [k, v] of top) console.log(`${(v.n / secs).toFixed(1).padStart(7)}/s ${(v.ms / secs).toFixed(1).padStart(7)} ms/s  ${k}`);
   process.exit(0);
 }
-/** [secs] of page [s]'s tile rasters (the trace's RasterTask, by its layer): per 100 ms, layer id -> tiles. */
-async function tileTrace(s: Session, secs: number): Promise<[number, Map<string, number>][]> {
+/** [secs] of page [s]'s trace events in [categories]. */
+async function pageTrace(s: Session, secs: number, categories: string): Promise<any[]> {
   const trace: any[] = [];
   let done = () => {};
   const ended = new Promise<void>((r) => (done = r));
@@ -397,10 +398,51 @@ async function tileTrace(s: Session, secs: number): Promise<[number, Map<string,
     if (d.method === "Tracing.dataCollected") trace.push(...d.params.value);
     if (d.method === "Tracing.tracingComplete") done();
   });
-  await s.send("Tracing.start", { categories: "devtools.timeline,cc", transferMode: "ReportEvents" });
+  await s.send("Tracing.start", { categories, transferMode: "ReportEvents" });
   await new Promise((r) => setTimeout(r, secs * 1000));
   await s.send("Tracing.end");
   await Promise.race([ended, new Promise((r) => setTimeout(r, 8000))]);
+  return trace;
+}
+/** Task [t] of a main thread, [inside] its events: "ms name @script", own time only, the biggest first. */
+function ownTimes(t: any, inside: any[]): string {
+  const own = new Map<string, number>();
+  const open: any[] = [];
+  const add = (e: any, us: number) => {
+    const f = e.args?.data?.functionName ?? "", at = String(e.args?.data?.url ?? "").split("/").slice(-2).join("/");
+    const k = `${e.name}${f || at ? ` ${f}@${at}:${e.args.data.lineNumber ?? ""}` : ""}`;
+    own.set(k, (own.get(k) ?? 0) + us);
+  };
+  for (const e of [t, ...inside]) {
+    while (open.length && open.at(-1).ts + open.at(-1).dur <= e.ts) open.pop();
+    if (open.length) add(open.at(-1), -e.dur);
+    add(e, e.dur);
+    open.push(e);
+  }
+  return [...own].sort((a, b) => b[1] - a[1]).slice(0, 9).map(([k, v]) => `${(v / 1000).toFixed(1)} ${k}`).join("; ");
+}
+if (cmd === "long") {
+  // long [secs=10] [page=home]: each main-thread task of 12 ms or more (a 120 Hz frame is 8.3) and what it was made of.
+  const secs = Number(a1 ?? 10);
+  const page = pages.find((p) => short(p.url) === (a2 ?? "home"));
+  if (!page) (console.log(`no page ${a2 ?? "home"}`), process.exit(1));
+  const s = new Session(page.webSocketDebuggerUrl);
+  await s.open;
+  const all = (await pageTrace(s, secs, "devtools.timeline,disabled-by-default-devtools.timeline,v8,devtools.timeline.frame")).filter((e) => e.ph === "X" && e.dur >= 0);
+  const painter = all.find((e) => e.name === "Paint" || e.name === "Layerize");
+  const main = all.filter((e) => painter && e.pid === painter.pid && e.tid === painter.tid).sort((a, b) => a.ts - b.ts || b.dur - a.dur);
+  const tasks = main.filter((e) => e.name === "RunTask");
+  const long = tasks.filter((e) => e.dur >= 12000);
+  console.log(`${tasks.length} tasks in ${secs} s, ${long.length} of 12 ms or more:`);
+  for (const t of long) {
+    const inside = main.filter((e) => e !== t && e.ts >= t.ts && e.ts + e.dur <= t.ts + t.dur && e.name !== "RunTask");
+    console.log(`+${((t.ts - main[0].ts) / 1000).toFixed(0)} ms: ${(t.dur / 1000).toFixed(1)} ms (${((t.tdur ?? 0) / 1000).toFixed(1)} on a core): ${ownTimes(t, inside)}`);
+  }
+  process.exit(0);
+}
+/** [secs] of page [s]'s tile rasters (the trace's RasterTask, by its layer): per 100 ms, layer id -> tiles. */
+async function tileTrace(s: Session, secs: number): Promise<[number, Map<string, number>][]> {
+  const trace = await pageTrace(s, secs, "devtools.timeline,cc");
   const tasks = trace.filter((e) => e.name === "RasterTask" && e.ph !== "E");
   const t0 = Math.min(...trace.filter((e) => e.ts > 0).map((e) => e.ts).slice(0, 50000));
   const by = new Map<number, Map<string, number>>();
@@ -453,4 +495,4 @@ if (cmd === "layers") {
   }
   process.exit(0);
 }
-console.log("usage: pages | eval <suffix> <expr> | idle [secs] [suffix] | layers [secs] [page]");
+console.log("usage: pages | eval <suffix> <expr> | idle [secs] [suffix] | layers [secs] [page] | long [secs] [page]");
