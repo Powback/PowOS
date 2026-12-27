@@ -39,18 +39,21 @@ class WwResizeDecisions(unittest.TestCase):
                 log.append(["s", t + 1])
         log.append(["u", up])
         held = self.m.holds(log, end)
-        self.assertEqual(len(held), 1)
+        self.assertEqual(len(held), 2)  # up to the first size, and the snap
         ns = lambda ms: int(zero + ms * 1e6)  # noqa: E731
         seen = [ns(320 + i * 8.3333) for i in range(68)]  # shown until 878 ms, the last size + ~25, one more at the end
         lat = lambda ts: f"{p}\n" + "\n".join(f"0 {t} {t}" for t in ts)  # noqa: E731
         moving = (ns(250), end)
         self.assertGreater(self.m.frames(lat([*seen, ns(990)]), moving)[1], 5)
         self.assertEqual(self.m.frames(lat([*seen, ns(990)]), moving, held)[1], 0)
+        # The still frame before the finger's down to the first move's: no miss; a first move 100 ms late is one.
+        self.assertEqual(self.m.frames(lat([ns(255), ns(331), *seen[2:]]), moving, held)[1], 0)
+        self.assertGreater(self.m.frames(lat([ns(255), *seen[14:]]), moving, held)[1], 5)
         # A stall while the size follows is still one.
         self.assertEqual(self.m.frames(lat([*seen[:20], *seen[27:]]), moving, held)[1], 7)
         # A page that hung: no moves reached it, so nothing was held on purpose.
         hung = [e for e in log if e[0] != "m" or e[1] < 850]
-        self.assertEqual(self.m.holds(hung, end), [])
+        self.assertEqual(len(self.m.holds(hung, end)), 1)
         self.assertEqual(self.m.holds([], end), [])
 
     def test_kwin(self):

@@ -76,6 +76,7 @@ globalThis.__wwHolds={n,stop(){ro.disconnect();T.forEach(t=>removeEventListener(
 HOLDS_READ = "(()=>{const h=globalThis.__wwHolds;if(!h)return '[]';h.stop();delete globalThis.__wwHolds;return JSON.stringify(h.n)})()"
 UP_NS = 12_000_000  # the finger's up to `way`'s clock line: `input` exits (the phone's trace, 12-27: 10 ms)
 HOLD_MS, HOLD_MOVES = 40, 4
+START_MS = 50  # the finger's down to the first new size: a move away (10 ms) and its frame; longer is a slow start
 
 
 def holds(log, end):
@@ -83,14 +84,17 @@ def holds(log, end):
     on (HOLD_MOVES moves reached the page) and no size changed - the snap to a half, third or quarter of the screen
     (webwindows.tsx snapLen, 16 px each side). 12-27: the bench's window opens 378 px wide, a half is 374, so every drag
     back out ended with 100 ms of a window standing still, counted as 5-7 missed frames. A page that hangs gets no
-    moves, so its gap stays a miss."""
+    moves, so its gap stays a miss. The first span: before the finger's down, and up to START_MS after it, no size is due
+    (the clock's 700 + 50 ms reach back before the down: home's last still frame to the first move counted as 5-12)."""
     log = [e for e in log if isinstance(e, list) and len(e) == 2]
     down = next((i for i, e in enumerate(log) if e[0] == "d"), None)
     up = next((i for i, e in enumerate(log) if e[0] == "u" and down is not None and i > down), None)
     if up is None:
         return []
     zero = end - UP_NS - log[up][1] * 1e6
-    out, at, moves = [], log[down][1], 0
+    first = next((t for k, t in log[down:up] if k == "s"), log[up][1])
+    out = [(zero + (log[down][1] - 100) * 1e6, zero + min(first, log[down][1] + START_MS) * 1e6)]
+    at, moves = log[down][1], 0
     for kind, t in log[down + 1:up + 1]:
         if kind == "m":
             moves += 1
@@ -116,11 +120,11 @@ SHOWN_NS = 25_000_000  # a page frame's size to its frame on the screen
 def unheld(x, y, held):
     """The part (ns) of the gap between two frames shown at x and y that no hold explains. A hold's last size is on the
     screen SHOWN_NS after the page set it, its next one by two frames past that."""
-    for a, b in held:
-        a, b = a + SHOWN_NS, b + SHOWN_NS + 16_700_000
-        if x < b and y > a:
-            return max(0, a - x) + max(0, y - b)
-    return y - x
+    spans = [(a + SHOWN_NS, b + SHOWN_NS + 16_700_000) for a, b in held]
+    hit = [(a, b) for a, b in spans if x < b and y > a]
+    if not hit:
+        return y - x
+    return max(0, min(a for a, _ in hit) - x) + max(0, y - max(b for _, b in hit))
 
 
 def frames(lat, moving=None, held_on_purpose=()):
