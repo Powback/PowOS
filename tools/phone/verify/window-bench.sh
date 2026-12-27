@@ -484,7 +484,8 @@ phase gestures && for a in $RUN; do
   room "gestures $a" "$IT_S" || break; IT0=$SECONDS; chk "gestures $a"
   hcall webwindows.list "[]" "()=>'ok'" >/dev/null
   ev "$WW.then(([m])=>(m.raise(${id#w}),'ok'))" >/dev/null; sleep 0.4
-  p=$(barpt "$id"); [ -n "$p" ] && { set -- $p; gesture drag "$id" "$a" "$1" "$2" $(($1 + $(dp 120))) $(($2 + $(dp 60))); sleep 0.6; }
+  p=$(barpt "$id"); [ -n "$p" ] && { set -- $p; gesture drag "$id" "$a" "$1" "$2" $(($1 + $(dp 120))) $(($2 + $(dp 200))); sleep 0.6; }
+  # (200 dp down: past every cascaded window's bar. At 60 the drop lay on konsole's bar and made the two tabs, 12-27.)
   g=$(wwpt "$id" ".ww-grip-se"); [ -n "$g" ] || g=$(wwpt "$id" "[class*=grip][class*=se]")
   if [ -n "$g" ]; then set -- $g; drawn_watch "settle:${id#w}" 20000; settle_arm "$id"
     gesture resize "$id" "$a" "$1" "$2" $(($1 - $(dp 90))) $(($2 - $(dp 70)))
@@ -506,9 +507,12 @@ set -- $RUN; if [ $# -ge 2 ] && phase switch; then
   eval "i1=\${ID_$1:-}; i2=\${ID_$2:-}"
   if [ -n "$i1" ] && [ -n "$i2" ]; then
     OC0=$(sh_ "date +\"%m-%d %H:%M:%S.000\"")
+    # Side by side enough that each one's bar shows beside the other, both over the rest: as cascaded, the upper left one
+    # of two covers the other's bar whole, and the tap went to the wrong window (12-27, "switch dolphin -").
+    ev "$WW.then(([m])=>{for(const [id,x,y] of [[${i1#w},48,72],[${i2#w},248,192]]){const w=m.webWins.value.find(v=>v.id===id);m.placeWindow(id,{x,y,w:w.w,h:w.h});m.raise(id)}return 'ok'})" >/dev/null; sleep 0.6
     for pair in "$i1 $i2 $1" "$i2 $i1 $2"; do set -- $pair; chk switch
       ev "$WW.then(([m])=>(m.raise(${2#w}),'ok'))" >/dev/null; sleep 0.5
-      p=$(barpt "$1"); [ -n "$p" ] || { note "switch: $1's bar not on screen (under the other)"; continue; }
+      p=$(vispt "$1" .webwindow-title); [ -n "$p" ] || { note "switch: $1's bar not on screen (under the other)"; continue; }
       ev "$(arm_js __wbSw "$(ontop "$1")" 3000)" >/dev/null
       set -- $p "$1" "$3"; tap "$1" "$2" "the lower window's bar"
       bench switch "$4" "$(storm_read __wbSw)" "$SWITCH_MS" le

@@ -12488,7 +12488,8 @@ async function grabCascade(g) {
   const two = [1, 2].map((i) => ({ id: 907 + i, key: `a:gate.c${i}`, label: "C", page: P, x: 48 + 32 * i, y: 72 + 32 * i, w: 300, h: 260, live: true }));
   g.W.webWins.value = two;
   const next = g.W.cascade();
-  fails.push(two.some((w) => w.x === next.x && w.y === next.y) && `a new window opens exactly over another (${next.x},${next.y})`);
+  const newest = two[1];
+  fails.push((next.x !== newest.x + 32 || next.y !== newest.y + 32) && `a new window opens at ${next.x},${next.y} (want one step on from the newest, ${newest.x},${newest.y}: its bar in sight)`);
   return fails.filter(Boolean);
 }
 
@@ -15284,12 +15285,15 @@ async function bottomEdgeScene(r) {
       const f = at();
       const x = f.left + f.width / 2;
       const hit = (y) => String(document.elementFromPoint(x, y)?.closest(".ww-edge, .webwindow-body")?.className);
-      return { x, bottom: f.bottom, h: f.height, near: hit(f.bottom - 6), last: hit(f.bottom - 1), deep: hit(f.bottom - 24) };
+      const z = document.querySelector('.webwindow[data-wwid="962"] .ww-edge-s').getBoundingClientRect();
+      const mid = String(document.elementFromPoint(x, z.top + z.height / 2)?.closest(".ww-edge")?.className);
+      return { x, mid, bottom: f.bottom, h: f.height, near: hit(f.bottom - 6), last: hit(f.bottom - 1), deep: hit(f.bottom - 24) };
     }, lift);
   const high = await put(60);
   const fails = high.near.includes("webwindow-body") ? [] : [`GR2: 6 px inside a window clear of the bar hits ${high.near} (want its app)`];
   const low = await put(0);
   if (!low.near.includes("ww-edge-s") || !low.last.includes("ww-edge-s")) fails.push(`GR2: a window on the bar: 6 px in hits ${low.near}, 1 px in ${low.last} (want its bottom edge's zone)`);
+  if (!low.mid.includes("ww-edge-s")) fails.push(`GR2: the middle of the bottom edge's zone hits ${low.mid} (part of it lies under the bar)`);
   if (!low.deep.includes("webwindow-body")) fails.push(`GR2: 24 px in hits ${low.deep} (want its app)`);
   const cdp = await r.page.target().createCDPSession();
   await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });

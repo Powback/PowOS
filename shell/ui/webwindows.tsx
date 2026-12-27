@@ -333,15 +333,16 @@ function steamPlaceholder(l: SteamLaunch): number {
 }
 
 /**
- * A new window's default frame (page px): half the screen wide, cascaded: the next of 6 places, 32 px apart, where no
- * window stands. By their number alone, one opened after an older one was closed lay exactly over the newest and hid it
- * (window-bench's storm, 12-27: "no uncovered spot on its bar").
+ * A new window's default frame (page px): half the screen wide, cascaded: of 6 places 32 px apart, the next after
+ * the newest window's where none stands, so that one's bar stays in sight. By their number alone, one opened after an
+ * older one was closed lay exactly over the newest (window-bench's storm, 12-27: "no uncovered spot on its bar").
  */
 export function cascade(): { x: number; y: number; w: number; h: number } {
-  const n = webWins.value.length;
-  const taken = new Set(webWins.value.map((w) => `${w.x},${w.y}`));
-  const at = [0, 1, 2, 3, 4, 5].map((i) => 32 * ((n + i) % 6)).map((d) => ({ x: 48 + d, y: 72 + d }));
-  return { ...(at.find((p) => !taken.has(`${p.x},${p.y}`)) ?? at[0]), w: Math.round(innerWidth * 0.5), h: Math.round(innerHeight * 0.6) };
+  const steps = [0, 1, 2, 3, 4, 5];
+  const taken = webWins.value.map((w) => steps.find((i) => w.x === 48 + 32 * i && w.y === 72 + 32 * i));
+  const from = 1 + (taken.findLast((i) => i != null) ?? -1);
+  const d = 32 * (steps.map((i) => (from + i) % 6).find((i) => !taken.includes(i)) ?? from % 6);
+  return { x: 48 + d, y: 72 + d, w: Math.round(innerWidth * 0.5), h: Math.round(innerHeight * 0.6) };
 }
 
 /**
@@ -4506,20 +4507,21 @@ function readStrips(): { top: number; bottom: number } {
 
 /**
  * RZ5: zone [side]'s height clamped out of the system strips (frame px at scale [k]): an n/ne/nw zone never reaches
- * into the status strip, an s/se/sw one never into the bottom gesture area - those touches stay the system's. Undefined:
- * the zone's own size (CSS).
+ * into the status strip, an s/se/sw one never into the bottom gesture area or under home's bar or dock - those touches
+ * stay theirs. Undefined: the zone's own size (CSS).
  */
 function zoneHeight(win: WebWin, side: string): string | undefined {
   const k = win.scale ?? 1;
   const strips = systemStrips();
-  const top = renderLayout().origin.y + win.y;
+  const { origin, area } = renderLayout();
+  const top = origin.y + win.y;
   const zone = side.length === 2 ? 48 : 32;
   if (side.startsWith("n")) {
     const room = Math.max(0, top - strips.top);
     return room < zone ? `${room / k}px` : undefined;
   }
   if (side.startsWith("s")) {
-    const room = Math.max(0, innerHeight - strips.bottom - (top + win.h * k));
+    const room = Math.max(0, Math.min(innerHeight - strips.bottom, area.bottom) - (top + win.h * k));
     // GR1: a bottom corner's square starts CORNER_IN screen px inside the frame (shell.css), so it keeps that part.
     const inset = side.length === 2 ? CORNER_IN : zoneIn(win, side);
     return room < zone ? `${(room + inset) / k}px` : undefined;
