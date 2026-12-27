@@ -144,6 +144,11 @@ def cpu_load(summary, app, prefix):
     return "; ".join(dict.fromkeys(out))
 
 
+def limited(summary, prefix):
+    """resize-trace.py's "limiter: ..." of either way's drag, or "": home held at 60 fps by ColorOS, not by its own work."""
+    return next((ln.partition(" trace: limiter: ")[2] for ln in summary.splitlines() if ln.startswith(prefix + " ") and " trace: limiter: " in ln), "")
+
+
 def blank_frames(rec):
     """record()'s line -> the blank-frame count (None: no frames to judge - the check's, not judged)."""
     m = re.search(r"(\d+) frames, (\d+) blank", rec)
@@ -653,15 +658,16 @@ def main():
                 except subprocess.TimeoutExpired:
                     os.killpg(pr.pid, signal.SIGKILL)
                     out = "verdict: attribution timed out"
-                for ln in out.strip().splitlines()[-8:]:
+                for ln in out.strip().splitlines()[-9:]:
                     note(f"{app} {g} {w_} trace: {ln}")
             if min(fi[0], fo[0]) < 20:
                 unjudged.append(f"{app} {g}: only {fi[0]} and {fo[0]} home frames seen while the finger moved")
                 continue
-            load = cpu_load(open(summary).read(), app, f"{app} {g}")
+            said = open(summary).read()
+            load, cap = cpu_load(said, app, f"{app} {g}"), limited(said, f"{app} {g}")
             if max(fi[1], fo[1]) > MISS_MAX:
                 c.fail(f"{app} {g}: {fi[1]} in / {fo[1]} out missed shell vsyncs while the finger moved (at most {MISS_MAX} a way)"
-                       + (f" - load: {load}" if load else ""))
+                       + (f" - {cap}" if cap else "") + (f" - load: {load}" if load else ""))
             lost = kwin_lost(kl) if app != "calc" else []
             if lost:
                 c.fail(f"{app} {g}: KWin left changes undrawn or drew them over {DRAWN_MS} ms late: {lost[0]}")

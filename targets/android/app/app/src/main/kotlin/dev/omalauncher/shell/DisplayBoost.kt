@@ -12,8 +12,8 @@ import kotlin.concurrent.thread
 
 /**
  * Rooted PowOS: while a web window is dragged (resized or moved), SurfaceFlinger's threads stay on the big cores and the
- * GPU keeps a floor under its clock, so each display frame is composited in time (assets/display-boost.sh has the
- * numbers and what it sets). A root holder started once with the app reads its stdin; a drag is one line written to it,
+ * GPU keeps a floor under its clock, so each display frame is composited in time, and the page's geometry thread runs at
+ * real-time priority, so the page's frame doesn't wait for a core (assets/display-boost.sh has the numbers and what it sets). A root holder started once with the app reads its stdin; a drag is one line written to it,
  * not a root command: the app's one root shell may be busy for longer than the drag lasts.
  */
 object DisplayBoost {
@@ -38,6 +38,9 @@ object DisplayBoost {
             return if (drag) "1" else "0"
         }
     }
+
+    /** The thread the page's frame waits on (ShellNative.Geometry); 0: not known yet. */
+    @Volatile var pageWaitsOn = 0
 
     private val lease = Lease()
     private var handler: Handler? = null
@@ -71,7 +74,7 @@ object DisplayBoost {
         h.post {
             val p = pipe ?: return@post
             runCatching {
-                p.write("$line\n".toByteArray())
+                p.write("$line $pageWaitsOn\n".toByteArray())
                 p.flush()
             }.onFailure {
                 Log.w(TAG, "holder gone: $it")

@@ -81,6 +81,11 @@ def main(path, csv=None):
         left join process p using(upid) where ss.ts < {t1} and ss.ts + ss.dur > {t0} and t.utid != 0 group by n order by d desc limit 8""")
     if cpu:
         print(f"CPU over the drag ({(t1 - t0) / 1e6:.0f} ms): " + ", ".join(f"{(r.n or '?')[:28]} {r.d / 1e6:.0f}" for r in cpu))
+    held = q(tp, f"""select count(*) c, sum(s.dur) d from slice s join thread_track tt on s.track_id = tt.id
+        join thread t using(utid) where t.upid = {au} and s.name like 'executeFrtcControl%' and s.ts between {t0} and {t1}""")[0]
+    if held.c:
+        # ColorOS's frame limiter sleeps in the app's queueBuffer: home was held at 60 fps, whatever it drew.
+        print(f"limiter: ColorOS held home at 60 fps for {held.c} frames ({held.d / 1e6:.0f} ms asleep): a PowOS window on top without a display mode asked (HighRefresh)")
     if csv:
         with open(csv, "w") as f:
             f.write("ts_ms,dur_ms,jank,present,on_time,display_jank,display_gpu\n")

@@ -371,9 +371,20 @@ object VerifyRun {
             }
         }
 
+        /**
+         * Asks for home's display mode while home's page does (HighRefresh.wanted), as the status bar strip: the pill is
+         * the top-most window, and its no-ask, laid out again every second, had ColorOS hold all of PowOS at 60 fps for
+         * the next drag (12-27 11:20, its FRTC limiter: 6 of 12 traced window drags at half rate, each from 20 ms after
+         * the pill's relayout on) - the measuring instrument once more.
+         */
+        private val followHome: (Int) -> Unit = {
+            runCatching { if (added) wm.updateViewLayout(root, params()) }.onFailure { Log.w(TAG, "the pill keeps its display mode: $it") }
+        }
+
         private fun add() {
             wm.addView(root, params())
             added = true
+            HighRefresh.followers += followHome
             context.getSystemService(DisplayManager::class.java).registerDisplayListener(displays, main)
             root.post {
                 glass = null
@@ -401,6 +412,7 @@ object VerifyRun {
                 fitInsetsTypes = 0
                 layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
                 y = dp(BOTTOM_DP)
+                HighRefresh.ask(this, root.display ?: context.display, HighRefresh.wanted)
             }
 
         /**
@@ -441,6 +453,7 @@ object VerifyRun {
         fun remove() {
             if (!added) return
             added = false
+            HighRefresh.followers -= followHome
             runCatching { context.getSystemService(DisplayManager::class.java).unregisterDisplayListener(displays) }
             runCatching { wm.removeViewImmediate(root) }
             if (pill === this) pill = null

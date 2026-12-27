@@ -48,6 +48,11 @@ class WwResizeDecisions(unittest.TestCase):
              "/system/bin/surfaceflinger 900\nkate corner in trace: CPU over the drag (1000 ms): steam 700")
         self.assertEqual(self.m.cpu_load(s, "kate", "kate edge"), "Broforce 800 ms of 1000 ms")
 
+    def test_limiter_named_for_its_own_gesture(self):
+        s = "kate edge in trace: CPU over the drag (900 ms): x 1\nkate edge out trace: limiter: ColorOS held home at 60 fps for 48 frames"
+        self.assertEqual(self.m.limited(s, "kate edge"), "ColorOS held home at 60 fps for 48 frames")
+        self.assertEqual(self.m.limited(s, "kate corner"), "")
+
     def test_diagnostic_product_vs_capture(self):
         self.assertEqual(self.m.diag_class("VALID diagnostic only: window=4", 0), "valid")
         self.assertEqual(self.m.diag_class("INCONCLUSIVE diagnostic: window container lost its corner radius during the drag", 1), "fail")

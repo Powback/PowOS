@@ -32,8 +32,10 @@ ime() { $p/adb.sh shell "dumpsys input_method | grep -m1 -o 'mInputShown=[a-z]*'
 back() { $p/adb.sh shell input keyevent 4; sleep 0.6; }
 fails=()
 
-# 1. plain swipe
-$p/adb.sh shell input swipe "$X" $((H * 85 / 100)) "$X" $((H * 62 / 100)) 250
+# 1. plain swipe, from a spot that is always free (footpt.js, below): on an icon its press can win (12-27, 1 of 5).
+read -r X Y0 < <(ev "$(cat tools/phone/verify/footpt.js)")
+[ "${Y0:-0}" -gt 0 ] 2>/dev/null || { echo "pullup-stage2: no free spot in the dock's or the bar's row ($X)"; exit 3; }
+$p/adb.sh shell input swipe "$X" "$Y0" "$X" $((Y0 - H * 23 / 100)) 250
 sleep 1
 s1=$(ev "$state"); k1=$(ime)
 grep -q '"open":true' <<<"$s1" || fails+=("plain swipe: drawer not open")
@@ -44,8 +46,6 @@ back
 # bottom bar's row, right half, never an icon or the pill) - with windows open home has no empty spot above (e2e
 # 15:11), and a DOWN on an icon held until the next adb call is its long press. The DOWN and its first moves go in ONE
 # phone call; each later call is a burst of moves, the holds between them the finger held at a height.
-read -r X Y0 < <(ev "$(cat tools/phone/verify/footpt.js)")
-[ "${Y0:-0}" -gt 0 ] 2>/dev/null || { echo "pullup-stage2: no free spot in the dock's or the bar's row ($X)"; exit 3; }
 mv() { local c="" f; for f in "$@"; do c+="input motionevent MOVE $X $((Y0 - H * f / 100)); "; done; $p/adb.sh shell "$c"; }
 $p/adb.sh shell "input motionevent DOWN $X $Y0; input motionevent MOVE $X $((Y0 - H * 3 / 100))"
 mv 8 14 20 26 32
@@ -82,9 +82,11 @@ grep -q '"focus":false' <<<"$c2" && [[ "$kc2" == *false* ]] || fails+=("cancel: 
 grep -q '"focus":false' <<<"$c3" && [[ "$kc3" == *false* ]] || fails+=("cancel: let go, the search focused or the keyboard up ($kc3)")
 back
 
-# 4. open, the list at its end, up again
-$p/adb.sh shell input swipe "$X" $((H * 85 / 100)) "$X" $((H * 62 / 100)) 250
+# 4. open (from the free spot: at 85 % of its column is the dock, whose app a swipe lifts), the list at its end, up again
+# in the list's middle.
+$p/adb.sh shell input swipe "$X" "$Y0" "$X" $((Y0 - H * 23 / 100)) 250
 sleep 0.8
+X=$((W / 2))
 # Every app, A to Z: the bar's foot "All" (a letter filters the list since the launcher's sections), then its very end.
 # Not flings: each fling that starts at the end is itself the over-pull (search + keyboard) and the keyboard relaid the
 # list (end=false, 2026-10-23).
