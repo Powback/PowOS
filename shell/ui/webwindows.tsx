@@ -4175,12 +4175,12 @@ function resizeBy(id: number, s: Grab & { side: string; k: number }, e: PointerE
  * frame's box, its shadow's, the outline's size, the masks of the windows under it and of the page's own content.
  * [resizeEnd] commits it (a new WebWin: one render, every derived prop exact). A Preact render diffs against its last
  * vnode, never the DOM, and each value written here is the one that render would write, so the two never disagree.
- * false: a move that changes more (a maximised frame's restore, a zone height near a system strip): [update] it.
+ * false: a move that changes more (a maximised frame's restore): [update] it.
  */
 function resizeLive(id: number, next: { x: number; y: number; w: number; h: number }): boolean {
   const w = webWins.peek().find((v) => v.id === id);
   const frame = document.querySelector<HTMLElement>(`.webwindow[data-wwid="${id}"]`);
-  if (!w || !frame || !liveable(w, next)) return false;
+  if (!w || !frame || !liveable(w)) return false;
   Object.assign(w, next);
   liveSized.add(id);
   writeFrame(frame, w);
@@ -4189,8 +4189,11 @@ function resizeLive(id: number, next: { x: number; y: number; w: number; h: numb
   if (under) writeMask(under, underWindows(w.page));
   return true;
 }
-/** [w]'s drag may take [next] live: a resize drag's, a floating frame, its zones' heights (near the strips) unchanged. */
-const liveable = (w: WebWin, next: Partial<WebWin>) => resizing.has(w.id) && !w.restore && !w.quick && zoneKey({ ...w, ...next }) === zoneKey(w);
+/**
+ * [w]'s drag may go on live: a resize drag's, a floating frame. Its zones' heights wait for the drag's end: the finger is
+ * captured, so nothing presses them, and near home's bar they change with every pixel (a render a frame, 12-27).
+ */
+const liveable = (w: WebWin) => resizing.has(w.id) && !w.restore && !w.quick;
 
 /** [w]'s frame [frame], its shadow and its size outline as its render would write them (RS5c: [resizeLive]). */
 function writeFrame(frame: HTMLElement, w: WebWin) {

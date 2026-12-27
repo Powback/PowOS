@@ -15309,6 +15309,36 @@ async function bottomEdgeScene(r) {
   });
   if (!(end.h < low.h - 40)) fails.push(`GR2: dragged up 72 px, the window is ${end.h} px high (was ${low.h})`);
   if (end.open) fails.push("GR2: the drag opened the launcher");
+  return [...fails, ...(await cornerToBar(r, put, touch))];
+}
+
+/**
+ * RS5c at home's bar: a corner dragged down to it renders nothing on the way. The zones' heights shrink there with
+ * every pixel, and each change was a full render (the phone, 12-27: 6-8 missed frames outward, 2-3 before).
+ */
+async function cornerToBar(r, put, touch) {
+  const at = await put(90);
+  const right = at.x + 150;
+  await r.page.evaluate(async () => {
+    const { webWins } = await window.__gw.mod("./ui/webwindows.tsx");
+    window.__barWrites = -1; // subscribe() calls once at the start
+    window.__barStop = webWins.subscribe(() => window.__barWrites++);
+  });
+  await touch("touchStart", [{ x: right + 8, y: at.bottom + 8, id: 1 }]);
+  await touch("touchMove", [{ x: right + 14, y: at.bottom + 14, id: 1 }]);
+  const count = () => r.page.evaluate(() => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(() => ok(window.__barWrites)))));
+  const from = await count();
+  for (let i = 1; i <= 10; i++) await touch("touchMove", [{ x: right + 14, y: at.bottom + 14 + 6 * i, id: 1 }]);
+  const writes = (await count()) - from;
+  const h = await r.page.evaluate(() => document.querySelector('.webwindow[data-wwid="962"]').getBoundingClientRect().height);
+  await touch("touchEnd", []);
+  await r.page.evaluate(async () => {
+    window.__barStop();
+    await window.__gw.settled();
+    (await window.__gw.mod("./ui/webwindows.tsx")).webWins.value = [];
+  });
+  const fails = writes ? [`RS5c: a corner dragged down to home's bar rendered ${writes} times (want 0)`] : [];
+  if (!(h > at.h + 40)) fails.push(`RS5c: the corner drag didn't grow the window: ${at.h} -> ${h}`);
   return fails;
 }
 
