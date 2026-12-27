@@ -109,3 +109,11 @@ Idle savings, measured over 30 s awake and then 30 s asleep:
 - kwrite and foot were already at 0 wakeups and 0 ms idle, so freezing them saves nothing. That is the honest result for well-behaved apps.
 - The gain is in apps that poll while hidden, such as browsers, Electron apps and Steam's webhelper under FEX.
 - On this phone, the session's real idle costs were plasmashell (3.6% of a core, screen off, but it is session core), a terminal's fzf (a foreground job, so exempt), and powos-android-tasks' 2 s adb poll (never list). Those belong to their own fixes, not to sleep.
+
+## The user turned away (2026-12-27)
+
+KWin keeps the last Linux window focused while the user is on home, an Android app or another page, so the focused
+app counted as in use and never slept. An open Steam window that nobody looked at cost about half a core this way.
+The app now writes `running/user` in its run dir: `here` while a Linux window is in front, `away` otherwise.
+powos-sleep-gui reads it and treats the focused window as left when it says `away`. Measured on the OnePlus Open:
+Steam frozen 1 s after "the user left the Linux windows" (it had been focused for hours; it was using 51.7% of a core).
