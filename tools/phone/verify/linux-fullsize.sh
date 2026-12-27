@@ -11,7 +11,7 @@ set -uo pipefail
 # shellcheck disable=SC2034  # wwc-lib.sh's
 NAME=linux-fullsize; . "$(dirname "$0")/wwc-lib.sh"
 wwc_start
-app=$(wwc_pick kcalc dolphin kate) || wwc_skip "kcalc, dolphin and kate all run (the user's)"
+app=$(wwc_pick dolphin kate) || wwc_skip "dolphin and kate both run (the user's)"
 wwc_open "$app" || wwc_end
 # "<full size 0|1> <frame top> <status bar bottom> <title bar top> <x y w h>" in CSS px.
 state() { ev "importShim('./ui/webwindows.tsx').then(m=>{const w=m.webWins.value.find(w=>w.id===${WID#w}),e=document.querySelector('.webwindow[data-wwid=\"${WID#w}\"]'),r=Math.round;if(!w||!e)return 'gone';return [w.restore?1:0,r(e.getBoundingClientRect().top),r(parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--inset-top'))||0),r(e.querySelector(':scope > .webwindow-title').getBoundingClientRect().top),[w.x,w.y,w.w,w.h].map(r).join(',')].join(' ')})"; }

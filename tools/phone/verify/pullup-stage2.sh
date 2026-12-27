@@ -85,13 +85,16 @@ back
 # 4. open, the list at its end, up again
 $p/adb.sh shell input swipe "$X" $((H * 85 / 100)) "$X" $((H * 62 / 100)) 250
 sleep 0.8
-# The list's end by its A-Z bar's last letter, not its foot's "All" (a tap: jump() scrolls at once, clamped at the end). Not flings: each
-# fling that starts at the end is itself the over-pull (search + keyboard) and the keyboard relaid the list (end=false,
-# 2026-10-23).
-lp=$(ev '(() => { const s = [...document.querySelectorAll(".drawer .letter-bar span:not(.all)")].pop(); if (!s) return "none"; const r = s.getBoundingClientRect(), d = devicePixelRatio; return Math.round((r.left + r.width / 2) * d) + " " + Math.round((r.top + r.height / 2) * d); })()')
+# Every app, A to Z: the bar's foot "All" (a letter filters the list since the launcher's sections), then its very end.
+# Not flings: each fling that starts at the end is itself the over-pull (search + keyboard) and the keyboard relaid the
+# list (end=false, 2026-10-23).
+lp=$(ev '(() => { const s = [...document.querySelectorAll(".drawer .letter-bar span.all")].pop(); if (!s) return "none"; const r = s.getBoundingClientRect(), d = devicePixelRatio; return Math.round((r.left + r.width / 2) * d) + " " + Math.round((r.top + r.height / 2) * d); })()')
 [ "$lp" != none ] && $p/adb.sh shell input tap $lp
 sleep 1.5
-end=$(ev '(() => { const l = document.querySelector(".drawer-list"); return l ? (l.scrollTop + l.clientHeight >= l.scrollHeight - 1) : "none"; })()')
+# The list under the finger (the launcher has more pages with a .drawer-list each: the Start page's, the first in the
+# DOM, has no overflow and always read as "at its end" - 12-27), taken to its very end.
+end=$(ev "(() => { const l = document.elementFromPoint($X / devicePixelRatio, innerHeight * 0.7)?.closest('.drawer-list'); if (!l) return 'none'; l.scrollTop = l.scrollHeight; return l.scrollTop + l.clientHeight >= l.scrollHeight - 1; })()")
+sleep 0.5
 # One call: a DOWN on an app cell held until the next adb call would be its long press (menu / drag).
 c="input motionevent DOWN $X $((H * 70 / 100)); "; for f in 62 54 46 38 30; do c+="input motionevent MOVE $X $((H * f / 100)); "; done
 $p/adb.sh shell "$c input motionevent UP $X $((H * 30 / 100))"
@@ -99,7 +102,7 @@ sleep 1
 s3=$(ev "$state"); k3=$(ime)
 t3=$(ev "$times")
 [ "$end" = true ] || fails+=("the list didn't reach its end ($end)")
-grep -q '"focus":true' <<<"$s3" && [[ "$k3" == *true* ]] || fails+=("up at the list's end: no search + keyboard ($k3)")
+grep -q '"focus":true' <<<"$s3" && [[ "$k3" == *true* ]] || { fails+=("up at the list's end: no search + keyboard ($k3) $s3"); $p/shot.sh "${shot%/*}/device-stage4.png" >/dev/null 2>&1; }
 back; back
 
 echo "pullup-stage2: plain=$s1 $k1 | held=$a then $b $kb | long=$s2 $k2 start->focus,keyboard,release ms: $t2 | cancel=$kc1 / $c2 $kc2 / $c3 $kc3 | end=$end $s3 $k3 ms: $t3 | shot=$shot"

@@ -9899,7 +9899,7 @@ function rs6Fails(by, vw, passes) {
   const pct = (a) => Math.round((a / vw) * 100);
   const bad = [...by].filter(([k, v]) => !v.mask && v.n > 2 * passes && (RS6_FULL.test(k) || v.max > vw / 2));
   const say = (l) => l.map(([k, v]) => `${k} ${v.n}x (max ${pct(v.max)}% of the page)`).join(", ");
-  const hole = [...by].filter(([k, v]) => !bad.some(([b]) => b === k) && LH1_HOLE(k) && v.n > LH1_EDGE * passes);
+  const hole = [...by].filter(([k, v]) => !bad.some(([b]) => b === k) && LH1_HOLE(k) && v.n > paintsMax(k, LH1_EDGE) * passes);
   // RS8 (12-02: 120x at 31% of the page before): the dragged frame (the top one, `.focused`) draws no ring or edge of
   // its own while its shadow is a 9-slice (shell.css RS8): its content layer paints at the drag's edges only.
   const frame = [...by].filter(([k, v]) => !v.mask && /^div\.webwindow\b.*\.focused\b/.test(k) && v.n > LH1_EDGE * passes);
@@ -9927,7 +9927,7 @@ async function moveCost(r, m, paints) {
   const out = await rs5Pass(r, m, false, "bar drag");
   if (out.error) return [`LH1: ${out.error}`];
   const fails = await paints.judge((by, vw, passes) => {
-    const per = [...by].filter(([k, v]) => (RS6_FULL.test(k) || LH1_HOLE(k) || /^div\.webwindow\b/.test(k)) && v.n > MOVE_EDGE * passes);
+    const per = [...by].filter(([k, v]) => (RS6_FULL.test(k) || LH1_HOLE(k) || /^div\.webwindow\b/.test(k)) && v.n > paintsMax(k, MOVE_EDGE) * passes);
     return per.length ? [`LH1: a bar drag's moves repainted ${per.map(([k, v]) => `${k} ${v.n}x (max ${Math.round((v.max / vw) * 100)}% of the page)`).join(", ")} (want <= ${MOVE_EDGE} a drag): the moved window isn't lifted (webwindows.tsx dragMoved) or not its own layer (shell.css RS6)`] : [];
   }, "ww-resize-cost bar drag");
   return [...fails, ...(out.readsP50 > MOVE_READS ? [`RS5: ${out.readsP50} layout reads a bar drag's move (want <= ${MOVE_READS}): ${out.where?.join(", ")} (webwindows.tsx dragMoved holds the layout)`] : [])];
@@ -9947,6 +9947,10 @@ const TB3_LABEL_MAX = 0.02;
  */
 const LH1_HOLE = (k) => /\bpage-under\b/.test(k) || (/^div\.webwindow(\.|$| )/.test(k) && !/\.focused\b/.test(k)) || (/^div\.ww-shadow(\.|$| )/.test(k) && !/\.focused\b/.test(k));
 const LH1_EDGE = 4;
+/** The page's own content (one element, ~90% of the page): its hole out at the lift, back at the end (12-27: 3x more at each start, a 50-90 ms hitch). */
+const LH1_UNDER = 2;
+/** The most a layer named [k] may paint a drag: [most], the page's own content less. */
+const paintsMax = (k, most) => (/\bpage-under\b/.test(k) ? LH1_UNDER : most);
 /** [name]: the scene the line is printed for; [judgeOf](by layer, page px, passes): its verdict (RS6's unless given). */
 async function rs6Capture(r, name = "ww-resize-cost RS6", judgeOf = rs6Fails) {
   const cdp = await r.page.target().createCDPSession();

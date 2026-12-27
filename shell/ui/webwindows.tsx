@@ -2929,6 +2929,7 @@ function resizeEnd(id: number) {
   resizing.delete(id);
   holdLayout(false);
   barFree(id);
+  clearTimeout(labelTimer); // the commit's render writes the final size
   unslice(id, webWins.peek().find((v) => v.id === id));
   // RS5c: the live frame committed (a new WebWin: the window's one render with it).
   if (liveSized.delete(id)) update(id, {});
@@ -2959,25 +2960,35 @@ let lastResize: { id: number; steps: number; reqs: number } | null = null;
  */
 const LIFT_FRAMES = 3;
 /** "up": lifted, hole still cut; "lifted": no hole; "down": hole back, still lifted ([LIFT_FRAMES] ticks). */
-type Lift = { phase: "up" | "lifted" | "down"; frames: number; page: number };
+type Lift = { phase: "up" | "lifted" | "down"; frames: number; page: number; hole: Box };
 const lifts = new Map<number, Lift>();
 /** [w]'s hole is cut from the page's masks (every window but a lifted one). */
 const holed = (w: WebWin) => lifts.get(w.id)?.phase !== "lifted";
 
-/** Window [id]'s resize drag began: lifted when it is the top window on its page, floating (not maximised, quick). */
-function liftStart(id: number) {
+/**
+ * [w]'s hole in the page's masks: its frame's box. While its layer is on its way up it stays the one at the press: each
+ * move of those [LIFT_FRAMES] rewrote every mask under it, ~50 tiles in the drag's first frames (the phone 12-27: each
+ * drag began with a 50-90 ms hitch), to be dropped whole right after.
+ */
+const holeOf = (w: WebWin): Box => {
+  const l = lifts.get(w.id);
+  return l?.phase === "up" ? l.hole : frameBox(w);
+};
+
+/** Window [id]'s drag began: lifted when it is the top window on its page, floating (not maximised, quick). [hole]: its frame at the press. */
+function liftStart(id: number, hole?: Box) {
   const w = webWins.peek().find((v) => v.id === id);
   if (!w || w.restore || w.quick || w.full || lifts.has(id)) return;
   const here = windowsHere(w.page);
   if (here[here.length - 1]?.id !== id) return;
-  lifts.set(id, { phase: "up", frames: LIFT_FRAMES, page: w.page });
+  lifts.set(id, { phase: "up", frames: LIFT_FRAMES, page: w.page, hole: hole ?? frameBox(w) });
 }
 
 /** The drag ended: the exact hole now (this frame), the lift dropped [LIFT_FRAMES] page frames later ([liftTick]). */
 function liftEnd(id: number) {
   const l = lifts.get(id);
   if (!l || l.phase === "down") return;
-  if (l.phase === "up") return void lifts.delete(id);
+  if (l.phase === "up") return void (lifts.delete(id), recut(id, l.page));
   l.phase = "down";
   l.frames = LIFT_FRAMES;
   recut(id, l.page);
@@ -3014,9 +3025,11 @@ function dragMoved(id: number, x: number, y: number, was: { tiled: boolean; max?
     if (hold) holdLayout(true);
     kick();
   }
+  const from = webWins.peek().find((v) => v.id === id);
+  const hole = from && frameBox(from);
   aim(id, x, y, !was.tiled);
   const w = webWins.peek().find((v) => v.id === id);
-  if (w && !pageOver(w)) liftStart(id);
+  if (w && !pageOver(w)) liftStart(id, hole);
   else liftEnd(id);
 }
 
@@ -4105,6 +4118,19 @@ function writeFrame(frame: HTMLElement, w: WebWin) {
   const shadow = frame.parentElement?.querySelector<HTMLElement>(`.ww-shadow[data-wwid="${w.id}"]`);
   const b = frameBox(w);
   if (shadow) sliceShadow(shadow, w.id, shadowBox(w));
+  sizeLabel(frame, b);
+}
+
+/** The size label's text at most this often: a new number every frame can't be read, and each one is a new tile. */
+const LABEL_MS = 100;
+let labelAt = 0;
+let labelTimer = 0;
+/** [frame]'s size label at box [b]: now, or once [LABEL_MS] have passed since its last text (the newest size then). */
+function sizeLabel(frame: HTMLElement, b: Box) {
+  clearTimeout(labelTimer);
+  const wait = labelAt + LABEL_MS - performance.now();
+  if (wait > 0) return void (labelTimer = window.setTimeout(() => sizeLabel(frame, b), wait));
+  labelAt = performance.now();
   const size = frame.querySelector(".ww-outline-size");
   // Its text nodes' data (the size, " × ", the size): Preact keeps these nodes and diffs their text on its next render.
   // RS10: written only when its number changes (a same-value write is still a text change: the label repaints).
@@ -4858,7 +4884,7 @@ export function fitted(w: WebWin): { x: number; y: number; w: number; h: number 
 export function holes(cut: WebWin[], at: { x: number; y: number; s: number }): Record<string, string> | undefined {
   if (!cut.length) return undefined;
   const full = "linear-gradient(black, black)";
-  const boxes = cut.map(frameBox).map((b) => ({ x: (b.x - at.x) / at.s, y: (b.y - at.y) / at.s, w: b.w / at.s, h: b.h / at.s }));
+  const boxes = cut.map(holeOf).map((b) => ({ x: (b.x - at.x) / at.s, y: (b.y - at.y) / at.s, w: b.w / at.s, h: b.h / at.s }));
   return {
     maskImage: [full, ...boxes.map(() => full)].join(", "),
     maskSize: ["100% 100%", ...boxes.map((b) => `${px(b.w)}px ${px(b.h)}px`)].join(", "),
