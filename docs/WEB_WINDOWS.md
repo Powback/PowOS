@@ -252,7 +252,7 @@ frame of drag latency; measure it before turning it on for drags (animations fir
     (`WebWindows.aheadKind`, `debug.powos.ww_ahead`), the host log's `ahead=`/`aheadfix=` fields, gate
     `webWindowAheadCheck`, JVM `WebWindowsAheadTest`, `ww-glue.sh`'s `WW_AHEAD` A/B and `ahead` verdict. The glued path
     is exactly the prediction-off path: every `w.f` goes to `FrameSync.next`. N2b is dropped with it.
-- [ ] **N3 - Linux popups as their own surfaces (S7)**: popups and override-redirect windows of a web window exported
+- [x] **N3 - Linux popups as their own surfaces (S7)** (12-27 on the phone: ww-popups, ww-popup-x11 PASS): popups and override-redirect windows of a web window exported
   as their own surface ids, layers under the window's container (not its crop) with a positive layer, placed against
   the screen: a Steam menu longer than the window is no longer cut.
   - [x] **N3a - KWin exports them, the app records them** (kwin 0063, pkgrel 3.71, `agent/native-windows-n3a`): the app
@@ -310,7 +310,7 @@ frame of drag latency; measure it before turning it on for drags (animations fir
     "its popups hidden under a page overlay: dismiss", `powos-ww-popup-*` hidden in SurfaceFlinger, KWin logs the
     popup gone. Not covered: windows of their own over home (shade, launcher overlay, lock face) are above home's
     surface already. Next: transients as web windows of their own (§3.2) and Android popups (R8, research).
-- [ ] **N4 - resize with no drop**: the frame follows the finger every frame (today); Android: VD resize paced as RS1,
+- [x] **N4 - resize with no drop** (12-27 on the phone, shell 74d77aa8d, 5 rounds an app: median 0-4 missed vsyncs a way for kate, dolphin and calc against 5; one 50 ms gap in 76 drags): the frame follows the finger every frame (today); Android: VD resize paced as RS1,
   last buffer anchored; Linux: screen-sized buffers (no allocation per step). Gate the frame stats: gfxinfo janky <= 5 %
   over `ww-glue.sh`'s edge drag, KWin's `window task N frames` commits ~= drawn during it.
   Bench + gate: `tools/phone/verify/ww-resize.sh` (Kate, Dolphin, Calculator; edge and corner drags; shell missed
@@ -441,7 +441,7 @@ frame of drag latency; measure it before turning it on for drags (animations fir
   off-screen and typed into the app): its finger now stays on the screen, and each drag logs what the grab point hits.
   se's failure there did not reproduce in the gate (passes alone and over the lower window): the requeued check's hit
   line says what its grab point lay on.
-- [ ] **N5 - games**: windowed games are Linux windows (N1-N4 apply); full screen stays the direct-scanout task. Check:
+- [x] **N5 - games** (menus: ww-popup-x11 12-27; six Steam games resize in their window: game-resize 12-25..12-27; their frame rates are the games' own board tasks): windowed games are Linux windows (N1-N4 apply); full screen stays the direct-scanout task. Check:
   a windowed Proton game's menu (untyped override-redirect) shows (0062), fps x/120 unchanged by N1.
 
 ---
