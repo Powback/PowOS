@@ -164,14 +164,16 @@ class ShellNative(
         /**
          * The page's frame waits on this call, so its thread (the WebView's JavaBridge) runs as the drawing does. At the
          * default priority it sat on the little cores and waited longer for one than it worked (12-25, a resize drag:
-         * 56 ms runnable, 40 ms running, up to 5 ms a wait), every ms of it missing from the page's frame.
+         * 56 ms runnable, 40 ms running, up to 5 ms a wait), every ms of it missing from the page's frame. The priority
+         * alone left it there (12-27, a traced drag: 23 of 26 ms on cores 0-2, 1.8 ms of waiting for 0.7 ms of work a
+         * call, behind KWin and the input dispatcher): kept on the big cores too, at the RenderThread's own priority.
          */
         private fun hurry() {
             val me = android.os.Process.myTid()
             if (raised == me) return
             raised = me
-            runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_DISPLAY) }
-                .onSuccess { Log.i(TAG, "w.f thread $me: display priority") }
+            runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_URGENT_DISPLAY) }
+                .onSuccess { Log.i(TAG, "w.f thread $me: display priority, big cores: ${Threads.toBigCores()}") }
                 .onFailure { Log.w(TAG, "w.f thread $me keeps its priority: $it") }
         }
 

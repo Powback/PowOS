@@ -62,9 +62,10 @@ function regionBoxes(el: Element, s: Shape, r: DOMRect): { box: [number, number,
   const reach = el.classList.contains("bridge") ? BRIDGE_REACH : JOIN_OVERLAP;
   const box: [number, number, number, number] = [r.left - reach * jl, r.top - reach * jt, r.right + reach * jr, r.bottom + reach * jb];
   const own: [number, number, number, number] = [r.left, r.top, r.right, r.bottom];
-  const under = windowsOver(el).some((c) => c[0] < box[2] && c[2] > box[0] && c[1] < box[3] && c[3] > box[1]);
-  return { box, own, under };
+  return { box, own, under: overlaps(windowsOver(el), box) };
 }
+/** One of [windows] overlaps [box]. */
+const overlaps = (windows: Clip4[], box: Clip4) => windows.some((c) => c[0] < box[2] && c[2] > box[0] && c[1] < box[3] && c[3] > box[1]);
 
 /** The host blurs for this page (b.state 1). */
 const hostBlurs = signal(false);
@@ -282,13 +283,18 @@ function reshape() {
  */
 const sizes = new WeakMap<Element, string>();
 const sized = new ResizeObserver((es) => {
-  let grew = false;
+  let grew: Element | null = null;
   for (const e of es) {
     const k = `${e.contentRect.width} ${e.contentRect.height}`;
-    if (sizes.has(e.target) && sizes.get(e.target) !== k) grew = true;
+    if (sizes.has(e.target) && sizes.get(e.target) !== k) {
+      // A web window or its bar resized: only that window's glass (as its frame's style says: [windowMoves]).
+      const w = e.target.closest(".webwindow");
+      if (w) movedWindows.add(w);
+      else grew = e.target;
+    }
     sizes.set(e.target, k);
   }
-  if (grew) unfollow();
+  if (grew) unfollow(`resized ${nameOf(grew)}`);
   why("resized", es[0]?.target);
   kick();
 });
@@ -390,33 +396,37 @@ function boxOf(el: Element): DOMRect | null {
   return r.width < 1 || r.height < 1 || !shownNow(el) ? null : r;
 }
 
+/** Surface [el]'s region as laid out now, or null: nothing of it on screen. */
+function regionOf(el: Element, s: Shape, { opacity, clipBox }: ReturnType<typeof sharedReads>, follower?: Element): Raw | null {
+  const r = boxOf(el);
+  if (!r) return null;
+  const cut = regionBoxes(el, s, r);
+  let alpha = 1;
+  for (const a of s.chain) alpha *= opacity(a);
+  // Scaled (home's pages shrink a little as the drawer opens): the corners with it.
+  const k = r.width / ((el as HTMLElement).offsetWidth || r.width);
+  return {
+    el,
+    box: cut.box,
+    own: cut.own,
+    under: cut.under,
+    clips: s.clips.map(clipBox),
+    radii: s.radii.map((v) => v * k),
+    alpha,
+    follower,
+    clipsFollow: follower ? s.clips.map((c) => follower.contains(c)) : undefined,
+    blur: s.blur,
+  };
+}
+
 function measureSurfaces(followers: Element[] = []): Raw[] {
   surfaceMeasures++;
   if (shapesDirty) (reshape(), readBlur());
   const out: Raw[] = [];
-  const { opacity, clipBox } = sharedReads();
-  const followerOf = (e: Element) => followers.find((f) => f.contains(e));
+  const reads = sharedReads();
   for (const [el, s] of shapes) {
-    const r = boxOf(el);
-    if (!r) continue;
-    const cut = regionBoxes(el, s, r);
-    let alpha = 1;
-    for (const a of s.chain) alpha *= opacity(a);
-    // Scaled (home's pages shrink a little as the drawer opens): the corners with it.
-    const k = r.width / ((el as HTMLElement).offsetWidth || r.width);
-    const follower = followerOf(el);
-    out.push({
-      el,
-      box: cut.box,
-      own: cut.own,
-      under: cut.under,
-      clips: s.clips.map(clipBox),
-      radii: s.radii.map((v) => v * k),
-      alpha,
-      follower,
-      clipsFollow: follower ? s.clips.map((c) => follower.contains(c)) : undefined,
-      blur: s.blur,
-    });
+    const g = regionOf(el, s, reads, followers.find((f) => f.contains(el)));
+    if (g) out.push(g);
   }
   const foot = footRegion();
   if (foot) out.push(foot);
@@ -640,12 +650,23 @@ interface Follow {
   clipOf: number[][];
 }
 let follow: Follow | null = null;
+/** Web windows moved or resized since the kept set was measured ([windowMoves]): what they carry is read again. */
+const movedWindows = new Set<Element>();
 /** For CDP A/B (`__glass.live.follow(false)`): every swipe frame measured from the page, as before. */
 let following = true;
 
+/** "div.page.current" for [t] (a text node: its element's), "" for none. */
+const nameOf = (t?: EventTarget | Node | null) => {
+  const e = t instanceof Element ? t : t instanceof Node ? t.parentElement : null;
+  return e ? e.tagName.toLowerCase() + (typeof e.className === "string" && e.className ? "." + e.className.trim().split(/\s+/).slice(0, 2).join(".") : "") : "";
+};
+/** What dropped a kept set, and how often (`__glass.live.dropped`). */
+const dropped = new Map<string, number>();
 /** The kept set gone (something moved that a slide doesn't explain): the page measured again, its visibility read. */
-function unfollow() {
+function unfollow(cause: string) {
+  if (follow) dropped.set(cause, (dropped.get(cause) ?? 0) + 1);
   follow = null;
+  movedWindows.clear();
   visible.clear();
 }
 
@@ -681,19 +702,45 @@ const otherMotion = () =>
     return a.playState === "running" && a.timeline === document.timeline && !!t && !slideOf(a, t) && carries(t);
   });
 
+/**
+ * Kept set [fw] after web windows alone moved: the glass they carry (a title bar) measured again, and which of the
+ * others are under a window. False: not explained by that (a bar came or went, a page slides too). 12-26: every move
+ * of a resize drag measured every surface of the page for the one bar, 92 ms of each second.
+ */
+function rewindow(fw: Follow, still: boolean): boolean {
+  const moved = [...movedWindows];
+  movedWindows.clear();
+  if (!still) return false;
+  windowsSeen = new Map();
+  const reads = sharedReads();
+  for (const [n, g] of fw.raws.entries()) {
+    if (!g.el || g.square) continue;
+    if (!moved.some((w) => w.contains(g.el!))) {
+      g.under = overlaps(windowsOver(g.el), g.box);
+      continue;
+    }
+    const s = shapes.get(g.el);
+    const now = s && regionOf(g.el, s, reads);
+    if (!now) return false;
+    fw.raws[n] = now;
+  }
+  return true;
+}
+
 /** This frame's regions from the kept set, moved with the sliders: none read from the page. Null: measure it. */
 function followed(): string | null {
   const fw = follow;
   if (!fw) return null;
   const d = slid(fw);
-  if (!d || otherMotion()) return (unfollow(), null);
+  if (!d || otherMotion()) return (unfollow(d ? "an animation" : "a slider resized"), null);
+  if (movedWindows.size && !rewindow(fw, d.every((v) => !v[0] && !v[1]))) return (unfollow("a window and a slide"), null);
   const at = (q: [number, number, number, number], i: number): [number, number, number, number] =>
     i < 0 ? q : [q[0] + d[i][0], q[1] + d[i][1], q[2] + d[i][0], q[3] + d[i][1]];
   return format(fw.raws.map((g, n) => ({ ...g, box: at(g.box, fw.of[n]), own: at(g.own, fw.of[n]), clips: g.clips.map((c, k) => at(c, fw.clipOf[n][k] ?? -1)) })));
 }
 
-/** A style write that only slides (each declaration that changed is a slide's own). */
-function slideStyle(old: string | null, now: string | null): boolean {
+/** A style write that changed only declarations [own] names (a slide's; a mask's). */
+function onlyDecls(old: string | null, now: string | null, own: (k: string) => boolean): boolean {
   const decls = (v: string | null) => {
     const m = new Map<string, string>();
     for (const d of (v ?? "").split(";")) {
@@ -704,7 +751,7 @@ function slideStyle(old: string | null, now: string | null): boolean {
   };
   const a = decls(old);
   const b = decls(now);
-  for (const k of new Set([...a.keys(), ...b.keys()])) if (a.get(k) !== b.get(k) && !SLIDE_PROPS.has(k)) return false;
+  for (const k of new Set([...a.keys(), ...b.keys()])) if (a.get(k) !== b.get(k) && !own(k)) return false;
   return true;
 }
 
@@ -721,8 +768,14 @@ function slideClass(el: Element, old: string | null): boolean {
 /** A carrier's attribute change that only slides (on a slider: anything else's translate moves it on its own). */
 const onlySlides = (r: MutationRecord) =>
   r.attributeName === "style"
-    ? (r.target as Element).matches(SLIDERS) && slideStyle(r.oldValue, (r.target as Element).getAttribute("style"))
+    ? (r.target as Element).matches(SLIDERS) && onlyDecls(r.oldValue, (r.target as Element).getAttribute("style"), (k) => SLIDE_PROPS.has(k))
     : slideClass(r.target as Element, r.oldValue);
+
+/** The declarations a web window's move or resize writes on its frame. */
+const WINDOW_PROPS = new Set(["left", "top", "width", "height"]);
+/** A web window's frame moved or resized, nothing else (ui/webwindows.tsx setBox): only what it carries moved. */
+const windowMoves = (r: MutationRecord) =>
+  r.attributeName === "style" && (r.target as Element).matches(".webwindow") && onlyDecls(r.oldValue, (r.target as Element).getAttribute("style"), (k) => WINDOW_PROPS.has(k));
 
 /**
  * For the gate (home-paints) and CDP (`__glass.live.check(true)`): each followed frame measured from the page as well,
@@ -745,7 +798,7 @@ function regions(): string {
   const c = computed();
   if (c != null) return c;
   const anims = drawerAnims();
-  if (anims.length && track(anims)) return (unfollow(), computed() ?? measure());
+  if (anims.length && track(anims)) return (unfollow("the drawer"), computed() ?? measure());
   const f = following ? followed() : null;
   if (f != null && checking) check(f);
   if (f != null) return f;
@@ -859,8 +912,7 @@ function measured() {
 const kicks: string[] = [];
 const why = (cause: string, t?: EventTarget | Node | null) => {
   if (running) return;
-  const e = t instanceof Element ? t : t instanceof Node ? t.parentElement : null;
-  const name = e ? e.tagName.toLowerCase() + (typeof e.className === "string" && e.className ? "." + e.className.trim().split(/\s+/).slice(0, 2).join(".") : "") : "";
+  const name = nameOf(t);
   kicks.push(`${Math.round(performance.now() / 1000)}s ${cause} ${name}`);
   if (kicks.length > 30) kicks.shift();
 };
@@ -920,7 +972,7 @@ function kick() {
 function changed() {
   shapesDirty = true;
   tracks = null;
-  unfollow();
+  unfollow("surfaces changed");
   kick();
 }
 
@@ -943,7 +995,8 @@ new MutationObserver((records) => {
     // A surface's own class (its corners, a join): its shape again. A holder's style or class: it may have moved.
     if (r.attributeName === "class" && (r.target as Element).matches(SURFACES)) return why("class", r.target), changed();
     // Beyond a swipe's own slide: positions, sizes, fades or visibility may have changed - read again.
-    if (!onlySlides(r)) unfollow();
+    if (windowMoves(r)) movedWindows.add(r.target as Element);
+    else if (!onlySlides(r)) unfollow(`${r.attributeName} ${nameOf(r.target)}`);
     if (!moved) why(r.attributeName ?? "attr", r.target);
     moved = true;
   }
@@ -977,7 +1030,7 @@ powos.on("system.home", () => resend("system.home"));
 powos.on("system.glass", () => resend("system.glass"));
 /** A transition or animation event on glass: a slider's slide keeps the kept set, anything else (a fade too) drops it. */
 const slideEvent = (e: Event) => e instanceof TransitionEvent && SLIDE_PROPS.has(e.propertyName) && e.target instanceof Element && e.target.matches(SLIDERS);
-const animated = (e: Event) => carries(e.target) && (slideEvent(e) || unfollow(), why(e.type, e.target), kick());
+const animated = (e: Event) => carries(e.target) && (slideEvent(e) || unfollow(e.type), why(e.type, e.target), kick());
 for (const ev of ["transitionrun", "transitionstart", "transitionend", "transitioncancel", "animationstart", "animationend"]) addEventListener(ev, animated, { capture: true, passive: true });
 addEventListener("resize", () => (why("resize"), changed()));
 // A scroll moves only what's in the scrolled box: the drawer's list holds no glass (the launcher's is its frame's), so
@@ -986,7 +1039,7 @@ document.addEventListener(
   "scroll",
   (e) => {
     const t = e.target;
-    if (t === document || (t instanceof Element && t.querySelector(SURFACES))) unfollow(), why("scroll", t instanceof Node ? t : null), kick();
+    if (t === document || (t instanceof Element && t.querySelector(SURFACES))) unfollow("scroll"), why("scroll", t instanceof Node ? t : null), kick();
   },
   { capture: true, passive: true },
 );
@@ -1020,7 +1073,7 @@ export const debug = {
   sync: (on: boolean) => void (syncOff = !on),
   compute: (on: boolean) => void ((computing = on), (tracks = null)),
   /** For CDP A/B (`__glass.live.follow(false)`): every page swipe frame measured from the page, as before 11-26. */
-  follow: (on: boolean) => void ((following = on), unfollow()),
+  follow: (on: boolean) => void ((following = on), unfollow("follow switched")),
   /** Each followed frame measured as well (`checked`: frames, the largest difference): the gate's proof they match. */
   check: (on: boolean) => void ((checking = on), (checked = { frames: 0, worst: 0, at: "" })),
   get checked() {
@@ -1029,6 +1082,10 @@ export const debug = {
   /** Full measures of the page since load (every surface's rect read): a page swipe takes 0 or 1. */
   get measures() {
     return surfaceMeasures;
+  },
+  /** What made a followed frame a measured one, how often, most first. */
+  get dropped() {
+    return [...dropped].sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k} x${n}`);
   },
   /** What set off the last measures (cause, element), oldest first. */
   get kicks() {

@@ -9664,6 +9664,9 @@ async function webWindowCheck() {
  * (12-09, the 12-01 Kate trace's 108 layout updates a frame): 0 - the drag's layout held from its start, the glass's
  * measure paused with its regions.
  */
+/** The live glass's full measures of the page (every surface read) over one drag's 60 moves: while the bar's own
+ *  start-of-drag animation runs (11-16 on 12-27), never one a move (60 before). */
+const RS5_GLASS = 20;
 const RS5_READS = 0;
 async function wwResizeCostIn(n, glass, grab = ".ww-edge-se") {
   const S = await window.__gw.mod("./state.ts");
@@ -9697,9 +9700,10 @@ async function wwResizeCostIn(n, glass, grab = ".ww-edge-se") {
     const top = glass ? undefined : R.topRenders(12).byCount.map((c) => `${c.name}x${c.renders}(${c.selfMs}ms)`);
     if (!glass) R.stopScan("gate-rs5");
     const glassMs = glass ? window.__rs5.glassMs() : undefined;
+    const glassChecked = glass ? await window.__rs5.glassChecked(pe, n) : undefined;
     pe("pointerup", n);
     await frame(), await frame();
-    return window.__rs5.summary(n, m, { renders: top, glassMs, glassMeasured: m.glassMeasured, where: m.where });
+    return window.__rs5.summary(n, m, { renders: top, glassMs, glassMeasured: m.glassMeasured, glassDropped: m.glassDropped, glassChecked, where: m.where });
   } finally {
     W.webWins.value = [];
     undoGlass();
@@ -9798,8 +9802,8 @@ async function rs5Moves(pe, n) {
   if (!st) throw new Error("no RS10 probe in the page (rs10Probe at the document's start)");
   const rendered = () => new Promise((ok) => requestAnimationFrame(() => setTimeout(ok, 0)));
   await rendered();
-  // RS9: the glass's measure (after layout, so never `forced`) paused through the drag - none a move.
-  const glass = () => window.__glass?.live?.counts?.measured ?? 0;
+  // The glass's full measures of the page (after layout, so never `forced`): a resize moves no surface (12-26).
+  const glass = () => window.__glass?.live?.measures ?? 0;
   const g0 = glass();
   st.where = new Map();
   st.on = true;
@@ -9818,7 +9822,17 @@ async function rs5Moves(pe, n) {
     st.on = false;
   }
   const where = [...st.where].sort((a, b) => +b[0].startsWith("FORCED") - +a[0].startsWith("FORCED") || b[1] - a[1]).slice(0, 6).map(([k, v]) => `${k} x${v}`);
-  return { handler, work, reads, post, forced, glassMeasured: glass() - g0, where };
+  return { handler, work, reads, post, forced, glassMeasured: glass() - g0, glassDropped: window.__glass?.live?.dropped, where };
+}
+
+/** In the page, RS5: ten more moves after [n], each followed frame's glass measured from the page as well: how far off. */
+async function rs5GlassChecked(pe, n) {
+  const live = window.__glass.live;
+  live.check(true);
+  for (let k = n + 1; k <= n + 10; k++) pe("pointermove", k), await new Promise((ok) => requestAnimationFrame(ok));
+  const c = { ...live.checked };
+  live.check(false);
+  return c;
 }
 
 /** In the page, RS5: the glass's measure of the page as it is mid-drag (layout clean, as its after-layout callback finds it), ms each. */
@@ -9973,6 +9987,10 @@ async function rs6Capture(r, name = "ww-resize-cost RS6", judgeOf = rs6Fails) {
 const RS11_READS = 14;
 const rs11Fails = (post) => (post > RS11_READS ? [`RS11: ${post} rects and computed styles read a resize move after its layout (want <= ${RS11_READS}): the windows that don't change are measured again (webwindows.tsx dragKeep)`] : []);
 /** RS5's read budget: [reads] (the glass-off pass's most a move) over [RS5_READS] fails. */
+const rs5GlassFails = ({ glassMeasured: n, glassDropped: why, glassChecked: c }) => [
+  ...(n <= RS5_GLASS ? [] : [`RS5: the live glass measured the whole page ${n} times in ${RS5_MOVES} resize moves (want <= ${RS5_GLASS}): only the window's own bar moved (nativeglass.ts rewindow); dropped by ${why?.join(", ")}`]),
+  ...(c?.frames > 0 && c.worst <= 0.11 ? [] : [`RS5: the glass of a resize's frames differs from the page measured (${c?.frames} frames, worst ${c?.worst}): ${c?.at}`]),
+];
 const rs5ReadFails = (reads) => (reads > RS5_READS ? [`RS5: ${reads} layout reads (rects, computed styles) in one resize move's handler and its renders (want <= ${RS5_READS}): a move reads layout again (RS9: webwindows.tsx holdLayout)`] : []);
 /**
  * RS10: forced layouts (a read that found the DOM changed since the last layout: [rs10Probe]) over a drag's frames, the
@@ -17809,7 +17827,7 @@ try {
           await r.page.waitForFunction(() => window.__powosAlive === true, { timeout: READY_MS, polling: 50 });
           await launcherBuilt(r.page);
           const paints = await rs6Capture(r);
-          await r.page.evaluate(`window.wwResizeCostIn = ${wwResizeCostIn}; window.__rs5 = { glass: ${rs5Glass}, moves: ${rs5Moves}, glassMs: ${rs5GlassMs}, summary: ${rs5Summary} }`);
+          await r.page.evaluate(`window.wwResizeCostIn = ${wwResizeCostIn}; window.__rs5 = { glass: ${rs5Glass}, moves: ${rs5Moves}, glassMs: ${rs5GlassMs}, glassChecked: ${rs5GlassChecked}, summary: ${rs5Summary} }`);
           let reads = 0, forced = 0, post = 0;
           for (const [glass, how] of [[false, ""], [true, ""], ...(process.env.GATE_PROFILE ? [[true, "trace"]] : [])]) {
             const out = await rs5Pass(r, m, glass, how);
@@ -17817,7 +17835,11 @@ try {
             forced = Math.max(forced, out.forcedSum);
             // The reads are judged without glass: with it, its regions follow the frame through the drag, measured after
             // the frame's layout (12-25 on the phone: 7 missed frames a resize with them, 15 with the glass paused).
-            if (glass) continue;
+            if (glass) {
+              const bad = rs5GlassFails(out);
+              if (bad.length) return bad;
+              continue;
+            }
             reads = Math.max(reads, out.readsMax);
             post = Math.max(post, out.postP50);
           }
