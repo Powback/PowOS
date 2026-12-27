@@ -25,4 +25,11 @@ class LivePaceTest {
         assertEquals(890 to 1000, p.ready(LivePace.LATE_MS))
         assertNull(p.ready(LivePace.LATE_MS + 1))
     }
+
+    @Test fun aSizeWantedWhileNoneMayGoIsKept() {
+        val p = LivePace()
+        assertNull(p.want(900, 1000, 0, may = false))
+        assertNull(p.want(890, 1000, 10, may = false))
+        assertEquals(890 to 1000, p.ready(60))
+    }
 }

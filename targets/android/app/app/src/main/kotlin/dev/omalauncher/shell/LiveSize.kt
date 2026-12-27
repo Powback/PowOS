@@ -17,14 +17,15 @@ internal class LivePace {
     private var askedAt = 0L
     private var next: Pair<Int, Int>? = null
 
-    /** The drag is at [w]x[h] at [now]: the size to give the app now, or null (kept until it's ready). */
+    /** The drag is at [w]x[h] at [now]: the size to give the app now, or null (kept until it's ready, and it [may]). */
     fun want(
         w: Int,
         h: Int,
         now: Long,
+        may: Boolean = true,
     ): Pair<Int, Int>? {
         next = w to h
-        return ready(now)
+        return if (may) ready(now) else null
     }
 
     /** A window on the display drew a buffer of [a]x[b] (either way round): the next size, if that was the one asked. */
@@ -32,11 +33,12 @@ internal class LivePace {
         a: Int,
         b: Int,
         now: Long,
+        may: Boolean = true,
     ): Pair<Int, Int>? {
         val s = asked ?: return null
         if (s != (a to b) && s != (b to a)) return null
         asked = null
-        return ready(now)
+        return if (may) ready(now) else null
     }
 
     /** At [now]: the next size, if one waits and the app is ready for it. */
@@ -60,18 +62,25 @@ internal class LivePace {
  * transition (DeferredDisplayUpdater: a snapshot, an animation, the next one queued behind it - ~170 ms each) and has
  * the input reader set up all its devices again; a task's bounds set by a WindowContainerTransaction - AOSP's desktop
  * windows' own live resize - do neither. The display takes the final size once, on release ([finish]).
- * Everything runs on [on] (the helper's frames thread).
+ * Everything runs on [on] (the helper's frames thread), in this order on release: the tasks' final bounds, the
+ * display's size, the bounds cleared. Bounds that change while WM collects the display's transition make the task one
+ * of its targets, and its end left the task cropped to the size before the drag (the phone, 12-27: a strip of the page
+ * at the window's right and bottom) - so until the display is there ([Held.closing]) nothing else is given.
  */
 internal class LiveSize(
     private val on: Handler,
     private val say: (String) -> Unit,
 ) {
-    private val paces = HashMap<Int, LivePace>()
+    /** One display's drag: [pace] while it lasts; [bound] its tasks have bounds of their own; [end] a release that waits. */
+    private class Held {
+        var pace: LivePace? = null
+        var bound = false
+        var closing = false
+        var given = 0
+        var end: Pair<Rect, () -> Unit>? = null
+    }
 
-    /** Displays whose tasks have bounds of their own, by the turn that set them last ([clearWhen] of an older turn stops). */
-    private val bound = HashMap<Int, Int>()
-    private var turn = 0
-    private var given = 0
+    private val held = HashMap<Int, Held>()
     private val tasks = DisplayTasks()
     private var drawn: Drawn? = null
 
@@ -81,37 +90,31 @@ internal class LiveSize(
         w: Int,
         h: Int,
     ) = on.post {
-        val pace = paces.getOrPut(id) { LivePace() }
+        val s = held.getOrPut(id) { Held() }
+        s.end = null // grabbed again before its last release was done: that drag's end counts
+        val pace = s.pace ?: LivePace().also { s.pace = it }
         if (drawn == null) drawn = Drawn().also { d -> runCatching { d.register() }.onFailure { say("log live size: no window infos ($it)") } }
-        pace.want(w, h, SystemClock.uptimeMillis())?.let { give(id, it) }
+        pace.want(w, h, SystemClock.uptimeMillis(), !s.closing)?.let { give(id, s, it) }
     }
 
-    /**
-     * The drag ended at [w]x[h]: its tasks get it at once, [resize] gives it to the display, and once WM has the
-     * display at it the tasks follow their display again. A display never dragged is only resized.
-     */
+    /** The drag ended at [w]x[h], which [resize] gives to the display. A display never dragged is only resized. */
     fun finish(
         id: Int,
         w: Int,
         h: Int,
         resize: () -> Unit,
-    ) {
-        on.post {
-            paces.remove(id)
-            if (paces.isEmpty()) stopWatching()
-            if (id in bound) give(id, w to h).also { say("log display $id: $given sizes to its app in the drag") }
-            given = 0
-        }
-        resize()
-        on.post { bound[id]?.let { clearWhen(id, Rect(0, 0, w, h), it, SystemClock.uptimeMillis() + CLEAR_MS) } }
+    ) = on.post {
+        val s = held[id] ?: return@post resize()
+        s.pace = null
+        if (held.values.none { it.pace != null }) stopWatching()
+        if (s.closing) s.end = Rect(0, 0, w, h) to resize else close(id, s, Rect(0, 0, w, h), resize)
     }
 
     /** Display [id] is gone. */
     fun forget(id: Int) =
         on.post {
-            paces.remove(id)
-            bound.remove(id)
-            if (paces.isEmpty()) stopWatching()
+            held.remove(id)
+            if (held.values.none { it.pace != null }) stopWatching()
         }
 
     private fun stopWatching() {
@@ -121,30 +124,63 @@ internal class LiveSize(
 
     private fun give(
         id: Int,
+        s: Held,
         size: Pair<Int, Int>,
     ) {
-        bound[id] = ++turn
-        given++
-        runCatching { tasks.bounds(id, Rect(0, 0, size.first, size.second)) }.onFailure { say("log display $id: live size refused: ${it.cause ?: it}") }
+        s.bound = true
+        s.given++
+        bounds(id, Rect(0, 0, size.first, size.second))
         // An app that never draws at it: the next size anyway.
-        on.postDelayed({ paces[id]?.ready(SystemClock.uptimeMillis())?.let { give(id, it) } }, LivePace.LATE_MS + 1)
+        on.postDelayed({ next(id, s) }, LivePace.LATE_MS + 1)
     }
 
-    /** The tasks of display [id] follow it again once WM has it at [size] (or at [until]), unless a later drag set them. */
+    /** The next size of [s]'s drag, if one waits and may go. */
+    private fun next(
+        id: Int,
+        s: Held,
+    ) {
+        if (held[id] !== s || s.closing) return
+        s.pace?.ready(SystemClock.uptimeMillis())?.let { give(id, s, it) }
+    }
+
+    private fun bounds(
+        id: Int,
+        r: Rect,
+    ) = runCatching { tasks.bounds(id, r) }.onFailure { say("log display $id: live size $r refused: ${it.cause ?: it}") }
+
+    private fun close(
+        id: Int,
+        s: Held,
+        size: Rect,
+        resize: () -> Unit,
+    ) {
+        if (s.bound) bounds(id, size)
+        say("log display $id: ${s.given} sizes to its app in the drag")
+        s.given = 0
+        resize()
+        s.closing = true
+        clearWhen(id, s, size, SystemClock.uptimeMillis() + CLEAR_MS)
+    }
+
+    /** [s]'s tasks follow their display again once WM has it at [size] (or at [until]); then what waited for that. */
     private fun clearWhen(
         id: Int,
+        s: Held,
         size: Rect,
-        mine: Int,
         until: Long,
     ) {
-        if (bound[id] != mine) return
+        if (held[id] !== s) return
         val there = runCatching { tasks.displayBounds(id) }.getOrNull()
         if (there != size && SystemClock.uptimeMillis() < until) {
-            on.postDelayed({ clearWhen(id, size, mine, until) }, CLEAR_STEP_MS)
+            on.postDelayed({ clearWhen(id, s, size, until) }, CLEAR_STEP_MS)
             return
         }
-        bound.remove(id)
-        runCatching { tasks.bounds(id, Rect()) }.onFailure { say("log display $id: live size not cleared: ${it.cause ?: it}") }
+        if (s.bound) bounds(id, Rect())
+        s.bound = false
+        s.closing = false
+        val end = s.end
+        s.end = null
+        if (end != null) close(id, s, end.first, end.second) else if (s.pace == null) held.remove(id) else next(id, s)
     }
 
     /** The windows' drawn sizes as SurfaceFlinger composes them, while a drag lasts. */
@@ -154,7 +190,7 @@ internal class LiveSize(
             displayInfos: Array<DisplayInfo>,
         ) {
             val apps = windowHandles.filter { it.displayId != 0 && it.layoutParamsType in APP_WINDOWS }.map { Triple(it.displayId, it.contentSize.width, it.contentSize.height) }
-            on.post { apps.forEach { (id, w, h) -> paces[id]?.drew(w, h, SystemClock.uptimeMillis())?.let { give(id, it) } } }
+            on.post { apps.forEach { (id, w, h) -> held[id]?.let { s -> s.pace?.drew(w, h, SystemClock.uptimeMillis(), !s.closing)?.let { give(id, s, it) } } } }
         }
     }
 
