@@ -36,8 +36,8 @@ candidates() {
 gamewin() { local c; c=$(candidates); { awk '$4 == "IsViewable" {print $2; exit}' <<<"$c"; awk 'NF {print $2; exit}' <<<"$c"; } | head -1; }
 # holds <a> <w>: window <a> is <w> or one it sits in (Wine's own desktop holds the game: KWin's active window is the desktop).
 holds() {
-  local a=$1 w=$2 n
-  for n in 1 2 3 4; do
+  local a=$1 w=$2
+  for _ in 1 2 3 4; do
     [ $((a)) = $((w)) ] && return 0
     w=$(xwininfo -id "$w" -children 2>/dev/null | awk '/Parent window id:/ {print $4}'); [ -n "$w" ] || return 1
   done; return 1; }
