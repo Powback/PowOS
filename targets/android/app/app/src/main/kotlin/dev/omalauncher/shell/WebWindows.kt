@@ -836,6 +836,9 @@ class WebWindows(
         var resizing = false
         var steps = 0
         var relayouts = 0
+
+        /** RS12: its last size was a drag's, given to its app's task only: its display still has the one before. */
+        var liveSized = false
         var lastBw = 0
         var lastBh = 0
         var fill: SurfaceControl? = null
@@ -2300,7 +2303,7 @@ class WebWindows(
         val released = paced(win, g)
         // N3b: its popups' layers at its body in this same transaction (glued to it and its page), cut by the screen only.
         win.linux?.let { popups.place(t, it.kwin, WebWindowPopups.Origin(g.body.left.toFloat(), g.body.top.toFloat(), g.scale, g.visible && !g.clip.isEmpty)) }
-        resizeContent(win, g.cw, g.ch)
+        resizeContent(win, g.cw, g.ch, g.resizing)
         released?.let { counts -> if (win.linux == null && win.displayId >= 0) helper.settle(win.displayId, counts) else WindowLog.i(TAG, "$counts (Linux: no settle measure)") }
     }
 
@@ -2493,8 +2496,9 @@ class WebWindows(
         win: Win,
         bw: Int,
         bh: Int,
+        live: Boolean = false,
     ) {
-        if (bw == win.w && bh == win.h) return
+        if (bw == win.w && bh == win.h && (live || !win.liveSized)) return
         val src = win.linux
         if (src != null) {
             linuxResize(win, src, bw, bh)
@@ -2503,7 +2507,9 @@ class WebWindows(
             win.h = bh
             // The app lays out at the body's real size; the crop already follows the DOM (its last frame shows anchored
             // top-left until it draws at the new size).
-            helper.resize(win.displayId, bw, bh, win.dpi)
+            // RS12: while its edge is dragged only the app's task is; the display takes the final size.
+            win.liveSized = live
+            if (live) helper.drag(win.displayId, bw, bh) else helper.resize(win.displayId, bw, bh, win.dpi)
         }
     }
 
@@ -4822,8 +4828,20 @@ class WebWindows(
             w: Int,
             h: Int,
             dpi: Int,
+        ) = size(displayId, "resize $displayId $w $h $dpi")
+
+        /** RS12: the size of a window whose edge is dragged ([LiveSize]); [resize] ends the drag. */
+        fun drag(
+            displayId: Int,
+            w: Int,
+            h: Int,
+        ) = size(displayId, "drag $displayId $w $h")
+
+        private fun size(
+            displayId: Int,
+            line: String,
         ) {
-            val first = synchronized(sizes) { (displayId !in sizes).also { sizes[displayId] = "resize $displayId $w $h $dpi" } }
+            val first = synchronized(sizes) { (displayId !in sizes).also { sizes[displayId] = line } }
             if (first) io.post { synchronized(sizes) { sizes.remove(displayId) }?.let { send(it) } }
         }
 

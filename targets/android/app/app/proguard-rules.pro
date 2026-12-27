@@ -10,6 +10,10 @@
 -dontwarn android.view.InputEventReceiver
 -dontwarn android.view.InputMonitor
 -dontwarn android.view.RemoteAnimationTarget
+-dontwarn android.view.InputWindowHandle
+-dontwarn android.window.**
+# Called by name from the framework's native code (shell/LiveSize.kt).
+-keepclassmembers class * extends android.window.WindowInfosListener { public void onWindowInfosChanged(...); }
 -keep class dev.omalauncher.system.gesture.GestureMonitor$Receiver { *; }
 
 # Run as root with app_process from this APK (system/OemCaption.kt): its main must keep its name.

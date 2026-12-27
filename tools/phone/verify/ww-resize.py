@@ -435,7 +435,9 @@ def main():
             trace_on()
         # The frames are read on the phone as the swipe returns: SurfaceFlinger keeps 127, and home goes on drawing.
         t = "/data/local/tmp/wwr-way"
-        p.root(f"input swipe {x1} {y1} {x2} {y2} {SWIPE_MS}; "
+        # The wait: Magisk logs each su in an app_process of its own (~0.4 s of a core), which ran into the drag's start
+        # and cost frames that are the check's, not the window's (the phone's traces, 12-27).
+        p.root(f"sleep 0.7; input swipe {x1} {y1} {x2} {y2} {SWIPE_MS}; "
                f"grep -m1 'now at' /proc/timer_list > {t}.t || cat /proc/uptime > {t}.t; "
                f'dumpsys SurfaceFlinger --latency "{HL}" > {t}.home; dumpsys SurfaceFlinger --latency "{CL}" > {t}.content')
         if traced:

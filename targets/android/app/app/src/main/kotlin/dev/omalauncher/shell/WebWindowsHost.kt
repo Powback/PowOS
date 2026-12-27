@@ -21,6 +21,7 @@ import android.os.Looper
  *                                   app): also its own focus and lock state ([SELFTEST_FLAGS]), so the check's
  *                                   display never takes the user's focus; refused -> the window flags
  *   resize <displayId> <w> <h> <dpi>      (no display frame FrozenWatch.FROZEN_MS after it -> "quiet <id> <ms> <rebinds>")
+ *   drag <displayId> <w> <h>              -> the window's size while its edge is dragged ([LiveSize]; `resize` ends it)
  *   rebind <displayId>                    -> the display's surface off and on (its frozen app draws again)
  *   release <displayId>
  *   touch <displayId> <action> <downTime> <id>,<x>,<y> ...   -> an injected touch on that display, every finger down
@@ -156,6 +157,7 @@ object WebWindowsHost {
         private val frames: Handler,
     ) {
         private val vds = HashMap<Int, Vd>()
+        private val live = LiveSize(frames, ::say)
 
         /** A made-ahead display plus its placeholder touch device, no surface until taken ([SparePool]). */
         private class Spare(val display: VirtualDisplay, val touch: Touch?)
@@ -192,13 +194,19 @@ object WebWindowsHost {
                 "create" -> create(a)
                 // `pool <w> <h> <dpi>`: keep a spare at the screen's size (sent again on a fold/rotate); `pool off`.
                 "pool" -> if (a.getOrNull(1) == "off") pool.off() else pool.size(a[1].toInt(), a[2].toInt(), a[3].toInt())
-                "resize" -> resize(a[1].toInt(), a[2].toInt(), a[3].toInt(), a[4].toInt())
+                "resize", "drag" -> sized(a)
                 "rebind" -> rebind(a[1].toInt())
                 "release" -> vds.remove(a[1].toInt())?.let(::release)
                 "settle" -> settle(a[1].toInt(), a.drop(2).joinToString(" "))
                 "touch" -> Inject.touch(a)
                 "key" -> Inject.key(a[1].toInt(), a[2].toInt())
             }
+        }
+
+        /** `resize <displayId> <w> <h> <dpi>`, or a dragged edge's `drag <displayId> <w> <h>` ([LiveSize]). */
+        private fun sized(a: List<String>) {
+            val (id, w, h) = a.drop(1).map(String::toInt)
+            if (a[0] == "resize") resize(id, w, h, a[4].toInt()) else if (id in vds) live.drag(id, w, h)
         }
 
         /** `create <tag> <w> <h> <dpi> [selftest]` (the command's words). */
@@ -256,7 +264,7 @@ object WebWindowsHost {
             dpi: Int,
         ) {
             val v = vds[id] ?: return
-            v.display.resize(w, h, dpi)
+            live.finish(id, w, h) { v.display.resize(w, h, dpi) }
             frames.post { v.freeze.resized(android.os.SystemClock.uptimeMillis()) }
             frames.postDelayed({ freezeCheck(id, v) }, FrozenWatch.FROZEN_MS + 50)
         }
@@ -338,6 +346,7 @@ object WebWindowsHost {
          */
         private fun release(v: Vd) {
             val id = v.display.display.displayId
+            live.forget(id)
             val t0 = android.os.SystemClock.uptimeMillis()
             v.touch?.detach()
             val t1 = android.os.SystemClock.uptimeMillis()
