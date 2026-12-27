@@ -52,6 +52,10 @@ export async function needlessRenders() {
 export async function homeSwipes() {
   await window.__gw.settled();
   const R = await importShim("./ui/renderscan.ts"), S = await importShim("./state.ts"), G = await importShim("./ui/gesture.ts");
+  // Home builds its launcher once, after a pause in touches (home.tsx warmLauncher). These swipes are no touches, so the
+  // build came during the second one and measured the glass again: swiped after it.
+  await window.__gw.until(() => document.querySelector(".launcher-clip"), 8000);
+  await window.__gw.settled();
   await liveGlass();
   // The live glass's full measures per swipe (nativeglass.ts measureSurfaces; the user's traces 11-23: one every frame
   // of every swipe): a swipe's glass follows its sliders, measured once as it starts.
