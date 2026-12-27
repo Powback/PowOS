@@ -1546,8 +1546,8 @@ export function WebWindowsOn({ page }: { page: number }) {
   // 11-08: all four windows' AppWindowEl and WindowShadow rendered on each move of one, for their masks alone).
   useLayoutEffect(() => cutAll(box.current, here));
   return (
-    // Clipped to its page (PS2): a window bigger than its page never shows on the next one.
-    <div class="page-windows" ref={box}>
+    // Clipped to its page (PS2): a window bigger than its page never shows on the next one. "foot": down to home's bar too.
+    <div class={`page-windows${here.some((w) => zoneIn(w, "s")) ? " foot" : ""}`} ref={box}>
       {here.map((w, i) => (
         <WebWindowEl key={w.el ?? w.id} win={w} z={webWins.value.indexOf(w)} focused={i === here.length - 1} />
       ))}

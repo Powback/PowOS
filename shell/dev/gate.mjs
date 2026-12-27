@@ -15287,10 +15287,11 @@ async function bottomEdgeScene(r) {
       const hit = (y) => String(document.elementFromPoint(x, y)?.closest(".ww-edge, .webwindow-body")?.className);
       const z = document.querySelector('.webwindow[data-wwid="962"] .ww-edge-s').getBoundingClientRect();
       const mid = String(document.elementFromPoint(x, z.top + z.height / 2)?.closest(".ww-edge")?.className);
-      return { x, mid, bottom: f.bottom, h: f.height, near: hit(f.bottom - 6), last: hit(f.bottom - 1), deep: hit(f.bottom - 24) };
+      return { x, mid, bottom: f.bottom, h: f.height, foot: !!document.querySelector('.page-windows.foot'), near: hit(f.bottom - 6), last: hit(f.bottom - 1), deep: hit(f.bottom - 24) };
     }, lift);
   const high = await put(60);
   const fails = high.near.includes("webwindow-body") ? [] : [`GR2: 6 px inside a window clear of the bar hits ${high.near} (want its app)`];
+  if (high.foot) fails.push("GR2: the windows layer is clipped down to the bar with no window there (7 missed frames a drag on the phone)");
   const low = await put(0);
   if (!low.near.includes("ww-edge-s") || !low.last.includes("ww-edge-s")) fails.push(`GR2: a window on the bar: 6 px in hits ${low.near}, 1 px in ${low.last} (want its bottom edge's zone)`);
   if (!low.mid.includes("ww-edge-s")) fails.push(`GR2: the middle of the bottom edge's zone hits ${low.mid} (part of it lies under the bar)`);

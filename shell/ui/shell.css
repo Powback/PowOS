@@ -4177,10 +4177,12 @@ html[data-sideways] .home.dock-right:not(.wide) > .bar { margin-right: var(--sid
    7.4, the longest gap 17-33 ms against 33-67. A will-change on .page-under itself (transform or opacity) did nothing. */
 .page-under-in { position: absolute; inset: 0; pointer-events: none; will-change: transform; }
 .page-under-in > :not(.page-glass, .group-shadow, .seam) { pointer-events: auto; }
-/* Clipped to its page (PS2), upward to the screen's top: an immersive app's window fills the whole screen (webwindows.tsx maxArea).
-   Down to home's bar, as .pages: windows may stand there (workArea), and the page's own box ends --content-foot above it -
-   the last 8 px of such a window took no touch (12-27). */
-.page-windows { overflow-x: clip; clip-path: inset(calc(-1 * var(--inset-top, 0px)) 0 calc(-1 * var(--content-foot, 0px)) 0); pointer-events: none; }
+/* Clipped to its page (PS2), upward to the screen's top: an immersive app's window fills the whole screen (webwindows.tsx maxArea). */
+.page-windows { overflow-x: clip; clip-path: inset(calc(-1 * var(--inset-top, 0px)) 0 0 0); pointer-events: none; }
+/* With a window standing on home's bar (webwindows.tsx zoneIn): down to the bar, as .pages - the page's own box ends
+   --content-foot above it, and the last 8 px of such a window took no touch. Not for every window: the longer clip cost
+   each edge drag on the phone 7 missed frames in the middle against 1 (12-27, 5 runs each). */
+.page-windows.foot { clip-path: inset(calc(-1 * var(--inset-top, 0px)) 0 calc(-1 * var(--content-foot, 0px)) 0); }
 .page-windows > * { pointer-events: auto; }
 .webwindow:not(.ww-divider) { border-radius: var(--radius); box-shadow: var(--lift-edge); }
 .webwindow.maximised { border-radius: 0; box-shadow: none; }
