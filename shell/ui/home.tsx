@@ -831,14 +831,33 @@ function HomeDots() {
 const HomeSearch = () => (useButtonMorph() ? <Bar /> : null);
 
 let launcherUsed = false;
-/** Home has been up this long and the page is idle: the launcher is built then, not under the first swipe's finger. */
+/** Home untouched this long and the page idle: the launcher is built then, not under the first swipe's finger. */
 const LAUNCHER_WARM_MS = 1500;
 const launcherWarm = signal(false);
+/**
+ * Each touch starts the wait anew: counted from home's start alone, the build (80 ms) landed in the middle of an early
+ * swipe between the pages (12-27, gate home-swipes: its second swipe measured the glass again).
+ */
 function warmLauncher() {
-  const warm = () => void (launcherWarm.value = true);
-  // Safari has no requestIdleCallback.
-  const t = setTimeout(() => ("requestIdleCallback" in window ? void requestIdleCallback(warm) : warm()), LAUNCHER_WARM_MS);
-  return () => clearTimeout(t);
+  let timer = 0;
+  let idle = 0;
+  const down = () => (clearTimeout(timer), globalThis.cancelIdleCallback?.(idle));
+  const warm = () => (stop(), void (launcherWarm.value = true));
+  const wait = () => {
+    down();
+    // Safari has no requestIdleCallback.
+    timer = window.setTimeout(() => ("requestIdleCallback" in window ? (idle = requestIdleCallback(warm)) : warm()), LAUNCHER_WARM_MS);
+  };
+  const on = { capture: true, passive: true };
+  const stop = () => {
+    down();
+    removeEventListener("touchstart", down, true);
+    for (const t of ["touchend", "touchcancel"]) removeEventListener(t, wait, true);
+  };
+  addEventListener("touchstart", down, on);
+  for (const t of ["touchend", "touchcancel"]) addEventListener(t, wait, on);
+  wait();
+  return stop;
 }
 
 /**

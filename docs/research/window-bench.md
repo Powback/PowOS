@@ -235,3 +235,26 @@ after its deadline, 44 had it in time but started late (home's next frame wasn't
   frame done 2.5 ms before its deadline.
 - Fix: `display-boost.sh` / `shell/DisplayBoost.kt` - both held for the drag only, rooted phones only. Not measured on the
   phone yet.
+
+## 12-27: Android windows' live resize, and the page's own spikes in a drag
+
+What `ww-resize.sh` counts: display frames missed while the finger moves, drag in / out (at most 5 each).
+
+- **Every resize of a virtual display is a WindowManager display change**: a queued ~170 ms transition plus a reconfigure
+  of the input reader. A 0.7 s drag asked for ~15 of them, so the app was still catching up 1.1-1.4 s after the finger
+  left. Now the app's *task* is resized inside a display that keeps its size (`LiveSize.kt`), one size at a time, the next
+  only once the app has drawn the last; the display gets its final size once, at the end. 5-8 sizes a drag, settled
+  0.17-0.34 s after the release.
+- **The task's last size and the display's must be set in that order, on one thread.** Set from two, the task joined the
+  display's transition and its layer kept the old crop: a strip at the right or bottom edge showed what was behind the
+  window (2 of ~7 tries). `ww-resize.py` fails on it now (`cut`: the app shows less than it drew).
+- **`cdp.sh long [secs]`** lists each task of 12 ms or more on the page's main thread and what it did. In Dolphin's and
+  Kate's edge drags (95 such tasks in 13 s) two things stood out beyond the frame's normal work:
+  - home's full scroller walk, 2.5-10 ms, several times a drag: the drag adds and removes the window's shadow slices, and
+    the watcher took them for a change of home. It leaves the windows' layer out now.
+  - the press: two hit tests, the second after the press had changed styles (5-13 ms). It reads once, first.
+
+| build | calc edge | calc corner | dolphin edge | dolphin corner | kate edge | kate corner |
+|---|---|---|---|---|---|---|
+| b704f1d43 (12:48) | 8/1 | 6/9 | 7/6 | 3/3 | pass | pass |
+| 3d279eee5 (13:52) | 3/1 | 0/2 | 3/2 | 10/3 | 11/8 | 2/3 |
