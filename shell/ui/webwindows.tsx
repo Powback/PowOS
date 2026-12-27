@@ -134,6 +134,7 @@ export function setIconOf(f: (key: string) => string | undefined) {
 let shownPage = () => 1;
 export function setShownPage(f: () => number) {
   shownPage = f;
+  tellLinuxFront();
 }
 /** The page number beside the one on screen ([side] -1 left, 1 right), or null: none that way (state.ts sets it). */
 let pageBeside: (side: -1 | 1) => number | null = () => null;
@@ -1508,6 +1509,22 @@ function setMask(el: HTMLElement, m: Record<string, string> | undefined) {
 
 /** The windows shown on home page [page], bottom first. */
 const windowsHere = (page: number) => webWins.value.filter((w) => w.page === page && !w.minimised && !w.full && !w.pip && !hiddenTab(w.id));
+
+/**
+ * Whether the user is at a Linux window: one full screen, or the top one of the page that shows. KWin keeps its last
+ * window focused when they turn to home, another page or an Android window, so its app never slept: a Steam window left
+ * on page 1 drew at ~60% of a core for up to 15 min (the phone, 12-27). Told to the host on change.
+ */
+const isLinux = (w?: WebWin) => !!w?.key.startsWith("l:");
+const atLinux = () => webWins.value.some((w) => w.full && isLinux(w)) || isLinux(windowsHere(shownPage()).at(-1));
+function tellLinuxFront() {
+  if (typeof location !== "undefined" && new URLSearchParams(location.search).get("mode")) return; // home's page only
+  const front = computed(atLinux);
+  effect(() => {
+    const on = front.value;
+    if (native.value) void powos.webwindows?.linuxFront?.(on);
+  });
+}
 
 export function WebWindowsOn({ page }: { page: number }) {
   const here = windowsHere(page);

@@ -22,6 +22,7 @@ object RunningApps {
     private const val TAG = "PowosRunning"
     private const val FILE = "apps.json"
     private const val LAUNCHES = "launches.json"
+    private const val USER = "user"
     private const val SETTLE_MS = 120L
     private const val MAX_TASKS = 64
     private const val TASKS_STAMP = "android-tasks"
@@ -50,6 +51,39 @@ object RunningApps {
     /** The run dir's android-tasks, bumped on every task change: powos-android-tasks re-reads the task list then. */
     private var stamp: File? = null
     private var observer: FileObserver? = null
+
+    /** Where the user is, for the session's sleep (powos-sleep-gui's User): the home page's word and home's own state. */
+    private var linuxInFront = true
+    private var homeInFront = false
+    private var userFile: File? = null
+    private val writer = java.util.concurrent.Executors.newSingleThreadExecutor()
+
+    /** The page: the window on top where the user is is a Linux app's ([on]), or home, an Android window, another page. */
+    fun linuxFront(on: Boolean) = main.post { linuxInFront = on; tellUser() }
+
+    /** Home came to the front or left it: only there does the page know which window the user is at. */
+    fun homeFront(on: Boolean) = main.post { homeInFront = on; tellUser() }
+
+    /** "away": home is in front and no Linux window is on top there. Anything else, "here": nothing sleeps for it. */
+    fun userState(
+        home: Boolean,
+        linux: Boolean,
+    ) = if (home && !linux) "away" else "here"
+
+    private var told = ""
+
+    private fun tellUser() {
+        val file = userFile ?: return
+        val now = userState(homeInFront, linuxInFront)
+        if (now == told) return
+        told = now
+        writer.execute {
+            runCatching {
+                file.writeText(now)
+                file.setReadable(true, false)
+            }.onFailure { Log.w(TAG, "can't write $file", it) }
+        }
+    }
 
     /** From the app's start (main process): the task listener, and the session's file under [runDir] where it runs. */
     fun start(
@@ -107,6 +141,8 @@ object RunningApps {
         dir.setExecutable(true, false)
         val file = File(dir, FILE)
         val launchFile = File(dir, LAUNCHES)
+        userFile = File(dir, USER)
+        tellUser()
         val o =
             object : FileObserver(dir, CLOSE_WRITE or MOVED_TO or DELETE) {
                 override fun onEvent(

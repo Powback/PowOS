@@ -799,6 +799,7 @@ class ShellBridge(
             "quickpage.pages" -> QuickPageCatalog.pages(context)
             // The window the user is in (its bar or body pressed; -1: home): Back / Forward go to it (WindowKeys).
             "webwindows.focus" -> webWindowsMade && webWindows.focus(a.getInt(0))
+            "webwindows.linuxFront" -> true.also { dev.omalauncher.system.RunningApps.linuxFront(a.getBoolean(0)) }
             // A Linux window's title-bar keyboard button (ui/webwindows.tsx Controls): Android's keyboard into it, or down.
             "webwindows.keyboard" -> webWindowsMade && webWindows.keyboard(a.getInt(0))
             // A check's typing through the keyboard's own input connection (verify/ww-kb-button.py): false = none bound.

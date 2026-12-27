@@ -64,6 +64,45 @@ class DesktopShell(unittest.TestCase):
             self.assertFalse(Path(GUI.DESKTOP_ASLEEP).exists())
 
 
+class UserAway(unittest.TestCase):
+    """12-27: a Steam window left on home's page 1 kept KWin's focus while the user was elsewhere, and never slept."""
+
+    def user(self, path):
+        u = object.__new__(GUI.User)
+        u.path, u.changes = str(path), []
+        u.on_change, u.away, u.known, u.started = u.changes.append, False, False, True
+        return u
+
+    def test_only_away_is_away(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "user"
+            u = self.user(f)
+            for text, away in (("away", True), ("", False), ("away", True), ("here", False)):
+                f.write_text(text)
+                u.read()
+                self.assertEqual(u.away, away, text)
+            f.unlink()
+            u.lost()  # an app without it, or gone: as before this file
+            self.assertFalse(u.away)
+            self.assertEqual(u.changes, [True, False, True, False])
+
+    def test_the_focused_app_sleeps_while_the_user_is_away_and_wakes_when_back(self):
+        cls = next(c for c in vars(GUI).values() if hasattr(c, "focus_moved"))
+        g = object.__new__(cls)
+        thawed = []
+        g.screen, g.user = types.SimpleNamespace(on=True), types.SimpleNamespace(away=True)
+        g.wins = {"a": {"pid": 5, "active": True}}
+        g.idle_since, g.frozen = {}, {}
+        g.app_pids = lambda: [5]
+        g.update_active = g.schedule = lambda: None
+        g.thaw = lambda pid, why: thawed.append(pid)
+        g.focus_moved("x")
+        self.assertIn(5, g.idle_since)  # counting down to its sleep
+        g.frozen, g.user.away = {5: {}}, False
+        g.focus_moved("x")
+        self.assertEqual((thawed, g.idle_since), ([5], {}))
+
+
 class Screen(unittest.TestCase):
     def screen(self, path):
         s = object.__new__(GUI.Screen)

@@ -48,6 +48,7 @@ object WebWindowLaunch {
     @Volatile var homeInFront = false
         set(v) {
             field = v
+            dev.omalauncher.system.RunningApps.homeFront(v)
             ControllerPad.frontChanged()
         }
 

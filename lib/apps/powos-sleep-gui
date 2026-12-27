@@ -414,6 +414,30 @@ class Screen(LogTail):
             self.on_change(self.on)
 
 
+class User(LogTail):
+    """Is the user at a Linux window? RUN/running/user, written by the PowOS app on change (RunningApps.kt): "away" =
+    its home is in front with no Linux window on top (home itself, another page, an Android window). KWin isn't told
+    and keeps its last window active: a Steam window left on another page counted as focused and stayed awake, ~60% of
+    a core for up to 15 min (the phone, 12-27). No file (the desktop, an older app): never away."""
+
+    def __init__(self, path, on_change):
+        self.on_change = on_change
+        self.away = False
+        super().__init__(path)
+
+    def lost(self):
+        self.tell(False)
+
+    def read(self):
+        self.known = True
+        self.tell(rd(self.path).strip() == "away")
+
+    def tell(self, away):
+        was, self.away = self.away, away
+        if away != was and self.started:
+            self.on_change(away)
+
+
 class SteamLaunches(LogTail):
     """SL1 (the user, 11-07: "if steam is launching a game why arent we seeing the splashscreen app placeholder window
     thing we made?"): every game launch Steam runs, the moment it starts - from PowOS's tap (steam://rungameid) and
@@ -661,6 +685,7 @@ class Gui(dbus.service.Object):
         self.desk_timer = None
         self.pulse_at = {}  # a frozen game launcher's root -> when it was last frozen or pulsed (monotonic)
         self.dark_since = None  # wall time all displays went dark (link_watch's screen-off keepalive window)
+        self.user = User(f"{RUNNING_DIR}/user", self.user_moved)
         self.screen = Screen(SCREEN_LOG, self.screen_changed)
         self.steam_launches = SteamLaunches(STEAM_LOG, RUNNING_DIR)  # SL1: the launch placeholder's phases
         self.desktop(self.screen.on)  # started while PowOS is off screen: the desktop shell sleeps too
@@ -920,20 +945,28 @@ class Gui(dbus.service.Object):
     def screen_changed(self, on):
         """PowOS came on screen or went off it: the focused app gains or loses its focus with it."""
         log(f"PowOS {'on' if on else 'off'} screen (consumers: {sorted(self.screen.surfaces) or '-'})")
+        self.focus_moved("on screen, focused")
+        self.desktop(on)
+        if on:
+            self.reconnect_ahead()
+            self.preboot_ahead()
+
+    def focus_moved(self, why):
+        """The apps with the user's focus are awake; the others' idle time counts from now."""
         now = time.time()
         for pid in self.app_pids():
             if self.pid_active(pid):
                 self.idle_since.pop(pid, None)
                 if pid in self.frozen:
-                    self.thaw(pid, "on screen, focused")
+                    self.thaw(pid, why)
             elif pid not in self.idle_since:
                 self.idle_since[pid] = now
         self.update_active()
         self.schedule()
-        self.desktop(on)
-        if on:
-            self.reconnect_ahead()
-            self.preboot_ahead()
+
+    def user_moved(self, away):
+        log(f"the user {'left the Linux windows' if away else 'is at a Linux window'}")
+        self.focus_moved("the user came back to it")
 
     def preboot_ahead(self):
         """PowOS on screen with Steam running: the last-played game's Wine session booted now, so its launch joins a
@@ -1113,7 +1146,7 @@ class Gui(dbus.service.Object):
 
     def update_active(self):
         # Which app has focus, for powos-sleepd's own check (it never freezes that one); 0 = none of ours.
-        now_active = next((w["pid"] for w in self.wins.values() if w["active"]), 0) if self.screen.on else 0
+        now_active = next((w["pid"] for w in self.wins.values() if w["active"]), 0) if self.seen() else 0
         if now_active != self.active:
             self.active = now_active
             self.sleepd.ask(f"gui-active {now_active}")
@@ -1140,8 +1173,12 @@ class Gui(dbus.service.Object):
     def app_pids(self):
         return {w["pid"] for w in self.wins.values()} | set(self.tracked)
 
+    def seen(self):
+        """KWin's focus is the user's: PowOS on screen, and the user at a Linux window."""
+        return self.screen.on and not self.user.away
+
     def pid_active(self, pid):
-        return self.screen.on and any(w["pid"] == pid and w["active"] for w in self.wins.values())
+        return self.seen() and any(w["pid"] == pid and w["active"] for w in self.wins.values())
 
     def cls(self, pid):
         return next((w["cls"] for w in self.wins.values() if w["pid"] == pid), self.tracked.get(pid, ""))
