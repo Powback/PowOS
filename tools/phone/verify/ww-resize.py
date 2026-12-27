@@ -26,6 +26,7 @@ Migrated 12-01 from ww-resize.sh (35 days: 18 check FAILs - INCONCLUSIVE diagnos
 counted as FAILs - and 81 not-judged tries, 21 of them "SKIP folded": now be_on(screen=inner) forces the inner screen).
 Every fixed sleep is a wait on state (body live and still, KWin's next frame line, screenrecord running, layers gone),
 each with its own deadline inside the budget."""
+import glob
 import json
 import os
 import re
@@ -329,10 +330,25 @@ def zone_hit(sel, x, y):
             "return o?'window w'+o.dataset.wwid+' under it (RZ7 passes the press on)':'ok'}")
 
 
+KEEP_TRACES = 12
+
+
+def drop_old_traces(root):
+    """This check's raw traces of all but its last KEEP_TRACES runs under [root] go, their summaries and pictures stay:
+    ~40 MB each, 19 GB of them on the Mac's disk on 12-27, its verdict on each already in summary.txt."""
+    runs = {}
+    for f in glob.glob(os.path.join(glob.escape(root), "ww-resize-*", "*.pftrace")):
+        runs.setdefault(os.path.dirname(f), []).append(f)
+    for d in sorted(runs, key=lambda d: max(os.path.getmtime(f) for f in runs[d]))[:-KEEP_TRACES]:
+        for f in runs[d]:
+            os.remove(f)
+
+
 def main():
     OUT = sys.argv[1] if len(sys.argv) > 1 else os.path.expanduser(
         f"~/.cache/powos-verify/ww-resize-{time.strftime('%m%d-%H%M')}")
     c = Check("ww-resize", out=OUT, budget_s=float(os.environ.get("WWR_BUDGET_S", "270")))
+    drop_old_traces(os.path.expanduser("~/.cache/powos-verify"))
     p = c.phone
     A = p.adb
     apps = os.environ.get("WWR_APPS", "kate dolphin calc").split()
