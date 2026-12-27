@@ -2167,10 +2167,31 @@ class ShellBridge(
         return File(data, "$name.json")
     }
 
+    /** Each keyboard call's number: a show's re-asks ([raiseIme]) end at the next call. */
+    private var imeAsk = 0
+
+    /**
+     * The IME asked for, then checked: a show in the same moment the page's field took the focus (the pull-up's search,
+     * ui/overpull.ts) can reach the input method before the WebView's field does, and is dropped with no error
+     * (2026-12-26: the field focused, no keyboard). Not up [IME_CHECK_MS] later: asked again, [left] times at most.
+     */
+    private fun raiseIme(imm: InputMethodManager, left: Int = 2) {
+        val ask = imeAsk
+        imm.showSoftInput(web, 0)
+        if (left == 0) return
+        main.postDelayed({
+            val up = web.rootWindowInsets?.isVisible(WindowInsets.Type.ime()) != false
+            if (ask != imeAsk || up || !web.hasWindowFocus()) return@postDelayed
+            Log.i(TAG, "keyboard.show: not up after $IME_CHECK_MS ms, asked again")
+            raiseIme(imm, left - 1)
+        }, IME_CHECK_MS)
+    }
+
     private fun keyboard(show: Boolean, terminal: Boolean = false) {
         val imm = context.getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager
         // A terminal's keys are Termux's (HomeWebView.terminalInput); any other field's, or none, the page's own.
         (web as? HomeWebView)?.terminalInput = show && terminal
+        imeAsk++
         // An overlay's page (the pull-up panel over apps/desktop, Quick Tools): its own window must be the IME target -
         // home's focus (homeTyping below) has nothing to do with it, and lifting home's non-focusable flag from here
         // let WM hand the focus to home under the panel (2026-10-28: no keyboard in the pull-up panel's search).
@@ -2184,7 +2205,7 @@ class ShellBridge(
             andro.marchy.WebWindowSource.homeTypes()
             web.requestFocus()
             if (web.hasWindowFocus()) {
-                imm.showSoftInput(web, 0)
+                raiseIme(imm)
                 return
             }
             // Desktop mode: a floating task (a terminal, Dolphin, Steam) keeps the input focus while home is tapped, so
@@ -2199,7 +2220,7 @@ class ShellBridge(
                     if (!hasFocus) return
                     web.viewTreeObserver.takeIf { it.isAlive }?.removeOnWindowFocusChangeListener(this)
                     web.requestFocus()
-                    imm.showSoftInput(web, 0)
+                    raiseIme(imm)
                 }
             }
             web.viewTreeObserver.addOnWindowFocusChangeListener(listener)
@@ -2221,7 +2242,7 @@ class ShellBridge(
         }
         web.requestFocus()
         if (web.hasWindowFocus()) {
-            imm.showSoftInput(web, 0)
+            raiseIme(imm)
             return
         }
         // The window's focus follows its flag change: the IME is asked for once it has it.
@@ -2230,7 +2251,7 @@ class ShellBridge(
                 if (!hasFocus) return
                 web.viewTreeObserver.takeIf { it.isAlive }?.removeOnWindowFocusChangeListener(this)
                 web.requestFocus()
-                imm.showSoftInput(web, 0)
+                raiseIme(imm)
             }
         }
         web.viewTreeObserver.addOnWindowFocusChangeListener(listener)
@@ -2560,6 +2581,9 @@ class ShellBridge(
 
         /** Home's page started: the web windows' display helper this much later (after the page's own start work). */
         private const val HELPER_WARM_MS = 3_000L
+
+        /** How long an asked-for keyboard has to come up before it is asked for again ([raiseIme]). */
+        private const val IME_CHECK_MS = 300L
 
         /** The smallest width (dp) of a screen web windows open on: the unfolded inner screen (~820 dp; the cover ~400). */
         private const val WIDE_DP = 600

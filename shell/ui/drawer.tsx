@@ -646,7 +646,9 @@ function SearchResults({ sections, pending }: { sections: Shown; pending: boolea
   </button>;
   const ph = bottomUp ? [...placeholders].reverse() : placeholders;
   return (
-    <div class="drawer-list results" ref={list} data-order={bottomUp ? "bottom-up" : "top-down"}><div class="launcher-search-results">
+    // A press on a result leaves the field its focus: losing it took the keyboard down and laid the list out again between
+    // the press and its click, so the click was lost and nothing opened (E2E 12-26). Opening it (closeDrawer) blurs.
+    <div class="drawer-list results" ref={list} onMouseDown={(e) => e.preventDefault()} data-order={bottomUp ? "bottom-up" : "top-down"}><div class="launcher-search-results">
       {bottomUp ? <>{web}{hints}{note}{ph}{groups}{appTiles}{answer}</> : <>{answer}{appTiles}{groups}{ph}{note}{hints}{web}</>}
     </div></div>
   );

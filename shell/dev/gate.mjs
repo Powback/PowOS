@@ -14901,6 +14901,30 @@ async function quickPageChecks(folded) {
 }
 
 /**
+ * A press on a search result keeps the field's focus until its click opens it: the focus lost at the press took the
+ * keyboard down and moved the list, and the click was lost (E2E 12-26: search taps that opened nothing).
+ */
+async function searchPressKeepsField(r) {
+  const at = await r.page.evaluate(() => {
+    const field = [...document.querySelectorAll(".bar textarea")].find((el) => (el.focus(), document.activeElement === el));
+    const b = document.querySelector('.drawer.shown .scr-row[data-search-result^="app:"]')?.getBoundingClientRect();
+    return field && b ? { x: b.x + b.width / 2, y: b.y + b.height / 2 } : null;
+  });
+  if (!at) return ["search press: no focusable search field, or no app result"];
+  const state = () => r.page.evaluate(async () => ({ field: document.activeElement?.tagName, drawer: (await importShim("./state.ts")).drawer.value }));
+  await r.page.mouse.move(at.x, at.y);
+  await r.page.mouse.down();
+  const held = await state();
+  await r.page.mouse.up();
+  const after = await state();
+  const fails = [];
+  if (held.field !== "TEXTAREA") fails.push(`search press: the field lost its focus at the press (to ${held.field})`);
+  if (after.drawer !== 0) fails.push("search press: the tapped result did not open (the launcher stayed)");
+  if (after.field === "TEXTAREA") fails.push("search press: the field kept the focus after the result opened");
+  return fails;
+}
+
+/**
  * QP3 (the user, 11-01: "it's closing when returning back"): search "hotspot" -> its settings result opens as a card ->
  * the card closes (its page's Back at the root: the host's "webwindows.closed") -> the search is back with "hotspot" and
  * its results; a second Back closes it. The pop-out (↗) leaves the search closed. In the page (the stubbed host of QP1).
@@ -17314,7 +17338,7 @@ try {
       await r.page.evaluate(async () => { const s = await importShim('./state.ts'); s.query.value = s.apps.value.find(a => a.icon).label; });
       await r.page.waitForFunction(() => [...document.querySelectorAll('[data-search-result^="app:"] .app-icon img')].some(i => i.complete && i.naturalWidth > 0));
       await r.page.screenshot({path: `/cache/launcher-search-icons-${mode}.png`});
-      return failures;
+      return [...failures, ...await searchPressKeepsField(r)];
     })));
 
   }
