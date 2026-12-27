@@ -5093,6 +5093,28 @@ async function homeStateWrong() {
 }
 
 /**
+ * In the page: a fold, window.screen still the other screen's (12-27 19:58). The host's display is the page's: drawn, not
+ * blank. The host's is the other screen's too: the page kept its old size, a real blank (10-31 02:50).
+ */
+async function homeBlankFold() {
+  const G = window.__gw, blank = () => window.__powosHomeBlank();
+  await G.until(() => window.__powosHomeBlank, 4000);
+  const sizes = (w, h) => { for (const [k, v] of [["width", w], ["height", h]]) Object.defineProperty(screen, k, { value: v, configurable: true }); };
+  const host = (w, h) => window.__mockEvents.emit("system.display", { widthDp: w, heightDp: h, displayId: 0, rotation: 0, folded: false });
+  const other = [Math.round(innerWidth / 2), innerHeight + 20];
+  sizes(...other), host(innerWidth, innerHeight);
+  const late = blank();
+  host(...other);
+  const kept = blank();
+  sizes(innerWidth, innerHeight), host(innerWidth, innerHeight);
+  await G.frames(2);
+  return [
+    ...(late ? [`a fold, window.screen late, the host's display right: "${late}"`] : []),
+    ...(kept ? [] : ["a page that kept the other screen's size reports not blank"]),
+  ];
+}
+
+/**
  * In the page: home's dock and bar hidden (as a sheet over them, or a bug, would), then each full-screen sheet opened
  * over it through its own signal - Settings, Settings › style, edit mode, the launcher in place, the AI page, the shade:
  * the detector says "" under each, and names the blank once they are all shut.
@@ -18261,7 +18283,7 @@ try {
   // The blank-home detector (ui/homedrawn.ts) quiet under every full-screen sheet over home (false "home is blank": 10-31
   // 14:14 the AI page, 20:05 Settings › style), still loud for a home whose dock and bar are gone; the pull window never.
   if (process.env.SHELL_PAGES !== "0") {
-    runs.push(open(browser, `${ORIGIN}/index.html`, "home-blank-covered", { width: 404, height: 900 }).then((r) => whenReady(r, async () => [...(await r.page.evaluate(homeBlankCovered)), ...(await r.page.evaluate(homeStateWrong))])));
+    runs.push(open(browser, `${ORIGIN}/index.html`, "home-blank-covered", { width: 404, height: 900 }).then((r) => whenReady(r, async () => [...(await r.page.evaluate(homeBlankFold)), ...(await r.page.evaluate(homeBlankCovered)), ...(await r.page.evaluate(homeStateWrong))])));
     runs.push(open(browser, `${ORIGIN}/index.html?mode=pull`, "home-blank-pull", { width: 404, height: 900 }).then((r) => whenReady(r, async () => {
       const why = await r.page.evaluate(async () => (await window.__gw.mod("./ui/homedrawn.ts")).homeBlank());
       return why ? [`the pull window reports home blank: "${why}"`] : [];

@@ -12,6 +12,7 @@
 import { drawerOpen, notifOpen } from "./gesture.ts";
 import { editing, page, pullPage } from "../state.ts";
 import { screens } from "../screens.ts";
+import { hostScreen } from "../hosts/wide.ts";
 
 const TOL = 0.05;
 const EVERY_MS = 3000;
@@ -47,10 +48,24 @@ function aiPageOff(sw: number, sh: number) {
   return onScreen(".ai-screen", Math.min(innerWidth, sw), Math.min(innerHeight, sh)) ? "" : `the PowOS AI page is not on the ${sw}x${sh} screen`;
 }
 
+/** The page's viewport fills a [w]x[h] screen: not wider or narrower, not taller (a keyboard only shortens it). */
+const fills = (s: { w: number; h: number }) => Math.abs(innerWidth - s.w) <= s.w * TOL && innerHeight <= s.h * (1 + TOL);
+
+/**
+ * The screen home is judged on: window.screen, or the display as the host said it when the page fills that one. The
+ * WebView updates window.screen up to 0.5 s after a fold's resize (12 folds, 12-27): two folds 3 s apart put both looks
+ * in that gap, and a home drawn right on the inner screen was reported blank ("821x883 is not the screen's 404x900",
+ * 12-27 19:58). A page that really kept the other screen's size fills neither.
+ */
+function screenOf() {
+  const page = { w: screen.width, h: screen.height }, host = hostScreen();
+  return host && !fills(page) && fills(host) ? host : page;
+}
+
 export function homeBlank(): string {
   if (document.hidden || pullPage || !(screen.width > 0)) return "";
-  const vw = innerWidth, vh = innerHeight, sw = screen.width, sh = screen.height;
-  if (Math.abs(vw - sw) > sw * TOL || vh > sh * (1 + TOL)) return `viewport ${vw}x${vh} is not the screen's ${sw}x${sh}`;
+  const vw = innerWidth, vh = innerHeight, { w: sw, h: sh } = screenOf();
+  if (!fills({ w: sw, h: sh })) return `viewport ${vw}x${vh} is not the screen's ${sw}x${sh}`;
   if (!document.querySelector(".home")) return "no .home on the page";
   // A full-screen sheet over home hides its dock and bar on purpose (false "blank"s: 10-31 14:14 the AI page, 20:05
   // Settings › style): judged only when home itself shows.

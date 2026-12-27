@@ -34,6 +34,8 @@ const isHome = !pageMode || pageMode === "pull";
  */
 type Display = { widthDp: number; heightDp: number; displayId: number; rotation: number; folded: boolean };
 let hint: Display | null = null;
+/** The display's size (CSS px) as the host last said it, or null. */
+export const hostScreen = () => (hint ? { w: hint.widthDp, h: hint.heightDp } : null);
 /**
  * A tall portrait page is never wide, whatever its width in CSS px: during a swipe up to home (recents) the folded
  * home's page measured 804x1790 (dpr ~1.39, not 2.76) and was laid out wide - the dock on the side, the 13-column grid
