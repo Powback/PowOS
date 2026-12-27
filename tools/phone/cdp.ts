@@ -421,6 +421,37 @@ function ownTimes(t: any, inside: any[]): string {
   }
   return [...own].sort((a, b) => b[1] - a[1]).slice(0, 9).map(([k, v]) => `${(v / 1000).toFixed(1)} ${k}`).join("; ");
 }
+if (cmd === "spend") {
+  // spend [secs=10] [page=home]: where the main thread's time goes per frame, by what it was (own time), with the
+  // elements each style pass touched.
+  const secs = Number(a1 ?? 10);
+  const page = pages.find((p) => short(p.url) === (a2 ?? "home"));
+  if (!page) (console.log(`no page ${a2 ?? "home"}`), process.exit(1));
+  const s = new Session(page.webSocketDebuggerUrl);
+  await s.open;
+  const all = (await pageTrace(s, secs, "devtools.timeline,disabled-by-default-devtools.timeline,v8,devtools.timeline.frame")).filter((e) => e.ph === "X" && e.dur >= 0);
+  const painter = all.find((e) => e.name === "Paint" || e.name === "Layerize");
+  const main = all.filter((e) => painter && e.pid === painter.pid && e.tid === painter.tid).sort((a, b) => a.ts - b.ts || b.dur - a.dur);
+  const own = new Map<string, { us: number; n: number }>();
+  const open: any[] = [];
+  const add = (name: string, us: number, n: number) => {
+    const o = own.get(name) ?? own.set(name, { us: 0, n: 0 }).get(name)!;
+    (o.us += us), (o.n += n);
+  };
+  for (const e of main) {
+    while (open.length && open.at(-1).ts + open.at(-1).dur <= e.ts) open.pop();
+    if (open.length) add(open.at(-1).label, -e.dur, 0);
+    e.label = e.name === "FunctionCall" ? `FunctionCall ${e.args?.data?.functionName || "(anon)"}` : e.name === "EventDispatch" ? `EventDispatch ${e.args?.data?.type}` : e.name;
+    add(e.label, e.dur, 1);
+    open.push(e);
+  }
+  const frames = main.filter((e) => e.name === "Layerize" || e.name === "Commit").length / 2 || 1;
+  const styles = main.filter((e) => e.name === "UpdateLayoutTree");
+  const els = styles.reduce((n, e) => n + (e.args?.elementCount ?? 0), 0);
+  console.log(`${Math.round(frames)} frames in ${secs} s; ${styles.length} style passes, ${(els / Math.max(1, styles.length)).toFixed(0)} elements each`);
+  for (const [k, v] of [...own].sort((a, b) => b[1].us - a[1].us).slice(0, 30)) console.log(`${(v.us / 1000 / frames).toFixed(2).padStart(7)} ms/frame ${String(v.n).padStart(6)}x  ${k}`);
+  process.exit(0);
+}
 if (cmd === "long") {
   // long [secs=10] [page=home]: each main-thread task of 12 ms or more (a 120 Hz frame is 8.3) and what it was made of.
   const secs = Number(a1 ?? 10);
@@ -495,4 +526,4 @@ if (cmd === "layers") {
   }
   process.exit(0);
 }
-console.log("usage: pages | eval <suffix> <expr> | idle [secs] [suffix] | layers [secs] [page] | long [secs] [page]");
+console.log("usage: pages | eval <suffix> <expr> | idle [secs] [suffix] | layers [secs] [page] | long [secs] [page] | spend [secs] [page]");

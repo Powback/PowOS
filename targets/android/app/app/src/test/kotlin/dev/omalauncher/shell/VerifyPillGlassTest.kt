@@ -1,5 +1,6 @@
 package dev.omalauncher.shell
 
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -35,5 +36,13 @@ class VerifyPillGlassTest {
     fun noGlassWhileACheckRuns() {
         // A running check measures (glass-cost, swipe-trace): the pill's blur made every SF frame CLIENT (11-30).
         assertFalse(VerifyRun.glassOver(homeInFront = true, webGame = null, checkRunning = true))
+    }
+
+    @Test
+    fun `the running time changes once a minute`() {
+        assertEquals("<1 min", VerifyRun.elapsed(0))
+        assertEquals("<1 min", VerifyRun.elapsed(59))
+        assertEquals("1 min", VerifyRun.elapsed(60))
+        assertEquals("6 min", VerifyRun.elapsed(419))
     }
 }

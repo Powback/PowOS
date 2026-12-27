@@ -264,3 +264,10 @@ What `ww-resize.sh` counts: display frames missed while the finger moves, drag i
   a side within 16 px of a half snaps to it: each drag back out ended with ~100 ms of a window standing still on purpose.
   Eight drags recorded frame by frame (finger, width, display) had one pause each, the snap's, and one real stall (67 ms,
   at the first move). `ww-resize.py` (`holds`) no longer counts vsyncs where moves reached the page and the size stayed.
+- **What the remaining misses are not** (12-27 afternoon, 20 traced and 40 counted drags): not the GPU's clock. It runs at
+  550-680 MHz in a drag already; a 550 MHz floor in place of 401 gave means of 5.0 / 5.4 missed (in / out) against
+  6.6 / 4.1, one starved pair left out. `cdp.sh spend` gives the page's own work: ~7 ms a frame.
+- **ColorOS caps the big cores as the case warms**: at 36 C, in balanced mode, 1.79 of 2.80 GHz and 1.6-2.2 of 3.19 on the
+  prime core (`/sys/kernel/msm_performance/parameters/cpu_max_freq`). The one starved pair of drags (41 and 31 missed)
+  was at the lowest cap. It is the vendor's heat policy; PowOS leaves it alone and must fit under it.
+- **The verify pill's clock laid out the top-most window every second, in every measured drag.** It shows whole minutes now.

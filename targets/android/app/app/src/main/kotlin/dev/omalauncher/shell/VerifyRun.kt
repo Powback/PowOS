@@ -313,29 +313,35 @@ object VerifyRun {
             if (logged != kind) Log.i(TAG, "pill $kind: ${title.text} [$a]")
             logged = kind
             setAction(a)
-            runCatching { if (added) wm.updateViewLayout(root, params()) else add() }.onFailure { Log.w(TAG, "can't show the status pill", it) }
+            runCatching { if (!added) add() }.onFailure { Log.w(TAG, "can't show the status pill", it) }
         }
 
         /** The elapsed time between beats: the beat's own, plus the time since it was written. */
         fun tick(mtime: Long) {
             glass()
-            title.text = local ?: when {
+            val line = local ?: when {
                 kind == Kind.PAUSED -> "Tests paused"
                 kind == Kind.WAIT -> "Tests wait \u00b7 phone in use"
                 else -> runLine(mtime)
             }
+            title.say(line)
+        }
+
+        /** A new text lays the pill's window out again, the same one too: only a text that differs is set. */
+        private fun TextView.say(line: String) {
+            if (text.toString() != line) text = line
         }
 
         private fun runLine(mtime: Long): String {
             val el = status.optLong("el") + ((System.currentTimeMillis() - mtime) / 1000).coerceAtLeast(0)
             val name = status.optString("name").ifBlank { status.optString("task") }
-            val line = "$name · ${status.optInt("k")}/${status.optInt("n")} · ${el / 60}:${"%02d".format(el % 60)}"
+            val line = "$name · ${status.optInt("k")}/${status.optInt("n")} · ${elapsed(el)}"
             // The wrong screen first: the line is short and ends in an ellipsis.
             return screenLine(status.optString("screen"))?.let { "$it · $line" } ?: line
         }
 
         private fun setAction(a: String) {
-            action.text = a
+            action.say(a)
             action.visibility = if (a.isEmpty()) View.GONE else View.VISIBLE
             action.contentDescription = if (a == "Resume") "Resume tests" else "Stop tests"
             title.setPaddingRelative(dp(9f), dp(3f), if (a.isEmpty()) dp(9f) else 0, dp(4f))
@@ -490,5 +496,12 @@ object VerifyRun {
         webWindow: Boolean = false,
         checkRunning: Boolean = false,
     ): Boolean = homeInFront && webGame == null && !webWindow && !checkRunning
+
+    /**
+     * How long a check has run, in whole minutes. Not seconds: each new text is a relayout of the top-most window, in
+     * the middle of what the check measures (12-27: once a second in every window drag; see also Pill.followHome).
+     */
+    internal fun elapsed(seconds: Long): String = if (seconds < 60) "<1 min" else "${seconds / 60} min"
+
     private val INK = Color.argb(222, 255, 255, 255)
 }
