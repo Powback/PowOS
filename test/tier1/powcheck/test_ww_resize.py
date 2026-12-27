@@ -71,6 +71,16 @@ class WwResizeDecisions(unittest.TestCase):
         self.assertEqual(self.m.end_kind(0, ["no safe resize zone"]), "notnow")  # was "FAIL budget/INCONCLUSIVE"
         self.assertEqual(self.m.end_kind(0, []), "pass")
 
+    def test_cut_names_a_layer_shown_smaller_than_its_buffer(self):
+        def dump(w, h):  # the phone's, 12-27: a drag's last size lost, its task still cropped to the size before
+            return ("Layers:\n  Layer [7] Task=5751#7\n      geomBufferSize=[0 0 -1 -1] geomContentCrop=[0 0 -1 -1]\n"
+                    f"      geomLayerBounds=[0.000000 0.000000 {w}.000000 {h}.000000]\n"
+                    "  Layer [8] com.a.calc/com.a.Calc#8\n      geomBufferSize=[0 0 1091 1362] geomContentCrop=[0 0 1091 1362]\n"
+                    f"      geomLayerBounds=[0.000000 0.000000 {w}.000000 {h}.000000]\n")
+        self.assertEqual(self.m.cut(dump(1033, 1304), "com.a.calc/"), ("1091x1362", "1033x1304"))
+        self.assertIsNone(self.m.cut(dump(1091, 1361), "com.a.calc/"))
+        self.assertIsNone(self.m.cut(dump(1033, 1304), "com.other/"))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=1)

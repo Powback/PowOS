@@ -144,6 +144,18 @@ def cpu_load(summary, app, prefix):
     return "; ".join(dict.fromkeys(out))
 
 
+def cut(sf, name):
+    """Layer [name]'s buffer "WxH" and the "wxh" of it SurfaceFlinger ([sf], its dump) shows, when a layer above crops it."""
+    for ly in re.split(r"\n(?=  Layer \[)", sf):
+        if name not in ly.split("\n", 1)[0]:
+            continue
+        buf = re.search(r"geomBufferSize=\[0 0 (\d+) (\d+)\]", ly)
+        bnd = re.search(r"geomLayerBounds=\[\S+ \S+ ([\d.]+) ([\d.]+)\]", ly)
+        if buf and bnd and any(float(b) < int(a) - 2 for a, b in zip(buf.groups(), bnd.groups())):
+            return "x".join(buf.groups()), "x".join(str(round(float(b))) for b in bnd.groups())
+    return None
+
+
 def limited(summary, prefix):
     """resize-trace.py's "limiter: ..." of either way's drag, or "": home held at 60 fps by ColorOS, not by its own work."""
     return next((ln.partition(" trace: limiter: ")[2] for ln in summary.splitlines() if ln.startswith(prefix + " ") and " trace: limiter: " in ln), "")
@@ -621,6 +633,10 @@ def main():
                 p.wait(lambda: "frames:" in kwin_since(k1), 7, 0.5)
             else:
                 p.wait(lambda: len(re.findall(rf"window {wid}: resize:", logcat())) > host0, 3, 0.3)
+                shows = lambda: cut(p.root("dumpsys SurfaceFlinger").out, f"{calc}/")
+                bad = None if p.wait(lambda: not shows(), 2, 0.5) else shows()  # the display's own transition may still run
+                if bad:
+                    c.fail(f"{app} {g}: after release the app drew {bad[0]} px but only {bad[1]} of it shows")
             chk(f"{app} {g}")
             gfx = p.root("dumpsys gfxinfo com.powos.app").out
             jm = re.search(r"Janky frames: (\d+) \(([0-9.]+)%\)", gfx)
