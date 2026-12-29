@@ -12,7 +12,7 @@ import tempfile
 import time
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import AsyncIterator
+from typing import Callable
 
 import httpx
 import uvicorn
@@ -187,19 +187,31 @@ async def acquire_voice_request() -> None:
         write_state("awake" if state != "sleeping" else "waking")
         try:
             await wake_voice_if_needed()
-        except Exception:
+        except BaseException:  # also when the request is cancelled: a missed decrement keeps voice awake for good
             active_requests -= 1
             last_activity = time.monotonic()
             write_state("awake", detail="wake failed; dual-GPU lease disabled")
             raise
 
 
-async def release_voice_request() -> None:
+def release_voice_request() -> None:
+    """Count one request as finished. Must stay synchronous: when a client hangs up mid-reply its task is cancelled, and
+    any await in the cleanup is cancelled with it. The count then stayed at 1, voice never slept again, and no pool
+    model could borrow GPU0 (2026-12-25 to 12-29)."""
     global active_requests, last_activity
-    async with transition_lock:
-        active_requests = max(0, active_requests - 1)
-        last_activity = time.monotonic()
-        write_state("awake")
+    active_requests = max(0, active_requests - 1)
+    last_activity = time.monotonic()
+    write_state(state)  # another request may be waking voice right now: keep the state it wrote
+
+
+closing: set[asyncio.Task] = set()
+
+
+def close_upstream(upstream: httpx.Response) -> None:
+    """Close in a task of its own, so a cancelled request still closes its vLLM connection (which stops generating)."""
+    task = asyncio.create_task(upstream.aclose())
+    closing.add(task)
+    task.add_done_callback(closing.discard)
 
 
 async def idle_offload_loop() -> None:
@@ -279,46 +291,51 @@ async def proxy(request: Request, path: str):
 
     wakes = needs_voice_engine(request.method, path)
 
-    async def release_voice_request_if_counted() -> None:
-        if wakes:
-            await release_voice_request()
-
+    # The request's own body first: reading it can fail when the client hangs up, and nothing is counted yet.
+    content = await request.body()
     if wakes:
         try:
             await acquire_voice_request()
         except Exception as exc:
             log.exception("could not wake voice LLM")
             raise HTTPException(status_code=503, detail=f"voice LLM unavailable: {exc}") from exc
-    headers = {k: v for k, v in request.headers.items() if k.lower() not in HOP_BY_HOP}
-    upstream_request = client.build_request(
-        request.method,
-        f"{VOICE_URL}/{path}",
-        params=request.query_params,
-        headers=headers,
-        content=await request.body(),
-    )
+
+    upstream: httpx.Response | None = None
+
+    def finish() -> None:
+        if upstream is not None:
+            close_upstream(upstream)
+        if wakes:
+            release_voice_request()
+
     try:
-        upstream = await client.send(upstream_request, stream=True)
-    except Exception:
-        await release_voice_request_if_counted()
+        headers = {k: v for k, v in request.headers.items() if k.lower() not in HOP_BY_HOP}
+        upstream = await client.send(client.build_request(
+            request.method, f"{VOICE_URL}/{path}", params=request.query_params, headers=headers, content=content,
+        ), stream=True)
+        response_headers = {k: v for k, v in upstream.headers.items() if k.lower() not in HOP_BY_HOP}
+        if upstream.status_code >= 400:
+            response = Response(await upstream.aread(), status_code=upstream.status_code, headers=response_headers)
+            finish()
+            return response
+        return ProxiedStream(upstream, finish, response_headers)
+    except BaseException:
+        finish()
         raise
 
-    response_headers = {k: v for k, v in upstream.headers.items() if k.lower() not in HOP_BY_HOP}
-    if upstream.status_code >= 400:
-        content = await upstream.aread()
-        await upstream.aclose()
-        await release_voice_request_if_counted()
-        return Response(content, status_code=upstream.status_code, headers=response_headers)
 
-    async def body() -> AsyncIterator[bytes]:
+class ProxiedStream(StreamingResponse):
+    """Streams vLLM's reply and calls `finish` exactly once however it ends, also if the client left before it began."""
+
+    def __init__(self, upstream: httpx.Response, finish: Callable[[], None], headers: dict[str, str]):
+        super().__init__(upstream.aiter_raw(), status_code=upstream.status_code, headers=headers)
+        self.finish = finish
+
+    async def __call__(self, scope, receive, send) -> None:
         try:
-            async for chunk in upstream.aiter_raw():
-                yield chunk
+            await super().__call__(scope, receive, send)
         finally:
-            await upstream.aclose()
-            await release_voice_request_if_counted()
-
-    return StreamingResponse(body(), status_code=upstream.status_code, headers=response_headers)
+            self.finish()
 
 
 if __name__ == "__main__":
