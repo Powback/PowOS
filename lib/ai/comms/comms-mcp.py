@@ -685,16 +685,27 @@ def _reader(to, addressed=False):
     powos = shutil.which("powos")
     if _on_phone() or not os.path.isfile(conf) or not powos or os.environ.get("POWOS_COMMS_START") == "0":
         return None
+    return "its agent (started)" if _start_agent(powos, to, pidf) else None
+
+
+def _start_agent(powos, to, pidf):
+    """`powos ai --agent <to>` on its own, its output in runner.log beside its pid (the last start's). The mail may come
+    in through a system service (powos-account-sync on a desktop), whose PATH has no ~/.local/bin, where claude's
+    installer puts it: the agent then ended with "No AI client available", unseen (.58, 2026-12-29)."""
+    local = os.path.expanduser("~/.local/bin")
+    path = os.environ.get("PATH") or os.defpath
+    if local not in path.split(os.pathsep):
+        path = local + os.pathsep + path
     try:
-        with open(os.devnull, "w") as null:
-            pr = subprocess.Popen([powos, "ai", "--agent", to, "check your inbox and act on it"], stdin=subprocess.DEVNULL,
-                                  stdout=null, stderr=null, start_new_session=True)
         os.makedirs(os.path.dirname(pidf), exist_ok=True)
+        with open(os.path.join(os.path.dirname(pidf), "runner.log"), "w") as log:
+            pr = subprocess.Popen([powos, "ai", "--agent", to, "check your inbox and act on it"], stdin=subprocess.DEVNULL,
+                                  stdout=log, stderr=log, start_new_session=True, env=dict(os.environ, PATH=path))
         with open(pidf, "w") as f:
             f.write(str(pr.pid))
     except OSError:
-        return None
-    return "its agent (started)"
+        return False
+    return True
 
 
 def _agents_queue():

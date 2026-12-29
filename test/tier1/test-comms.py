@@ -281,15 +281,19 @@ class CliTests(unittest.TestCase):
             f.write("AGENT_NAME=devops\n")
         log = os.path.join(self.tmp, "started")
         with open(os.path.join(bin_, "powos"), "w") as f:
-            f.write(f"#!/bin/sh\necho \"$*\" >> {log}\nsleep 5\n")
+            f.write(f"#!/bin/sh\necho \"$*\" >> {log}\necho \"PATH=$PATH\" >&2\nsleep 5\n")
         os.chmod(os.path.join(bin_, "powos"), 0o755)
-        path = bin_ + os.pathsep + os.environ["PATH"]
+        path = bin_ + os.pathsep + "/usr/bin:/bin"  # as a system service has it
         self.assertIn("its agent (started)", self._cli("send", "devops", "a", PATH=path).stdout)
         self.assertIn("its agent (running)", self._cli("send", "devops", "b", PATH=path).stdout)
         import time
         time.sleep(0.5)
         with open(log) as f:
             self.assertEqual(f.read().split("\n")[0], "ai --agent devops check your inbox and act on it")
+        # claude's installer puts it in ~/.local/bin, which a system service's PATH lacks (.58, 2026-12-29); what the
+        # agent says goes to a log, not away.
+        with open(os.path.join(self.root, "agents", "devops", "runner.log")) as f:
+            self.assertIn(os.path.expanduser("~/.local/bin"), f.read().strip().removeprefix("PATH=").split(os.pathsep))
 
     def test_agents_listing(self):
         self._cli("send", "coder", "x")
