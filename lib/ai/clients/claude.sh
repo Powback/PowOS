@@ -57,6 +57,10 @@ _claude_add_common() {
     # other MCP config (no --strict-mcp-config), so the user's servers stay.
     if declare -f comms_enabled &>/dev/null && comms_enabled; then
         _a+=("--mcp-config" "$(comms_mcp_config_json)")
+        # Its own mailbox without asking (the owner's OK, 2026-12-29): an agent started for its mail has nobody at a
+        # terminal to say yes, and waited there with the mail unread. Only the comms tools; all else still asks.
+        # "=": the flag takes a list, so as two words it would swallow the prompt.
+        _a+=("--allowedTools=mcp__comms")
     fi
     # The Agents view's reporter (lib/ai/agents): every hook event, async - unless the user's own settings run it
     # already (the phone's do), which would report each event twice. POWOS_AGENTS=0 opts out.
