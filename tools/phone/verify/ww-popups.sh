@@ -284,6 +284,14 @@ long_menu() {
   # 11-10 09:21: this tap opened no menu and nothing said where it went. Steam's X window after the shrink (a stale or
   # moved one would put the header elsewhere) and, on a miss, what Xwayland made of the tap.
   say "long: Steam's X window after the shrink: $SW at $SX,$SY ${SWW}x$SWH (body $l2 $t2 $r2 $bb2)"
+  # kwin 3.100+ (0090): a window never goes below its app's smallest size (Steam: 1010x600, which it opens at on this
+  # screen). At that size no menu can be made to reach past it; popup-matrix.sh covers a menu past its window.
+  if [ $((bb - bb2)) -lt 100 ]; then
+    local least; least=$(us "$X; xprop -id $SW WM_NORMAL_HINTS" | grep -a 'minimum size' | grep -oE '[0-9]+' | tail -1)
+    if [ -n "$least" ] && [ "$SWH" -le $((least + 4)) ]; then say "long: Steam is at its smallest height ($SWH, its own limit $least) and stays there: nothing to shrink"
+    else bad "long: the drag took only $((bb - bb2)) px off Steam's window though it allows less ($SWH, its limit ${least:-unknown})"; fi
+    return
+  fi
   local x0; x0=$(xiw | wc -l)
   t0=$("$adb" shell 'date +%m-%d\ %H:%M:%S.000' | tr -d '\r'); k0=$(rs 'wc -l < /run/powos-app/hyprland.log' | tail -1)
   wtap "$CX" "$CY"; sleep 2
