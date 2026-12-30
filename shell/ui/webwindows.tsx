@@ -114,7 +114,8 @@ export interface WebWin {
   /**
    * The web window it belongs with (docs/WEB_WINDOWS.md §3.2 transients: KWin's "parent", kwin 0044 - a dialog such as
    * Dolphin's Properties or Steam's "Steam Dialog", a second window of the app): opened centred over it on its page
-   * ([transientPlace]), kept just above it in z ([raise]), closed with it ([forget]).
+   * ([transientPlace]), kept just above it in z ([raise]), minimised and moved to a page with it ([withChildren]),
+   * closed with it ([forget]).
    */
   parent?: number;
   /**
@@ -122,6 +123,10 @@ export interface WebWin {
    * this one at once, without waiting for KWin, and the parent's app takes no input while it is up ([modalOver]).
    */
   modal?: boolean;
+  /** A real dialog of its [parent] (KWin's transient-for: its offer has a size), not a window only tied to it by its process. */
+  dialog?: boolean;
+  /** Minimised with the window it belongs with (that one's id): back when that one is ([withChildren]). */
+  minimisedWith?: number;
 }
 
 /** An app's icon URL by its key (state.ts sets it: this file can't import that one), or undefined. */
@@ -707,7 +712,7 @@ async function adoptNow(
   const at = adoptAt(m.body, bar, page, { parent, size: m.size });
   const id = await ww.open(m.key, at.body, m.task, m.kwin).catch(() => -1);
   if (id < 0) return false;
-  adopted(id, m, { ...at.win, modal: (parent && m.modal) || undefined });
+  adopted(id, m, { ...at.win, ...(parent && { modal: m.modal || undefined, dialog: !!m.size || undefined }) });
   return true;
 }
 
@@ -737,7 +742,7 @@ function adoptAt(
 function adopted(
   id: number,
   m: { task?: number; kwin?: number; key: string; label: string; ownFrame?: boolean },
-  at: { page: number; x: number; y: number; w: number; h: number; parent?: number; modal?: boolean },
+  at: { page: number; x: number; y: number; w: number; h: number; parent?: number; modal?: boolean; dialog?: boolean },
 ) {
   const { page } = at;
   // The host gave the app's existing window (one display per app task): it comes to [page], no second entry.
@@ -1008,8 +1013,24 @@ export function update(id: number, change: Partial<WebWin>) {
   const was = change.minimised === undefined ? undefined : !!webWins.value.find((w) => w.id === id)?.minimised;
   // FS1: a window no longer maximised (moved, restored, tiled) isn't the immersive app's to put back any more.
   if ("restore" in change && !change.restore) change = { ...change, immersiveMax: undefined };
+  const minimising = was !== undefined && was !== !!change.minimised;
   webWins.value = webWins.value.map((w) => (w.id === id ? { ...w, ...change } : w));
-  if (was !== undefined && was !== !!change.minimised) minimisedChanged(id, !was);
+  if (minimising) minimisedChanged(id, !was);
+  if (minimising || change.page != null) withChildren(id, change, minimising);
+}
+
+/**
+ * §3.2 transients: window [id]'s dialogs go where it goes, as in Plasma - minimised and back with it (one the user had
+ * minimised by itself stays so), and to its page. Before, a minimised window left its dialogs over the empty page.
+ */
+function withChildren(id: number, { page, minimised }: Partial<WebWin>, minimising: boolean) {
+  const moves = (c: WebWin) => minimising && !!c.minimised !== !!minimised && (!c.minimised || c.minimisedWith === id);
+  for (const c of childrenOf(id).filter((w) => w.dialog || w.modal)) {
+    const change: Partial<WebWin> = { ...(page != null && { page }), ...(moves(c) && { minimised, minimisedWith: minimised ? id : undefined }) };
+    if ((change.page ?? c.page) === c.page && !moves(c)) continue;
+    webWins.value = webWins.value.map((w) => (w.id === c.id ? { ...w, ...change } : w));
+    if (moves(c)) minimisedChanged(c.id, !!minimised);
+  }
 }
 
 /**
@@ -1497,7 +1518,10 @@ function cutAll(box: HTMLElement | null, here: WebWin[]) {
     const over = here.slice(i + 1);
     const frame = box.querySelector<HTMLElement>(`.webwindow[data-wwid="${w.id}"]`);
     const f = fitted(w);
-    if (frame && !w.quick) setMask(frame, holes(over.filter((v) => holed(v, 1 + 2 * i)), { x: f.x, y: f.y, s: w.scale ?? 1 }));
+    // A window under its modal dialog is dimmed in the page (the scrim): square holes left the app's bright layer
+    // showing round the dialog's corners, so its holes have the windows' own corners.
+    const r = !w.quick && modalOver(w.id) ? cornerRadius() : 0;
+    if (frame && !w.quick) setMask(frame, holes(over.filter((v) => holed(v, 1 + 2 * i)), { x: f.x, y: f.y, s: w.scale ?? 1 }, r));
     const shadow = box.querySelector<HTMLElement>(`.ww-shadow[data-wwid="${w.id}"]`);
     const b = frameBox(w);
     if (shadow) setMask(shadow, holes(over.filter((v) => holed(v, 2 + 2 * i)), { x: b.x - SHADOW_PAD, y: b.y - SHADOW_PAD, s: 1 }));
@@ -4989,8 +5013,9 @@ export function fitted(w: WebWin): { x: number; y: number; w: number; h: number 
  * UNDER home's surface - the wallpaper, a lower app - blurred, never the page's own widget pixels) from an element at [at] in the page (page px; [at].s: the element's
  * own scale, the mask is in its unscaled box): the whole box minus each body. Undefined: nothing to cut.
  */
-export function holes(cut: WebWin[], at: { x: number; y: number; s: number }): Record<string, string> | undefined {
+export function holes(cut: WebWin[], at: { x: number; y: number; s: number }, radius = 0): Record<string, string> | undefined {
   if (!cut.length) return undefined;
+  if (radius > 0) return roundHoles(cut, at, radius);
   const full = "linear-gradient(black, black)";
   const boxes = cut.map(holeOf).map((b) => ({ x: (b.x - at.x) / at.s, y: (b.y - at.y) / at.s, w: b.w / at.s, h: b.h / at.s }));
   return {
@@ -4999,6 +5024,40 @@ export function holes(cut: WebWin[], at: { x: number; y: number; s: number }): R
     maskPosition: ["0 0", ...boxes.map((b) => `${px(b.x)}px ${px(b.y)}px`)].join(", "),
     maskRepeat: "no-repeat",
     maskComposite: ["subtract", ...boxes.map(() => "add")].join(", "),
+  };
+}
+
+/** The windows' corner radius (shell.css `.webwindow`, `--radius`), CSS px. */
+const cornerRadius = () => parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--radius")) || 0;
+
+/**
+ * [holes] with corners of [radius] page px, each a device px inside the window's edge (no lit hairline between the two
+ * layers): a cross of two boxes and a disc in each corner. Six mask images a window, so only where a square corner
+ * would show ([cutAll]: a window dimmed under its modal dialog), never on every window under a drag.
+ */
+function roundHoles(cut: WebWin[], at: { x: number; y: number; s: number }, radius: number): Record<string, string> {
+  const full = "linear-gradient(black, black)";
+  const inset = 1 / (devicePixelRatio || 1);
+  const parts = [{ image: full, size: "100% 100%", pos: "0 0" }];
+  for (const b of cut.map(holeOf)) {
+    const x = (b.x + inset - at.x) / at.s;
+    const y = (b.y + inset - at.y) / at.s;
+    const w = (b.w - 2 * inset) / at.s;
+    const h = (b.h - 2 * inset) / at.s;
+    const r = Math.max(0, Math.min(radius / at.s, w / 2, h / 2));
+    const add = (image: string, l: number, t: number, [bw, bh]: [number, number]) =>
+      parts.push({ image, size: `${px(bw)}px ${px(bh)}px`, pos: `${px(l)}px ${px(t)}px` });
+    add(full, x + r, y, [w - 2 * r, h]);
+    add(full, x, y + r, [w, h - 2 * r]);
+    const disc = `radial-gradient(circle closest-side, black calc(100% - 0.5px), transparent)`;
+    for (const l of [x, x + w - 2 * r]) for (const t of [y, y + h - 2 * r]) add(disc, l, t, [2 * r, 2 * r]);
+  }
+  return {
+    maskImage: parts.map((p) => p.image).join(", "),
+    maskSize: parts.map((p) => p.size).join(", "),
+    maskPosition: parts.map((p) => p.pos).join(", "),
+    maskRepeat: "no-repeat",
+    maskComposite: parts.map((_, i) => (i ? "add" : "subtract")).join(", "),
   };
 }
 

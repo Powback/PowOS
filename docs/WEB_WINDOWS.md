@@ -725,6 +725,21 @@ only that window fits. The gate scene asserts home's stage, pages, dock, bar and
   popups cannot go beyond their window. Lifting them out would mean mirroring individual window layers of the VD and
   then routing their input, which is unknown and not in the slice.
 
+- **What a sub-window does (12-30, measured on the emulator with KWin; check `popup-matrix.sh`).** "Shown" is not "works":
+  `ww-popups` and `ww-popup-x11` passed 12-27 while no tap on any menu reached its app (the DOWN went to `linuxClaim`
+  before `onTouch` kept the gesture). Judge by what the app got.
+  - A tap on a popup is the app's from its DOWN. The tap that closes a popup does nothing else (on home: `DismissTap`, its
+    UP becomes a CANCEL, a swipe goes on; on the window: kwin 0089)). Not yet: that tap on ANOTHER Linux window
+    still clicks in it. Popups close when their window leaves the screen.
+  - kwin 0089 (3.99): a menu mapped at 4x2 px that grows gets its owner then; a splash screen of an app with a window is
+    that window's popup; one Escape per open X11 menu level, none for a tooltip; popups at their window's scale.
+  - A dialog is minimised, brought back and moved to a page with its window; the dimmed parent's mask is cut in the
+    dialog's rounded shape.
+  - State 12-30: the check FAILS on the emulator with KWin 3.95 and the APK of 12-27 (no pick, the menu back after a
+    minimise), as it should; the fixed app and KWin 3.99 have not run anywhere yet.
+  - Open: a GTK 3 dialog on Wayland opens too short (its button cut off) and its parent isn't dimmed (GTK 3 says "modal"
+    only through gtk-shell, which KWin doesn't have). A real Wine program and Steam's own menus: taps not checked.
+
 ### 3.3 Resize = the app's real resolution
 
 - **Android:** `VirtualDisplay.resize(w, h, densityDpi)` with the device's dpi, so the app lays out at its real pixel

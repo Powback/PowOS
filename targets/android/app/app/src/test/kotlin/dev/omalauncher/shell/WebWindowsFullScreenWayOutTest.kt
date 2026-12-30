@@ -69,7 +69,7 @@ class WebWindowsFullScreenWayOutTest {
     fun maximiseNeverCallsLinuxFullScreen() {
         val page = File("../../../../shell/ui/webwindows.tsx").takeIf { it.exists() } ?: return
         val max = page.readText().substringAfter("export function toggleMaximise(id: number) {").substringBefore("\n}\n")
-        assertTrue("toggleMaximise no longer fills the work area", max.contains("workArea()"))
+        assertTrue("toggleMaximise no longer fills the work area", max.contains("maxArea(w)"))
         assertFalse("toggleMaximise goes full screen", max.contains("fullScreen"))
     }
     /**

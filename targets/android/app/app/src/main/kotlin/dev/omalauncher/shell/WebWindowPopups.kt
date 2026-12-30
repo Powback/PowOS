@@ -27,6 +27,8 @@ internal class WebWindowPopups(
     private val context: android.content.Context,
     private val home: () -> AttachedSurfaceControl?,
     private val main: Handler,
+    /** Window (KWin id) left the screen (minimised, another page, a fold) with popups open: they close, as in Plasma. */
+    private val left: (Int) -> Unit = {},
 ) {
     /** Where a window's task px land on screen: its body's top left (home's window px) and scale; hidden = not shown. */
     data class Origin(
@@ -95,8 +97,10 @@ internal class WebWindowPopups(
         parent: Int,
         o: Origin?,
     ) {
+        val open = o?.shown != true && layers.values.any { it.shown && it.parent == parent }
         if (o == null) origins.remove(parent) else origins[parent] = o
         for (l in layers.values) if (l.parent == parent) place(t, l, o)
+        if (open) left(parent)
         if (o != null) areas.offer(parent, PopupPlace.area(o, screenSize()), SystemClock.uptimeMillis()) { p, box ->
             WebWindowSource.popupArea(p, box.l, box.t, box.r, box.b)
         }
@@ -234,6 +238,48 @@ internal class WebWindowPopups(
         /** [hold]'s holders: the switcher up (N3c), an overlay of home's page up (N3d, "w.o 1"). */
         const val HOLD_SWITCHER = "switcher"
         const val HOLD_PAGE = "page"
+    }
+}
+
+/**
+ * A tap that closed popups by its DOWN outside them does nothing else, as on a desktop: its UP, not moved past the touch
+ * slop, reaches the page as a CANCEL, so what lies under it isn't clicked. A gesture that moves (a page swipe, a window
+ * drag, the shade) goes on as ever.
+ */
+internal class DismissTap(
+    private val slop: Float,
+) {
+    private var from: Pair<Float, Float>? = null
+
+    fun began(ev: android.view.MotionEvent) = began(ev.x, ev.y)
+
+    fun began(
+        x: Float,
+        y: Float,
+    ) {
+        from = x to y
+    }
+
+    fun over() {
+        from = null
+    }
+
+    /** The gesture's next event, changed into a CANCEL when it ends a tap. */
+    fun step(ev: android.view.MotionEvent) {
+        if (from != null && swallows(ev.actionMasked, ev.x, ev.y)) ev.action = android.view.MotionEvent.ACTION_CANCEL
+    }
+
+    /** True: [action] at [x], [y] ends the tap that dismissed (its UP). */
+    fun swallows(
+        action: Int,
+        x: Float,
+        y: Float,
+    ): Boolean {
+        val (x0, y0) = from ?: return false
+        if (Math.hypot((x - x0).toDouble(), (y - y0).toDouble()) > slop) from = null
+        if (from == null || action != android.view.MotionEvent.ACTION_UP) return false
+        from = null
+        return true
     }
 }
 

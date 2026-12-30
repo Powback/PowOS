@@ -100,6 +100,32 @@ async function drag(el, dx, dy, steps = 4) {
   await settle();
 }
 
+/**
+ * (5) the parent's scrim is cut in the dialog's own shape (square holes left its app's bright layer round the dialog's
+ * corners), and the chain is minimised, brought back and moved to a page with its root.
+ */
+async function togetherFails(W, ids) {
+  const mask = frameOf(ROOT)?.style.maskImage ?? "";
+  const of = (id) => W.webWins.value.find((w) => w.id === id);
+  const page = of(ROOT).page;
+  W.minimise(ROOT);
+  await settle();
+  const left = ids.filter((id) => !of(id)?.minimised);
+  W.update(ROOT, { minimised: false });
+  await settle();
+  const gone = ids.filter((id) => of(id)?.minimised);
+  W.update(ROOT, { page: page + 1 });
+  const stayed = ids.filter((id) => of(id)?.page !== page + 1);
+  W.update(ROOT, { page });
+  await settle();
+  return [
+    !mask.includes("radial-gradient") && `the dimmed parent's mask has square holes under its dialog: ${mask.slice(0, 80)}`,
+    left.length && `dialogs ${left} stayed on the page without their minimised window`,
+    gone.length && `dialogs ${gone} did not come back with their window`,
+    stayed.length && `dialogs ${stayed} did not follow their window to its page`,
+  ];
+}
+
 /** (4) the parent of an up modal: dimmed, no edges (the dialog itself undimmed). */
 function scrimFails(top) {
   return [
@@ -249,7 +275,7 @@ export async function wwDialogsCheck() {
     await adopt(W, 42, DIALOG, { width: 200, height: 120 });
     const inner = W.webWins.value.find((w) => w.id === INNER);
     if (!inner) return [...fails, "the dialog's dialog made no web window"].filter(Boolean);
-    fails.push(...chainFails(W, W.webWins.value.find((w) => w.id === DIALOG), inner), ...(await modalFails(W, log, INNER)));
+    fails.push(...chainFails(W, W.webWins.value.find((w) => w.id === DIALOG), inner), ...(await modalFails(W, log, INNER)), ...(await togetherFails(W, [DIALOG, INNER])));
     // A dialog larger than the work area: clamped into it, still centred where it can be.
     await adopt(W, 43, INNER, { width: 5000, height: 5000 });
     const big = W.webWins.value.find((w) => w.id === 883);

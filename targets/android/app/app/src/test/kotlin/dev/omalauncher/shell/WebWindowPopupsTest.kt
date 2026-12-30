@@ -120,4 +120,37 @@ class WebWindowPopupsTest {
         assertTrue(cmd.contains("dismissPopups(k)"))
         assertTrue("a reloaded page's overlay is gone", src.substringAfter("fun pageStarted(").substringBefore("\n    }\n").contains("overlayCommand(\"0\")"))
     }
+
+    @Test
+    fun aTapOnAPopupReachesItsAppFromItsDown() {
+        // 12-30 (emulator): the DOWN on a menu went to linuxClaim before onTouch kept the gesture: "nothing sent", and
+        // no menu item, submenu or combo box row of any Linux app could be tapped.
+        val src = File("src/main/kotlin/dev/omalauncher/shell/WebWindows.kt").readText()
+        val down = src.substringAfter("private fun popupDown(").substringBefore("\n    }\n")
+        assertTrue("the DOWN itself is sent", down.contains("linuxInput(win, ev)"))
+        assertFalse("not the page's late claim", down.contains("linuxClaim(win)\n"))
+    }
+
+    @Test
+    fun theTapThatClosesAMenuClicksNothingAndASwipeGoesOn() {
+        val up = android.view.MotionEvent.ACTION_UP
+        val move = android.view.MotionEvent.ACTION_MOVE
+        val t = DismissTap(20f)
+        assertFalse("no popup was open", t.swallows(up, 5f, 5f))
+        t.began(100f, 100f)
+        assertFalse(t.swallows(move, 105f, 100f))
+        assertTrue("its UP is no click", t.swallows(up, 106f, 100f))
+        assertFalse("once", t.swallows(up, 106f, 100f))
+        t.began(100f, 100f)
+        assertFalse(t.swallows(move, 160f, 100f))
+        assertFalse("a swipe that comes back is still a swipe", t.swallows(up, 100f, 100f))
+    }
+
+    @Test
+    fun popupsCloseWhenTheirWindowLeavesTheScreen() {
+        val src = File("src/main/kotlin/dev/omalauncher/shell/WebWindowPopups.kt").readText()
+        val place = src.substringAfter("    fun place(").substringBefore("\n    }\n")
+        assertTrue("shown before, its window not shown now", place.contains("o?.shown != true && layers.values.any { it.shown && it.parent == parent }"))
+        assertTrue(place.contains("if (open) left(parent)"))
+    }
 }

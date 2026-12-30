@@ -2796,7 +2796,12 @@ class WebWindows(
     private var popupTouch: Win? = null
 
     /** N3b: every Linux web window's popups as layers of their own (kwin 0063 mode 2 + 0064). Main thread. */
-    private val popups by lazy { WebWindowPopups(context, { web.rootSurfaceControl }, main) }
+    private val popups by lazy {
+        WebWindowPopups(context, { web.rootSurfaceControl }, main) { kwin ->
+            WindowLog.i(TAG, "window kwin $kwin left the screen with popups open: dismiss")
+            andro.marchy.WebWindowSource.dismissPopups(kwin)
+        }
+    }
 
     /** KWin's "popup" for Linux window [kwin] (mode 2): its layer made or moved. Main thread. */
     internal fun linuxPopup(
@@ -2832,11 +2837,18 @@ class WebWindows(
      */
     private fun popupGesture(ev: MotionEvent): Boolean {
         val w = popupTouch
-        if (w == null) return ev.actionMasked == MotionEvent.ACTION_DOWN && popupDown(ev)
+        if (w == null) {
+            if (ev.actionMasked == MotionEvent.ACTION_DOWN) return popupDown(ev)
+            dismissTap.step(ev)
+            return false
+        }
         linuxInput(w, ev)
         if (ev.actionMasked == MotionEvent.ACTION_UP || ev.actionMasked == MotionEvent.ACTION_CANCEL) popupTouch = null
         return true
     }
+
+    /** The gesture that closed the popups by its DOWN outside them ([DismissTap]). */
+    private val dismissTap by lazy { DismissTap(android.view.ViewConfiguration.get(context).scaledTouchSlop.toFloat()) }
 
     /** KWin's "popup-gone". Main thread. */
     fun linuxPopupGone(
@@ -2851,6 +2863,7 @@ class WebWindows(
      * KWin's own: the page gives the window that touch, and its task dismisses).
      */
     private fun popupDown(ev: MotionEvent): Boolean {
+        dismissTap.over()
         val open = popups.parents()
         if (open.isEmpty()) return false
         val at = IntArray(2).also(web::getLocationInWindow)
@@ -2861,25 +2874,32 @@ class WebWindows(
         if (win != null) {
             popupTouch = win
             WindowLog.i(TAG, "window ${win.id}: a touch on its popup at ${x.toInt()},${y.toInt()}")
-            linuxClaim(win)
+            // Its DOWN now, from this event: the gesture is kept for the page's claim only after this ([onTouch]), so
+            // [linuxClaim] had none to give and every tap on a menu reached no app (found on the emulator 12-30).
+            dropEnded()
+            linuxFocus(win)
+            linuxInput(win, ev)
             return true
         }
-        dismissOutside(open, x.toInt(), y.toInt())
+        if (dismissOutside(open, x.toInt(), y.toInt())) dismissTap.began(ev)
         return false
     }
 
-    /** A DOWN at [x], [y] off every popup: each window of [open] whose body isn't under it is told "dismiss". */
+    /** A DOWN at [x], [y] off every popup: each window of [open] whose body isn't under it is told "dismiss"; true: one was. */
     private fun dismissOutside(
         open: Set<Int>,
         x: Int,
         y: Int,
-    ) {
+    ): Boolean {
+        var told = false
         for (k in open) {
             val w = wins.values.firstOrNull { it.linux?.kwin == k } ?: continue
             if (w.geo?.body?.contains(x, y) == true && !w.linuxFull) continue
             WindowLog.i(TAG, "window ${w.id}: a tap outside it and its popups: dismiss")
             andro.marchy.WebWindowSource.dismissPopups(k)
+            told = true
         }
+        return told
     }
 
     /** The KWin window that last got "focus" from a touch here: told again only when another one is touched. */
@@ -3172,10 +3192,7 @@ class WebWindows(
     private fun linuxClaim(win: Win) {
         val src = win.linux ?: return
         linuxTouch = win
-        if (linuxFocused != src.kwin) {
-            linuxFocused = src.kwin
-            andro.marchy.WebWindowSource.focus(src.kwin)
-        }
+        linuxFocus(win)
         val g = win.geo
         val down = gesture
         val late = down == null && endedDown != null && SystemClock.uptimeMillis() - endedAt <= LATE_CLAIM_MS
@@ -3185,6 +3202,14 @@ class WebWindows(
         } else if (late) {
             replayEnded(win)
         }
+    }
+
+    /** KWin's focus to [win]'s window, told once per change of the touched one. */
+    private fun linuxFocus(win: Win) {
+        val src = win.linux ?: return
+        if (linuxFocused == src.kwin) return
+        linuxFocused = src.kwin
+        andro.marchy.WebWindowSource.focus(src.kwin)
     }
 
     /** What [linuxClaim] gives KWin, for its log line. */

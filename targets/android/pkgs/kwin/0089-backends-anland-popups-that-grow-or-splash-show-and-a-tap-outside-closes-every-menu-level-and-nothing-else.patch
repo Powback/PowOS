@@ -1,0 +1,244 @@
+---
+--- a/src/backends/anland/anland_window_task.cpp
++++ b/src/backends/anland/anland_window_task.cpp
+@@ -242,7 +242,7 @@ bool AnlandWindowTask::exportablePopup(const Window *window) const
+     // A popup (menu, dropdown, combo box, tooltip: xdg_popup or the X11 types) or an X11 override-redirect window
+     // (0062's: Steam's menus, Wine's untyped ones) - never the window itself nor a dialog (those stay in the task).
+     return !m_isPopup && window && window != m_window && !window->isDeleted()
+-        && (window->isPopupWindow() || window->isUnmanaged());
++        && (window->isPopupWindow() || window->isUnmanaged() || window->isSplash());
+ }
+ 
+ void AnlandWindowTask::setWebPopups(int mode)
+@@ -331,8 +331,7 @@ void AnlandWindowTask::tellPopup(AnlandWindowTask *surface)
+     const qreal s = scale();
+     const RectF frame = popup->frameGeometry();
+     const QPointF at = (frame.topLeft() - viewport().topLeft()) * s;
+-    const qreal ps = popup->targetScale();
+-    const QRect told(QPoint(qRound(at.x()), qRound(at.y())), QSize(qMax(1, qRound(frame.width() * ps)), qMax(1, qRound(frame.height() * ps))));
++    const QRect told(QPoint(qRound(at.x()), qRound(at.y())), QSize(qMax(1, qRound(frame.width() * s)), qMax(1, qRound(frame.height() * s))));
+     if (told == surface->m_popupTold) {
+         return;
+     }
+@@ -379,24 +378,78 @@ RectF AnlandWindowTask::popupPlacementArea() const
+ 
+ void AnlandWindowTask::dismissPopups()
+ {
+-    bool x11Menu = false;
+     const auto watched = m_watched;
+     for (const Watched &w : watched) {
+-        if (!w.window || w.window->isDeleted() || w.window == m_window) {
++        if (w.window && !w.window->isDeleted() && w.window != m_window && w.window->isPopupWindow() && !w.window->isUnmanaged()) {
++            w.window->popupDone();
++        }
++    }
++    m_dismissLeft = x11Menus();
++    dismissX11Menu();
++}
++
++int AnlandWindowTask::x11Menus() const
++{
++    // PowOS (0089): menus only. A tooltip goes by itself, and an Escape for it closed the dialog or paused the game under
++    // it. An untyped override-redirect window (Wine's) is a menu while its client holds the pointer grab every X11 menu
++    // takes; without one it is a tooltip or a drop-down, which an Escape isn't for either.
++    int menus = 0;
++    for (const Watched &w : m_watched) {
++        if (!w.window || w.window->isDeleted() || w.window == m_window || !w.window->isUnmanaged() || w.window->isTooltip()) {
+             continue;
+         }
+-        if (w.window->isPopupWindow() && !w.window->isUnmanaged()) {
+-            w.window->popupDone();
+-        } else if (w.window->isUnmanaged()) {
+-            x11Menu = true;
++        if (w.window->isPopupWindow() || pointerGrabbed()) {
++            menus++;
+         }
+     }
+-    if (x11Menu && m_state == State::Live) {
+-        qCInfo(KWIN_ANLAND) << "window task" << m_id << ": a tap outside it: Escape for its X11 menu";
+-        focus();
+-        m_tasks->backend()->inputDevice()->keyboardKey(1 /* KEY_ESC */, true);
+-        m_tasks->backend()->inputDevice()->keyboardKey(1 /* KEY_ESC */, false);
++    return menus;
++}
++
++bool AnlandWindowTask::pointerGrabbed()
++{
++#if KWIN_BUILD_X11
++    xcb_connection_t *c = kwinApp()->x11Connection();
++    if (!c) {
++        return false;
++    }
++    const auto cookie = xcb_grab_pointer(c, false, kwinApp()->x11RootWindow(), 0, XCB_GRAB_MODE_ASYNC, XCB_GRAB_MODE_ASYNC,
++                                         XCB_WINDOW_NONE, XCB_CURSOR_NONE, XCB_TIME_CURRENT_TIME);
++    std::unique_ptr<xcb_grab_pointer_reply_t, decltype(&free)> reply(xcb_grab_pointer_reply(c, cookie, nullptr), &free);
++    if (reply && reply->status == XCB_GRAB_STATUS_SUCCESS) {
++        xcb_ungrab_pointer(c, XCB_TIME_CURRENT_TIME);
++        xcb_flush(c);
++        return false;
++    }
++    return reply && reply->status == XCB_GRAB_STATUS_ALREADY_GRABBED;
++#else
++    return false;
++#endif
++}
++
++void AnlandWindowTask::dismissX11Menu()
++{
++    // Minimized: the Escape would need the focus, and focus() un-minimizes the window the user just put away.
++    const int open = m_state == State::Live && m_window && !m_window->isMinimized() ? x11Menus() : 0;
++    if (open == 0 || m_dismissLeft <= 0) {
++        m_dismissLeft = 0;
++        return;
+     }
++    qCInfo(KWIN_ANLAND) << "window task" << m_id << ": a tap outside it: Escape for its X11 menu," << open << "open";
++    if (workspace()->activeWindow() != m_window) {
++        focus(); // only then: it un-minimizes, and a window that just left the screen is dismissed too
++    }
++    m_tasks->backend()->inputDevice()->keyboardKey(1 /* KEY_ESC */, true);
++    m_tasks->backend()->inputDevice()->keyboardKey(1 /* KEY_ESC */, false);
++    m_dismissLeft--;
++    // PowOS (0089): Qt, GTK and Wine close one level of a menu per Escape: again for the menu under it, once this one went
++    // (never while the count stands: that client took the Escape for something else).
++    QTimer::singleShot(150, this, [this, open]() {
++        if (x11Menus() < open) {
++            dismissX11Menu();
++        } else {
++            m_dismissLeft = 0;
++        }
++    });
+ }
+ 
+ void AnlandWindowTask::giveUp(const char *why)
+@@ -857,6 +910,8 @@ void AnlandWindowTask::goLive()
+             // PowOS: an X11 override-redirect popup (Steam's menus) names no parent: it is its application's.
+             qCInfo(KWIN_ANLAND) << "window task" << m_id << "also draws override-redirect" << describe(added) << "at" << added->frameGeometry();
+             watchWindow(added);
++        } else if (AnlandWindowTasks::tinyPopup(added)) {
++            ownWhenGrown(added);
+         }
+     });
+     // PowOS: override-redirect popups of its application already open (a menu up while the task started).
+@@ -864,6 +919,8 @@ void AnlandWindowTask::goLive()
+         if (!watching(other) && m_tasks->popupOwner(other) == this) {
+             qCInfo(KWIN_ANLAND) << "window task" << m_id << "also draws override-redirect" << describe(other) << "at" << other->frameGeometry();
+             watchWindow(other);
++        } else if (!watching(other) && AnlandWindowTasks::tinyPopup(other)) {
++            ownWhenGrown(other);
+         }
+     }
+     fillFixedRender(); // PowOS (0085)
+@@ -873,6 +930,24 @@ void AnlandWindowTask::goLive()
+     }
+ }
+ 
++void AnlandWindowTask::ownWhenGrown(Window *popup)
++{
++    // PowOS (0089): an override-redirect window mapped tiny (Steam's menus are 4x2 px until first used) is nobody's popup
++    // (popupOwner), and was asked about only as it was mapped: one that grew into its menu afterwards never showed. Asked
++    // again at each size until it has an owner; the connection goes with either window.
++    auto grown = std::make_shared<QMetaObject::Connection>();
++    *grown = connect(popup, &Window::frameGeometryChanged, this, [this, grown, popup]() {
++        if (AnlandWindowTasks::tinyPopup(popup)) {
++            return;
++        }
++        disconnect(*grown);
++        if (m_state == State::Live && !watching(popup) && m_tasks->popupOwner(popup) == this) {
++            qCInfo(KWIN_ANLAND) << "window task" << m_id << "also draws override-redirect" << describe(popup) << "grown to" << popup->frameGeometry();
++            watchWindow(popup);
++        }
++    });
++}
++
+ void AnlandWindowTask::watchWindow(Window *window)
+ {
+     for (const Watched &w : std::as_const(m_watched)) {
+@@ -1136,6 +1211,9 @@ bool AnlandWindowTask::fitsWindow() const
+ 
+ qreal AnlandWindowTask::scale() const
+ {
++    if (m_isPopup && m_popupOf) {
++        return m_popupOf->scale(); // PowOS (0089): as its window is drawn (a full-screen or fixed-size one is fitted)
++    }
+     if (fitsWindow()) {
+         // Full screen keeps its size (powosKeepFullScreenGeometry): scaled to fit the task, aspect kept. The task's
+         // size, not the buffers': a floating task shows only its part of them (the crop, "size").
+@@ -1950,11 +2028,19 @@ void AnlandWindowTask::processInputEvent(const InputEvent &ev)
+             }
+             Window *target = touchTarget(pos);
+             if (!target->isPopupWindow()) {
++                bool grabbed = false;
+                 for (Window *w : windows) {
+                     if (w->isPopupWindow()) {
++                        grabbed = grabbed || w->hasPopupGrab();
+                         w->popupDone();
+                     }
+                 }
++                if (grabbed) {
++                    // PowOS (0089): the tap that closes a menu does nothing else, as KWin's own popup filter has it; the
++                    // window got it as a click under the menu.
++                    focus();
++                    break;
++                }
+             }
+             focus();
+             // PowOS: never an override-redirect window (an untyped Wine menu, 0062): X stacks it itself, it takes no focus.
+@@ -3106,6 +3192,12 @@ AnlandWindowTask *AnlandWindowTasks::relatedTask(const Window *window) const
+     return nullptr;
+ }
+ 
++bool AnlandWindowTasks::tinyPopup(const Window *popup)
++{
++    return popup && !popup->isDeleted() && popup->isUnmanaged() && !popup->transientFor()
++        && (popup->frameGeometry().width() <= 4 || popup->frameGeometry().height() <= 4);
++}
++
+ /**
+  * PowOS: the task an X11 override-redirect popup belongs with, or null. Steam (CEF) maps each menu of its menu bar -
+  * Steam, View, Friends, Games - as an override-redirect window of type POPUP_MENU with no WM_TRANSIENT_FOR, placed in
+@@ -3119,11 +3211,12 @@ AnlandWindowTask *AnlandWindowTasks::relatedTask(const Window *window) const
+  */
+ AnlandWindowTask *AnlandWindowTasks::popupOwner(const Window *popup) const
+ {
+-    if (!popup || popup->isDeleted() || !popup->isUnmanaged() || popup->transientFor()) {
++    // PowOS (0089): a splash screen too: it is no window of its own (exportable), and showed nowhere.
++    if (!popup || popup->isDeleted() || !(popup->isUnmanaged() || popup->isSplash()) || popup->transientFor()) {
+         return nullptr;
+     }
+     const WindowType type = popup->windowType();
+-    if (!popup->isPopupWindow() && type != WindowType::Unknown && type != WindowType::Normal) {
++    if (!popup->isPopupWindow() && !popup->isSplash() && type != WindowType::Unknown && type != WindowType::Normal) {
+         return nullptr;
+     }
+     const RectF frame = popup->frameGeometry();
+--- a/src/backends/anland/anland_window_task.h
++++ b/src/backends/anland/anland_window_task.h
+@@ -188,6 +188,8 @@ public:
+      * grab) an Escape on the keyboard, which goes to this task's window.
+      */
+     void dismissPopups();
++    /** PowOS (0089): how many X11 menus it shows that an Escape is for (never a tooltip). */
++    int x11Menus() const;
+ 
+ private:
+     enum class State {
+@@ -389,6 +391,10 @@ private:
+     QRect m_popupTold; // the last "popup" geometry said (sent again only when it changes)
+     int m_webPopups = 0; // the app's "web <id> <mode>"
+     bool m_webDialogs = false; // PowOS (0078): the app's "web-dialogs <id> 1"
++    void dismissX11Menu(); // PowOS (0089): one Escape per open menu level, m_dismissLeft at most
++    static bool pointerGrabbed();
++    void ownWhenGrown(Window *popup);
++    int m_dismissLeft = 0;
+     QRect m_popupArea; // PowOS (0064): the app's "popup-area" (task buffer px), empty until it says one
+     QHash<Window *, AnlandWindowTask *> m_popupSurfaces;
+ };
+@@ -428,6 +434,8 @@ public:
+     VirtualDesktop *tasksDesktop();
+     /** PowOS: the task an X11 override-redirect popup (no transient-for: Steam's menus) is drawn into, or null. */
+     AnlandWindowTask *popupOwner(const Window *popup) const;
++    /** PowOS (0089): an override-redirect window with no parent, still too small to be a popup (popupOwner refuses it). */
++    static bool tinyPopup(const Window *popup);
+     /**
+      * PowOS (0078): [dialog], a transient-for window of [owner]'s (a web window that said "web-dialogs"), opened as a
+      * window task of its own tied to the task it is a dialog of - once it has its surface (an Xwayland one later).
