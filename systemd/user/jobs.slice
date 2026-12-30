@@ -1,0 +1,12 @@
+# Background jobs (builds, tests, batch runs) get the CPU the windows leave over. Every `systemd-run --user` unit lands
+# here by default (run-.scope.d, run-.service.d); a named job joins with --slice=jobs.slice.
+#
+# Why: Plasma boosts only the focused window (CPUWeight 10000) and resets the others to 100, the level of one build job
+# beside them in app.slice. Measured on .58, 2026-12-30, load ~140 on 32 threads, a 60 fps window that is not focused:
+#   before  421 of 720 frames, p99 97 ms late     after  718 of 720 frames, p99 7 ms late
+[Unit]
+Description=Background jobs: only the CPU the windows leave over
+
+[Slice]
+CPUWeight=100
+IOWeight=100

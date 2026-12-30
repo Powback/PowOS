@@ -177,6 +177,12 @@ COPY systemd/NetworkManager-wait-online.service.d/ /usr/lib/systemd/system/Netwo
 COPY systemd/greenboot-healthcheck.service.d/ /usr/lib/systemd/system/greenboot-healthcheck.service.d/
 # Bootloader updates are not something to wait at a blank screen for.
 COPY systemd/bootloader-update.service.d/ /usr/lib/systemd/system/bootloader-update.service.d/
+# Windows before background jobs (systemd/user/jobs.slice says why)
+COPY systemd/user/jobs.slice                /usr/lib/systemd/user/jobs.slice
+COPY systemd/user/app.slice.d/                /usr/lib/systemd/user/app.slice.d/
+COPY systemd/user/session.slice.d/            /usr/lib/systemd/user/session.slice.d/
+COPY systemd/user/run-.scope.d/               /usr/lib/systemd/user/run-.scope.d/
+COPY systemd/user/run-.service.d/             /usr/lib/systemd/user/run-.service.d/
 
 # First-boot appliers. bin/powos-firstboot-apply already shipped (COPY bin/
 # above), but its UNIT never did — so on every installed system the applier sat
