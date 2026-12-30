@@ -136,6 +136,71 @@ Android bridge is untouched. bridge.ts picks `desktop(native(host))` when `Powos
   `dev/phone.sh shot NAME` is KWin's own (spectacle). While the "PowOS" activity is not in front, the session is
   frozen and KWin's capture shows its last painted frame, not the desktop as it is now.
 
+## Every surface home mounts, walked on the desktop (2026-12-30)
+
+Since `f2a73d26` the desktop renders `ui/home.tsx`'s `Home` whole, so every layer the phone mounts is mounted here
+too. Mounted is not working, so each one was opened in an offscreen instance (`sources/powos-shell/dev/offscreen.sh
+9402 <worktree>`, 2560x1440) and judged. Shots: `~/.local/src/powos-desktop-work/shots/mounts/`.
+
+**SEEN working, no console error on open or close**: PowOS AI's page (page −1, two panes), the app menu, folders
+(open centred, their apps laid out, Escape closes), the stack sheet, the widget detail sheet (after the fix below),
+edit mode, HDMI in (full screen, "Looking for the capture dongle…"), the remote screen, the glasses screen, the
+agents screen, the settings screens, the session screen, the terminal picker, the dock-out ghost, the app library.
+`launch("p:hdmi-in")` → `openHdmiIn()` → `<HdmiInScreen/>` now lands; the baseline's dead click is gone. The Pow
+folder goes through the same `folder.value` as any folder, so it comes with them (not seen: no `.pow` app was
+installed in the render instance).
+
+**A column is not a floor.** `ui/widgetsheet.tsx`'s `room()` read `.home .dock` as the foot of the screen. On the
+desktop the dock is a 64x1324 **column** at x=0, so the floor collapsed to y=−8, no anchor had room under or over
+it, and every widget detail sheet was placed at `top: -77px` — off the top of the screen, on a surface whose whole
+job is to appear next to the widget you held. `room()` now treats a piece of furniture as a floor only when it lies
+*across* the foot (`width > height`) and as a side **wall** otherwise, and the sheet's width and left are clamped to
+those walls. Measured, same anchor: before `(62, −77)`, after `(574, 113)`. On the phone, where the dock and pill
+are bottom strips spanning the width, the arithmetic is unchanged — verified on `?mode=home` at 1080x2400, sheet at
+`(310, 1139)` under its anchor. The phone's cover screen turned sideways has a side dock too, so this fixes both.
+
+**A host call that is missing must be quiet.** Edit mode threw two unhandled rejections on every open —
+`powos.theme.list()` and `powos.agents.default()` at `ui/editsheet.tsx:278`/`:280`, the only two of the three calls
+there without a rejection handler. Both now fall back (`themes = []`, `agent = null`). With no themes the **theme
+button is no longer drawn at all**: a button whose popover would hold nothing but "browse…" (into a themes screen
+that waits forever on `screens.watch`) is a dead click. Seen both ways: with powos-shell's bridge the bar reads
+`+ widget · + app · done`; with `theme.list` answering two themes it reads `+ widget · + app · theme · done` and the
+strip shows both swatches and "browse…". So this is the host's own feature detection, not a desktop fork — when
+`bridge.cpp` grows `theme.list`, the button comes back by itself.
+
+**Still throwing, in files this pass did not own** (each is one `.catch(() => {})`):
+
+| call | site | surface that triggers it |
+|---|---|---|
+| `ai.sessions` | `shell/ui/terms.tsx:38`, `shell/ui/termpicker.tsx:70` | the agents screen, the terminal picker |
+| `screens.unwatch` | `shell/screens.ts:72` (`useScreen` cleanup) | **closing** any settings screen |
+| `term.style` | `shell/ui/terminal.tsx:107` | the session screen |
+| `widgets.watch` | `shell/ui/owl.tsx:706` | the widget screen panel |
+
+**Not reachable here, and that is correct for now** — neither is a dead click, both were checked:
+
+- **The switcher.** `ui/recents.tsx` is driven entirely by the host's `recents.begin/drag/end` and
+  `switcher.toggle`; powos-shell emits none of them and `recents.state` is unsupported, so the layer never opens.
+  Closed it is `visibility: hidden; pointer-events: none` over the whole screen and takes no clicks (checked with
+  `elementFromPoint`). A desktop task switcher is window-management's to build, over KWin's window list, not this
+  layer's to be forced open.
+- **The search spot menu.** `openSpotMenu` already returns false unless `dockMode` is `mobile` or `unfolded`; the
+  desktop's dock mode is neither, so the menu is deliberately off. (`ui/home.tsx`'s `pillMenu` still calls
+  `preventDefault()` on that right-click, so the pill eats a right-click and shows nothing — one line for whoever
+  owns `home.tsx`.)
+- **The dock tray.** `home.tsx` mounts it only when `wideHome` is true, and `hosts/wide.ts` sets `isHome` false for
+  any page with a `?mode=`, so it is false on the desktop by design. The desktop's equivalent is the taskbar, not
+  the unfolded phone's tray.
+
+### How to walk them again
+
+`PORT=9402 MODE=desktop python3 sources/powos-shell/dev/cdp-eval.py 'JS'` with `importShim("powos://shell/state.ts")`
+(the page is loaded through es-module-shims, so a bare `import()` cannot resolve `@preact/signals`). Every surface
+has a signal: `page = -1`, `editing`, `menu`, `folder`, `screens.ts openScreen`, `apps/sheet.ts detailSheet`,
+`ui/stacks.tsx editStack`, `ui/termpicker.tsx openTermPicker`, `state.ts openSession` / `launch`, `remote.ts
+openRemote`, `agents.ts openAgents`, `glasses/open.ts openGlasses`, `ui/dockout.tsx outAim`. Count
+`window.__powosBoot.errors` before and after each open **and each close** — `screens.unwatch` only shows on close.
+
 ## Round 2
 
 A global hotkey (KGlobalAccel, Meta+Space), dictation (the GPU box's STT), the phone's theme copied into the rooted

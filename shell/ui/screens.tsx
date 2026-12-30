@@ -2126,7 +2126,8 @@ function askJoinOnFirstRun() {
   joinAsked = true;
   powos.screens.watch("join").then(
     (s) => {
-      powos.screens.unwatch("join");
+      // A host without screens.* (powos-shell on a PC) rejects this too: nothing to unwatch, nothing to log.
+      powos.screens.unwatch("join").catch(() => {});
       if ((s as JoinState | null)?.phase === "choose") openScreen("join");
     },
     () => {},

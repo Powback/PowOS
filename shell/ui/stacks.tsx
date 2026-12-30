@@ -132,7 +132,7 @@ export function dropOnStack(carried: HomeItem, target: HomeItem): Promise<unknow
       await save(r.stacks);
       await placeAll(moving, target.cell!, target.page);
     },
-    () => void save(before),
+    () => void save(before).catch(() => {}),
   ).catch(() => {});
 }
 
@@ -161,7 +161,7 @@ effect(() => {
   const st = stacks.peek();
   if (gone.length && Object.values(st).some((s) => s.keys.some((k) => gone.includes(k)))) {
     const present = new Set([...Object.values(st).flatMap((s) => s.keys)].filter((k) => !gone.includes(k)));
-    void save(pruneStacks(st, present));
+    void save(pruneStacks(st, present)).catch(() => {});
   }
   const target = addingTo.peek();
   if (!target) return;
@@ -208,7 +208,7 @@ export async function takeOut(key: string) {
       await save(next);
       if (spot) await powos.home.place(key, spot.cell, spot.page);
     },
-    () => void save(before),
+    () => void save(before).catch(() => {}),
   ).catch(() => {});
 }
 
@@ -232,7 +232,7 @@ export async function unstackAll(id: string) {
         if (spot) await powos.home.place(m.key, spot.cell, spot.page);
       }
     },
-    () => void save(before),
+    () => void save(before).catch(() => {}),
   ).catch(() => {});
 }
 
@@ -282,7 +282,7 @@ export function StackSheet() {
               <button type="button" onClick={() => void takeOut(m.key)}>
                 take out
               </button>
-              <button type="button" class="danger" onClick={() => void powos.home.remove(m.key)}>
+              <button type="button" class="danger" onClick={() => void powos.home.remove(m.key).catch(() => {})}>
                 remove
               </button>
             </li>

@@ -17,19 +17,30 @@ const edge = () => parseFloat(getComputedStyle(document.documentElement).getProp
 const CLOSE_PX = 70;
 
 /**
- * The screen space a sheet may take: below the status bar, above home's foot (the search pill and the dock, wherever
- * they are shown) and the navigation bar.
+ * The screen space a sheet may take: below the status bar, and clear of home's furniture - the search pill and the
+ * dock, wherever they are shown - and the navigation bar.
+ *
+ * A piece of furniture is a FLOOR only when it lies ACROSS the foot (wider than it is tall). A dock down one edge is a
+ * WALL: it narrows the room, it does not lower its ceiling. Treating a column as a floor is what put every sheet off
+ * the top of the screen on the desktop, whose dock is a 64x1324 column at x=0: the floor collapsed to y=-8, so no
+ * anchor had room under or over it and the sheet was placed at top:-77 (desktop baseline, 2026-12-30). The phone's
+ * cover screen turned sideways has the same side dock (state.ts dockPosition), so this is one bug fixed for both.
  */
 function room() {
   const css = getComputedStyle(document.documentElement);
   const inset = (n: string) => parseFloat(css.getPropertyValue(n)) || 0;
   const EDGE = edge();
   let floor = innerHeight - Math.max(EDGE, inset("--inset-bottom") + EDGE);
+  let left = EDGE;
+  let right = innerWidth - EDGE;
   for (const el of document.querySelectorAll<HTMLElement>(".home > .bar .bar-pill, .home .dock")) {
     const r = el.getBoundingClientRect();
-    if (r.height > 0 && r.width > 0 && getComputedStyle(el).visibility !== "hidden") floor = Math.min(floor, r.top - EDGE);
+    if (!(r.height > 0 && r.width > 0) || getComputedStyle(el).visibility === "hidden") continue;
+    if (r.width > r.height) floor = Math.min(floor, r.top - EDGE);
+    else if (r.left + r.width / 2 < innerWidth / 2) left = Math.max(left, r.right + EDGE);
+    else right = Math.min(right, r.left - EDGE);
   }
-  return { top: Math.max(EDGE, inset("--inset-top") + EDGE), floor };
+  return { top: Math.max(EDGE, inset("--inset-top") + EDGE), floor, left, right };
 }
 
 /** The open sheet ([live]), else the last one while it leaves ([leaving]), else null. */
@@ -62,12 +73,10 @@ export function WidgetSheet() {
   });
   if (!d) return null;
 
-  const vw = innerWidth;
-  const EDGE = edge();
   const a = d.anchor;
-  const w = Math.min(vw - 2 * EDGE, Math.max(a.width, 320), 460);
-  const left = Math.max(EDGE, Math.min(vw - w - EDGE, a.left + a.width / 2 - w / 2));
-  const { top, floor } = room();
+  const { top, floor, left: wallL, right: wallR } = room();
+  const w = Math.min(wallR - wallL, Math.max(a.width, 320), 460);
+  const left = Math.max(wallL, Math.min(wallR - w, a.left + a.width / 2 - w / 2));
   const below = floor - a.bottom - 8;
   const above = a.top - top - 8;
   // Under the widget when there's room for most of it there, else over it (a widget low on the page); never over the

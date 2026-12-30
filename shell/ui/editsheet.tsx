@@ -275,9 +275,12 @@ export function EditSheet() {
     themesOpen.value = reopen;
     reopen = false;
     appPicker.value = false;
-    powos.theme.list().then((l) => (themes.value = l));
+    // A host with no themes and no coding agent (powos-shell on a PC: "unsupported: theme.list" / "agents.default")
+    // must not throw into the boot error log - the strip and the row simply have nothing to show. These two were the
+    // only unhandled rejections edit mode produced on the desktop (baseline 2026-12-30).
+    powos.theme.list().then((l) => (themes.value = l), () => (themes.value = []));
     powos.theme.get().then((t) => (picked.value = t?.name ?? null), () => {});
-    powos.agents.default().then((a) => (agent.value = a));
+    powos.agents.default().then((a) => (agent.value = a), () => (agent.value = null));
   }, [open]);
   // The picked theme in view, as the Compose strip starts at it.
   useEffect(() => {
@@ -291,9 +294,12 @@ export function EditSheet() {
   if (appPicker.value) return <AppPicker />;
   const current = themes.value.find((t) => t.name === picked.value);
   const stop = (e: Event) => e.stopPropagation();
+  // No themes from this host: no strip to open, so no "theme" button either - a button whose popover would be empty
+  // is a dead click (the desktop's, until the host grows theme.list). The phone's host answers, so it keeps it.
+  const hasThemes = themes.value.length > 0;
   return (
     <>
-      {themesOpen.value && (
+      {themesOpen.value && hasThemes && (
         <div class="theme-pop tile sheet pop" onPointerDown={stop} onTouchStart={stop}>
           <div class="sheet-row">
             <span class="muted">theme · {current?.title.toLowerCase()}</span>
@@ -318,9 +324,11 @@ export function EditSheet() {
         <button type="button" class="edit-act" onClick={() => ((themesOpen.value = false), (note.value = null), (appPicker.value = true))}>
           + app
         </button>
-        <button type="button" class={`edit-act ${themesOpen.value ? "on" : ""}`} onClick={() => (themesOpen.value = !themesOpen.value)}>
-          theme
-        </button>
+        {hasThemes && (
+          <button type="button" class={`edit-act ${themesOpen.value ? "on" : ""}`} onClick={() => (themesOpen.value = !themesOpen.value)}>
+            theme
+          </button>
+        )}
         <span class="edit-note muted">{note.value ?? ""}</span>
         <button type="button" class="edit-act done" onClick={() => (editing.value = false)}>
           done
