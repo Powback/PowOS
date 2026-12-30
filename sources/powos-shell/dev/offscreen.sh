@@ -66,7 +66,20 @@ SIZE=${SIZE:-2560x1440}
 W=${SIZE%x*}; H=${SIZE#*x}
 DPR=${DPR:-1}
 T=$(mktemp -d "$HOME/.cache/powos-shell-render.XXXXXX")
-mkdir -p "$T/config"
+mkdir -p "$T/config" "$T/state/powos"
+# services.cpp Theme::get() reads kdeglobals and server.cpp desktopWallpaper() reads Plasma's appletsrc (and
+# ~/.local/state/powos/desktop-wallpaper.*). With a scratch XDG_CONFIG_HOME neither is there, so every capture came
+# back with theme.get null and no wallpaper - the page fell back to theme.css's kanagawa defaults over a bare page,
+# and a picture taken that way says nothing about how the desktop looks. These are read-only inputs; nothing is
+# written back. SEED=0 to leave them out (a capture of the first-run look).
+if [ "${SEED:-1}" = 1 ]; then
+    for f in kdeglobals plasma-org.kde.plasma.desktop-appletsrc; do
+        if [ -f "$HOME/.config/$f" ]; then cp "$HOME/.config/$f" "$T/config/$f"; fi
+    done
+    for w in "$HOME"/.local/state/powos/desktop-wallpaper.*; do
+        if [ -f "$w" ]; then cp "$w" "$T/state/powos/"; fi
+    done
+fi
 printf '{"screens":[{"name":"render","x":0,"y":0,"width":%s,"height":%s,"logicalDpi":96,"logicalBaseDpi":96,"dpr":%s}]}' \
     "$W" "$H" "$DPR" > "$T/screens.json"
 

@@ -1681,3 +1681,63 @@ event. To ask the host anything directly, swap `window.__powosHost` for a shim t
 `window.PowosHost.call(id, method, argsJson)` - that is how the "unsupported" table was produced
 (`~/.local/src/powos-desktop-work/tools/probe-bridge.js`). The page declares 310 methods in `shell/bridge.ts`; the
 host dispatches 60. Keep that ratio in mind before believing any surface is "wired".
+
+## The bridge surface, written down: 310 declared, 60 dispatched, 20 installed (2026-12-30)
+
+The "which host calls answer `unsupported`" list had been rediscovered by hand twice in one day. It is a file now -
+`shell/dev/desktop-bridge.json` - and `test/tier1/test-desktop-bridge.sh` fails when it and
+`sources/powos-shell/src/bridge.cpp` drift apart in either direction, or when a new area is left unsupported with no
+line saying what the desktop loses by it. The check reads two files: no browser, no compositor, no shell running.
+
+    node --test shell/dev/desktop-bridge-check.mjs             the check
+    node shell/dev/desktop-bridge-check.mjs --update           rewrite the ledger from bridge.cpp
+    node shell/dev/desktop-bridge-check.mjs --report           the implemented / stub / unsupported table
+
+The three numbers, measured on 12-30 at `ae2f416c`: the page declares **310** wire methods (every `call("x.y")` in
+`shell/bridge.ts`), `Bridge::dispatch` answers **60** of them, and `/usr/bin/powos-shell` - the binary this box has
+installed - answers **20**. The full table, with what each gap costs, is in
+`~/.local/src/powos-desktop-work/BRIDGE.md`.
+
+**SEEN, and it is the thing to know before trusting any C++ work from this wave: `dev/offscreen.sh` on this box runs
+the OLD host.** `dev/build.sh` compiles against the container's Qt **6.12.1**; the box has **6.11.2**, so the built
+binary dies at exec (`libQt6Core.so.6: version 'Qt_6.12' not found`) and `offscreen.sh` falls back to
+`/usr/bin/powos-shell` - printing the reason, which is easy to scroll past. That installed binary dispatches 20
+methods: `strings` finds no `notifications.*`, no `qs.*`, no `system.status`, no `power.*`, no `theme.list`, no
+`agents.*`, no `clipboard.*`, no `audio.*`, no `apps.shortcuts`, no `windows.move` in it. A probe of all 266
+non-destructive declared methods against it answered 9 and rejected 257. So a page served by `offscreen.sh` cannot
+show notifications, quick settings, the status row or the theme list working here, however good the C++ is.
+
+**What does run it:** the build container, which has the Qt the binary wants. `podman run -d --rm --net host
+--userns=keep-id --security-opt label=disable -v <worktree>:/src:ro -v <build-out>:/bin-out:ro ... -e
+QT_QPA_PLATFORM=offscreen:configfile=... -e QTWEBENGINE_REMOTE_DEBUGGING=127.0.0.1:<port>
+localhost/powos-shell-build:f45 /bin-out/powos-shell home` (full line in BRIDGE.md). Run that way, all 60 dispatch
+and the 25 safe ones answer real data - KWin's desktops, `available: true` notifications, the real power profiles,
+Plasma's colours - and the desktop page boots with `__powosBoot.errors` **empty**, so the baseline's two unhandled
+rejections (`theme.list`, `agents.default`) are gone. The source parse and the running binary agreed on all 60, in
+both directions, which is why the tier-1 check is allowed to read the file instead of starting an instance.
+
+`--userns=keep-id` is not optional. Without it the D-Bus EXTERNAL handshake offers the container's uid 0, the
+user's bus rejects it, and **every D-Bus-backed area answers a neutral empty value instead of an error**:
+`notifications.list` said `available: false`, `power.profile` had no profiles, `desktops.list` was `[]`, `qs.state`
+had no tiles. Those areas are deliberately written to answer neutrally on a machine that has no such service
+(`notifications.cpp:147`), so a dead connection and an absent service look identical from the page. Two stay empty
+even with the bus, and both are the harness, not the host: `windows.list` is `[]` because libtaskmanager needs the
+Wayland window-management protocol and `QT_QPA_PLATFORM=offscreen` binds no display (**`windows.list` cannot be
+measured offscreen at all** - it needs a real session or `dev/nested.sh`), and `audio.outputs` is `[]` because
+`audio.cpp` shells out to `pactl`, which the container has not got.
+
+**Also fixed here, because it had been producing false findings:** `offscreen.sh` pointed `XDG_CONFIG_HOME` and
+`XDG_STATE_HOME` at a scratch dir, so `kdeglobals` (which `Theme::get()` reads) and Plasma's
+`plasma-org.kde.plasma.desktop-appletsrc` (which `desktopWallpaper()` reads) were not there - every capture came
+back with no wallpaper and no theme, and the page fell back to `theme.css`'s kanagawa defaults. It now copies those
+two read-only inputs in (`SEED=0` opts out). Same instance, same tree, one line of difference: the shot goes from a
+flat near-black page to the user's wallpaper behind the real tiles
+(`~/.local/src/powos-desktop-work/shots/bridge/02-offscreen-with-wallpaper-seeded.png`). The *emptiness* of the
+desktop layout in the baseline pictures is real; the *blackness* of them was the tool.
+
+Two things the table makes clear and a reader keeps getting wrong. `windows.area/desktop/maximise/minimise/restore/
+slide` are the **phone's** web-desktop calls (`types.ts:1686`), not six missing window controls - the desktop's UI
+calls `windows.minimize/activate/close/move`, all implemented, and `minimize` and `minimise` are different wire
+methods. And `home.*` is unsupported here **by design**: `hosts/desktop.ts` keeps the desktop's layout in
+`store.get/set("desktop-home")`. The one area that is genuinely missing and expected to land is `media.*` - four
+methods, still unimplemented on `main` on 12-30, so there is no now-playing anywhere in the desktop shell.
