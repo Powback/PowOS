@@ -1074,3 +1074,72 @@ and the portrait screen (1440x2560), which lands in the two-column case by width
 - The launcher's frost (`.stage > .launcher-frame`) is still the whole screen behind a 1040 px panel. shell.css's
   own comment says "the desktop keeps the frost inside the launcher" - that stopped being true when `desktop.tsx`
   started rendering `home.tsx` whole.
+## The launcher takes a keyboard and a right button (2026-12-30)
+
+The user named "the menu" first. On the desktop the launcher was still a touch surface: no way to pick a result
+without the mouse, a 420 ms hold to reach an app's menu or to drag it, and a menu whose three rows (pin / quick
+launch / home) could not open the app it was over. None of that needed a desktop copy of the launcher - every change
+below is in the shared components, so the phone gets the same launcher with a keyboard attached to it.
+
+### The highlight is read from the list, not worked out twice
+
+`ui/searchpick.ts` is the whole of the keyboard's state: one signal holding the highlighted row's id, and the row
+order **read out of the DOM** - each section of `.launcher-search-results`, reversed when the list reads bottom-up
+(`data-order`, align.ts), each section's own rows left as they are. So index 0 is always the best match, the row a
+plain Enter already opened, and a section added to the results needs nothing here. Enter **clicks the row** rather
+than opening the result a second way, so a setting's quick page, an app and the web row all open exactly as the
+mouse opens them.
+
+- The first arrow key lands on the best match whichever arrow it is (so the first press picks what Enter would have
+  opened anyway); after that the arrow that walks away from the pill is **Up** where the results read bottom-up and
+  Down where they read top-down - the arrow follows the list as it looks. Home / End jump to the ends; it wraps.
+- The mark is set on the element (`[data-sel]`, shell.css: `--soft-fill` with the `--frame` accent ring, §2's one
+  selection mark). A row is memoised on what it shows (`drawer.tsx sameRow`), so a pick is no reason to render it
+  again - `markPick()` runs after every render of the list instead, which is also why a source answering late
+  (contacts, files) brings its rows in **without** taking the highlight off the row the keyboard is standing on.
+- The pick resets when the query changes, never when the results merely change.
+- The keys are listened for on the window while the launcher is open, not on the pill: it opens from KWin's gesture
+  and from `/` with the focus still on the wallpaper, and a click on a result takes the focus off the field. Any
+  single character typed anywhere goes into the pill and narrows the list from there.
+
+### Right-click, and a mouse that does not wait
+
+`usePress` (apps.tsx) is the one press handler behind every launcher tile, every search result row and the dock, so
+both of these landed in one place:
+
+- `onContextMenu` opens the app menu in the frame the button goes down, at the pointer - the rect handed to the menu
+  is `DOMRect(clientX, clientY, MENU_W, 0)`, which puts the card's left edge under the cursor through the same
+  placement the long press uses (and it still flips above the pointer when there is no room below).
+- A move past the slop with `pointerType === "mouse"` starts the drag at once; a finger still has to hold first.
+  `moveVerdict()` is that decision, split out of `onPointerMove` to keep it under the complexity gate.
+
+### The menu's rows
+
+`open` and `open new window` are new and desktop-only (`powos.host === "powos"`): on the phone the menu is reached
+by holding the icon that a tap would already have opened. **A second launch IS a second window on this host** -
+`apps.launch` starts an instance through KIO rather than fronting the one that runs - so `open new window` shows
+once the app has a window. `uninstall` and the `.desktop` Actions are no longer gated on `kind === "android"` but on
+`INSTALLED` (android or linux) plus the host's own `system` flag, which powos-shell sets for everything that is not
+a Flatpak. There is still **no `properties` row**: on this box `apps.info` has nowhere to go (no `plasma-discover`),
+and a row that does nothing is the thing the baseline complains about.
+
+### SEEN, on an offscreen instance of the installed host (port 9423, `dev/offscreen.sh`, this worktree's shell)
+
+`shell/dev/desktop-launcher-check.js` - five checks, all green at **2560x1440 and at the user's 5120x1440**:
+the arrows/Home/End walk and mark the rows, Enter opens the third one rather than the best match, a right-click
+opens the menu with its left edge on the pointer, a mouse drag carries the app with no hold, a key typed outside the
+pill narrows the launcher, and the launcher closes when the page loses the focus. Shots (before = the baseline's
+`03-app-menu.png`): `/home/powos/.local/src/powos-desktop-work/shots/launcher-keyboard/`. The menu over a running
+Spotify reads *open / open new window / close / pin to dock / add to quick launch / add to home / uninstall*.
+
+NOT SEEN with the real host behind them: the `.desktop` Actions rows (the installed `/usr/bin/powos-shell` still
+answers `unsupported: apps.shortcuts` - the binary carrying services.cpp's Actions is not installed yet), so the
+check **stubs that one call** and proves the page's half; and `open new window`, which needs `apps.running` from a
+host that can see windows - the running map was stubbed to see the row.
+
+### Two traps
+
+- `importShim` caches a module for the life of the page: re-running an edited `dev/*-check.js` over `cdp-eval.py`
+  runs **the version you loaded first**, with no sign that it is stale. Import it as `./dev/x.js?v=2`.
+- `cdp-eval.py` evaluates the expression bare, so top-level `await` / `importShim` is a SyntaxError. Wrap the whole
+  thing: `(async () => { ... })()`.

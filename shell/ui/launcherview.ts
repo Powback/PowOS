@@ -210,3 +210,16 @@ export function rankApps<T extends Named>(typed: string, apps: readonly T[], rec
     .sort((x, y) => x.r - y.r || use(x.a) - use(y.a) || compare(x.a.label, y.a.label))
     .map(({ a }) => a);
 }
+
+/**
+ * Where the launcher's keyboard highlight lands when it moves [step] from [at] over [count] rows (ui/searchpick.ts;
+ * -1: nothing picked yet). Nothing picked, any step lands on the best match (0: the row nearest the pill, whichever way
+ * the results read) - the first arrow key picks what Enter would have opened anyway, so a second one is already a
+ * choice. From a row it wraps at both ends, as every list of the shell's does. No rows: null, the key isn't the
+ * launcher's.
+ */
+export function nextPick(count: number, at: number, step: number): number | null {
+  if (count <= 0) return null;
+  if (at < 0 || at >= count) return 0;
+  return (at + step + count) % count;
+}

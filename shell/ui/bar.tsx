@@ -13,6 +13,7 @@ import type { Ref } from "preact";
 import { GrowField } from "./grow.tsx";
 import { Icon } from "./icons.tsx";
 import { searchResults, searchPending, openSearchResult } from "../search.ts";
+import { openPick } from "./searchpick.ts";
 import { followOpenness, pageDragging } from "./gesture.ts";
 import { chatting, drawer, homePage, keptSearch, launcherIsOverlay, openPanel, page, pullKind, pullPage, query, sharesBar } from "../state.ts";
 import { powos } from "../bridge.ts";
@@ -468,6 +469,8 @@ const askProps = (role: BarRole, proxy: boolean) => ({ send: true, stop: !proxy 
 /** The bar's send (Enter, the send button) in [role]: the manager's chat, a search hit, or asking PowOS AI. */
 function submit(role: BarRole) {
   if (role === "ai") return sendToManager(query.value);
+  // A row the arrow keys picked out (ui/searchpick.ts) is what Enter opens, not the best match: the keyboard chose.
+  if (pullKind.value === "apps" && !chatting.value && openPick()) return;
   // In a chat, Enter sends the next message - never opens a search hit.
   const best = pullKind.value === "apps" && !chatting.value ? searchResults.value[0] : null;
   if (best) openSearchResult(best);

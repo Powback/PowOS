@@ -26,14 +26,21 @@ import { openNewWindow, webWins } from "./webwindows.tsx";
 
 const LONG_PRESS_MS = 420;
 const SLOP = 10;
+/** The app menu's width (shell.css .menu): how far it is placed from where it was opened (AppMenuCard). */
+const MENU_W = 180;
 
 /**
  * Press-and-hold without a move opens the menu; a tap launches. Held and then moved ([onDrag]): the menu gives way to
  * dragging the app. A move before the hold is a scroll or a swipe, not the app's - unless [early] takes it (the dock: a
  * move away from it lifts the app out at once): true taken, undefined not decided yet (kept), false not its.
+ *
+ * A MOUSE does neither of those two waits (the user, 2026-12-30, on the desktop shell): its right button opens the menu
+ * in the frame it is pressed in, at the pointer, and dragging an icon starts the moment the pointer leaves it - holding
+ * a mouse button still for 420 ms to move an icon is not what a desktop does. A finger is untouched: it has no second
+ * button, and its moves are still the list's until the hold takes them.
  */
-export function usePress(onTap: () => void, onLong: (el: HTMLElement) => void, onDrag: ((e: PointerEvent) => void) | null, early?: Early) {
-  const s = useRef<{ x: number; y: number; long: boolean; timer: number; el: HTMLElement } | null>(null);
+export function usePress(onTap: () => void, onLong: (el: HTMLElement, at?: DOMRect) => void, onDrag: ((e: PointerEvent) => void) | null, early?: Early) {
+  const s = useRef<PressState | null>(null);
   const cancel = () => {
     if (s.current) clearTimeout(s.current.timer);
     s.current = null;
@@ -59,14 +66,10 @@ export function usePress(onTap: () => void, onLong: (el: HTMLElement) => void, o
     onPointerMove: (e: PointerEvent) => {
       const state = s.current;
       if (!state) return;
-      const way = !state.long && early ? early(e, e.clientX - state.x, e.clientY - state.y) : false;
-      if (way) return cancel();
-      if (way === undefined || Math.hypot(e.clientX - state.x, e.clientY - state.y) <= SLOP) return;
-      if (!state.long) return cancel();
-      if (onDrag) {
-        cancel();
-        onDrag(e);
-      }
+      const v = moveVerdict(state, e, !!onDrag, early);
+      if (v === "keep") return;
+      cancel();
+      if (v === "drag") onDrag!(e);
     },
     onPointerUp: (e: PointerEvent) => {
       const state = s.current;
@@ -74,11 +77,33 @@ export function usePress(onTap: () => void, onLong: (el: HTMLElement) => void, o
       if (state && !state.long && Math.hypot(e.clientX - state.x, e.clientY - state.y) <= SLOP) onTap();
     },
     onPointerCancel: cancel,
+    // The right button opens the menu where the pointer is (MENU_W: its left edge under the cursor, as every desktop
+    // menu opens). No native menu competes with it - powos-shell sets Qt::NoContextMenu (src/view.cpp).
+    onContextMenu: (e: MouseEvent) => {
+      e.preventDefault();
+      cancel();
+      onLong(e.currentTarget as HTMLElement, new DOMRect(e.clientX, e.clientY, MENU_W, 0));
+    },
   };
 }
 
 /** A move before the hold, [dx], [dy] from the press ([usePress]): true it took the press, undefined not yet, false not its. */
 type Early = (e: PointerEvent, dx: number, dy: number) => boolean | undefined;
+
+/** A press under way ([usePress]): where it started, whether the hold has fired, its timer and the element pressed. */
+interface PressState { x: number; y: number; long: boolean; timer: number; el: HTMLElement }
+
+/**
+ * What a move does to the press [state]: "keep" nothing yet (inside the slop, or [early] hasn't decided), "drag" the
+ * app follows the pointer, "drop" the move was the list's - a scroll, a swipe, the dock's lift-out - and the press ends.
+ * A finger drags only what it has held (LONG_PRESS_MS); a mouse drags as soon as it leaves the icon.
+ */
+function moveVerdict(state: PressState, e: PointerEvent, drags: boolean, early?: Early): "keep" | "drop" | "drag" {
+  const way = !state.long && early ? early(e, e.clientX - state.x, e.clientY - state.y) : false;
+  if (way) return "drop";
+  if (way === undefined || Math.hypot(e.clientX - state.x, e.clientY - state.y) <= SLOP) return "keep";
+  return drags && (state.long || e.pointerType === "mouse") ? "drag" : "drop";
+}
 
 interface CellProps {
   app: App;
@@ -114,7 +139,7 @@ export function dragHome(key: string, e: PointerEvent) {
 export const AppCell = memo(function AppCell({ app, labels = true, draggable = false, onDrag, onMove, class: cls = "", style, onTap }: CellProps) {
   const press = usePress(
     onTap ? () => onTap(app) : () => launch(app.key),
-    (el) => (menu.value = { app, at: el.getBoundingClientRect() }),
+    (el, at) => (menu.value = { app, at: at ?? el.getBoundingClientRect() }),
     onDrag ? (e) => onDrag(e, e.currentTarget as HTMLElement, app) : draggable ? (e) => dragHome(app.key, e) : null,
     onMove && ((e, dx, dy) => onMove(e, dx, dy, app)),
   );
@@ -331,13 +356,18 @@ function grantItems(app: App): Item[] {
 }
 
 /**
- * An Android app's own shortcuts (Chrome "New tab"; Bridge apps.shortcuts, AppShortcuts.kt), by app key: read each
- * time its menu opens, the last answer shown meanwhile; undefined: never answered yet (placeholder rows show).
+ * An app's own shortcuts (Chrome "New tab"; Bridge apps.shortcuts, AppShortcuts.kt - on the desktop the .desktop file's
+ * Actions, which is the same thing by another name: Firefox's "New Private Window", Dolphin's "Open a New Window"), by
+ * app key: read each time its menu opens, the last answer shown meanwhile; undefined: never answered yet (placeholder
+ * rows show).
  */
 const shortcutsOf = signal<Record<string, AppShortcut[]>>({});
 
-/** The host lists app shortcuts and [app] is an Android app. */
-const hasShortcuts = (app: App) => app.kind === "android" && !!powos.apps.shortcuts;
+/** The host lists app shortcuts and [app] is one it answers for (an installed app, not a web app or a PowOS page). */
+const hasShortcuts = (app: App) => INSTALLED.includes(app.kind) && !!powos.apps.shortcuts;
+
+/** The kinds a host installs and can say something about: its shortcuts, its windows, removing it. */
+const INSTALLED: App["kind"][] = ["android", "linux"];
 
 async function loadShortcuts(key: string) {
   const list = await powos.apps.shortcuts!(key).catch(() => [] as AppShortcut[]);
@@ -392,6 +422,21 @@ function ShortcutRows({ app }: { app: App }) {
   );
 }
 
+/**
+ * "open" and "open new window", the rows a desktop menu starts with (the user, 2026-12-30: the menu's three rows were
+ * pin / quick launch / home, and none of them opened the app). They have no place on the phone, where the menu is
+ * reached by holding the icon a tap would already have opened; here the menu is a right-click and opening is the
+ * first thing it must offer. A second window is what a second launch IS on this host - apps.launch starts an instance
+ * (KIO's ApplicationLauncherJob, services.cpp) rather than fronting the one that runs - so it is offered once the app
+ * has a window to be second to.
+ */
+function openItems(app: App): Item[] {
+  if (powos.host !== "powos" || !INSTALLED.includes(app.kind)) return [];
+  const open: Item = ["open", () => void launch(app.key)];
+  if (!running.value[app.key] && !windowsOf(app.key).length) return [open];
+  return [open, ["open new window", () => void powos.apps.launch(app.key).then(() => closeDrawer())]];
+}
+
 /** What the app menu offers for [app]. */
 function menuItems(app: App): Item[] {
   const docked = dock.value.includes(app.key);
@@ -400,7 +445,11 @@ function menuItems(app: App): Item[] {
   if (app.key === POW_FOLDER) return [[docked ? "unpin from dock" : "pin to dock", () => setDocked(app.key, !docked)], home];
   const quick = inLaunchers(app.key);
   const android = app.kind === "android";
+  // Removing an app is the host's to allow: Android asks the package manager, powos-shell answers for a Flatpak the
+  // user installed and marks everything else "system" (services.cpp flatpakApp), so the row is out where it would lie.
+  const removable = INSTALLED.includes(app.kind) && !app.system;
   return [
+    ...openItems(app),
     ...windowItems(app.key),
     ...newWindowItem(app),
     [docked ? "unpin from dock" : "pin to dock", () => setDocked(app.key, !docked)],
@@ -411,7 +460,7 @@ function menuItems(app: App): Item[] {
     home,
     ...(hasNetwork(app) ? ([["network", () => (netApp.value = { app, at: menu.value?.at ?? new DOMRect(innerWidth / 2, innerHeight / 2, 0, 0) })]] as Item[]) : []),
     ...(android ? ([["app info", () => powos.apps.info(app.key)]] as Item[]) : []),
-    ...(android && !app.system ? ([["uninstall", () => powos.apps.uninstall(app.key)]] as Item[]) : []),
+    ...(removable ? ([["uninstall", () => powos.apps.uninstall(app.key)]] as Item[]) : []),
     // A .pow web app (issue #8): only its launcher entry goes, and the catalog sync leaves it out from then on (PowApps
     // installs it again); the service itself is untouched.
     ...grantItems(app),
@@ -452,7 +501,7 @@ function AppMenuCard() {
   const { app, at } = m;
   const items = menuItems(app);
   const below = at.bottom + 48 * (items.length + cuts) + 16 < innerHeight;
-  const left = Math.max(8, Math.min(innerWidth - 188, at.left + at.width / 2 - 90));
+  const left = Math.max(8, Math.min(innerWidth - (MENU_W + 8), at.left + at.width / 2 - MENU_W / 2));
   const close = () => (menu.value = null);
   return (
     <>

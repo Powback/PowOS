@@ -155,3 +155,14 @@ test("app search: exact > prefix > word prefix > substring > fuzzy, ties by rece
   assert.deepEqual(labels(rankApps("wal", list, [], cmp)), ["Waldo", "Walkie", "Wallet", "Google Wallet", "Kowalski"]);
   assert.deepEqual(labels(rankApps("wal", list, ["a:wallet"], cmp)), ["Wallet", "Waldo", "Walkie", "Google Wallet", "Kowalski"]);
 });
+
+test("keyboard pick: the first arrow lands on the best match, then it steps and wraps both ways", async () => {
+  const { nextPick } = await import("../ui/launcherview.ts");
+  assert.equal(nextPick(0, -1, 1), null); // no results: the key is the field's
+  assert.equal(nextPick(4, -1, 1), 0); // nothing picked: the best match, whichever arrow
+  assert.equal(nextPick(4, -1, -1), 0);
+  assert.equal(nextPick(4, 0, 1), 1);
+  assert.equal(nextPick(4, 3, 1), 0); // wraps
+  assert.equal(nextPick(4, 0, -1), 3);
+  assert.equal(nextPick(2, 5, 1), 0); // the row it stood on is gone (newer results)
+});

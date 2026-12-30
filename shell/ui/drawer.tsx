@@ -10,6 +10,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { computed, effect, signal } from "@preact/signals";
 import { memo } from "./memo.ts";
 import { resultsBottomUp } from "./align.ts";
+import { markPick, openPick, picked, pickOrder, pickedRow, setPick } from "./searchpick.ts";
 import { AppCell, AppIcon, dragHome, usePress } from "./apps.tsx";
 import { ChatView } from "./chat.tsx";
 import { drawerOpen, eventTime, pageDecision, sampleVx } from "./gesture.ts";
@@ -21,7 +22,7 @@ import { PendingDetailSheet, PendingIconBadge } from "./pending.tsx";
 import type { App, FilePlace } from "../types.ts";
 import { powos } from "../bridge.ts";
 import { Icon, type IconName } from "./icons.tsx";
-import { ALL, ALPHABET, appsOfLetter, launcherApps, launcherView, nextLetter, POW, POW_FOLDER, powGroups, rankApps, resolveLetter, sortApps, type Group, type LetterEvent, type Sorted } from "./launcherview.ts";
+import { ALL, ALPHABET, appsOfLetter, launcherApps, launcherView, nextLetter, nextPick, POW, POW_FOLDER, powGroups, rankApps, resolveLetter, sortApps, type Group, type LetterEvent, type Sorted } from "./launcherview.ts";
 
 import { searchResults, searchSections, searchPending, openSearchResult, searchAnswer, searchHints, searchPlaceholders, searchWeb, type SearchGroup, type SearchResult } from "../search.ts";
 import { springFast } from "./spring.ts";
@@ -574,6 +575,86 @@ function useHeldWhileClosing<T>(open: boolean, live: T): T {
   return held ? last.current : live;
 }
 
+/**
+ * KB1: the launcher as a desktop menu - the keys work wherever the focus is while it is open, not only inside the pill
+ * (it opens from KWin's gesture and from "/" with the focus still on the wallpaper, and a click on a result takes the
+ * focus off the field). Up and down walk the results, Home and End jump to their ends, Enter opens the highlighted row,
+ * and any other character goes into the pill and narrows them - so the launcher can be driven without the mouse ever
+ * being touched. Escape is the shell's own (ui/desktop.tsx back(), state.ts): it closes the launcher, and the pick goes
+ * with the search.
+ */
+function useLauncherKeys(open: boolean) {
+  useEffect(() => {
+    if (!open) return;
+    const key = (e: KeyboardEvent) => launcherKey(e);
+    addEventListener("keydown", key);
+    return () => removeEventListener("keydown", key);
+  }, [open]);
+}
+
+/** Where a key typed with the launcher open goes: the highlight, the row it stands on, or the pill. */
+function launcherKey(e: KeyboardEvent) {
+  if (e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return;
+  if (MOVES[e.key] !== undefined) movePick(e);
+  else if (e.key === "Enter") openHighlighted(e);
+  else typeIntoPill(e);
+}
+
+/** What each key does to the highlight: a step along the results (searchpick.ts pickOrder, best match first), or an end. */
+const MOVES: Record<string, number | "first" | "last"> = { ArrowDown: 1, ArrowUp: -1, Home: "first", End: "last" };
+
+/**
+ * Moves the highlight for [e]. Down is toward the pill where the results read bottom-up (align.ts resultsBottomUp: the
+ * best match nearest the bar), so an arrow always walks the list the way it looks - away from the field, down the
+ * ranking - whichever way round it is drawn. No results: the key is the field's own (the caret moves, as it always did).
+ */
+function movePick(e: KeyboardEvent) {
+  const rows = pickOrder();
+  if (!rows.length) return;
+  e.preventDefault();
+  const how = MOVES[e.key];
+  if (typeof how !== "number") return setPick(rows[how === "first" ? 0 : rows.length - 1]);
+  const at = nextPick(rows.length, rows.indexOf(pickedRow() as HTMLElement), resultsBottomUp() ? -how : how);
+  setPick(at == null ? null : rows[at]);
+}
+
+/** Enter with a row highlighted opens that row; with none it is the pill's own send (bar.tsx submit: the best match). */
+function openHighlighted(e: KeyboardEvent) {
+  if (picked.peek() && openPick()) e.preventDefault();
+}
+
+/**
+ * A character typed anywhere while the launcher is up narrows it: the pill takes it and every key after it. The
+ * launcher opens with the focus wherever it was (KWin's gesture, "/" on the wallpaper, a click on a result), and the
+ * first thing a desktop user does with an open launcher is type.
+ */
+function typeIntoPill(e: KeyboardEvent) {
+  if (e.key.length !== 1 || inField(e.target)) return;
+  const field = document.querySelector<HTMLTextAreaElement>(".bar-pill textarea");
+  if (!field) return;
+  e.preventDefault();
+  field.focus();
+  query.value = query.peek() + e.key;
+}
+
+const inField = (t: EventTarget | null) => t instanceof HTMLInputElement || t instanceof HTMLTextAreaElement;
+
+/**
+ * FB1: the desktop's launcher is a menu, and a menu goes away when you click into something else - it is drawn over
+ * every window, so one left open sits on top of whatever the click went to. The phone has no second window to lose the
+ * focus to, so only the hosts that can (powos-shell, the Plasma panel) close it. A chat under way is not thrown away
+ * for a click elsewhere (closing ends it), and a focus the page still holds - DevTools attaching, a host dialog - is
+ * no click into anything.
+ */
+function useCloseOnBlur(open: boolean) {
+  useEffect(() => {
+    if (!open || powos.host !== "powos") return;
+    const away = () => void (!document.hasFocus() && !chatting.peek() && closeDrawer());
+    addEventListener("blur", away);
+    return () => removeEventListener("blur", away);
+  }, [open]);
+}
+
 export function Drawer() {
   const searching = query.value.trim() !== "";
   // No app by that name: it's a question for PowOS AI. In a chat, typing is the next message: the chat stays (the user,
@@ -588,6 +669,8 @@ export function Drawer() {
     sections: { ...searchSections.value, answer: searchAnswer.value, hints: searchHints.value, placeholders: searchPlaceholders.value, web: searchWeb.value },
   };
   const { searching: shownSearch, asking, sections, pending } = useHeldWhileClosing(open, live);
+  useLauncherKeys(open);
+  useCloseOnBlur(open);
   return (
     // The launcher panel's lower part (home.tsx): it comes in (shell.css, by --p) as the recent bar grows into the panel.
     <div class={`drawer ${open ? "shown" : ""}`} aria-hidden={!open}>
@@ -637,6 +720,8 @@ function SearchResults({ sections, pending }: { sections: Shown; pending: boolea
     for (const el of all) seen.current.add(el);
     arrive(bottomUp ? fresh.reverse() : fresh);
     for (const g of list.current?.querySelectorAll(".search-group") ?? []) g.setAttribute("data-seen", "");
+    // The rows are new elements after a render: the highlight goes back onto the one the keyboard is standing on.
+    markPick();
   });
   const appTiles = <AppTiles apps={sections.apps} bottomUp={bottomUp} />;
   // Settings and app actions: a list under the app each comes from, each name whole (the user, 2026-10-30: "I should
@@ -695,9 +780,9 @@ const AppResultRow = memo(function AppResultRow({ result }: { result: SearchResu
   const held = useRef(false);
   const press = usePress(
     () => {},
-    (el) => {
+    (el, at) => {
       held.current = true;
-      if (app) menu.value = { app, at: el.getBoundingClientRect() };
+      if (app) menu.value = { app, at: at ?? el.getBoundingClientRect() };
     },
     app ? (e) => dragHome(app.key, e) : null,
   );

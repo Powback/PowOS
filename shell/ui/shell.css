@@ -4165,6 +4165,12 @@ html[data-sideways] .home.dock-right:not(.wide) > .bar { margin-right: var(--sid
 .launcher-search-results .search-web:active { background: var(--soft-fill); }
 .launcher-search-results .search-web-ico { flex: none; display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: var(--soft-fill); }
 
+/* The keyboard's highlight (ui/searchpick.ts): the row the arrow keys stand on and Enter opens. §2's one selection
+   mark - the faint fill a press already uses, with the frame ring the shell draws every selection with (a lifted
+   tile, a drop target) over it. */
+.launcher-search-results [data-search-result][data-sel] { background: var(--soft-fill); box-shadow: 0 0 0 var(--frame) var(--color-accent); }
+.launcher-search-results .scr-apps > .scr-row[data-sel] { border-radius: var(--radius); }
+
 /* ---- Web windows: an app's window as an element of its page (ui/webwindows.tsx, docs/WEB_WINDOWS.md "Element model").
    The app's pixels are a layer UNDER home's surface at the body: the body paints nothing once live, so the page is
    transparent exactly there; everything above it in the DOM paints over the app. */
