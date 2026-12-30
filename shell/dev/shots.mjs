@@ -316,6 +316,17 @@ const DOCK_DRAG = (fx, fy, up) =>
 const WINDOWS = (extra) =>
   `const W = await U('./ui/webwindows.tsx'); const p = S.pages.value[0]; W.webWins.value = [{ id: 1, key: 'a:x', label: 'Chrome', page: p, x: 20, y: 70, w: Math.round(innerWidth * 0.55), h: 420, live: true }, { id: 2, key: 'a:y', label: 'Files', page: p, x: Math.round(innerWidth * 0.3), y: 260, w: Math.round(innerWidth * 0.5), h: 300 }];` +
   PAINT + ` await sleep(300); ${extra}`;
+/**
+ * WS1/WS2: a tap on Steam, then its first window offered at its own [own] body size (CSS px; null: a KWin older than
+ * 0090, which tells none) - its placeholder, or [live] with a stand-in as large as the app really draws.
+ */
+const STEAM_START = (own, live) =>
+  `const W = await U('./ui/webwindows.tsx'); const B = await U('./bridge.ts'); const p = S.pages.value[0]; const own = ${JSON.stringify(own)};` +
+  ` B.powos.webwindows = { enabled: async () => true, open: async () => 7, close: async () => true, input: async () => true }; B.powos.apps.launch = async () => true;` +
+  ` await W.openWebWindow('l:steam', 'Steam', p); await sleep(200);` +
+  ` await W.adoptWebWindow({ kwin: 1, key: 'l:steam', label: 'Steam', ownFrame: true, own: own ?? undefined }, p); await sleep(200);` +
+  (live ? ` window.__mockEvents.emit('webwindows.live', 7); await sleep(200); const b = document.querySelector('.webwindow-body'); b.style.overflow = 'hidden'; b.innerHTML = '<div style="position:absolute;left:0;top:0;width:${live.width}px;height:${live.height}px;box-sizing:border-box;border:6px solid orange;background:linear-gradient(90deg,#1b2838,#2a475e);color:white;font:24px sans-serif;display:flex;justify-content:space-between;align-items:center"><span>Sign in to Steam</span><span>right edge</span></div>'; await sleep(200);` : "");
+const SIGN_IN = { width: 570.4, height: 358.5 };
 /** A docked Android app's window over another app's (k: its key), then [extra] (dock taps: ui/desktops.ts dockTap). */
 const DOCK_WIN = (extra) =>
   `const W = await U('./ui/webwindows.tsx'); const D = await U('./ui/desktops.ts'); const p = S.pages.value[0]; const k = S.dock.value.find((d) => d.startsWith('a:')) ?? 'a:x';` +
@@ -481,6 +492,9 @@ const SCENES = [
   // PowOS's own split screen (ui/webwindows.tsx "tiles"): 2, 3 and 4 web windows tiled above the dock, unfolded and
   // unfolded sideways (folded has no web windows). The phone draws the windows natively (WebWindows.kt); here
   // APP_PAINT stands in for the apps; bars, buttons and the dividers are the real DOM.
+  ["ww-steam-logo", "home", STEAM_START({ width: 300, height: 190 }), "wallpaper", undefined, TILE_SIZES],
+  ["ww-steam-signin", "home", STEAM_START(SIGN_IN, SIGN_IN), "wallpaper", undefined, TILE_SIZES],
+  ["ww-steam-oldkwin", "home", STEAM_START(null, SIGN_IN), "wallpaper", undefined, TILE_SIZES],
   ["ww-tiles-2", "home", TILES(2), "wallpaper", undefined, TILE_SIZES],
   ["ww-tiles-3", "home", TILES(3), "wallpaper", undefined, TILE_SIZES],
   ["ww-tiles-4", "home", TILES(4), "wallpaper", undefined, TILE_SIZES],

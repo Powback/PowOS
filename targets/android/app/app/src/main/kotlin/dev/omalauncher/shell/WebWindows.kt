@@ -956,6 +956,12 @@ class WebWindows(
          */
         var dialog: IntArray? = null
 
+        /** kwin 0090 ([andro.marchy.WebWindowSource.ownSizeOf]): the size its app opened it at {w, h}, px; null: an older KWin, a game's (it opens full screen). */
+        var own: IntArray? = null
+
+        /** [own] in CSS px, as the offer's "own" ([offerToPage]), or null. */
+        var ownCss: Pair<Float, Float>? = null
+
         /** [dialog]'s size in CSS px (the body the page frames, [offerToPage]), or null. */
         var size: Pair<Float, Float>? = null
     }
@@ -1443,6 +1449,20 @@ class WebWindows(
         }, LINUX_ADOPT_MS)
     }
 
+    /** KWin window [kwin]'s app gave it the size [w] x [h] px ([refused]: it allows nothing nearer its body's): the page's frame follows. */
+    fun linuxOwnSize(
+        kwin: Int,
+        w: Int,
+        h: Int,
+        refused: Boolean,
+    ) {
+        val win = wins.values.firstOrNull { it.linux?.kwin == kwin } ?: return
+        if (win.linuxFull) return
+        val dpr = lastDpr.takeIf { it > 0f } ?: density()
+        WindowLog.i(TAG, "window ${win.id}: KWin window $kwin's own size is ${w}x$h (its body ${win.w}x${win.h})${if (refused) ", it takes no other" else ""}")
+        emit("webwindows.ownsize", JSONObject().put("id", win.id).put("width", w / dpr).put("height", h / dpr).put("refused", refused))
+    }
+
     /** [linuxOpened]'s offer of KWin window [kwin] to the page ("webwindows.adopt"), with its parent web window if any (§3.2). */
     private fun offerToPage(
         kwin: Int,
@@ -1457,6 +1477,7 @@ class WebWindows(
         val m = JSONObject().put("kwin", kwin).put("key", offer.key).put("label", offer.label).put("ownFrame", own).put("alts", org.json.JSONArray(offer.alts))
         val dpr = lastDpr.takeIf { it > 0f } ?: density()
         offer.size = offer.dialog?.takeIf { offer.parent >= 0 }?.let { d -> d[0] / dpr to d[1] / dpr }
+        offer.ownCss = offer.own?.takeIf { !offer.game }?.let { d -> d[0] / dpr to d[1] / dpr }
         dialogFields(m, offer)
         emit("webwindows.adopt", m)
     }
@@ -1586,6 +1607,8 @@ class WebWindows(
         // Its dialogs as windows of their own (kwin 0078): each opens as this window's child web window (the "parent"
         // the page already takes, T1), not drawn into this window's buffers.
         andro.marchy.WebWindowSource.webDialogs(kwin)
+        // Its frame follows its app's size (kwin 0090); a game's is full screen or KWin's to fit (0037, 0085).
+        if (!src.offer.game) andro.marchy.WebWindowSource.followOwnSize(kwin)
         // A game's touches and KWin's always-on ask for it never raise the keyboard (TapKeyboard.setGame, 11-06 Broforce).
         andro.marchy.WebWindowSource.gameKeyboard(handle, src.offer.game)
         andro.marchy.WebWindowSource.crop(handle, win.w, win.h)
@@ -5033,7 +5056,7 @@ class WebWindows(
 
     companion object {
         /** Phase 2: events that are per-frame or per-gesture traffic, not state: they never move the generation. */
-        internal val REALTIME = setOf("webwindows.moveresize", "webwindows.resend")
+        internal val REALTIME = setOf("webwindows.moveresize", "webwindows.resend", "webwindows.ownsize")
 
         /**
          * Plan 2.4: events that state nothing new - "alive" restates the window ids every heartbeat ([HEARTBEAT_MS]; an
@@ -5053,6 +5076,7 @@ class WebWindows(
             m: JSONObject,
             o: LinuxOffer,
         ) {
+            o.ownCss?.let { (w, h) -> m.put("own", JSONObject().put("width", w).put("height", h)) }
             if (o.parent < 0) return
             m.put("parent", o.parent)
             o.size?.let { (w, h) -> m.put("size", JSONObject().put("width", w).put("height", h)) }

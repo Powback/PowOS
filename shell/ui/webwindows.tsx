@@ -347,17 +347,18 @@ export function cascade(): { x: number; y: number; w: number; h: number } {
   const taken = webWins.value.map((w) => steps.find((i) => w.x === 48 + 32 * i && w.y === 72 + 32 * i));
   const from = 1 + (taken.findLast((i) => i != null) ?? -1);
   const d = 32 * (steps.map((i) => (from + i) % 6).find((i) => !taken.includes(i)) ?? from % 6);
-  return { x: 48 + d, y: 72 + d, w: Math.round(innerWidth * 0.5), h: Math.round(innerHeight * 0.6) };
+  return { x: 48 + d, y: 72 + d, ...cascadeSize() };
 }
 
 /**
  * KWin's toplevel [kwin] for placeholder [ph] (LW3): the host's window at the placeholder's body, then the same model
  * entry and element under the host's id (its frame, page, tile and z kept). Closed meanwhile: the window goes too.
  */
-async function takePlaceholder(ph: WebWin, kwin: number, ownFrame?: boolean): Promise<boolean> {
-  const b = document.querySelector(`.webwindow[data-wwid="${ph.id}"] .webwindow-body`)?.getBoundingClientRect();
-  const o = pageOrigin();
-  const rect = b?.width ? { left: b.left, top: b.top, width: b.width, height: b.height } : { left: ph.x + o.x, top: ph.y + o.y + TITLE, width: ph.w, height: ph.h - TITLE };
+async function takePlaceholder(ph: WebWin, kwin: number, ownFrame?: boolean, size?: Size): Promise<boolean> {
+  const bar = ownFrame ? 0 : TITLE;
+  // The frame gets the app's own size while the placeholder still shows - not one the user sized meanwhile (WS1).
+  if (size && atDefaultSize(ph)) followOwnSize(ph.id, size, bar);
+  const rect = bodyRect(webWins.value.find((w) => w.id === ph.id) ?? ph, bar, !size);
   const id = await powos.webwindows!.open(ph.key, rect, undefined, kwin).catch(() => -1);
   if (id < 0) return false;
   if (!webWins.value.some((w) => w.id === ph.id)) {
@@ -365,12 +366,127 @@ async function takePlaceholder(ph: WebWin, kwin: number, ownFrame?: boolean): Pr
     return true;
   }
   hostGave(id);
-  webWins.value = webWins.value.map((w) => (w.id === ph.id ? { ...w, id, el: w.el ?? ph.id, pending: undefined, failed: undefined, ownFrame: ownFrame || undefined } : w));
-  const t = tiledOn(ph.id);
-  if (t != null) setTiling(t, { ...tilings.value[t], ids: tilings.value[t].ids.map((v) => (v === ph.id ? id : v)) });
-  if (tileMenu.value === ph.id) tileMenu.value = id;
+  becomes(ph.id, id, { pending: undefined, failed: undefined, ownFrame: ownFrame || undefined });
+  takenAt.set(id, Date.now());
   watchStart(id);
   return true;
+}
+
+/** Placeholder [ph]'s body (viewport px) under a [bar]: as its element is ([drawn]), else by its frame. */
+function bodyRect(ph: WebWin, bar: number, drawn: boolean): WebWindowRect {
+  const b = drawn ? document.querySelector(`.webwindow[data-wwid="${ph.id}"] .webwindow-body`)?.getBoundingClientRect() : null;
+  if (b?.width) return { left: b.left, top: b.top, width: b.width, height: b.height };
+  const o = pageOrigin();
+  return { left: ph.x + o.x, top: ph.y + o.y + bar, width: ph.w, height: ph.h - bar };
+}
+
+/** Window [from] is window [to] now, with [change]: the same element, place and tile (no jump). */
+function becomes(from: number, to: number, change: Partial<WebWin>) {
+  webWins.value = webWins.value.map((w) => (w.id === from ? { ...w, ...change, id: to, el: w.el ?? from } : w));
+  const t = tiledOn(from);
+  if (t != null) setTiling(t, { ...tilings.value[t], ids: tilings.value[t].ids.map((v) => (v === from ? to : v)) });
+  if (tileMenu.value === from) tileMenu.value = to;
+}
+
+/** The frame size each window last got from its app ([followOwnSize]), by its element's key. */
+const elOf = (w: WebWin) => w.el ?? w.id;
+const appSized = new Map<number, { w: number; h: number }>();
+/** Frame [w] has the size it was given by default ([cascade]) or by its app (a splash before this window): the user never sized it. */
+const atDefaultSize = (w: WebWin) => [cascadeSize(), appSized.get(elOf(w))].some((s) => w.w === s?.w && w.h === s?.h);
+
+/** When each launch's window took its placeholder (ms), and the last touch each window's app got ([betweenWindows]). */
+const takenAt = new Map<number, number>();
+const touchedAt = new Map<number, number>();
+/** A launch's window that closed itself this soon was a splash or an updater: the app is still starting. */
+const SPLASH_MS = 10_000;
+
+/**
+ * WS2 (the user, 12-30: "The loading indicator for Steam is bugged on the window"): Steam starts through several windows
+ * (its logo 1.4 s, its updater 3.2 s, then the sign-in, with 0.9 s of nothing between - window-log 12-28 20:31); each
+ * close took the frame away and the next one opened elsewhere. Launch window [id] closed by its app within [SPLASH_MS],
+ * no finger of the user on it: its frame is the launch's placeholder again, which the next window takes. None within
+ * [LINUX_START]: it goes, quietly.
+ */
+function betweenWindows(id: number) {
+  const w = webWins.value.find((v) => v.id === id);
+  const took = takenAt.get(id);
+  const touched = touchedAt.get(id) ?? 0;
+  takenAt.delete(id);
+  touchedAt.delete(id);
+  if (!w || took == null || w.since == null || Date.now() - took > SPLASH_MS || Date.now() - touched < 2000) return;
+  if (webWins.value.some((v) => v.id !== id && v.key === w.key && !v.failed)) return;
+  const ph = --placeholders;
+  becomes(id, ph, { pending: true, live: undefined, failed: undefined, task: undefined, ownFrame: undefined });
+  setTimeout(() => {
+    if (webWins.value.some((v) => v.id === ph && v.pending)) close(ph);
+  }, LINUX_START.ms);
+}
+
+// ---- WS1: a window has the size of what is in it (kwin 0090 "own-size") --------------------------------------------
+//
+// The user, 12-30: "The window is not following the resolution of the relevant windows". Every Linux window opened in
+// the same half-screen frame: Steam's sign-in window (1575x990) in 1135x1364, cut off on the right and empty below.
+// Its frame opens at the size its app gave it, follows when the app resizes itself, and one its app's size hints
+// refuse becomes the nearest size they allow. A frame the user or the page owns (a tile, maximised, full screen, a
+// resize under way) stays: KWin sizes the app to it, or shows a fixed-size one whole in it.
+
+type Size = { width: number; height: number };
+
+/** The default frame's size ([cascade]). */
+const cascadeSize = () => ({ w: Math.round(innerWidth * 0.5), h: Math.round(innerHeight * 0.6) });
+
+/**
+ * The frame for an app's body [size] (CSS px) under a [bar], inside the work area, or null (no size). [refused]: the
+ * app takes no other shape, so a too large one shrinks as a whole. Never smaller than its bar's buttons need.
+ */
+export function ownFrameSize(size: Size | undefined, bar: number, refused = false): { w: number; h: number } | null {
+  if (!size || !(size.width > 0 && size.height > 0)) return null;
+  const a = maxArea();
+  const [aw, ah] = [a.right - a.left, a.bottom - a.top - bar];
+  const k = refused ? Math.min(1, aw / size.width, ah / size.height) : 1;
+  return { w: Math.max(Math.min(aw, size.width * k), 200), h: Math.max(Math.min(ah, size.height * k), 96) + bar };
+}
+
+/** The last size an app gave while its window's frame was being resized by hand: applied when the finger is up. */
+const ownLater = new Map<number, { size: Size; refused: boolean }>();
+
+/** Window [w] is gone: what its frame's size came from too. */
+function forgetSizes(w: WebWin | undefined) {
+  if (!w) return;
+  appSized.delete(elOf(w));
+  for (const m of [placedOn, ownLater, takenAt, touchedAt]) m.delete(w.id);
+}
+
+/** Window [w]'s frame is its own: no tile, not maximised, full screen, PiP or a quick page. */
+const floats = (w: WebWin) => !w.restore && !w.full && !w.pip && !w.quick && tiledOn(w.id) == null;
+
+/** Window [id]'s frame at its app's own body [size], its top left kept unless it would leave the work area. */
+function followOwnSize(id: number, size: Size | undefined, bar: number, refused = false) {
+  const w = webWins.value.find((v) => v.id === id);
+  if (!w || !size || !floats(w)) return;
+  if (resizing.has(id) || appDrags.has(id)) return void ownLater.set(id, { size, refused });
+  const f = ownFrameSize(size, bar, refused);
+  if (!f || Math.hypot(f.w - w.w, f.h - w.h) < 0.5) return;
+  appSized.set(elOf(w), f);
+  update(id, { ...f, ...wholeInside({ x: w.x, y: w.y, ...f }, w.scale ?? 1) });
+}
+
+/** Frame [f]'s place (page px) with all of it inside the work area, below the status bar. */
+function wholeInside(f: Box, scale: number): { x: number; y: number } {
+  const a = maxArea();
+  const o = pageOrigin();
+  const at = (v: number, size: number, lo: number, hi: number) => Math.max(lo, Math.min(v, hi - size));
+  return { x: at(f.x + o.x, f.w * scale, a.left, a.right) - o.x, y: at(f.y + o.y, f.h * scale, a.top, a.bottom) - o.y };
+}
+
+powos.on("webwindows.ownsize", (m: { id: number; refused?: boolean } & Size) =>
+  followOwnSize(m.id, m, webWins.value.find((w) => w.id === m.id)?.ownFrame ? 0 : TITLE, !!m.refused));
+
+/** The resize of window [id] ended: the size its app gave meanwhile, if any. */
+function ownSizeNow(id: number) {
+  const s = ownLater.get(id);
+  ownLater.delete(id);
+  if (s) followOwnSize(id, s.size, webWins.value.find((w) => w.id === id)?.ownFrame ? 0 : TITLE, s.refused);
 }
 
 /**
@@ -611,13 +727,14 @@ powos.on("webwindows.launched", (id: number) => {
 });
 
 /** Where an adopted window goes: its [body] (viewport CSS px) plus its [bar], else a default size centred in the work
- * area; clamped into the work area (viewport px). */
-function adoptPlace(body: WebWindowRect | undefined, bar: number): { vx: number; vy: number; w: number; h: number } {
+ * area (kwin 0090: at the [size] its app opened it at); clamped into the work area (viewport px). */
+function adoptPlace(body: WebWindowRect | undefined, bar: number, size?: Size): { vx: number; vy: number; w: number; h: number } {
   const a = workArea();
   const aw = a.right - a.left;
   const ah = a.bottom - a.top;
-  const w = Math.max(Math.min(aw, Math.round(body ? body.width : innerWidth * 0.5)), 200);
-  const h = Math.max(Math.min(ah, Math.round(body ? body.height + bar : innerHeight * 0.6)), 160);
+  const own = body ? null : ownFrameSize(size, bar);
+  const w = own?.w ?? Math.max(Math.min(aw, Math.round(body ? body.width : innerWidth * 0.5)), 200);
+  const h = own?.h ?? Math.max(Math.min(ah, Math.round(body ? body.height + bar : innerHeight * 0.6)), 160);
   const sx = body ? body.left : a.left + (aw - w) / 2;
   const sy = body ? body.top - bar : a.top + (ah - h) / 2;
   const vx = Math.round(Math.min(Math.max(sx, a.left), a.right - w));
@@ -661,7 +778,7 @@ function transientPlace(
 const ANDROID_STAND_IN = "l:android-";
 
 export async function adoptWebWindow(
-  m: { task?: number; kwin?: number; key: string; label: string; body?: WebWindowRect; ownFrame?: boolean; alts?: string[]; parent?: number; size?: { width: number; height: number }; modal?: boolean },
+  m: { task?: number; kwin?: number; key: string; label: string; body?: WebWindowRect; ownFrame?: boolean; alts?: string[]; parent?: number; size?: Size; own?: Size; modal?: boolean },
   page: number,
 ): Promise<boolean> {
   // Plan 2.4: one adoption per offer at a time - the event's and a snapshot's (its pendingLinux) are the same one. Once
@@ -696,7 +813,7 @@ function launchPlaceholder(m: { kwin?: number; key: string; alts?: string[] }): 
 }
 
 async function adoptNow(
-  m: { task?: number; kwin?: number; key: string; label: string; body?: WebWindowRect; ownFrame?: boolean; alts?: string[]; parent?: number; size?: { width: number; height: number }; modal?: boolean },
+  m: { task?: number; kwin?: number; key: string; label: string; body?: WebWindowRect; ownFrame?: boolean; alts?: string[]; parent?: number; size?: Size; own?: Size; modal?: boolean },
   page: number,
 ): Promise<boolean> {
   // KWin's stand-in for an Android app ("l:android-<package>", the Linux session's powos-android-tasks / scrcpy
@@ -708,8 +825,8 @@ async function adoptNow(
   if (!ww) return false;
   const parent = transientParent(m);
   const ph = parent ? undefined : launchPlaceholder(m);
-  if (ph) return takePlaceholder(ph, m.kwin!, m.ownFrame);
-  const at = adoptAt(m.body, bar, page, { parent, size: m.size });
+  if (ph) return takePlaceholder(ph, m.kwin!, m.ownFrame, m.own);
+  const at = adoptAt(m.body, bar, page, { parent, size: m.size ?? m.own });
   const id = await ww.open(m.key, at.body, m.task, m.kwin).catch(() => -1);
   if (id < 0) return false;
   adopted(id, m, { ...at.win, ...(parent && { modal: m.modal || undefined, dialog: !!m.size || undefined }) });
@@ -728,7 +845,7 @@ function adoptAt(
   { parent, size }: { parent?: WebWin; size?: { width: number; height: number } },
 ) {
   const o = pageOrigin();
-  const { vx, vy, w, h } = parent ? transientPlace(parent, o, size, bar) : adoptPlace(body, bar);
+  const { vx, vy, w, h } = parent ? transientPlace(parent, o, size, bar) : adoptPlace(body, bar, size);
   return {
     body: { left: vx, top: vy + bar, width: w, height: h - bar },
     win: { page: parent ? parent.page : page, x: vx - o.x, y: vy - o.y, w, h, parent: parent?.id },
@@ -1144,11 +1261,13 @@ function forget(id: number) {
   leaveStack(id);
   untile(id, "gone");
   givenAt.delete(id);
+  forgetSizes(gone);
   webWins.value = webWins.value.filter((w) => w.id !== id);
 }
 powos.on("webwindows.closed", (id: number) => {
   const ids = hostIds.value;
   if (ids?.has(id)) hostIds.value = new Set([...ids].filter((v) => v !== id));
+  betweenWindows(id);
   forget(id);
 });
 /**
@@ -1447,6 +1566,35 @@ function placeOf(w: WebWin): Partial<WebWin> | null {
   return x !== Math.round(w.x) || y !== Math.round(w.y) ? { x, y } : null;
 }
 
+/**
+ * WS3 (the user, 12-28 02:30, folded: a window's right side ran under the dock): the frame each window had on the
+ * screen it was placed on, and the one a screen change gave it. Untouched since, it gets its own back on that screen.
+ */
+const placedOn = new Map<number, { own: Box; got: Box; width: number }>();
+const plain = (w: Box): Box => ({ x: w.x, y: w.y, w: w.w, h: w.h });
+const sameBox = (a: Box, b: Box) => a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
+
+/** Floating window [w] on a screen of a new width (it was [from] wide): whole inside the work area, smaller where it must. */
+function screenFit(w: WebWin, from: number): Partial<WebWin> | null {
+  const was = placedOn.get(w.id);
+  const kept = was && sameBox(plain(w), was.got) ? was : { own: plain(w), got: plain(w), width: from };
+  const back = kept.width === innerWidth;
+  const a = maxArea();
+  const s = w.scale ?? 1;
+  const size = { w: Math.min(kept.own.w, (a.right - a.left) / s), h: Math.min(kept.own.h, (a.bottom - a.top) / s) };
+  const got = back ? kept.own : { ...size, ...wholeInside({ ...kept.own, ...size }, s) };
+  if (back) placedOn.delete(w.id);
+  else placedOn.set(w.id, { ...kept, got });
+  return sameBox(got, plain(w)) ? null : got;
+}
+
+/** The screen's width at the last [reachAll]. */
+let reachedWidth = innerWidth;
+/** [reachOf], and on a screen of a new width [screenFit] for the floating ones. */
+function screenReach(w: WebWin, from: number): Partial<WebWin> | null {
+  return floats(w) && from !== innerWidth ? screenFit(w, from) : reachOf(w);
+}
+
 /** WC1: window [id] brought into reach (an open, a move or resize's end). */
 export function reach(id: number) {
   const w = webWins.value.find((v) => v.id === id);
@@ -1456,7 +1604,9 @@ export function reach(id: number) {
 
 /** WC1: every window brought into reach - the screen changed (a fold / unfold, a rotation, a dock moving the work area). */
 export function reachAll(): number {
-  const moved = webWins.value.map((w) => [w, reachOf(w)] as const).filter(([, c]) => c);
+  const from = reachedWidth;
+  reachedWidth = innerWidth;
+  const moved = webWins.value.map((w) => [w, screenReach(w, from)] as const).filter(([, c]) => c);
   if (!moved.length) return 0;
   const by = new Map(moved.map(([w, c]) => [w.id, c]));
   webWins.value = webWins.value.map((w) => (by.has(w.id) ? { ...w, ...by.get(w.id) } : w));
@@ -2983,6 +3133,7 @@ function resizeEnd(id: number) {
   if (liveSized.delete(id)) update(id, {});
   reach(id);
   liftEnd(id);
+  ownSizeNow(id);
   lastResize = { id, steps: r.steps, reqs: r.reqs };
   resendGeometry();
 }
@@ -4685,6 +4836,7 @@ type TouchAction = "down" | "move" | "up" | "cancel";
 /** A finger on [win]'s body [el], to its app in the app's own pixels. */
 function sendTouch(win: WebWin, el: HTMLDivElement | null, e: PointerEvent, touch: { action: TouchAction; finger: number }) {
   e.stopPropagation();
+  touchedAt.set(win.id, Date.now());
   const r = el?.getBoundingClientRect();
   // The body's on-screen scale as measured (its own scale times every ancestor's: the page's zoom, a swipe), the same
   // as entry()'s: dividing by win.scale alone put presses in the wrong place at a page zoom (x0.53).
@@ -4792,7 +4944,7 @@ function Placeholder({ win, icon }: { win: WebWin; icon: string | undefined }) {
 /** Under the progress line: Steam's phase, else a tap's launch time ([Starting]). */
 function WaitLine({ win }: { win: WebWin }) {
   if (win.phase) return <div class="ww-phase">{win.phase}</div>;
-  return win.pending && win.since != null ? <Starting since={win.since} /> : null;
+  return win.since != null ? <Starting since={win.since} /> : null;
 }
 
 /** A launch still going: "Starting - N s", counting up while its process tree runs (the host says when it ends). */

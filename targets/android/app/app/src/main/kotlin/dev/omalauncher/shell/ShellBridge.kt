@@ -114,6 +114,7 @@ class ShellBridge(
                     .also {
                         it.parentKwin = andro.marchy.WebWindowSource.parentOf(id)
                         it.dialog = andro.marchy.WebWindowSource.dialogOf(id)
+                        it.own = andro.marchy.WebWindowSource.ownSizeOf(id)
                     }
                 main.post { webWindows.also { webWindowsMade = true }.linuxOpened(id, key, offer) }
             }
@@ -132,6 +133,15 @@ class ShellBridge(
                 on: Boolean,
             ) {
                 main.post { if (webWindowsMade) webWindows.linuxFullScreen(id, on) }
+            }
+
+            override fun ownSize(
+                id: Int,
+                w: Int,
+                h: Int,
+                refused: Boolean,
+            ) {
+                main.post { if (webWindowsMade) webWindows.linuxOwnSize(id, w, h, refused) }
             }
 
             override fun ownFrame(

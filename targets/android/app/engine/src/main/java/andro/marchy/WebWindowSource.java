@@ -56,6 +56,12 @@ public final class WebWindowSource {
         default void ownFrame(int id, boolean own) {}
 
         /**
+         * Window [id]'s app gave it another size than its web window's body ([w] x [h] px, kwin 0090): the frame follows.
+         * [refused]: its size hints allow nothing nearer the body's size. Control channel's thread.
+         */
+        default void ownSize(int id, int w, int h, boolean refused) {}
+
+        /**
          * Window [id]'s own frame was dragged (kwin 0046 "moveresize"): [edges] "move" or the edges its resize drags
          * ("n", "se", ...). The touch that did it goes on moving the web window's frame. Control channel's thread.
          */
@@ -90,6 +96,24 @@ public final class WebWindowSource {
         Host h = host;
         // A KWin without "size" (before kwin 0018) lays a window out at its buffers' size (the screen's): no web window.
         return h != null && WindowTasks.kwinCan("size") && h.wants();
+    }
+
+    static void ownSized(int id, int w, int h, boolean refused) {
+        Host h0 = host;
+        if (h0 != null && ids.contains(id))
+            h0.ownSize(id, w, h, refused);
+    }
+
+    /** The size window [id]'s app opened it at, px {w, h} (kwin 0090, told before its "open"), or null: an older KWin. */
+    public static int[] ownSizeOf(int id) {
+        int[] s = WindowTasks.ownSizes.get(id);
+        return s != null && s[0] > 0 && s[1] > 0 ? s.clone() : null;
+    }
+
+    /** kwin 0090: web window [id]'s frame follows its app's size: KWin tells it instead of sizing the window back. */
+    public static void followOwnSize(int id) {
+        if (WindowTasks.kwinCan("own-size"))
+            WindowTasks.sendLine("own-size\t" + id + "\t1");
     }
 
     static void ownFrame(int id, boolean own) {

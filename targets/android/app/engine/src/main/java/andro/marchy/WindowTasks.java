@@ -143,6 +143,8 @@ public final class WindowTasks {
      * §3.2 T2b). {w, h, modal}; none from an older KWin (the page guesses the size, no modal).
      */
     static final Map<Integer, int[]> dialogs = new ConcurrentHashMap<>();
+    /** The size each window's app gave it, px of its task {w, h} (kwin 0090 "own-size", first told before its "open"). */
+    static final Map<Integer, int[]> ownSizes = new ConcurrentHashMap<>();
     /** A window's "decor" changed for a task that may be framed already (the app's frames refresh). */
     public static volatile Runnable barChanged = null;
     /**
@@ -430,6 +432,7 @@ public final class WindowTasks {
             ownFrame.retainAll(live);
             parents.keySet().retainAll(live);
             dialogs.keySet().retainAll(live);
+            ownSizes.keySet().retainAll(live);
             finishStale(context, session, live);
             WebWindowSource.session(live);
             return;
@@ -457,8 +460,13 @@ public final class WindowTasks {
             onPopupLine(id, f);
             return;
         }
+        if (f[0].equals("own-size")) {
+            onOwnSize(id, f, line);
+            return;
+        }
         if (f[0].equals("close")) {
             parents.remove(id);
+            ownSizes.remove(id);
             dialogs.remove(id);
         }
         if (f[0].equals("open"))
@@ -467,6 +475,18 @@ public final class WindowTasks {
             onWebWindow(id, f);
         else
             onWindow(id, f);
+    }
+
+    /** kwin 0090: "own-size <id> <w> <h> <refused>" - the size window [id]'s app gives it; an open web window's page follows. */
+    private static void onOwnSize(int id, String[] f, String line) {
+        try {
+            int w = Integer.parseInt(f[2]);
+            int h = Integer.parseInt(f[3]);
+            ownSizes.put(id, new int[] {w, h});
+            WebWindowSource.ownSized(id, w, h, f.length > 4 && f[4].equals("1"));
+        } catch (NumberFormatException | ArrayIndexOutOfBoundsException e) {
+            Log.w(TAG, "bad control message: " + line);
+        }
     }
 
     /** The ids in a "session" line's third field. */

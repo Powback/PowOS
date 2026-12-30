@@ -15166,6 +15166,25 @@ async function wwHandlesScene(r) {
   }
 }
 
+/** WS3 (dev/ww-size-check.js): the phone folded and unfolded with a window open: whole beside the dock, then its own frame back. */
+async function wwFoldScene(r) {
+  const call = (fn) => r.page.evaluate(async (fn) => (await importShim("./dev/ww-size-check.js"))[fn](), fn);
+  const shot = (n) => process.env.WW_SIZE_SHOTS && r.page.screenshot({ path: `${process.env.WW_SIZE_SHOTS}/${n}.png` });
+  const before = await call("foldPut");
+  await r.page.setViewport({ width: 404, height: 899 });
+  await new Promise((ok) => setTimeout(ok, 700));
+  const f = await call("foldState");
+  await shot("folded");
+  await r.page.setViewport({ width: 821, height: 883 });
+  await new Promise((ok) => setTimeout(ok, 700));
+  const back = await call("foldState");
+  await call("foldDone");
+  return [
+    (f.l < f.area.left - 1 || f.r > f.area.right + 1 || f.b > f.area.bottom + 1) && `folded, the window runs out of the work area: ${JSON.stringify(f)}`,
+    (back.model.x !== before.model.x || back.model.w !== before.model.w || back.model.h !== before.model.h) && `unfolded again, the window is not where it was: ${JSON.stringify([before.model, back.model])}`,
+  ].filter(Boolean);
+}
+
 async function edgeCarryScene(r) {
   const ready = await r.page.evaluate(EDGE_CARRY_HELPERS);
   if (ready.length) return ready;
@@ -17505,6 +17524,11 @@ try {
   // centred over it, above it, raised with it, closed with it (dev/ww-transient-check.js).
   runs.push(open(browser, `${ORIGIN}/index.html`, "ww-transient", { width: 821, height: 883 }).then((r) => whenReady(r, async () =>
     r.page.evaluate(async () => (await importShim("./dev/ww-transient-check.js")).wwTransientCheck()))));
+  // WS1-WS3: a window has its app's own size, a launch keeps its placeholder between its windows, a fold keeps it whole (dev/ww-size-check.js).
+  runs.push(open(browser, `${ORIGIN}/index.html`, "ww-size", { width: 821, height: 883 }).then((r) => whenReady(r, async () => [
+    ...(await r.page.evaluate(async () => (await importShim("./dev/ww-size-check.js")).wwSizeCheck())),
+    ...(await wwFoldScene(r)),
+  ])));
   // §3.2 T2b: a web window's dialogs at KWin's own size over the parent, a modal raised by a press on its parent (the
   // parent's app gets none), dialogs of dialogs over their direct parent, raised and closed as a chain (dev/ww-dialogs-check.js).
   runs.push(open(browser, `${ORIGIN}/index.html`, "ww-dialogs", { width: 1200, height: 900 }).then((r) => whenReady(r, async () =>

@@ -749,6 +749,26 @@ only that window fits. The gate scene asserts home's stage, pages, dock, bar and
 - **Linux:** buffers are allocated at screen size once, and `nativeSetWindowCrop` follows the window (`Native.java:43-47`).
   KWin `moveResize`s the client (kwin 0018/0032), so a live resize allocates nothing.
 
+#### WS1-WS3: a window has the size of what is in it (2026-12-30)
+
+The user: "The loading indicator for Steam is bugged on the window. The window is not following the resolution of the
+relevant windows." The window log of 12-28 20:31 showed why: Steam starts through a logo (1.4 s), an updater (3.2 s) and
+a 1575x990 px sign-in window, and each got the same default 1135x1364 frame, with 0.9 s of nothing between the first two.
+
+- **WS1, own size (kwin 0090, cap `own-size`).** KWin says `own-size <id> <w> <h> <refused>` before a window's `open`
+  (the offer's `own`, for every Linux window that is not a game; `size` stays a dialog's), when its app resizes itself, and when its size
+  hints refuse the body's size (`refused` 1). The host passes it on as `webwindows.ownsize` {id, width, height, refused}
+  (CSS px of the body; real-time, no generation). The page frames the window at it inside the work area; a refused size
+  too large for the screen keeps its aspect and KWin scales the app down into it. A tile, a maximised or full-screen
+  window and a frame being resized keep theirs (the resize's end applies the last size told). KWin only does this for a
+  web window the host said `own-size <id> 1` for; an older KWin never tells and the default frame stays.
+- **WS2, between windows.** A launch's window its app closes within 10 s of opening, untouched, becomes the launch's
+  placeholder again in the same frame; the next window takes it. None within 20 s: it goes.
+- **WS3, a fold.** On a screen of another width a floating window is put whole inside the work area, smaller where it
+  must; back on the first screen it gets its own frame back unless it was moved meanwhile.
+
+Checks: `shell/dev/ww-size-check.js` (gate run `ww-size`), `targets/android/pkgs/kwin/test/own-size-source-test.py`.
+
 ### 3.4 Pages = desktops, maximise → full screen
 
 - **Pages.**

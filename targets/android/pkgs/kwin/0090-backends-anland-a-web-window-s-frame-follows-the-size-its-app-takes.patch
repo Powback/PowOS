@@ -1,0 +1,206 @@
+From 40e87323138f9c1e588e6b4cff6d99822e5e6828 Mon Sep 17 00:00:00 2001
+From: PowOS <powos@local>
+Date: Wed, 30 Dec 2026 03:09:53 +0100
+Subject: [PATCH] backends/anland: a web window's frame follows the size its
+ app takes
+
+KWin tells "own-size <id> <w> <h> <refused>" before a window's "open", when its client resizes itself and when its size
+hints refuse the task's size; such a window is shown whole (scaled down, centred) until the frame has its size. Only for
+web windows whose app said "own-size <id> 1".
+---
+ src/backends/anland/anland_window_task.cpp | 93 ++++++++++++++++++++--
+ src/backends/anland/anland_window_task.h   |  7 ++
+ 2 files changed, 95 insertions(+), 5 deletions(-)
+
+diff --git a/src/backends/anland/anland_window_task.cpp b/src/backends/anland/anland_window_task.cpp
+index ebcf310..daac0f5 100644
+--- a/src/backends/anland/anland_window_task.cpp
++++ b/src/backends/anland/anland_window_task.cpp
+@@ -871,6 +871,9 @@ void AnlandWindowTask::goLive()
+     if (fixedRender()) {
+         m_tasks->refreshOutputSize(); // PowOS (0085)
+     }
++    if (refusesTaskSize()) {
++        tellOwnSize(true); // PowOS (0090): "size" came before the consumer was up
++    }
+ }
+ 
+ void AnlandWindowTask::watchWindow(Window *window)
+@@ -1131,7 +1134,7 @@ void AnlandWindowTask::releaseBuffers()
+ 
+ bool AnlandWindowTask::fitsWindow() const
+ {
+-    return m_window && (m_window->isFullScreen() || fixedRender()) && !contentGeometry().isEmpty() && !taskSize().isEmpty();
++    return m_window && (m_window->isFullScreen() || fixedRender() || refusesTaskSize()) && !contentGeometry().isEmpty() && !taskSize().isEmpty();
+ }
+ 
+ qreal AnlandWindowTask::scale() const
+@@ -1141,7 +1144,9 @@ qreal AnlandWindowTask::scale() const
+         // size, not the buffers': a floating task shows only its part of them (the crop, "size").
+         const QSizeF client = contentGeometry().size();
+         const QSize task = taskSize();
+-        return std::min(task.width() / client.width(), task.height() / client.height());
++        const qreal fit = std::min(task.width() / client.width(), task.height() / client.height());
++        // PowOS (0090): a window that can't take the task's size is shown whole - smaller where it must, never blown up.
++        return !m_window->isFullScreen() && !fixedRender() ? std::min(fit, m_window->targetScale()) : fit;
+     }
+     return m_window ? m_window->targetScale() : 1.0;
+ }
+@@ -1189,11 +1194,69 @@ void AnlandWindowTask::resizeTo(const QSize &taskSize)
+     m_taskSize = taskSize;
+     m_refits = 0;
+     fitWindow();
++    if (refusesTaskSize()) {
++        tellOwnSize(true);
++        markStale();
++        scheduleRender();
++    }
++}
++
++void AnlandWindowTask::setFollowsOwnSize(bool on)
++{
++    if (on == m_followsOwnSize) {
++        return;
++    }
++    m_followsOwnSize = on;
++    if (refusesTaskSize()) {
++        tellOwnSize(true);
++    }
++    markStale();
++    scheduleRender();
++}
++
++static bool sameSize(const QSizeF &a, const QSizeF &b);
++
++bool AnlandWindowTask::refusesTaskSize() const
++{
++    // PowOS (0090): the task's size is outside what the client allows (its min / max size hints; a fixed-size window has
++    // both the same). Only for a web window whose app follows: another task keeps what it had.
++    if (!m_followsOwnSize || m_isPopup || !m_window || m_window->isDeleted() || m_window->isFullScreen() || fixedRender()
++        || taskSize().isEmpty()) {
++        return false;
++    }
++    const QSizeF wanted = QSizeF(taskSize()) / m_window->targetScale();
++    return !sameSize(allowedSize(wanted), wanted);
++}
++
++QSizeF AnlandWindowTask::allowedSize(const QSizeF &wanted) const
++{
++    const QSizeF least = m_window->minSize();
++    const QSizeF most = m_window->maxSize();
++    return QSizeF(most.width() > 0 ? std::min(wanted.width(), most.width()) : wanted.width(),
++                  most.height() > 0 ? std::min(wanted.height(), most.height()) : wanted.height())
++        .expandedTo(least);
++}
++
++void AnlandWindowTask::tellOwnSize(bool refused)
++{
++    // "own-size <id> <w> <h> <refused>": px of the task (as "size" takes them). refused 1: the client allows no other
++    // size near the task's - the app keeps this shape when it must show it smaller.
++    if (m_isPopup || !m_window || m_window->isDeleted()) {
++        return;
++    }
++    const qreal s = m_window->targetScale();
++    const QSizeF own = (refused ? allowedSize(QSizeF(taskSize()) / s) : contentGeometry().size()) * s;
++    if (own.isEmpty()) {
++        return;
++    }
++    m_tasks->send({QStringLiteral("own-size"), QString::number(m_id), QString::number(qRound(own.width())),
++                   QString::number(qRound(own.height())), QString::number(refused ? 1 : 0)});
+ }
+ 
+ QSizeF AnlandWindowTask::wantedClientSize() const
+ {
+-    return QSizeF(taskSize()) / scale();
++    // PowOS (0090): what it is asked for, never the smaller scale a window that refuses it is shown at.
++    return QSizeF(taskSize()) / (refusesTaskSize() ? m_window->targetScale() : scale());
+ }
+ 
+ RectF AnlandWindowTask::contentGeometry() const
+@@ -1487,6 +1550,19 @@ void AnlandWindowTask::refit()
+     if (sameSize(has, wanted)) {
+         return;
+     }
++    if (refusesTaskSize()) {
++        return; // PowOS (0090): told when the task asked; shown whole (fitsWindow)
++    }
++    // PowOS (0090): its app resized the window itself (no resize asked of it lately): the web window's frame follows.
++    // One that can't (tiled, maximized) sends no new size: sized back 400 ms on, as before.
++    if (m_followsOwnSize && !sameSize(has, m_ownSizeTold) && std::chrono::steady_clock::now() - m_resizeAsked > std::chrono::seconds(1)) {
++        m_ownSizeTold = has;
++        qCInfo(KWIN_ANLAND) << "window task" << m_id << "the window took" << has << "itself, the task is" << wanted << ": the app told";
++        tellOwnSize(false);
++        QTimer::singleShot(400, this, &AnlandWindowTask::refit);
++        return;
++    }
++    m_ownSizeTold = QSizeF();
+     if (++m_refits > 5) {
+         if (m_refits == 6) {
+             qCWarning(KWIN_ANLAND) << "window task" << m_id << "keeps" << has << "(the task's" << wanted << ", its min size"
+@@ -1572,7 +1648,8 @@ void AnlandWindowTask::fitWindow()
+     // The window takes the task's size (split screen, floating window, fold): its client area fills the task. The
+     // latest size wins - KWin configures the client, which commits when it has laid itself out (render() draws
+     // whatever it has meanwhile, at its real size from the top left: never stretched).
+-    const QSizeF client = wantedClientSize();
++    // PowOS (0090): a web window that can't be that size: the nearest its client allows (KWin itself never checks).
++    const QSizeF client = refusesTaskSize() ? allowedSize(wantedClientSize()) : wantedClientSize();
+     const QSizeF frame = contentToFrameSize(client);
+     const QPointF at = insideOutput(frame);
+     const bool resize = !sameSize(contentGeometry().size(), client);
+@@ -2207,7 +2284,7 @@ void AnlandWindowTasks::announce()
+     // task's size as before).
+     // keyboard-live (kwin 0054): a keyboard asked for before a task went live moves to its consumer, so the app may
+     // hold an ask no touch came before (TapKeyboard) - an older KWin never re-sends it and a tap would raise nothing.
+-    send({QStringLiteral("caps"), QStringLiteral("size export-new fullscreen session desktop decor move maximize minimize nodecor quit window-ime fullscreen-request parent moveresize ownframe keyboard-live screen web popup-area web-dialogs")});
++    send({QStringLiteral("caps"), QStringLiteral("size export-new fullscreen session desktop decor move maximize minimize nodecor quit window-ime fullscreen-request parent moveresize ownframe keyboard-live screen own-size web popup-area web-dialogs")});
+     // Which KWin this is and the tasks it shows now (window ids restart at 1 with each KWin): the app finishes every
+     // window task of an earlier KWin, or one this KWin no longer has, instead of showing a new window in it (after a
+     // session restart, Kate's launcher tap raised the old session's dead Kate task).
+@@ -2351,6 +2428,9 @@ void AnlandWindowTasks::handleLine(const QString &line)
+     } else if (f[0] == QLatin1String("dismiss")) {
+         // PowOS (0064): a tap on home outside the window and its popups.
+         task->dismissPopups();
++    } else if (f[0] == QLatin1String("own-size") && f.size() >= 3) {
++        // PowOS (0090): "own-size <id> 1|0" - this web window's frame follows the size its app takes.
++        task->setFollowsOwnSize(f[2] == QLatin1String("1"));
+     } else if (f[0] == QLatin1String("web-dialogs") && f.size() >= 3) {
+         // PowOS (0078): "web-dialogs <id> 1|0" - this web window's transient-for dialogs are windows of their own.
+         task->setWebDialogs(f[2] == QLatin1String("1"));
+@@ -2967,6 +3047,9 @@ bool AnlandWindowTasks::show(Window *window, bool fullScreen)
+         send({QStringLiteral("parent"), QString::number(id), QString::number(cover->id())});
+         m_overFull.insert(id, cover->id());
+     }
++    // PowOS (0090): the size its app opened it at, before "open": a web window's frame opens at it (Steam's sign-in window
++    // is 1575x990; the app framed every window 1135x1364, the sign-in cut off on the right and empty below).
++    task->tellOwnSize(false);
+     writeIcon(window, id); // PowOS (0080): there before "open", so the app's first card has it
+     QStringList open{QStringLiteral("open"), QString::number(id), offeredAppId(window), window->caption()};
+     if (fullScreen) {
+diff --git a/src/backends/anland/anland_window_task.h b/src/backends/anland/anland_window_task.h
+index 16d46ef..31b82bf 100644
+--- a/src/backends/anland/anland_window_task.h
++++ b/src/backends/anland/anland_window_task.h
+@@ -168,6 +168,8 @@ public:
+      * no longer drawn into this task. 0 (and every task that never said it): drawn into the task, as before.
+      */
+     void setWebDialogs(bool on);
++    void setFollowsOwnSize(bool on); // PowOS (0090)
++    void tellOwnSize(bool refused); // PowOS (0090)
+     /** PowOS (0078): [window] is a dialog this task exports as its own window (setWebDialogs), not one it draws. */
+     bool ownsDialog(const Window *window) const;
+     bool isPopupSurface() const
+@@ -240,6 +242,11 @@ private:
+     bool fillsAsFullScreen();
+     void noteResized();
+     QSizeF wantedClientSize() const;
++    // PowOS (0090): the web window's frame follows the size its app takes ("own-size").
++    bool refusesTaskSize() const;
++    QSizeF allowedSize(const QSizeF &wanted) const;
++    bool m_followsOwnSize = false;
++    QSizeF m_ownSizeTold;
+     // The window as the user sees it: its visible frame for a window that draws its own (client-side shadow margins -
+     // X11 _GTK_FRAME_EXTENTS, xdg_surface.set_window_geometry - left out), KWin's client area for a decorated one.
+     RectF contentGeometry() const;
+-- 
+2.50.1 (Apple Git-155)
+
