@@ -154,10 +154,12 @@ class GatewayMetadataDoesNotWake(unittest.TestCase):
     def test_proxy_skips_accounting_for_metadata(self):
         proxy = self.src[self.src.index('async def proxy('):]
         self.assertIn('wakes = needs_voice_engine(request.method, path)', proxy)
-        # Every release in the proxy goes through the counted-only helper; no unconditional release remains.
-        body = proxy.split('async def release_voice_request_if_counted', 1)[1].split('\n', 3)[3]
-        self.assertNotIn('await release_voice_request()', body)
-        self.assertEqual(body.count('await release_voice_request_if_counted()'), 3)
+        # The proxy takes and releases the count only for a request that wakes voice, and releases in one place:
+        # finish(), run once however the request ends (test_gateway.py runs that against a fake vLLM).
+        self.assertIn('    if wakes:\n        try:\n            await acquire_voice_request()', proxy)
+        self.assertIn('        if wakes:\n            release_voice_request()', proxy)
+        self.assertEqual(proxy.count('acquire_voice_request()'), 1)
+        self.assertEqual(proxy.count('release_voice_request()'), 1)
 
 
 if __name__ == '__main__':

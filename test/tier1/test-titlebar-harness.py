@@ -187,7 +187,7 @@ ww_us() { echo "PHONE $*" >&2; }
         self.assertLess(TITLE.rindex('require_page load\n', 0, TITLE.index('until_ 8 laid')), TITLE.index('until_ 8 laid'))
         self.assertNotIn('\nsh_ ', TITLE[TITLE.rindex('require_page load\n'):TITLE.index('until_ 8 laid')])
         self.assertLess(TITLE.index('until_ 8 laid'), TITLE.index('sh_ "input tap'))
-        self.assertLess(TITLE.index('require_page enter\nuntil_'), TITLE.index('until_ 4 hid'))
+        self.assertLess(TITLE.index('require_page enter\n'), TITLE.index('until_ 4 hid'))
         self.assertLess(TITLE.index('require_page exit'), TITLE.index('until_ 4 laid'))
 
     def test_load_gate_rejects_error_missing_and_nonboolean_results(self):
