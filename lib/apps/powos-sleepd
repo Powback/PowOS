@@ -45,10 +45,22 @@ import struct
 import sys
 import threading
 import time
+import importlib.util
 from importlib.machinery import SourceFileLoader
 
+
+def _load(name, path):
+    """Import a file that has no .py suffix. SourceFileLoader(...).load_module() did this until Python 3.12 removed
+    it (deprecated since 3.4): on 3.12+ - which every current PowOS machine is, 3.15 here - it raised AttributeError
+    at import, so this program did not start at all. CI ran an older Python, so only real machines saw it."""
+    spec = importlib.util.spec_from_loader(name, SourceFileLoader(name, str(path)))
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
 HERE = os.path.dirname(os.path.realpath(__file__))
-common = SourceFileLoader("powos_sleep_common", os.path.join(HERE, "powos-sleep-common")).load_module()
+common = _load("powos_sleep_common", os.path.join(HERE, "powos-sleep-common"))
 
 V2 = "/sys/fs/cgroup"
 SLEEP_CG = f"{V2}/powos/sleep"

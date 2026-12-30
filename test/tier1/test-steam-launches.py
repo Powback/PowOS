@@ -4,6 +4,17 @@ splashscreen app placeholder window thing we made?"): every game launch Steam ru
 alike - announced to the phone shell the moment it starts, from Steam's console_log, as RUN/running/launches.json with
 its phases; a launch that ends before its window says so; an old log is not replayed."""
 from importlib.machinery import SourceFileLoader
+
+
+def _load(name, path):
+    """Import a file that has no .py suffix. SourceFileLoader(...).load_module() did this until Python 3.12 removed
+    it (deprecated since 3.4): on 3.12+ - which every current PowOS machine is, 3.15 here - it raised AttributeError
+    at import, so this program did not start at all. CI ran an older Python, so only real machines saw it."""
+    spec = importlib.util.spec_from_loader(name, SourceFileLoader(name, str(path)))
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
 import importlib.util
 from pathlib import Path
 import json
@@ -37,7 +48,7 @@ def load():
             self.exec_module(m)
             return m
         SourceFileLoader.load_module = load_module
-    return SourceFileLoader("powos_sleep_gui", str(ROOT / "lib/apps/powos-sleep-gui")).load_module()
+    return _load("powos_sleep_gui", str(ROOT / "lib/apps/powos-sleep-gui"))
 
 
 GUI = load()
