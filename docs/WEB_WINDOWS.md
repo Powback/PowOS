@@ -1426,7 +1426,7 @@ With the APK installed, unfolded, `powos_web_windows` = 1 and the user idle: ope
     id (`WebWindowSource.parentOf` -> `LinuxOffer.parentKwin/parent` -> "webwindows.adopt" / the snapshot's
     `pendingLinux[].parent`). The page opens it as that window's **child** (`WebWin.parent`): on the parent's page,
     centred over it (`transientPlace`, at most 80% of it), never a launch's placeholder; `raise` brings a window up
-    with its children just above it; `forget` closes its children. Gate scene `ww-transient`, JVM
+    with its children just above it; `forget` closes its children when the user closed it, and lets them go on alone when its app did (Steam's sign-in window). Gate scene `ww-transient`, JVM
     `WebWindowsTransientTest`.
   - **T2a (2026-12-09, landed, kwin 0078 / pkgrel 3.85, not on the phone yet):** a web window's real transient-for
     dialogs (Dolphin's Properties, a file picker, a confirm box) are windows of their own. The app says "web-dialogs

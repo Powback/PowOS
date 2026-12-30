@@ -245,8 +245,12 @@ async function restoreFails(W, log) {
   ];
 }
 
-/** Closing the root closes the dialog and its dialog. */
+/** The user closing the root (no modal up any more) closes the dialog and its dialog. */
 async function closeFails(W, log) {
+  W.webWins.value = W.webWins.value.map((w) => (w.parent != null ? { ...w, modal: undefined } : w));
+  await settle();
+  W.userCloses(ROOT);
+  await settle();
   window.__mockEvents.emit("webwindows.closed", ROOT);
   await settle();
   return [

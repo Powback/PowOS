@@ -3,7 +3,7 @@
  * ("parent", kwin 0044 - Dolphin's Properties, Steam's "Steam Dialog") arrives in "webwindows.adopt" with its parent's
  * web window id. The page opens it as that window's child: on its parent's page (not the page on screen), centred over
  * the parent, above it in z (list order = z), never taking a launch's placeholder of the same app; raising the parent
- * brings the dialog up with it (just above); closing the parent closes the dialog. Runs in the page, mock host.
+ * brings the dialog up with it (just above); the user closing the parent closes the dialog, the app closing it does not. Runs in the page, mock host.
  */
 const PARENT = 870;
 const CHILD = 871;
@@ -72,12 +72,37 @@ function zFails(W) {
   return fails;
 }
 
-/** The parent closed (KWin's close, the host's "webwindows.closed"): its dialog closes with it. */
-async function closeFails(W, closed) {
+const wait = async () => (await window.__gw.settled(), await new Promise((ok) => setTimeout(ok, 40)));
+
+/**
+ * The app closes the parent itself (KWin's close, the host's "webwindows.closed"): its other window stays, on its own.
+ * Steam's start is this - its main window comes as a child of its sign-in window, which then goes; closing the child
+ * with it quit Steam (12-30 06:38).
+ */
+async function appClosesFails(W, closed) {
+  const before = W.webWins.value;
   window.__mockEvents.emit("webwindows.closed", PARENT);
-  await window.__gw.settled();
-  await new Promise((ok) => setTimeout(ok, 20));
+  await wait();
+  const child = W.webWins.value.find((w) => w.id === CHILD);
+  const fails = [
+    closed.length > 0 && `the app closed the parent and the page closed its other window too (host closes: ${closed})`,
+    !child && "the app closed the parent and its other window went from the page",
+    child?.parent != null && `the window left on its own still has the closed parent ${child?.parent}`,
+  ];
+  closed.length = 0;
+  W.webWins.value = before;
+  await wait();
+  return fails;
+}
+
+/** The user closes the parent (what its close button calls on the phone): its dialog closes with it. */
+async function userClosesFails(W, closed) {
+  W.userCloses(PARENT);
+  await wait();
+  window.__mockEvents.emit("webwindows.closed", PARENT);
+  await wait();
   return [
+    !closed.includes(PARENT) && `the user's close did not reach the host (host closes: ${closed})`,
     !closed.includes(CHILD) && `closing the parent did not close its dialog (host closes: ${closed})`,
     W.webWins.value.some((w) => w.id === CHILD) && "the dialog outlived its parent on the page",
   ];
@@ -96,7 +121,7 @@ export async function wwTransientCheck() {
     await new Promise((ok) => setTimeout(ok, 50));
     const child = W.webWins.value.find((w) => w.id === CHILD);
     if (!child) return [`the dialog (KWin ${KWIN_CHILD}, parent ${PARENT}) made no web window: ${JSON.stringify(W.webWins.value)}`];
-    const fails = [...modelFails(S, W, child, p0), ...placeFails(W, child, parent, a), ...zFails(W), ...(await closeFails(W, closed))];
+    const fails = [...modelFails(S, W, child, p0), ...placeFails(W, child, parent, a), ...zFails(W), ...(await appClosesFails(W, closed)), ...(await userClosesFails(W, closed))];
     return fails.filter(Boolean);
   } finally {
     B.powos.webwindows = was;

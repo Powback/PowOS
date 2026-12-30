@@ -1248,11 +1248,24 @@ export function orphaned(id: number): boolean {
   const ids = hostIds.value;
   return id >= 0 && ids != null && !ids.has(id);
 }
+/** Windows the user closed on the page ([userCloses]), until the host says they are gone. */
+const userClosed = new Set<number>();
+/**
+ * §3.2 transients, window [id] gone: closed by the user, its dialogs close with it (T2b: a dialog's dialogs too; a second
+ * close is a no-op). Closed by its app, they are the app's to close: one it leaves open is a window of its own now.
+ * Steam opens its main window as a child of its sign-in window and then closes that one: closing the child too quit
+ * Steam in the middle of its start, marked "closed by the user" (12-30 06:38:03; since 12-09).
+ */
+function partFromChildren(id: number) {
+  if (userClosed.delete(id)) {
+    for (const c of childrenOf(id)) (userClosed.add(c.id), void powos.webwindows?.close(c.id).catch(() => false));
+    return;
+  }
+  if (!webWins.value.some((w) => w.parent === id)) return;
+  webWins.value = webWins.value.map((w) => (w.parent === id ? { ...w, parent: undefined, modal: undefined, dialog: undefined } : w));
+}
 function forget(id: number) {
-  // §3.2 transients: its dialogs close with it (KWin closes a transient-for dialog itself; a window KWin only ties to it
-  // by its process - Steam's dialogs - would stay as an orphan over nothing).
-  // T2b: a dialog's dialogs too (each closes its own children again on its "closed"; a second close is a no-op).
-  for (const c of childrenOf(id)) void powos.webwindows?.close(c.id).catch(() => false);
+  partFromChildren(id);
   // T2b modal parent: a modal dialog closed gives its parent the focus back (it is the user's again; its scrim goes
   // with the dialog's entry, [modalPairs]).
   const gone = webWins.value.find((w) => w.id === id);
@@ -3906,10 +3919,16 @@ function fullScreen(id: number) {
   else toggleMaximise(id);
 }
 
+/** The user closes window [id]: the host's to do; its dialogs go with it once it is gone ([partFromChildren]). */
+export function userCloses(id: number) {
+  userClosed.add(id);
+  void powos.webwindows?.close(id);
+}
+
 function close(id: number) {
   tileMenu.value = null;
   // A placeholder (id < 0, LW3) is the page's alone.
-  if (native.value && powos.webwindows?.close && id >= 0) void powos.webwindows.close(id);
+  if (native.value && powos.webwindows?.close && id >= 0) userCloses(id);
   else {
     leaveStack(id);
     untile(id, "gone");
