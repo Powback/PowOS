@@ -8,6 +8,10 @@ the nested bench (dev/nested.sh) has no node or websocket module.
     cdp-eval.py --shot out.png      the page as Chromium drew it, transparent where it is (no compositor: KWin's blur
                                     and the wallpaper aren't in it - dev/phone.sh page lays it over the wallpaper)
 
+    cdp-eval.py --console [secs]    reload the page and print what it logs and throws while it loads (default 8 s).
+                                    A page that renders nothing says why here: a module that failed to import, a
+                                    rejected host call. Reloads, so not for a page the user is looking at.
+
 Awaits a promise result; prints the value as JSON. PORT env: the DevTools port (9222). MODE env: the page whose
 ?mode= it is (any powos: page if unset). Read-only checks on a page someone may be looking at.
 """
@@ -63,6 +67,33 @@ def recv():
         n = struct.unpack(">Q", read_exact(8))[0]
     return json.loads(read_exact(n))
 
+
+if sys.argv[1] == "--console":
+    secs = float(sys.argv[2]) if len(sys.argv) > 2 else 8.0
+    send({"id": 1, "method": "Runtime.enable"})
+    send({"id": 2, "method": "Log.enable"})
+    send({"id": 3, "method": "Page.enable"})
+    send({"id": 4, "method": "Page.reload", "params": {"ignoreCache": True}})
+    sock.settimeout(secs)
+    def text(arg):
+        if "value" in arg:
+            return str(arg["value"])
+        return arg.get("description") or arg.get("unserializableValue") or json.dumps(arg.get("preview", arg))
+    while True:
+        try:
+            msg = recv()
+        except (TimeoutError, socket.timeout):
+            break
+        m, p = msg.get("method"), msg.get("params", {})
+        if m == "Runtime.consoleAPICalled":
+            print(p["type"].upper(), " ".join(text(a) for a in p.get("args", [])))
+        elif m == "Runtime.exceptionThrown":
+            d = p["exceptionDetails"]
+            print("THROWN", d.get("text", ""), text(d.get("exception", {})), d.get("url", ""), d.get("lineNumber", ""))
+        elif m == "Log.entryAdded":
+            e = p["entry"]
+            print(e["level"].upper(), e.get("source", ""), e.get("text", ""), e.get("url", ""))
+    sys.exit(0)
 
 if sys.argv[1] == "--shot":
     # Transparent where the page is (the wallpaper's place - a screenshot paints it white otherwise), for this

@@ -77,13 +77,19 @@ Android bridge is untouched. bridge.ts picks `desktop(native(host))` when `Powos
 
 ## Shared and host-specific
 
-- **Shared, unchanged**: theme.css, shell.css, glass (nativeglass.ts: the page reports its surfaces, and the
-  compositor blurs the wallpaper under them; SurfaceFlinger on the phone, KWin on the desktop), the grid (pointer
-  and touch, resize from the corner), PowOS apps' islands, the pill, the launcher and the chat (one conversation),
-  the pet.
-- **Desktop-only, small**: `ui/desktop.tsx` (home's parts without the dock, the side pages, the switcher and the
-  shade, because Plasma keeps its own), `ui/desktop.css` (the pill and the launcher as a centred column, no mic,
-  and a darker fill under the launcher's text: tint + 42%, measured to reach 4.5:1), and `hosts/desktop.ts`.
+- **Shared: all of home.** `mode=desktop` renders `ui/home.tsx`'s `Home` - the same component the phone renders,
+  whole: the grid and its pages, PowOS AI's page beside home, the pill, the launcher and the chat (one
+  conversation), the dock and its tray, the pet, the switcher, the app menu, the edit and widget sheets, the
+  screens. Anything that lands on home is on the desktop the same day, and a fix here is a fix there.
+  Until 2026-12-30 `ui/desktop.tsx` held a second, hand-written copy of Home's tree with most of those parts left
+  out, and it drifted: that is what made the desktop so much worse than the phone (the user: "it should use the
+  same fucking shit"). A desktop edition of a component the phone has is not wanted. What belongs where it differs:
+  CSS under `html[data-mode="desktop"]`, a capability check, or - only for what the phone has no equivalent of -
+  new code.
+- **Desktop-only, small**: `ui/desktop.tsx` (now just the wallpaper under home, home's pages as KWin's virtual
+  desktops, and the keyboard and KWin launcher gesture), `ui/desktop.css` (the pill and the launcher as a centred
+  column, no mic, and a darker fill under the launcher's text: tint + 42%, measured to reach 4.5:1), and
+  `hosts/desktop.ts`.
 - **Not on the desktop yet**: OWL widgets. They need the OWL engine's Kotlin Multiplatform JS port
   (`shell/DESIGN.md`). Until then the desktop's catalogue is the shell's own panels plus the PowOS apps' islands.
   Android's widgets will not come to the desktop.

@@ -666,7 +666,8 @@ function reportSlot() {
   const key = JSON.stringify(slot);
   if (key === reported) return;
   reported = key;
-  powos.recents.slot(slot);
+  // A host with no switcher of its own (powos-shell, where home's switcher is over the desktop): nothing to tell.
+  powos.recents.slot(slot).catch(() => {});
 }
 
 /**
@@ -1015,7 +1016,7 @@ export function Recents() {
         tasks.value = s.tasks;
         prefetch(s.tasks);
       }
-    });
+    }, () => {}); // no switcher state from this host (powos-shell): home's own is all there is
     // The slot moves when the screen does (rotation, folding) or the insets change.
     const observer = new ResizeObserver(() => reportSlot());
     observer.observe(el.current!);

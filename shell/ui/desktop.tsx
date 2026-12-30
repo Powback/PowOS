@@ -1,27 +1,23 @@
 /**
- * The desktop's home (index.html?mode=desktop, powos-shell's surface under every window: docs/DESKTOP-SHELL.md):
- * the phone's home, its parts as they are - the grid of widgets, apps and PowOS apps' islands (grid.tsx, a tile's
- * corner resizes it), PowOS AI's pill with the launcher and the chat over it (bar.tsx, drawer.tsx: one conversation),
- * the pet on the tiles, the dock under the pill. Not the phone's: the pages beside home, the switcher, the shade -
- * Plasma keeps its own panel, notifications and task switcher.
+ * The desktop's home (index.html?mode=desktop, powos-shell's surface under every window: docs/DESKTOP-SHELL.md).
  *
- * The pill opens on a click (or "/" / Ctrl+Space while home has the keyboard); Escape or a click on home closes.
+ * It renders ui/home.tsx's Home - THE SAME COMPONENT THE PHONE RENDERS, whole. Not a desktop edition of it: the grid,
+ * the pages, the pill and its launcher and chat, the dock, the switcher, the sheets, the screens are the phone's, and
+ * anything that lands on home lands here the same day. The user, 2026-12-30: "it should use the same fucking shit".
+ *
+ * What is the desktop's own, and all that may live in this file:
+ *  - the wallpaper under home (Plasma's desktop is below it, as it was, when powos-shell stops);
+ *  - home's pages as KWin's virtual desktops (followDesktops), which the phone has no equivalent of;
+ *  - the keyboard and KWin's launcher gesture ("/" , Ctrl+Space, org.powos.Shell /Launcher).
+ * Everything else that should look different on a big screen is CSS under :root[data-mode="desktop"] (ui/desktop.css),
+ * or a capability check in the shared component. A second copy of a phone component belongs in neither.
  */
 import { useEffect } from "preact/hooks";
 import { effect, signal } from "@preact/signals";
 import { powos } from "../bridge.ts";
 import type { GlassSource } from "../types.ts";
-import { AppMenu } from "./apps.tsx";
-import { Dock } from "./home.tsx";
-import { Bar } from "./bar.tsx";
-import { Drawer } from "./drawer.tsx";
-import { EditSheet } from "./editsheet.tsx";
-import { drawerOpen, followOpenness } from "./gesture.ts";
-import { Carried, Pages } from "./grid.tsx";
-import { Pet } from "./pet.tsx";
-import { AppScreen } from "./appscreen.tsx";
-import { Screens } from "./screens.tsx";
-import { back, chatting, closeDrawer, dockPosition, drawer, editing, launcherIsOverlay, openPanel, page, pages, pullKind } from "../state.ts";
+import { Home } from "./home.tsx";
+import { back, chatting, closeDrawer, drawer, launcherIsOverlay, openPanel, page, pages, pullKind } from "../state.ts";
 
 // Its own stylesheet, here so the phone's pages never load it (hot.ts swaps it in place like the others).
 const css = document.createElement("link");
@@ -121,30 +117,7 @@ export function Desktop() {
   return (
     <>
       <div class="desk-wall" style={wall.value ? { backgroundImage: `url("${wall.value}")` } : undefined} />
-      <div class={`home dock-${dockPosition.value} ${drawerOpen.value ? "open" : ""} ${editing.value ? "editing" : ""} ${chatting.value ? "chatting" : ""}`}>
-        {/* Open, only the launcher takes the pointer: a click beside it lands on the stage itself and closes it. */}
-        <div class="stage" onClick={(e) => drawerOpen.value && e.target === e.currentTarget && closeDrawer()}>
-          <div class="home-content" data-p ref={followOpenness}>
-            <Pages />
-          </div>
-          <div class="launcher" data-p ref={followOpenness}>
-            <div class="launcher-frame tile" />
-            <div class="launcher-inner">
-              <div class="drawer-clip">
-                <Drawer />
-              </div>
-            </div>
-          </div>
-        </div>
-        <Bar />
-        <Dock />
-        <AppMenu />
-        <EditSheet />
-      </div>
-      <Pet />
-      <AppScreen />
-      <Screens />
-      <Carried />
+      <Home />
     </>
   );
 }

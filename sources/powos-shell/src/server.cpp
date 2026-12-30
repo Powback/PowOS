@@ -35,9 +35,14 @@ ShellServer::ShellServer(Windows *windows, QObject *parent)
 
 static QByteArray mimeOf(const QString &path)
 {
-    // es-module-shims wants JavaScript for modules; .ts/.tsx are compiled in the page (index.html's fetch hook).
+    // .ts/.tsx are source: the page compiles them with Sucrase in its fetch hook, and the CONTENT TYPE is what tells
+    // it to (index.html: a file already compiled - the phone's ShellCompiled.kt - comes as javascript and is run as
+    // it is). Saying javascript here handed the page raw TSX and every module failed to parse, so the desktop could
+    // not run from a checkout at all (POWOS_SHELL_DIR, ~/.config/powos/shell).
     const QString suffix = QFileInfo(path).suffix().toLower();
-    if (suffix == QLatin1String("js") || suffix == QLatin1String("mjs") || suffix == QLatin1String("ts") || suffix == QLatin1String("tsx"))
+    if (suffix == QLatin1String("ts") || suffix == QLatin1String("tsx"))
+        return "application/typescript";
+    if (suffix == QLatin1String("js") || suffix == QLatin1String("mjs"))
         return "text/javascript";
     if (suffix == QLatin1String("css"))
         return "text/css";

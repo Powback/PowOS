@@ -1,13 +1,33 @@
-# The nested-KWin test bench for powos-shell (sources/powos-shell/dev/nested.sh): Fedora 44 with Plasma's build
-# deps and a kwin_wayland to run the panel against, headless (Xvfb + kwin_wayland --x11-display --windowed). For a
-# machine with no KVM (the Mac): not a VM - the panel's surface, exclusive zone and task list are real KWin, the
-# session around it isn't (no plasmashell, no logind seat).
-FROM fedora:44
+# Two images for powos-shell's native host, in one file.
+#
+#   build  - source.conf's BUILD_DEPS and nothing else: the compiler for this host from any worktree
+#            (dev/build.sh) and the tier-1 compile gate (test/tier1/test-powos-shell-build.sh). /usr is read-only
+#            on a bootc box and Qt6/KF6 headers are not in the image, so this container IS the only way to
+#            compile sources/powos-shell/ on a PowOS machine.
+#   bench  - build plus a headless kwin_wayland to RUN the host against (dev/nested.sh), for a machine with no KVM
+#            (the Mac): not a VM - the surface, exclusive zone and task list are real KWin, the session around it
+#            isn't (no plasmashell, no logind seat). This is the last stage, so a plain `podman build dev/` is it.
+#
+# Fedora ${FEDORA} is the release the image's Bazzite base is built on (os-release 45.*): the same Qt 6 / KF6 /
+# Plasma *soname* family, so a compile here means a compile in the image. It is NOT the image's exact Plasma -
+# libtaskmanager makes no ABI promise, which is why the shipped binary is built in the image (image-build.sh pins
+# every dep to the base's own version from Koji). A binary from this container may still run on the box; when it
+# refuses to, that mismatch is the reason, and dev/offscreen.sh falls back to the installed /usr/bin/powos-shell.
+ARG FEDORA=45
+FROM registry.fedoraproject.org/fedora:${FEDORA} AS build
+# Keep in step with ../source.conf's BUILD_DEPS - test/tier1/test-powos-shell-build.sh fails when a package is in
+# BUILD_DEPS and not here (extra-cmake-modules, kf6-kconfig-devel and kf6-kcoreaddons-devel are pulled in by the
+# -devel packages in the image build; named here so a `find_package` on them can't break only in the container).
 RUN dnf -y install --setopt=install_weak_deps=False \
       gcc-c++ cmake ninja-build extra-cmake-modules \
-      qt6-qtbase-devel qt6-qtwebengine-devel qt6-qtwebchannel-devel qt6-qtwayland-devel \
+      qt6-qtbase-devel qt6-qtwebengine-devel qt6-qtwebchannel-devel \
       layer-shell-qt-devel plasma-workspace-devel kf6-kitemmodels-devel \
       kf6-kservice-devel kf6-kio-devel kf6-kwindowsystem-devel kf6-kconfig-devel kf6-kcoreaddons-devel \
+    && dnf clean all
+
+FROM build AS bench
+RUN dnf -y install --setopt=install_weak_deps=False \
+      qt6-qtwayland-devel \
       kwin-wayland xorg-x11-server-Xvfb xwd ImageMagick dbus-daemon dbus-tools \
       mesa-dri-drivers mesa-libEGL breeze-icon-theme \
       kwrite konsole qt6-qtwayland procps-ng libcap xdotool \
