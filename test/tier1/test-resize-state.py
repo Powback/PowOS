@@ -23,10 +23,19 @@ _wspec.loader.exec_module(ww)  # its decisions only: main() runs under __main__
 # host's `sh` made the result depend on the host: bash-as-sh on the Mac passed, dash in the tier1 container / CI failed
 # on `read -t` (11-13). So the simulation runs in mksh itself, everywhere.
 MKSH = shutil.which('mksh')
+# No mksh: SKIP, do not fail. CI and the tier-1 container install it (tools/jobs/tier1.Dockerfile), a PowOS machine
+# does not, and an `assert` turned that into 5 hard failures in every local run of the suite - the handbook asks
+# agents to run tier-1 locally, so those 5 reds were there every time and taught everyone to ignore a red run.
+SKIP_NO_MKSH = "mksh (Android's /system/bin/sh) is not installed: dnf/apt install mksh (CI and tools/jobs/tier1.Dockerfile have it)"
+# run-all.sh reads a "SKIP" line to tell a skip from a pass; unittest's own "OK (skipped=6)" is not one, and a
+# silent skip reads as a green suite that checked nothing.
+if not MKSH:
+    print("SKIP - " + SKIP_NO_MKSH)
 
 
 def device_sh(script, env=None, timeout=3):
-    assert MKSH, "mksh (Android's /system/bin/sh) is missing: apt-get install mksh (tools/jobs/tier1.Dockerfile, CI lint)"
+    if not MKSH:
+        raise unittest.SkipTest(SKIP_NO_MKSH)
     with tempfile.TemporaryDirectory() as d:
         # su on Android may have no TMPDIR; give the helper a real one here (its /data/local/tmp default is
         # device-only).
@@ -176,7 +185,8 @@ exit 0
                 (here / 'resize-first-match.sh').write_text(helper_edit((V / 'resize-first-match.sh').read_text()))
             cmd = ww.diag_device_cmd(str(here), token, 1, 2, 3, 4)
             env = dict(os.environ, PATH=f'{b}:' + os.environ['PATH'], D=d, TMPDIR=d, WWR_WATCH_S=watch_s)
-            assert MKSH, "mksh (Android's /system/bin/sh) is missing: apt-get install mksh"
+            if not MKSH:
+                raise unittest.SkipTest(SKIP_NO_MKSH)
             out = subprocess.run([MKSH, '-c', cmd], capture_output=True, text=True, env=env, timeout=12)
             return token, out
 
