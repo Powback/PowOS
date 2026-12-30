@@ -229,9 +229,13 @@ _sweep_run() { VU_SWEEP_S=0.3 bash "$_S/run" "$TMP/pfxA"; }
 WINEPREFIX="$TMP/pfxA/pfx/" "$_S/winedevice.exe" & _A=$!
 WINEPREFIX="$TMP/pfxB/pfx/" "$_S/winedevice.exe" & _B=$!
 WINEPREFIX="$TMP/pfxA/pfx/" "$_S/wineserver" & _W=$!
+# Bounded waits, not fixed sleeps: the sweep ticks every VU_SWEEP_S (0.3 s here), and on a loaded machine a flat
+# `sleep 2.5` ran out before it got a turn - "they are ended once the server is gone" then failed for lack of CPU,
+# not because the sweep was wrong. Waiting up to 30 s costs nothing when it is prompt, which it normally is.
+_until() { local end=$((SECONDS + 30)); until eval "$1"; do [ $SECONDS -ge $end ] && return 1; /bin/sleep 0.1; done; }
 /bin/sleep 0.5; _sweep_run; /bin/sleep 2
 check "a run's Wine helpers stay while its server runs" 'kill -0 $_A'
-kill $_W; wait $_W 2>/dev/null; /bin/sleep 2.5
+kill $_W; wait $_W 2>/dev/null; _until '! kill -0 $_A 2>/dev/null'
 check "they are ended once the server is gone" '! kill -0 $_A 2>/dev/null'
 check "another prefix's are left alone" 'kill -0 $_B'
 kill -9 $_B 2>/dev/null; wait $_A $_B 2>/dev/null
