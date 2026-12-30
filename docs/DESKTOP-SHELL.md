@@ -2031,3 +2031,68 @@ reason the local gate had to be made to work on a PowOS box (`35898353`).
   (no `mksh` on this box) and `test-open-task-kwin-off-bus.py` skips (the user's own `kwin_wayland` is running and
   it cannot tell its fake apart from it) - both pass in CI, which has neither problem.
 - `GATE_WIDGETS=0` throughout: the widget sweep (`dev/preview.sh`) did not run.
+
+## What plays: `media.*` over MPRIS2 (2026-12-30)
+
+The baseline's line was `media.state` → `unsupported`, so the desktop had no now-playing anywhere.
+`sources/powos-shell/src/media.{h,cpp}` is the service behind it: every `org.mpris.MediaPlayer2.*` on the session bus
+- a browser tab, a music player, a phone over Bluetooth through `mpris-proxy` - mapped onto `MediaState`
+(`shell/types.ts`) and answered to `media.state` / `media.control` / `media.seek` / `media.output`, with
+`"media.changed"` as things move. **No page change was needed and none was made**: `shell/bridge.ts` already calls
+those four methods on any native host, so the phone's own `ui/media.tsx` `MediaCard` is what lights up - the same
+component, nothing forked. Four lines of dispatch in `bridge.cpp`, one route in `server.cpp`, one line in
+`CMakeLists.txt`; everything else is in the two new files.
+
+The mapping, for whoever extends it: `xesam:title` / `xesam:artist` (an array, joined) / `xesam:album`,
+`mpris:length` and `Position` ÷ 1e6 for seconds, `CanSeek` / `CanGoNext` / `CanGoPrevious`, `Identity` as `app` and
+the bus name's suffix as `package` (what a control names). `actions` is always empty and `output` always null: MPRIS
+has no custom actions and says nothing about devices. Players are ordered playing-first, then whichever played last
+- Plasma's pick - and the first one's fields are copied on top of `sessions[]` so the older single-session shape
+still reads.
+
+**What I saw working** (the binary I compiled, driven through DevTools, against real players on the real bus):
+`media.state` returning two sessions with art, title, artist, position and duration; `media.control("pause")`
+reaching the player (its own log says `-> Pause`) and the state coming back with `playing: false`; `media.seek`
+arriving as `SetPosition` with the right track id; a player appearing and vanishing mid-session, with the card
+appearing and going without a reload; `/_media/<id>` serving the cover (`image/png`, 200) and an id nobody handed out
+404ing; and the phone's `MediaCard`, unchanged, drawing both sessions -
+`/home/powos/.local/src/powos-desktop-work/shots/media-mpris/01-shade-two-sessions.png`.
+
+**What I did not see, and nobody should claim yet**: anything on the desktop's own home. `ui/desktop.tsx` renders
+`Home`, and `MediaCards` lives in the shade (`ui/control.tsx`), which no desktop surface mounts - the shot above is
+the throwaway instance navigated to `?mode=shade`. Until the panel's status cluster or the control popover lands,
+this service is a contract with no face on the desktop. Remote (`http(s)`) cover art is fetched once into the cache
+and announced with a second `"media.changed"`; I saw the `file://` path, not that one.
+
+Traps, all of them paid for:
+
+- **The bus daemon is not at the player's object path.** `ListNames` and `GetNameOwner` go to
+  `/org/freedesktop/DBus`; a helper that hardcoded `/org/mpris/MediaPlayer2` for every call returned nothing, no
+  error, and the shell looked at a bus with players on it and reported `available: false`.
+- **`mpris:trackid` is an object path, not a string.** `QVariant::toString()` on it is empty, so `SetPosition` went
+  to `.../TrackList/NoTrack` - which a strict player ignores. Read it as `QDBusObjectPath`.
+- **A control with no package must use the list's own order.** `media.control("pause")` picked whichever player the
+  bus happened to name first until `find()` and `state()` shared one comparator; it paused the player the user was
+  not looking at.
+- **The 1 s `Position` poll must be earned.** MPRIS never sends Position, so a playing session is read once a second
+  - but only after a page has asked for the state once, and never while nothing plays, so a desktop with no media
+  surface open makes no bus calls at all.
+
+### Looking at a C++ change at all on this box (`dev/in-container.sh`)
+
+`dev/build.sh` compiles against Fedora's Qt (6.12), the image has 6.11.2, and the fresh binary will not start here:
+`dev/offscreen.sh` says so and falls back to the installed `/usr/bin/powos-shell`, which has none of your C++. So a
+host change could not be looked at, only compiled. `sources/powos-shell/dev/in-container.sh PORT [worktree]` runs
+**your** binary inside the build container with the session bus bind-mounted and DevTools on your port, which is
+enough for any host service that talks DBus or the filesystem (media, notifications, power, the store). It is not
+enough for anything that needs a surface: offscreen QPA, no layer shell, no GPU.
+
+The trap inside it: **`--userns=keep-id` is not optional.** The session bus checks the uid a client claims against
+the socket's peer credentials; a container root claiming 0 while the kernel reports 1000 fails the EXTERNAL
+handshake, every DBus call quietly answers nothing, and the whole bus looks empty - which reads exactly like a bug
+in your own service. That cost a build.
+
+`sources/powos-shell/dev/mpris-fake.py` is the player side: a real MPRIS2 service with no audio (this box has no
+`playerctl`, and installing one would need a unit). Several at once with different `--name` give you the
+multi-session ordering, and it prints every call it receives, so a transport button pressed in the page shows up
+there as `-> Pause`.

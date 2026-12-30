@@ -2,6 +2,7 @@
 #include "bridge.h"
 #include "audio.h"
 #include "desktops.h"
+#include "media.h"
 #include "net.h"
 #include "notifications.h"
 #include "power.h"
@@ -53,6 +54,7 @@ Bridge::Bridge(const Services &services, QObject *parent)
     connect(services.theme, &Theme::changed, this, [this](const QJsonValue &t) { emitEvent(QStringLiteral("theme.changed"), t); });
     connect(services.ai, &Ai::changed, this, [this](const QJsonObject &c) { emitEvent(QStringLiteral("ai.changed"), c); });
     connect(services.desktops, &Desktops::currentChanged, this, [this](int index) { emitEvent(QStringLiteral("desktops.current"), index); });
+    connect(Media::instance(), &Media::changed, this, [this](const QJsonObject &s) { emitEvent(QStringLiteral("media.changed"), s); });
     connect(services.desktops, &Desktops::changed, this, [this](const QJsonArray &list) { emitEvent(QStringLiteral("desktops.changed"), list); });
     connect(Notifications::instance(), &Notifications::changed, this, [this](const QJsonObject &l) { emitEvent(QStringLiteral("notifications.changed"), l); });
     connect(services.quick, &Quick::changed, this, [this](const QJsonObject &s) { emitEvent(QStringLiteral("qs.changed"), s); });
@@ -236,6 +238,22 @@ QJsonValue Bridge::dispatch(const QString &method, const QJsonArray &a)
     // (ui/notifications.tsx) for a permission screen no PC has.
     if (method == QLatin1String("notifications.access"))
         return QJsonValue::Null;
+    // media.*: whatever plays over MPRIS2 (media.h), in the shape the phone's cards already read.
+    if (method == QLatin1String("media.state"))
+        return Media::instance()->state();
+    if (method == QLatin1String("media.control")) {
+        Media::instance()->control(a.at(0).toString(), a.at(1).toString());
+        return QJsonValue::Null;
+    }
+    if (method == QLatin1String("media.seek")) {
+        Media::instance()->seek(a.at(0).toString(), a.at(1).toDouble());
+        return QJsonValue::Null;
+    }
+    if (method == QLatin1String("media.output")) {
+        if (!Media::instance()->output())
+            throw Unsupported("unsupported: " + method.toStdString());
+        return QJsonValue::Null;
+    }
     if (method == QLatin1String("panel.height")) {
         Q_EMIT surfaceHeight(a.at(0).toInt());
         return QJsonValue::Null;

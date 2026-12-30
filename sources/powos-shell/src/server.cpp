@@ -1,4 +1,5 @@
 #include "server.h"
+#include "media.h"
 #include "services.h"
 
 #include <QBuffer>
@@ -55,6 +56,18 @@ static QByteArray mimeOf(const QString &path)
     return QMimeDatabase().mimeTypeForFile(path, QMimeDatabase::MatchExtension).name().toLatin1();
 }
 
+/** /_media/<id>: a media session's art, the picture the player named (media.cpp holds the ids it handed out). */
+static void mediaArt(QWebEngineUrlRequestJob *job, const QString &id)
+{
+    const QString path = mediaArtFile(id);
+    QFile file(path);
+    if (path.isEmpty() || !file.open(QIODevice::ReadOnly))
+        return job->fail(QWebEngineUrlRequestJob::UrlNotFound);
+    auto *buffer = new QBuffer(job);
+    buffer->setData(file.readAll());
+    job->reply(mimeOf(path), buffer);
+}
+
 void ShellServer::requestStarted(QWebEngineUrlRequestJob *job)
 {
     const QUrl url = job->requestUrl();
@@ -75,6 +88,8 @@ void ShellServer::requestStarted(QWebEngineUrlRequestJob *job)
         return symbols(job);
     if (rel == QLatin1String("_wallpaper"))
         return wallpaper(job);
+    if (rel.startsWith(QLatin1String("_media/")))
+        return mediaArt(job, rel.mid(7));
     for (const QString &root : shellRoots()) {
         QFile file(root + QLatin1Char('/') + rel);
         if (!file.open(QIODevice::ReadOnly))

@@ -28,6 +28,7 @@ add_executable(powos-shell
   src/notifications.cpp
   src/services.cpp
   src/desktops.cpp
+  src/media.cpp
   src/net.cpp
   src/power.cpp
   src/quick.cpp
