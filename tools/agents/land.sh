@@ -1,5 +1,17 @@
 #!/usr/bin/env bash
 # tools/agents/land.sh "msg" -- <paths> [--task <id> --step "..."] [--ship "note" | --no-ship] [--queue <check args>]
+# tools/agents/land.sh -F <file|-> -- <paths> [same options]      the message from a file, or stdin with -
+#
+# The message is used VERBATIM - this script adds nothing to it. A one-line "msg" therefore makes a one-line commit
+# with no body and no trailers, which is where "land.sh dropped my Co-Authored-By" comes from (two agents, 12-30):
+# nothing dropped it, nothing ever added it. Write the body and the trailers into the message yourself. -F is there
+# because a body does not survive a shell argument comfortably - backticks in `git commit -m` run as commands, and a
+# heredoc into `-F -` is the way out:
+#     tools/agents/land.sh -F - -- path/one path/two <<EOF
+#     subject line
+#
+#     body...
+#     EOF
 #
 # ONE call that replaces the landing recipe (docs/AGENT-HANDBOOK.md used to spell out commit -> rebase ->
 # push -> task set -> ship request -> queue as five+ separate calls, 122 git-sync calls + 73 commit/push in
@@ -66,6 +78,19 @@ case "${1:-}" in -h|--help) usage; exit 0 ;; esac
 committed=0
 if [ "$1" = --committed ]; then
   committed=1; msg=; shift
+elif [ "$1" = -F ]; then
+  # The message from a file, or stdin with -: the only way to land a real multi-line message without fighting the
+  # shell over backticks and quotes.
+  shift
+  [ $# -ge 1 ] || { echo "land.sh: -F needs a file, or - for stdin" >&2; exit 2; }
+  if [ "$1" = - ]; then msg=$(cat); else
+    [ -r "$1" ] || { echo "land.sh: cannot read the message file '$1'" >&2; exit 2; }
+    msg=$(cat -- "$1")
+  fi
+  shift
+  [ -n "${msg//[[:space:]]/}" ] || { echo "land.sh: the message is empty" >&2; exit 2; }
+  [ "${1:-}" = -- ] || { echo "land.sh: expected -- after -F's file, then the paths" >&2; exit 2; }
+  shift
 else
   msg=$1; shift
   [ "${1:-}" = -- ] || { echo "land.sh: expected -- after the message, then the paths" >&2; exit 2; }
@@ -275,7 +300,7 @@ if [ $committed = 0 ]; then
   GIT_INDEX_FILE="$pidx" git commit -q -m "$msg" || { rm -f "$pidx"; echo "land.sh: git commit failed" >&2; exit 3; }
   rm -f "$pidx"
   sha=$(git rev-parse --short HEAD)
-  echo "land: committed $sha \"$msg\" (${#paths[@]} path(s))"
+  echo "land: committed $sha \"${msg%%$'\n'*}\" (${#paths[@]} path(s))"
 fi
 # 2.1. Report-only (11-01 f391): a vendored module this branch changed is published on the phone before its shell goes
 # live (the ship service's MODULE FIRST rule) - said here so the agent knows its shell waits for that publish.

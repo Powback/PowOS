@@ -308,6 +308,32 @@ pushed_line=$(echo "$out" | grep "^land: pushed")
 last_line=$(echo "$out" | tail -1)
 echo "$last_line" | grep -q "^land: pushed" && ok "final SHA is the last output line" || bad "final SHA is the last output line" "last_line=$last_line"
 
+# == 10b. -F <file|->: the message VERBATIM, body and trailers intact. Agents landed one-line commits and then
+# reported that land.sh "dropped" their Co-Authored-By; nothing dropped it - `land.sh "msg"` is a subject and
+# nothing more, and a body does not survive a shell argument (backticks in -m run as commands). ===============
+W10b="$TMP/w10b"; new_worktree "$W10b"
+echo change10b > "$W10b/tracked.txt"
+msgfile="$TMP/msg10b.txt"
+printf 'subject line here\n\nA body paragraph that must survive, with `backticks` in it.\n\nCo-Authored-By: Someone <nobody@example.com>\n' > "$msgfile"
+out=$(cd "$W10b" && "$LAND" -F "$msgfile" -- tracked.txt 2>&1); rc=$?
+[ $rc -eq 0 ] && ok "-F FILE lands" || bad "-F FILE lands" "rc=$rc: $out"
+body=$(cd "$W10b" && git log -1 --format=%B)
+grep -q "^subject line here$" <<<"$body" && ok "-F keeps the subject" || bad "-F keeps the subject" "$body"
+grep -q 'with `backticks` in it' <<<"$body" && ok "-F keeps a body with backticks, unexecuted" || bad "-F keeps a body with backticks, unexecuted" "$body"
+grep -q "^Co-Authored-By: Someone <nobody@example.com>$" <<<"$body" && ok "-F keeps the trailer" || bad "-F keeps the trailer" "$body"
+grep -q "land: committed .* \"subject line here\"" <<<"$out" && ok "the log line shows the subject alone" || bad "the log line shows the subject alone" "$out"
+
+W10c="$TMP/w10c"; new_worktree "$W10c"
+echo change10c > "$W10c/tracked.txt"
+out=$(cd "$W10c" && printf 'from stdin\n\nbody\n' | "$LAND" -F - -- tracked.txt 2>&1); rc=$?
+[ $rc -eq 0 ] && ok "-F - reads stdin" || bad "-F - reads stdin" "rc=$rc: $out"
+grep -q "^from stdin$" <<<"$(cd "$W10c" && git log -1 --format=%B)" && ok "-F - keeps the message" || bad "-F - keeps the message" "$(cd "$W10c" && git log -1 --format=%B)"
+
+out=$(cd "$W10c" && "$LAND" -F /nonexistent-message-file -- tracked.txt 2>&1); rc=$?
+[ $rc -eq 2 ] && grep -q "cannot read the message file" <<<"$out" && ok "-F refuses an unreadable file" || bad "-F refuses an unreadable file" "rc=$rc: $out"
+out=$(cd "$W10c" && printf '' | "$LAND" -F - -- tracked.txt 2>&1); rc=$?
+[ $rc -eq 2 ] && grep -q "message is empty" <<<"$out" && ok "-F refuses an empty message" || bad "-F refuses an empty message" "rc=$rc: $out"
+
 # == 11. auto-ship for shell/ changes: a shell/ path triggers automatic ship request ===
 W11="$TMP/w11"; new_worktree "$W11"
 mkdir -p "$W11/shell/ui"
