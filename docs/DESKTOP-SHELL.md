@@ -690,3 +690,95 @@ Seen there, with this build: `desktops.list` → `[{index:0,name:"Desktop 1",cur
 → false; `minimize` then `activate` on a window parked on page 3 brought KWin to `Page 4` with it; one coalesced
 `desktops.changed` per change, and `desktops.current` when the desktop was switched from outside. Not seen, only
 reasoned about: the two-screen case (`screen` was matched against one virtual output), and Android stand-in windows.
+
+## PowOS's own status strip on the desktop: the page side (2026-12-30)
+
+The user's direction is "the web version only, including the top status bar, title bars and window controls".
+`shell/ui/chrome.tsx` has drawn that bar for Android since the beginning; on the PC it had never been mounted, so
+Plasma's panel was the only clock on the machine. This round makes **the same component** right for a desktop
+surface and proves it offscreen. The surface itself - a `status` role, a top layer, the exclusive zone that keeps
+maximised windows below it - is still the host's to build; nothing here needs it to be written first.
+
+**No desktop copy of anything.** The strip the desktop draws is `StatusBar` from `ui/chrome.tsx`, with the phone's
+`ui/statusicons.tsx` drawing the icon cluster and the phone's `FpsMeter`, `RecordingRing` and `LiveIsland` still in
+it. Everything added is either layout (`.status-chrome.desk` in `ui/chrome.css`) or wiring (host calls the phone's
+host makes for it). The one piece of new UI is the focused window's caption and its controls - a PC has windows and a
+phone does not, which is the only kind of desktop-only concept this area is allowed.
+
+### What the page now does on `powos.host === "powos"`
+
+- **The strip reads the desktop itself.** `bridge.cpp` serves no `chrome.*` at all, so there is no ChromeState to
+  push: `useDeskChrome` fills the same ChromeState fields from `system.battery` + `battery.changed` and
+  `notifications.list` + `notifications.changed`, and `ui/statusicons.tsx` keeps reading `system.status` as it does
+  on the phone. **A desktop status bar therefore needs no `chrome.*` API - only a surface.** That is the cheapest
+  path to the strip being real, and it is why the `chrome.*` dispatch item is not a blocker for it.
+- **Every source is feature-detected and every failure is silent.** On the installed host (which predates
+  `system.status`, `system.battery` and `notifications.list`) the strip still draws: the clock, the date, and the
+  phone's own "Controls" fallback where the icons would be. No rejection reaches the host's error log.
+- **The date sits beside the clock.** A phone has the date on its lock screen and in its shade; a monitor has
+  neither, so the desktop strip carries `Wed, Dec 30` after the time (page-side, no host call).
+- **The focused window is in the middle of the strip**: `windows.list` + `windows.changed`, the window's icon and
+  title (a click raises it), then minimise and close over the same `windows.*` calls `ui/panel.tsx`'s taskbar makes.
+- **Full screen / maximise is deliberately absent.** No host serves `windows.maximize` and `DesktopWindow` carries
+  no `maximized` flag, so the button is not drawn - the baseline's complaint about dead clicks is the reason.
+  `ControlButtons` takes the names it should draw, so the day the host answers it, it is a one-word change.
+- **The count of what is waiting** appears beside the clock where the host counts notifications but sends no per-app
+  icons (Plasma owns the list; `system.status.notifications` is `[]` on this host). Host-agnostic, not desktop-only.
+
+### Layout: what a desktop surface changes, and what it does not
+
+`.status-chrome.desk` (`ui/chrome.css`) is the whole of it: a **32 px** strip, **13 px** type, 12 px side margins
+instead of the phone's 8 (a monitor has no cutout to clear but a pointer wants the edge), hover and `:focus-visible`
+states - which the phone's bar deliberately strips, because a finger has neither - and the caption's ellipsis.
+
+Two things differ because of what the surface *is*, not because it is a desktop:
+
+- **It paints its own ground.** Android blurs behind the bar; a LayerShellQt surface has nothing blurred behind it
+  yet, so the strip carries the frost small chrome already uses over arbitrary app content (`.chrome-surface`'s
+  `--frost-fill`, ~82% of the theme's glass tone) plus `--lift-edge`. Over a white document it stays legible. When
+  the host sets a blur region on the surface, drop the fill and this is the phone's bar exactly.
+- **Its height is capped** (`max-height`), so the page is right whether the surface is 32 px or - as when it is
+  checked offscreen in a full-screen window - 1440.
+
+`shell/chrome.tsx` (the small entry) no longer dies on a host without `chrome.*`: `chrome.state` is allowed to
+reject, the mode's own empty state is drawn instead, and `chrome.regions` / `chrome.ready` are only called on a host
+that answered. **Before this the page's first `await` rejected and the surface was blank** - which is what any host
+would have got the first time it pointed a surface at `index.html?mode=statusbar`.
+
+### What I SAW, and what I did not
+
+Seen, in an offscreen `powos-shell` (`dev/offscreen.sh 9422`, role `home`, the view navigated to
+`index.html?mode=statusbar`), at **2560x1440 and at this box's real 5120x1440**, shots in
+`~/.local/src/powos-desktop-work/shots/status-chrome/`:
+
+- the page boots at `?mode=statusbar` on the desktop host and draws a **32 px** strip across the whole width;
+- the clock, the date, the notification count, the focused window's icon + title + minimise/close, and the full
+  stock icon cluster (Wi-Fi bars, Bluetooth with a headset's battery, DND, alarm, cast, location, battery in its
+  saver amber with the charging bolt) - all drawn by the shared components;
+- with the host answering none of `system.status` / `system.battery` / `notifications.list`, the strip still draws
+  (clock + date + the "Controls" fallback) and logs no uncaught rejection.
+
+**Not seen, and why.** The *data* in those shots was replayed into the live page as host events
+(`~/.local/src/powos-desktop-work/tools/status-chrome-fake-host.js`: the exact shapes `status.cpp`, `power.cpp`,
+`windows`/`notifications.cpp` emit). The only runnable binary on this box is the installed
+`/usr/bin/powos-shell`, which predates those services, and a `dev/build.sh` binary does not start here (built
+against the container's newer Qt). So the *components* and the *wiring* are proven; the C++ answering them is
+proven in the sections above, not here. Also not seen: the strip over a real window (no layer surface exists yet),
+a click on the clock or the control cluster doing anything (see below), and the browser gate's chrome scenes - the
+gate's container host (`pow58`) was not answering.
+
+### What the host must create for this to be a real surface
+
+1. A **`status` role**: one top-layer LayerShellQt surface per screen, anchored top/left/right, 32 px tall at the
+   screen's scale, loading `index.html?mode=statusbar`, with an exclusive zone of its own height so maximised
+   windows stop below it, and `keyboard-interactivity: none`.
+2. A **blur region** on that surface (`KWindowEffects::enableBlurBehind` / the layer-shell blur protocol). Then the
+   strip's own fill can go and it is the phone's bar exactly.
+3. A **route for the strip's taps**. `data-action="notifications"` and `data-action="controls"` are on the clock
+   and the icon cluster; on the desktop they reach `chrome.action`, which no host answers. The shade and the
+   control center live in the *home* surface, so the host has to carry the action across: either serve `chrome.*`
+   and emit an event into the home view, or re-use the `org.powos.Shell /Launcher` pattern with a `/Shade` object.
+   Until then those two taps only warn in the log - they are not wired to anything that could mislead.
+4. `windows.maximize(id)` + `maximized` on `DesktopWindow`, which lights up the strip's third control.
+5. Nothing else. No `chrome.state`, no `chrome.regions`: a layer surface's input region is its own window, and the
+   page's state is its own.

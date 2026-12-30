@@ -133,3 +133,46 @@ html:root .chrome-surface { --frost-fill: color-mix(in srgb, var(--frost-base) m
 .live-eq i:nth-child(2) { animation-delay: -.3s; } .live-eq i:nth-child(3) { animation-delay: -.6s; }
 @keyframes live-eq { from { scale: 1 .3; } to { scale: 1 1; } }
 @media (prefers-reduced-motion: reduce) { .live-eq i, .live-spin .live-ring-done, .live-island.opening { animation: none; } }
+
+/*
+ * ------------------------------------------------------------------------------------------------------------------
+ * The desktop's status strip (ui/chrome.tsx, .status-chrome.desk - index.html?mode=statusbar in a powos-shell top layer
+ * surface). The SAME bar the phone draws, at a desktop's size: a 32px strip, 13px type, hover and focus states for a
+ * mouse, and the focused window's caption and controls between the clock and the icons. Nothing here reaches the
+ * phone's bar - every rule is under .desk, which ui/chrome.tsx sets on the desktop host only.
+ *
+ * Two differences from the phone's, both from what the surface IS. The phone's bar is drawn over one app, which Android
+ * blurs behind it; this one lies over every window and nothing blurs behind a layer surface yet, so it carries THE
+ * backdrop's tint itself (theme.css --backdrop-tint) and a lit top edge - readable over a white document and over the
+ * wallpaper alike. And its height is the surface's: capped here so the page is also right in a full-screen window
+ * (which is how it is checked offscreen - without the cap the strip is as tall as the screen).
+ */
+.status-chrome.desk {
+  max-height: 32px;
+  gap: 16px;
+  background: var(--frost-fill);
+  box-shadow: var(--lift-edge);
+  font: 13px var(--font-body);
+}
+.status-chrome.desk button { min-height: 26px; padding: 2px 8px; border-radius: 8px; font: inherit; }
+/* A mouse needs what a finger does not: the thing under the pointer says so, and the keyboard's focus is visible. */
+.status-chrome.desk button:hover { background: var(--soft-fill); }
+.status-chrome.desk button:focus-visible { background: var(--soft-fill); box-shadow: 0 0 0 2px var(--color-accent); }
+.status-chrome.desk .status-clock { gap: 8px; }
+.status-chrome.desk .status-date { color: var(--color-muted); }
+/* The count of what is waiting, where the host sends no per-app icons: a plain numeral, not a badge of its own colour. */
+.status-count { font: 600 11px/1 var(--font-body); font-variant-numeric: tabular-nums; }
+.status-chrome.desk .status-indicators { gap: 10px; }
+.status-chrome.desk .status-battery svg { width: 26px; }
+
+/*
+ * The focused window (chrome.tsx FocusedWindow): the middle of the strip, so it reads as the screen's title rather than
+ * as another indicator. The caption shrinks before the clock or the icons do and ellipsises; its controls keep their
+ * size. Empty when nothing is focused, and then the middle is just wallpaper.
+ */
+.status-chrome.desk .status-window { flex: 1 1 auto; display: flex; align-items: center; justify-content: center; gap: 2px; min-width: 0; }
+.status-chrome.desk .status-caption { flex: 0 1 auto; gap: 8px; min-width: 0; max-width: 46vw; }
+.status-chrome.desk .status-caption span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.status-chrome.desk .status-caption img { flex: none; width: 16px; height: 16px; object-fit: contain; }
+.status-chrome.desk .status-window button { flex: none; padding: 2px 6px; }
+.status-chrome.desk .status-window svg { width: 14px; height: 14px; }

@@ -1,11 +1,21 @@
 /** The same title bar, resize grip and status bar in every host. Native code supplies data, never glyphs or labels. */
 import { useEffect, useRef, useState } from "preact/hooks";
-import type { ChromeState, LiveActivity } from "../types.ts";
+import { powos } from "../bridge.ts";
+import type { Battery, ChromeState, DesktopWindow, LiveActivity, NotificationList } from "../types.ts";
 import { tick } from "./haptics.ts";
 import { FpsMeter } from "./fpsmeter.tsx";
 import { NotificationIcons, SystemIcons, statusWords, useSystemStatus } from "./statusicons.tsx";
 
 export type ChromeAction = (action: string) => void;
+
+/**
+ * The desktop host (powos-shell). It pushes no ChromeState for the strip - its bridge has no chrome.* at all - so on it
+ * the SAME bar reads the desktop itself: the battery (system.battery), how many notifications wait
+ * (notifications.list) and the window in front (windows.list), the very calls home's own surfaces make. Everything is
+ * feature-detected and every reader falls back to what ChromeState carried, so a host missing one of them still draws
+ * a strip (docs/DESKTOP-SHELL.md, "PowOS's own status bar on the desktop").
+ */
+const onDesktop = powos.host === "powos";
 
 export function Mark({ kind }: { kind: string }) {
   const paths: Record<string, string> = {
@@ -27,14 +37,22 @@ export function WindowBar({ state, action }: { state: ChromeState; action: Chrom
       {state.icon && <img src={state.icon} alt="" draggable={false} />}
       <span>{state.title ?? "Application"}</span>
     </div>
-    {["minimise", "maximise", "close"].map((name) => {
-      // The maximise button opens the app full screen (its old shape, a new meaning); maximised in place, it restores.
-      const label = name === "maximise" ? (state.maximised ? "restore" : "full screen") : name;
-      return <button key={name} data-action={name} class={state.pressed === name ? "pressed" : ""}
-        aria-label={label[0].toUpperCase() + label.slice(1)} title={label}
-        onClick={() => action(name)}><Mark kind={label === "full screen" ? "maximise" : label} /></button>;
-    })}
+    <ControlButtons names={["minimise", "maximise", "close"]} maximised={state.maximised} pressed={state.pressed} act={action} />
   </div>;
+}
+
+/**
+ * The window controls, as the title bar and the desktop's strip both draw them: [names] in that order, each sending its
+ * own action name. A control the host cannot perform is left out of [names] rather than drawn dead.
+ */
+function ControlButtons({ names, maximised, pressed, act }: { names: string[]; maximised?: boolean; pressed?: string | null; act: ChromeAction }) {
+  return <>{names.map((name) => {
+    // The maximise button opens the app full screen (its old shape, a new meaning); maximised in place, it restores.
+    const label = name === "maximise" ? (maximised ? "restore" : "full screen") : name;
+    return <button key={name} data-action={name} class={pressed === name ? "pressed" : ""}
+      aria-label={label[0].toUpperCase() + label.slice(1)} title={label}
+      onClick={() => act(name)}><Mark kind={label === "full screen" ? "maximise" : label} /></button>;
+  })}</>;
 }
 
 export function WindowGrip() {
@@ -73,32 +91,104 @@ function statusLabel(state: ChromeState, battery: number | null, words: string[]
  */
 function sides(state: ChromeState) {
   const merged = state.mergeLeft != null || state.mergeRight != null;
+  // A monitor has no cutout and no rounded corner to clear, but a pointer needs the edge: a desktop strip breathes.
+  const edge = onDesktop ? 12 : 8;
   return {
     merged,
-    left: Math.max(8, state.left ?? 0, state.mergeLeft ?? 0),
-    right: Math.max(8, state.right ?? 0, (state.mergeRight ?? 0) + 8),
+    left: Math.max(edge, state.left ?? 0, state.mergeLeft ?? 0),
+    right: Math.max(edge, state.right ?? 0, (state.mergeRight ?? 0) + 8),
   };
 }
 
-export function StatusBar({ state, action }: { state: ChromeState; action: ChromeAction }) {
-  const now = useClock();
-  const time = state.clock ?? now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+export function StatusBar({ state: given, action }: { state: ChromeState; action: ChromeAction }) {
+  const state = useDeskChrome(given);
   const battery = state.battery == null ? null : Math.round(Math.max(0, Math.min(100, state.battery)));
   // A camera hole in the middle (folded cover screen, StatusChrome.kt holeLeft): the meter ends left of it, not under it.
   const hole = state.holeLeft;
   const { merged, left, right } = sides(state);
   // The live pill round the camera (compact): the clock and the icons end where it starts.
   const island = islandReach(state);
-  return <div class={`status-chrome${hole != null ? " has-hole" : ""}${merged ? " merged" : ""}`} style={{ paddingLeft: `${left}px`, paddingRight: `${right}px`, ...(hole != null ? { "--hole-left": `${hole}px` } : {}) }}>
-    {/* data-action: the host makes only these touchable on the strip (chrome.regions -> ShadeHost edgeRegion). */}
-    <button class="status-clock" data-action="notifications" aria-label={`Notifications${state.notifications ? `, ${state.notifications} new` : ""}, ${time}`} onClick={() => action("notifications")}
-      style={hole != null ? { maxWidth: `${Math.max(0, hole - left - 6 - island.left)}px` } : undefined}>
-      <time dateTime={now.toISOString()}>{time}</time>
-      <Notifs />
-    </button>
+  // chrome-surface on the desktop: THE frost small chrome over arbitrary app content uses (chrome.css), so the strip
+  // stays legible over a white document as well as over the wallpaper. A phone's bar has the host's blur instead.
+  return <div class={`status-chrome${onDesktop ? " desk chrome-surface" : ""}${hole != null ? " has-hole" : ""}${merged ? " merged" : ""}`} style={{ paddingLeft: `${left}px`, paddingRight: `${right}px`, ...(hole != null ? { "--hole-left": `${hole}px` } : {}) }}>
+    <Clock state={state} action={action} room={hole != null ? Math.max(0, hole - left - 6 - island.left) : null} />
     <FpsMeter />
+    <FocusedWindow />
     <Controls state={state} battery={battery} action={action} right={right} islandRight={island.right} />
     <RecordingLight state={state} action={action} />
+  </div>;
+}
+
+/**
+ * The clock: the time (the host's own string where it sends one, else this locale's), and on a desktop the date beside
+ * it - a phone shows the date on its lock screen and its shade, a monitor has neither. Then what is waiting: the
+ * notification icons, or their count where the host counts them but sends no icons. [room]: a centred camera hole's
+ * left edge, which the button must end at (CSS px), else null.
+ */
+function Clock({ state, action, room }: { state: ChromeState; action: ChromeAction; room: number | null }) {
+  const now = useClock();
+  const time = state.clock ?? now.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  const date = onDesktop ? now.toLocaleDateString([], { weekday: "short", day: "numeric", month: "short" }) : "";
+  // data-action: the host makes only these touchable on the strip (chrome.regions -> ShadeHost edgeRegion).
+  return <button class="status-clock" data-action="notifications" onClick={() => action("notifications")}
+    aria-label={`Notifications${state.notifications ? `, ${state.notifications} new` : ""}, ${time}${date ? `, ${date}` : ""}`}
+    style={room != null ? { maxWidth: `${room}px` } : undefined}>
+    <time dateTime={now.toISOString()}>{time}</time>
+    {date && <span class="status-date">{date}</span>}
+    <Notifs count={state.notifications ?? null} />
+  </button>;
+}
+
+/**
+ * The strip's own sources on the desktop, as the ChromeState fields the shared bar already reads: the machine's battery
+ * (system.battery, then every "battery.changed" - level null on a tower, which draws no battery at all) and how many
+ * notifications are waiting (notifications.list, then "notifications.changed"). On every other host this returns the
+ * state the host pushed, untouched.
+ */
+function useDeskChrome(state: ChromeState): ChromeState {
+  const [own, setOwn] = useState<Partial<ChromeState>>({});
+  useEffect(() => {
+    if (!onDesktop) return;
+    const add = (part: Partial<ChromeState>) => setOwn((had) => ({ ...had, ...part }));
+    const battery = (b: Battery) => add({ battery: b.level, charging: b.charging });
+    const notifs = (l: NotificationList) => add({ notifications: l?.items?.length ?? null });
+    const offs = [powos.on("battery.changed", battery), powos.on("notifications.changed", notifs)];
+    powos.system.battery().then(battery, () => {});
+    powos.notifications.list().then(notifs, () => {});
+    return () => offs.forEach((off) => off());
+  }, []);
+  return onDesktop ? { ...state, ...own } : state;
+}
+
+/** The window in front on a desktop host ("windows.list", then every "windows.changed"); null on any other host. */
+function useFocusedWindow() {
+  const [win, setWin] = useState<DesktopWindow | null>(null);
+  useEffect(() => {
+    if (!onDesktop) return;
+    const front = (list: DesktopWindow[]) => setWin(list.find((w) => w.active && !w.minimized) ?? null);
+    const off = powos.on("windows.changed", front);
+    powos.windows.list().then(front, () => {});
+    return off;
+  }, []);
+  return win;
+}
+
+/**
+ * The focused window in PowOS's own strip - the one piece of desktop chrome the phone has no equivalent of. Its icon
+ * and title (a click raises it), then its controls: minimise and close, over the same "windows.*" calls ui/panel.tsx's
+ * taskbar makes. Full screen is deliberately NOT drawn: no host serves "windows.maximize" yet and DesktopWindow carries
+ * no maximised flag, and a dead button is worse than none. Nothing focused: nothing drawn.
+ */
+function FocusedWindow() {
+  const win = useFocusedWindow();
+  if (!win) return null;
+  const act = (name: string) => void (name === "close" ? powos.windows.close(win.id) : powos.windows.minimize(win.id));
+  return <div class="status-window">
+    <button class="status-caption" data-action="window" title={win.title || win.appName} onClick={() => void powos.windows.activate(win.id)}>
+      {win.icon && <img src={win.icon} alt="" draggable={false} />}
+      <span>{win.title || win.appName}</span>
+    </button>
+    <ControlButtons names={["minimise", "close"]} act={act} />
   </div>;
 }
 
@@ -251,9 +341,14 @@ function RecordingDot({ kind, apps }: { kind: NonNullable<ChromeState["recording
   return <span class="status-rec-dot" data-kind={kind} role="img" aria-label={recordingLabel(kind, apps)} />;
 }
 
-/** The notification icons after the clock: their own reader, so a status change doesn't redraw the clock. */
-function Notifs() {
-  return <NotificationIcons status={useSystemStatus()} />;
+/**
+ * The notification icons after the clock: their own reader, so a status change doesn't redraw the clock. A host that
+ * counts them but sends no per-app icons (the desktop: Plasma owns the list, system.status sends none) shows [count].
+ */
+function Notifs({ count }: { count: number | null }) {
+  const status = useSystemStatus();
+  if (status?.notifications.length) return <NotificationIcons status={status} />;
+  return count ? <b class="status-count">{count}</b> : null;
 }
 
 /**
