@@ -22,10 +22,12 @@ add_executable(powos-shell
   src/home.cpp
   src/panel.cpp
   src/server.cpp
+  src/audio.cpp
   src/bridge.cpp
   src/services.cpp
   src/desktops.cpp
   src/net.cpp
+  src/quick.cpp
   src/launcher.h
 )
 target_link_libraries(powos-shell PRIVATE

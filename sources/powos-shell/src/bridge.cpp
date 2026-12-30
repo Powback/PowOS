@@ -1,6 +1,8 @@
 #include "bridge.h"
+#include "audio.h"
 #include "desktops.h"
 #include "net.h"
+#include "quick.h"
 #include "server.h"
 #include "services.h"
 
@@ -40,6 +42,8 @@ Bridge::Bridge(const Services &services, QObject *parent)
     connect(services.theme, &Theme::changed, this, [this](const QJsonValue &t) { emitEvent(QStringLiteral("theme.changed"), t); });
     connect(services.ai, &Ai::changed, this, [this](const QJsonObject &c) { emitEvent(QStringLiteral("ai.changed"), c); });
     connect(services.desktops, &Desktops::currentChanged, this, [this](int index) { emitEvent(QStringLiteral("desktops.current"), index); });
+    connect(services.quick, &Quick::changed, this, [this](const QJsonObject &s) { emitEvent(QStringLiteral("qs.changed"), s); });
+    connect(services.audio, &Audio::changed, this, [this] { emitEvent(QStringLiteral("audio.changed"), QJsonValue::Null); });
 }
 
 void Bridge::native(const QString &message)
@@ -158,6 +162,27 @@ QJsonValue Bridge::dispatch(const QString &method, const QJsonArray &a)
         return m_services.desktops->setCurrent(a.at(0).toInt());
     if (method == QLatin1String("desktops.ensure"))
         return m_services.desktops->ensure(a.at(0).toInt());
+    if (method == QLatin1String("qs.state"))
+        return m_services.quick->state();
+    if (method == QLatin1String("qs.caps"))
+        return m_services.quick->caps();
+    if (method == QLatin1String("qs.toggle"))
+        return m_services.quick->toggle(a.at(0).toString());
+    if (method == QLatin1String("qs.set"))
+        return m_services.quick->set(a.at(0).toString(), a.at(1).toDouble());
+    if (method == QLatin1String("qs.open"))
+        return m_services.quick->open(a.at(0).toString());
+    if (method == QLatin1String("qs.listening")) {
+        m_services.quick->listening(a.at(0).toBool());
+        return QJsonValue::Null;
+    }
+    if (method == QLatin1String("audio.outputs"))
+        return m_services.audio->outputs();
+    if (method == QLatin1String("audio.setOutput")) {
+        if (!m_services.audio->setOutput(a.at(0).toString()))
+            throw std::runtime_error("no such output: " + a.at(0).toString().toStdString());
+        return QJsonValue::Null;
+    }
     if (method == QLatin1String("panel.height")) {
         Q_EMIT surfaceHeight(a.at(0).toInt());
         return QJsonValue::Null;

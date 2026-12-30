@@ -268,3 +268,79 @@ change in `shell.css`, which this wave did not own.
   and reloading the PAGE changes nothing - restart the instance, or the file is ignored.
 - **`readyMs` was 16 s on a loaded box.** Measure after `window.__powosBoot.ready` is true, not after a fixed sleep,
   or the first `querySelectorAll` returns an empty home and you "find" a bug that is your own impatience.
+
+## Quick settings that switch real things: `qs.*` and `audio.*` (2026-12-30)
+
+Before this, `powos.qs.state()` rejected with `unsupported: qs.state` and the control center's grid held the two
+tiles the PAGE owns (focus, fps) over two dead sliders at zero
+(`shots/qs-desk/01-before-qs-unsupported.png`). Now the SAME `ui/control.tsx` - the phone's own component, not a
+desk copy - draws wi-fi with its SSID, bluetooth, do-not-disturb, airplane, power saver and night colour, with
+brightness and volume that move the box (`shots/qs-desk/02-after-real-tiles.png`). Nothing in `ui/` was touched:
+the whole change is `sources/powos-shell/src/quick.{h,cpp}` and `src/audio.{h,cpp}`, six lines of dispatch in
+`bridge.cpp`, and the contract in `shell/types.ts`.
+
+### Every backend is DBus, and that was a choice
+
+`quick.cpp` talks to NetworkManager, BlueZ and power-profiles-daemon on the system bus and to KWin's night light,
+PowerDevil's `org.kde.ScreenBrightness` and the notification server on the session bus - with plain QtDBus, which
+was already linked for `org.powos.Shell`. The map's plan was NetworkManagerQt + BluezQt + PulseAudioQt; those are
+three more `-devel` packages in `source.conf`, three more sonames pinned to the image's KF6 beside libtaskmanager,
+and a rebuild of `dev/Containerfile`'s image for everyone - to ask about nine properties between them. **No new
+build dependency was added, and `source.conf` is unchanged.** If per-app streams land (the audio-panel item),
+PulseAudioQt is worth reconsidering: it already has the model that work needs.
+
+Audio is the exception with no DBus at all: `audio.cpp` runs `pactl -f json` (15 ms on this box, so the reads are
+synchronous) and keeps one `pactl subscribe` alive only while `qs.listening(true)` - nothing polls.
+
+### Hide, don't fake, in two layers
+
+- A control this box cannot do is **not in `tiles`**. There is no torch, no mobile data, no auto-rotate; the Wi-Fi
+  and airplane tiles only exist when NetworkManager actually knows a Wi-Fi device (`GetAllDevices`, `DeviceType`
+  == 2). `WirelessHardwareEnabled` alone is true on an ethernet-only box and would have drawn a dead switch.
+- `qs.caps()` (new, `QuickCaps` in types.ts) answers for the things that are not tiles: the sliders and the icon
+  beside each. On this box: `{brightness: true, autoBrightness: false, volume: true, mute: true, ringer: false,
+  outputs: true, torch: false, destinations: true}`. `autoBrightness` is false because a PC has no ambient-light
+  sensor, and `ringer` is false because silent/vibrate/ring means nothing here - `qs.set("mute", 0|1)` is the
+  desktop's answer, and it is in the contract now.
+
+### What I SAW, against the real host
+
+Driven on the offscreen instance (port 9414) running the binary `dev/build.sh` produced - see the trap below for how:
+
+- `qs.state()` → the six tiles above with real values; `wifi.detail` "not connected" matching `nmcli` (wlp8s0 is
+  disconnected), `battery.detail` "performance" matching `net.hadess.PowerProfiles ActiveProfile`.
+- `qs.toggle("dnd")` → `org.freedesktop.Notifications Inhibited` went `false → true → false` on the bus. This is
+  the freedesktop inhibition, held by the shell's own connection: no config of the user's is written and it lifts
+  by itself if the shell goes. Someone else's inhibition reads as on and is not ours to lift.
+- `qs.toggle("wifi")` → `nmcli radio wifi` went `enabled → disabled → enabled`.
+- **Live, with no reload**: `nmcli radio wifi off` typed in a terminal reached the page as `qs.changed` inside
+  1.5 s, and `on` again after it. Every bus signal lands on one 50 ms-coalesced emit, as `Windows::changed` does.
+- `qs.set("brightness", 0.95)` → `org.kde.ScreenBrightness/display2 Brightness` 10000 → 9500 → 10000.
+- `qs.set("volume", 0.9)` → `wpctl get-volume @DEFAULT_AUDIO_SINK@` 1.00 → 0.90 → 1.00.
+- `audio.outputs()` → six sinks with the G935 headset marked active, matching `pactl get-default-sink`.
+
+REASONED, not seen: `night` writes kwinrc `[NightColor] Active` and calls `org.kde.KWin.reconfigure()` - night
+light has no writable property and no setter on the bus, only inhibit/uninhibit, which merely suspend a schedule
+that is already on. The offscreen host runs with a scratch `XDG_CONFIG_HOME`, so the write landed in ITS kwinrc
+(confirmed: `[NightColor] Active=true` in the scratch dir, the user's kwinrc untouched) and KWin, reading the real
+one, did not move. The `battery` tile's write (`ActiveProfile`) was not flipped either - throttling a box at load 55
+that five other agents are building on is not a proof worth having.
+
+### Traps met while doing it
+
+- **`QVariant::toStringList()` silently answers an empty list for a DBus `ao`.** NetworkManager's `GetAllDevices`
+  and `ActiveConnections` are arrays of object paths; a property carries one as a `QDBusArgument` and a method reply
+  as `QList<QDBusObjectPath>`, and neither converts. No error, no warning - this box, which has a Wi-Fi card, simply
+  had no Wi-Fi tile. `quick.cpp`'s `paths()` handles both shapes.
+- **A `dev/build.sh` binary cannot run on this box, and `offscreen.sh` falls back to the installed one** - which
+  has none of your C++, so every `qs.*` still rejects and you conclude your code is broken. The container is Qt
+  6.12.1, the box 6.11.2 (`version 'Qt_6.12' not found`). What works is running the binary INSIDE that container
+  with the host's two DBus sockets and `--net=host` for DevTools:
+  `shots/qs-desk/run-container-host.sh PORT WORKTREE`. The backends are then the real NetworkManager, BlueZ, KWin
+  and PipeWire. Two things are not real in there: `pactl` is not in the build image (add it to a throwaway layer, or
+  `caps().volume` reads false), and `systemsettings` is not either (so `caps().destinations` reads false).
+- **There is nowhere on the desktop to SEE a control center yet** - that is the control-surface item, and
+  `desktop.tsx` mounts no `ControlCenter`, so `document.querySelectorAll("[class*=cc-]")` is 0. Both shots above are
+  `index.html?mode=shade` in the same host, opened by emitting the host's own events into the page:
+  `window.__powosHost.emit("shade.drag", {q: 1})` then `("shade.settle", {open: true})`. The tiles in them are the
+  real ones; the surface they sit on is not the desktop's final one.

@@ -329,6 +329,36 @@ export interface QuickTile {
   app?: string;
 }
 
+/**
+ * What this machine can do at all, so the control center can leave a control OUT instead of drawing a dead one
+ * ("hide, don't fake", ui/control.tsx). QuickState.tiles already hides its own - this is for the two sliders and the
+ * icon beside each: a desktop PC has no ambient-light sensor and no ringer, a box with no DDC-capable monitor takes
+ * no brightness at all. Absent on a host that does not answer qs.caps (the phone): everything its tiles show works.
+ */
+export interface QuickCaps {
+  /** A display whose brightness this host can set: else no brightness slider. */
+  brightness: boolean;
+  /** An ambient-light sensor behind the slider's "A" (a phone: true; a desktop PC: false). */
+  autoBrightness: boolean;
+  volume: boolean;
+  /** qs.set("mute", 0 | 1) works: the volume slider's icon is a mute switch. */
+  mute: boolean;
+  /** The silent / vibrate / ring cycle (the phone's); false where the icon mutes instead. */
+  ringer: boolean;
+  /** More than one audio output to pick between (audio.outputs). */
+  outputs: boolean;
+  torch: boolean;
+  /** A long press on a tile can open its own settings page (qs.open). */
+  destinations: boolean;
+}
+
+/** One audio output (a sink): its id, what it calls itself, and whether sound goes there now. */
+export interface AudioOutput {
+  id: string;
+  label: string;
+  active: boolean;
+}
+
 /** The screen the assistant was opened over. */
 export interface AssistScreen {
   text: string;
@@ -1439,15 +1469,29 @@ export interface Bridge {
   qs: {
     /** Resolvable native settings pages; absent on older hosts. */
     destinations?(): Promise<NativeSetting[]>;
+    /** What this box can switch at all (QuickCaps); absent on a host that answers every control it shows. */
+    caps?(): Promise<QuickCaps>;
     state(): Promise<QuickState>;
     /** A tile tapped: a switch flipped, an action run (screenshot, lock), a page opened. */
     toggle(name: string): Promise<QuickState>;
     /** Android's own page for a tile (its long press), or wifi / bluetooth / internet / settings. */
     open(name: string): Promise<void>;
-    /** A slider: "brightness" / "volume" 0..1, "auto-brightness" 0/1, "ringer" 0..1 (silent, vibrate, ring). */
-    set(name: "brightness" | "volume" | "auto-brightness" | "ringer", value: number): Promise<QuickState>;
+    /**
+     * A slider: "brightness" / "volume" 0..1, "auto-brightness" 0/1, "ringer" 0..1 (silent, vibrate, ring), "mute"
+     * 0/1 (the desktop's answer to the ringer, where caps().mute says so).
+     */
+    set(name: "brightness" | "volume" | "auto-brightness" | "ringer" | "mute", value: number): Promise<QuickState>;
     /** The control center shown (true) or shut: other apps' tiles keep their state current while it shows. */
     listening(on: boolean): Promise<void>;
+  };
+  /**
+   * audio.*: where sound goes, for the volume slider's output picker ("audio.changed" brings it again). The
+   * desktop's - a phone picks its output in the media card instead (media.output), and answers nothing here.
+   */
+  audio?: {
+    outputs(): Promise<AudioOutput[]>;
+    /** Sound to that output from now on. Rejects when it has gone away since the list. */
+    setOutput(id: string): Promise<void>;
   };
   /**
    * The shade (index.html?mode=shade, in PowOS's system window above the status bar - the native shade host): the
@@ -1865,7 +1909,7 @@ export interface Bridge {
     glass(): Promise<GlassSource>;
   };
   /**
-   * Events: "apps.changed", "home.changed", "widget.tree", "system.back" (Android's Back), "system.home" (Home pressed while home shows), "keyboard.inset" (px, every frame of its slide), "system.insets", "system.display" (widthDp, heightDp, displayId, rotation, folded), "ai.changed" (a Chat), "ai.mail" (AgentMail[]), "assist.context" (AssistScreen), "shade.drag" ({ q }), "shade.panel" ({ panel: "notifications" | "control" }), "media.changed" (MediaState), "qs.changed" (QuickState), "qs.collapse" (a tile opened something: the panel goes), "lock.shown" (the face shown again), "battery.changed" (Battery, to the lock face), "shade.settle" ({ open }), "shade.peek" (PhoneNotification | null), "qt.drag" ({ side, y, q }) / "qt.settle" ({ open }) (Quick Tools), "home.panel" ({ kind }: home with its pull-up panel up), "home.panel.begin" / ".drag" ({ p }) / ".end" ({ open }) (the host's corner swipe over home: its launcher in place, gesture.ts), "recents.begin" / "recents.drag" / "recents.end" / "recents.show" / "recents.hide" / "recents.tasks" (Bridge.recents), "switcher.toggle", "ai.sessions" (AgentSession[]), "verify.state" (VerifyState), "widget.screen" (a WidgetScreen), "speech.state" / "speech.done" / "speech.permission", "theme.changed" (ThemeColors), "system.glass" (GlassSource), "notifications.changed" (NotificationList),
+   * Events: "apps.changed", "home.changed", "widget.tree", "system.back" (Android's Back), "system.home" (Home pressed while home shows), "keyboard.inset" (px, every frame of its slide), "system.insets", "system.display" (widthDp, heightDp, displayId, rotation, folded), "ai.changed" (a Chat), "ai.mail" (AgentMail[]), "assist.context" (AssistScreen), "shade.drag" ({ q }), "shade.panel" ({ panel: "notifications" | "control" }), "media.changed" (MediaState), "audio.changed" (the outputs moved: audio.outputs again), "qs.changed" (QuickState), "qs.collapse" (a tile opened something: the panel goes), "lock.shown" (the face shown again), "battery.changed" (Battery, to the lock face), "shade.settle" ({ open }), "shade.peek" (PhoneNotification | null), "qt.drag" ({ side, y, q }) / "qt.settle" ({ open }) (Quick Tools), "home.panel" ({ kind }: home with its pull-up panel up), "home.panel.begin" / ".drag" ({ p }) / ".end" ({ open }) (the host's corner swipe over home: its launcher in place, gesture.ts), "recents.begin" / "recents.drag" / "recents.end" / "recents.show" / "recents.hide" / "recents.tasks" (Bridge.recents), "switcher.toggle", "ai.sessions" (AgentSession[]), "verify.state" (VerifyState), "widget.screen" (a WidgetScreen), "speech.state" / "speech.done" / "speech.permission", "theme.changed" (ThemeColors), "system.glass" (GlassSource), "notifications.changed" (NotificationList),
    * "appwidgets.frame" ({ id, url, scrolls }), "appwidgets.failed" ({ provider }), "files.changed" ({ path }, for hot reload), "windows.changed" (DesktopWindow[]), "agents.delta" (AgentsDelta), "agents.open" (the agents' notification tapped). Returns an unsubscribe function.
    */
   on(event: string, handler: (data: any) => void): () => void;

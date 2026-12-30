@@ -6,12 +6,14 @@
 //                                    the shell from ~/.config/powos/shell over /usr/share/powos/shell
 //   POWOS_SHELL_DIR=~/src/shell ...  a checkout as the base instead (dev)
 //   QTWEBENGINE_REMOTE_DEBUGGING=9222 powos-shell   DevTools / Playwright connectOverCDP
+#include "audio.h"
 #include "bridge.h"
 #include "home.h"
 #include "launcher.h"
 #include "panel.h"
 #include "server.h"
 #include "desktops.h"
+#include "quick.h"
 #include "services.h"
 
 #include <QApplication>
@@ -83,7 +85,9 @@ int main(int argc, char **argv)
         roles = {QStringLiteral("home")};
     auto *store = new Store(&app);
     auto *windows = new Windows(&app);
-    Services services{new Apps(&app), windows, store, new Theme(&app), new Ai(store, &app), new Desktops(windows, &app)};
+    auto *audio = new Audio(&app);
+    Services services{new Apps(&app), windows, store, new Theme(&app), new Ai(store, &app), new Desktops(windows, &app),
+                      new Quick(audio, &app), audio};
 
     // POWOS_SHELL_PROFILE: another instance's own storage (dev/phone.sh render runs one beside the session's).
     auto *profile = new QWebEngineProfile(qEnvironmentVariable("POWOS_SHELL_PROFILE", QStringLiteral("powos-shell")), &app);

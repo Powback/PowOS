@@ -13,7 +13,9 @@
 #include <QProcess>
 #include <QTimer>
 
+class Audio;
 class Desktops;
+class Quick;
 
 namespace TaskManager {
 class TasksModel;
@@ -138,6 +140,10 @@ struct Services {
     Ai *ai;
     /** desktops.*: KWin's virtual desktops, one per home page (desktops.h). */
     Desktops *desktops;
+    /** qs.*: the control center's tiles and sliders over NetworkManager, BlueZ, KWin, PowerDevil (quick.h). */
+    Quick *quick;
+    /** audio.*: the default output's level and mute, and the outputs to pick between (audio.h). */
+    Audio *audio;
 };
 
 /** powos://icon/<name>: a theme icon by name (QIcon::fromTheme), percent-encoded. */

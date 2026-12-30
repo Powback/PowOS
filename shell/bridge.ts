@@ -6,6 +6,7 @@
  */
 import type {
   AgentSession,
+  AudioOutput,
   ApiActionRef,
   Automation,
   SystemToolResult,
@@ -53,6 +54,7 @@ import type {
   RunState,
   AppLinks, AppNetwork,
   AppWindow,
+  QuickCaps,
   QuickState,
   TermPlace,
   TermState,
@@ -380,12 +382,15 @@ function native(host: NonNullable<Window["PowosHost"]>): Bridge {
     },
     qs: {
       destinations: () => call<NativeSetting[]>("qs.destinations").catch(() => []), // detect: older APKs have no native settings catalog
+      caps: () => call<QuickCaps>("qs.caps"), // rejects on a host without one (the phone): the caller falls back
       state: () => call<QuickState>("qs.state"),
       toggle: (name) => call<QuickState>("qs.toggle", name),
       open: (name) => call("qs.open", name),
       set: (name, value) => call<QuickState>("qs.set", name, value),
       listening: (on) => call("qs.listening", on),
     },
+    // The desktop's output picker; the phone rejects it (its output is the media card's, media.output).
+    audio: { outputs: () => call<AudioOutput[]>("audio.outputs"), setOutput: (id) => call("audio.setOutput", id) },
     panels: { open: (kind) => call("panels.open", kind), closed: () => call("panels.closed") },
     shade: {
       closed: () => call("shade.closed"),
@@ -1131,6 +1136,17 @@ function mock(): Bridge {
           { id: "settings:BLUETOOTH_SETTINGS", label: "Bluetooth", keywords: "pairing devices", package: "settings", app: "Settings" },
           { id: "settings:ACCESSIBILITY_SETTINGS", label: "Accessibility", keywords: "talkback screen reader", package: "settings", app: "Settings" },
         ],
+        // A phone's: an ambient sensor and a ringer, no output picker of its own (the media card has one).
+        caps: async (): Promise<QuickCaps> => ({
+          brightness: true,
+          autoBrightness: true,
+          volume: true,
+          mute: false,
+          ringer: true,
+          outputs: false,
+          torch: true,
+          destinations: true,
+        }),
         open: async (name: string) => console.log("[mock] open quick setting", name),
         listening: async (on: boolean) => console.log("[mock] tiles listening", on),
         set: async (name, value) => {
