@@ -44,6 +44,7 @@ import type {
   Home,
   HomeItem,
   NotificationList,
+  PowerProfiles,
   PrivacyList,
   PhoneNotification,
   RecentTask,
@@ -548,6 +549,10 @@ function native(host: NonNullable<Window["PowosHost"]>): Bridge {
     },
     pet: {
       overlay: (on) => call<boolean>("pet.overlay", on ?? null),
+    },
+    power: {
+      profile: () => call<PowerProfiles>("power.profile"),
+      setProfile: (name) => call<PowerProfiles>("power.setProfile", name),
     },
     system: {
       insets: () => call("system.insets"),

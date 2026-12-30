@@ -73,6 +73,9 @@ Android bridge is untouched. bridge.ts picks `desktop(native(host))` when `Powos
 | islands (SpacetimeDB) | the page's own WebSocket to `ws://127.0.0.1:3410`; apps' UIs on `powos://shell/_app/<id>/` | page + C++ |
 | windows.* | TasksModel (the panel's) | C++ |
 | `_font/symbols` | the terminals' Nerd Font symbols, through fontconfig | C++ |
+| system.battery / battery.changed | UPower's composite `DisplayDevice` (percentage, state, watts, time to full), watched - no polling. A tower answers `level: null`, which every consumer already hides on | C++ (`src/power.cpp`) |
+| power.profile / setProfile | `net.hadess.PowerProfiles` (tuned-ppd here): the active profile, the ones offered, and `PerformanceDegraded`'s reason. A refusal carries the daemon's own words | C++ (`src/power.cpp`) |
+| system.status / "system.status" | the status row's icons: NetworkManager (Wi-Fi bars, hotspot, connectivity), rfkill (airplane), BlueZ (adapter, connected device, its battery), `org.freedesktop.Notifications.Inhibited` (DnD), PowerProfiles (power saver), GeoClue2 (location). Pushed on change, never polled | C++ (`src/status.cpp`) |
 | keyboard, widget screens, speech | no-ops for now: the desktop has a hardware keyboard and no OWL engine; dictation comes in round 2 | page |
 
 ## Shared and host-specific
@@ -411,3 +414,93 @@ shows), inline reply (Plasma advertises the `inline-reply` capability but expose
 typed text to it - `types.ts`'s `action(key, index, text)` takes the text and drops it), grouping keys, focus modes,
 and the shade surface that would make any of this visible to a user. Each is its own item in
 `maps/map-notifications.json`.
+## The system row: battery, power profile, network, status icons (2026-12-30)
+
+The desktop had no clock, battery, network or volume because `bridge.cpp` answered 17 methods and
+`system.status`, `system.battery` and anything power-shaped were not among them (the baseline capture under
+`~/.local/src/powos-desktop-work/baseline/`). Three of those are now answered, by **plain QtDBus** -
+`Qt6::DBus` was already linked, so the host gained **no new build dependency**: NetworkManagerQt, BluezQt and
+PulseAudioQt would each have pinned powos-shell to another slice of the image's Plasma ABI, the way
+libtaskmanager already does, for state that is four property reads.
+
+New files, both small and both only read state: `src/power.{h,cpp}` (`Power`: UPower + PowerProfiles) and
+`src/status.{h,cpp}` (`SystemState`: the SystemStatus shape). `src/dbus.h` is the two calls they share.
+
+**The page side is the phone's, unchanged.** `ui/statusicons.tsx` asks `system.status` once and then follows the
+`system.status` event; `ui/charge.ts`, `ui/pet.tsx`, `ui/lock.tsx` and `ui/standby.tsx` take `Battery` as it is.
+Nothing in `shell/ui` was forked or branched per host. The only contract addition is `power?:`
+(`PowerProfiles` in types.ts) - the phone has no power profile, so it is optional and every caller checks.
+
+### Rules these services follow, and why
+
+- **Absent is a normal answer, never a rejection.** No UPower, no BlueZ, no power-profiles-daemon, no battery:
+  every field answers its neutral value (`level: null`, `bluetooth: "off"`, `active: null`). A page on an older
+  host that has none of this still boots - `system.status` simply rejects "unsupported" and `statusicons.tsx`
+  falls back to ChromeState, which is what it already does on an older APK.
+- **Never activate a service by reading it.** `dbus.h`'s `dbusUp()` checks the name is on the bus first. A
+  property Get on a merely activatable name *starts* that daemon - GeoClue2 is the one that bites: reading
+  "InUse" without this would launch the location stack on a machine that has never used it.
+- **No polling.** Every source is watched (`PropertiesChanged`, BlueZ's `InterfacesAdded/Removed`) and coalesced:
+  200 ms for the battery, 500 ms for the status row, whose single read walks every NetworkManager device and asks
+  BlueZ for its whole object tree. An identical status is not re-sent - the `Theme` service's lesson (re-sending
+  the same value put 66 errors a minute into the page's log).
+- **A `HID++` battery is not the system battery.** This box reports `hidpp_battery_1` and `_3` (a mouse, a
+  headset); UPower's composite `DisplayDevice` filters them out with `PowerSupply`, which is why the composite is
+  read and not the device list.
+- **Airplane mode is rfkill, not NetworkManager.** `WirelessEnabled` is only the Wi-Fi half; KDE's airplane
+  toggle soft-blocks every radio, so `/sys/class/rfkill/*/soft` all set is the honest reading.
+- **The network kind comes from the devices, not `PrimaryConnectionType`.** With a VPN up that property is the
+  VPN's own type ("wireguard" on this box) and says nothing about what carries it. `SystemState::network()` walks
+  the activated devices; `SystemState::vpn()` is a separate answer. Neither has a page-facing call yet - they are
+  for `ChromeState` (the status strip's own item), ready to be called from C++.
+
+### What was SEEN, and on what
+
+Against the host built from this tree (`dev/build.sh`), on this box's real daemons, driven over CDP:
+
+- `powos.system.status()` → `{bluetooth: "on", wifi: null, airplane: false, dnd: false, location: false,
+  batterySaver: false, cells: [], ...}` - each field checked against `busctl` / `nmcli` / `rfkill`: the adapter is
+  powered with nothing connected, `wlp8s0` is disconnected, nothing is soft-blocked.
+- `powos.system.battery()` → `{level: null, charging: false}` (this tower's DisplayDevice: power supply no).
+- `powos.power.profile()` → `{active: "performance", profiles: ["power-saver", "balanced", "performance"],
+  degraded: null}`, matching `busctl get-property net.hadess.PowerProfiles ... ActiveProfile`.
+- **The push works**: with a 2 s do-not-disturb inhibition held on the session's notification server, the page
+  received two `system.status` events, `dnd: true` then `dnd: false`, 2 s apart (the inhibition is tied to the
+  caller's connection, so it cannot be left on).
+- **The shared row draws it**: `?mode=statusbar` with a hand-fed ChromeState renders `ui/statusicons.tsx` with the
+  host's own Bluetooth mark, no gaps and no overflow dot
+  (`~/.local/src/powos-desktop-work/shots/deskpower/02-statusbar-crop.png`). The ChromeState in that shot is a
+  fake - the strip has no host state on this box yet, which is the status strip's item, not this one.
+- `powos.power.setProfile("not-a-profile")` rejects with the daemon's own words, *Invalid profile
+  'not-a-profile'*, so a tile can show the refusal instead of snapping back silently.
+
+NOT seen, and said plainly: **`setProfile` has never completed a real switch here.** From the test host it timed
+out after 2 s with "Did not receive a reply" - polkit, with no agent reachable. In the user's own session it may
+well just work; it may equally need a polkit rule. Either way the page gets an error inside 2 s and the box's
+profile was never changed. Also not seen: a charging laptop (watts → `speed`, `fullInMs`), a connected Bluetooth
+device's battery, a hotspot, and airplane mode - all reasoned from the daemons' documented properties only.
+
+### Traps met while doing it
+
+- **`dev/offscreen.sh` cannot show a C++ change on this box.** The container's binary is built against Fedora's
+  Qt and will not start here, so offscreen.sh falls back to `/usr/bin/powos-shell` and says so - the page then has
+  none of your work in it. The way around it, which worked: run the binary **inside the dev container**, with
+  `--network host` (so DevTools on 127.0.0.1 is reachable), the two bus sockets bind-mounted
+  (`/run/dbus/system_bus_socket`, `/run/user/1000/bus`), `QT_QPA_PLATFORM=offscreen` and
+  `QTWEBENGINE_DISABLE_SANDBOX=1`. Then `cdp-eval.py` drives the real thing.
+- **`--userns=keep-id` is not optional for that.** As container uid 0 (rootless podman maps it to the host user)
+  Qt's libdbus loses the system-bus handshake - `QDBusConnection::systemBus().isConnected()` is false with "Did
+  not receive a reply", while `busctl` in the same container works, because sd-bus authenticates differently. Every
+  read then answers its neutral value and the host looks *correct but empty*: `bluetooth: "off"` on a box whose
+  adapter is powered. An hour went into believing that. With `--userns=keep-id` (container uid = host uid) it all
+  connects.
+- **Demarshalling BlueZ's `GetManagedObjects` by hand segfaults the process.** `a{oa{sa{sv}}}` walked with
+  `beginMap()` / `beginMapEntry()` / `>>` crashed the shell on its first status read - and only once a real BlueZ
+  was on the bus, so it never showed up in the uid-0 run above. Register the types
+  (`qDBusRegisterMetaType<QMap<QDBusObjectPath, QMap<QString, QVariantMap>>>()`) and take a `QDBusReply` of them.
+  Verified with a standalone probe (`~/.local/src/powos-desktop-work/tools/deskpower-probe/`, which builds
+  `power.cpp` and `status.cpp` against the real buses and prints each step before it runs - the fastest way to find
+  where a host call dies, since a crash inside QtWebEngine only gives you exit 139).
+- **`QDBusConnection::connect` is not const**, so a service handle passed to a watch helper has to be a value or a
+  non-const reference - the compile error is "passing 'const QDBusConnection' as 'this' argument".
+

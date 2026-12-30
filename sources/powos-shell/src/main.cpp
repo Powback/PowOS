@@ -11,10 +11,12 @@
 #include "home.h"
 #include "launcher.h"
 #include "panel.h"
+#include "power.h"
 #include "server.h"
 #include "desktops.h"
 #include "quick.h"
 #include "services.h"
+#include "status.h"
 
 #include <QApplication>
 #include <QDBusConnection>
@@ -86,8 +88,9 @@ int main(int argc, char **argv)
     auto *store = new Store(&app);
     auto *windows = new Windows(&app);
     auto *audio = new Audio(&app);
+    auto *power = new Power(&app);
     Services services{new Apps(&app), windows, store, new Theme(&app), new Ai(store, &app), new Desktops(windows, &app),
-                      new Quick(audio, &app), audio};
+                      new Quick(audio, &app), audio, power, new SystemState(power, &app)};
 
     // POWOS_SHELL_PROFILE: another instance's own storage (dev/phone.sh render runs one beside the session's).
     auto *profile = new QWebEngineProfile(qEnvironmentVariable("POWOS_SHELL_PROFILE", QStringLiteral("powos-shell")), &app);

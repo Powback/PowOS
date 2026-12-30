@@ -15,7 +15,9 @@
 
 class Audio;
 class Desktops;
+class Power;
 class Quick;
+class SystemState;
 
 namespace TaskManager {
 class TasksModel;
@@ -144,6 +146,10 @@ struct Services {
     Quick *quick;
     /** audio.*: the default output's level and mute, and the outputs to pick between (audio.h). */
     Audio *audio;
+    /** system.battery and power.*: UPower's battery, net.hadess.PowerProfiles' profile (power.h). */
+    Power *power;
+    /** system.status: the status row's icons - NetworkManager, BlueZ, do not disturb, airplane (status.h). */
+    SystemState *status;
 };
 
 /** powos://icon/<name>: a theme icon by name (QIcon::fromTheme), percent-encoded. */

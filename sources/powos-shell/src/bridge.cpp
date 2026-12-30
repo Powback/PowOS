@@ -3,9 +3,11 @@
 #include "desktops.h"
 #include "net.h"
 #include "notifications.h"
+#include "power.h"
 #include "quick.h"
 #include "server.h"
 #include "services.h"
+#include "status.h"
 
 #include <KWindowEffects>
 #include <QDesktopServices>
@@ -46,6 +48,8 @@ Bridge::Bridge(const Services &services, QObject *parent)
     connect(Notifications::instance(), &Notifications::changed, this, [this](const QJsonObject &l) { emitEvent(QStringLiteral("notifications.changed"), l); });
     connect(services.quick, &Quick::changed, this, [this](const QJsonObject &s) { emitEvent(QStringLiteral("qs.changed"), s); });
     connect(services.audio, &Audio::changed, this, [this] { emitEvent(QStringLiteral("audio.changed"), QJsonValue::Null); });
+    connect(services.power, &Power::batteryChanged, this, [this](const QJsonObject &b) { emitEvent(QStringLiteral("battery.changed"), b); });
+    connect(services.status, &SystemState::changed, this, [this](const QJsonObject &s) { emitEvent(QStringLiteral("system.status"), s); });
 }
 
 void Bridge::native(const QString &message)
@@ -246,6 +250,21 @@ QJsonValue Bridge::dispatch(const QString &method, const QJsonArray &a)
     if (method == QLatin1String("system.insets"))
         return QJsonObject{{QStringLiteral("top"), 0}, {QStringLiteral("bottom"), 0}, {QStringLiteral("left"), 0},
                            {QStringLiteral("right"), 0}, {QStringLiteral("keyboard"), 0}};
+    // The system row: the battery, the status icons and the power profile, from UPower / NetworkManager / BlueZ /
+    // PowerProfiles (power.h, status.h). Each answers a neutral value on a machine that has no such hardware - a
+    // tower's battery is level null - so the shared components light up here exactly as they do on the phone.
+    if (method == QLatin1String("system.battery"))
+        return m_services.power->battery();
+    if (method == QLatin1String("system.status"))
+        return m_services.status->status();
+    if (method == QLatin1String("power.profile"))
+        return m_services.power->profile();
+    if (method == QLatin1String("power.setProfile")) {
+        QString why;
+        if (!m_services.power->setProfile(a.at(0).toString(), &why))
+            throw std::runtime_error(why.toStdString());
+        return m_services.power->profile();
+    }
     if (method == QLatin1String("usage.recent"))
         return QJsonArray{};
     throw Unsupported("unsupported: " + method.toStdString());

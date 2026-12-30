@@ -28,7 +28,9 @@ add_executable(powos-shell
   src/services.cpp
   src/desktops.cpp
   src/net.cpp
+  src/power.cpp
   src/quick.cpp
+  src/status.cpp
   src/launcher.h
 )
 target_link_libraries(powos-shell PRIVATE

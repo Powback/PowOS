@@ -694,6 +694,14 @@ export type Battery = {
 };
 
 /**
+ * The machine's power profile ("power.profile"): which of them is in force, the ones this machine offers in its own
+ * order (Linux: net.hadess.PowerProfiles, which is tuned-ppd on PowOS), and, when performance is being held back, the
+ * reason the daemon gives for it ("lap-detected", "high-operating-temperature") - so a performance tile says why it
+ * is doing nothing instead of looking broken. No daemon: active null and an empty list.
+ */
+export type PowerProfiles = { active: string | null; profiles: string[]; degraded: string | null };
+
+/**
  * A live activity (host: system/LiveActivities.kt), from an ongoing notification: media that plays, a call, a timer or
  * stopwatch ([clock]: epoch ms, counting up from [base] or [down] to it), progress (0..1, null indeterminate) - a
  * download, a ship, a PowOS AI task - or Android 16's promoted "live update". [key] the notification's.
@@ -1890,13 +1898,27 @@ export interface Bridge {
   pet?: {
     overlay(on?: boolean): Promise<boolean>;
   };
+  /**
+   * The machine's power profile (desktop hosts: net.hadess.PowerProfiles over D-Bus). The phone has no such thing -
+   * its power saver is a quick-settings tile - and an older desktop host has none either, so a caller both checks for
+   * it and catches ("unsupported: power.profile" from a host that doesn't answer). setProfile rejects with the
+   * daemon's own words when it refuses the name (an unknown profile, or polkit).
+   */
+  power?: {
+    profile(): Promise<PowerProfiles>;
+    setProfile(name: string): Promise<PowerProfiles>;
+  };
   system: {
     insets(): Promise<Insets>;
     /** The display the host shows on now (dp), pushed as "system.display" on every fold/display change and on resume. An older host or the web shell has none: check. */
     display?(): Promise<{ widthDp: number; heightDp: number; displayId: number; rotation: number; folded: boolean }>;
     /** The battery: level 0-100 (null when unknown), whether it's charging and how (Battery; "battery.changed" while the lock face is up). */
     battery(): Promise<Battery>;
-    /** The status bar's system icons (the status bar page only; "system.status" pushes changes). Other hosts: none. */
+    /**
+     * The status bar's system icons ("system.status" pushes changes). The desktop host fills in what a Linux box can
+     * say (Wi-Fi, airplane, Bluetooth and its device's battery, do not disturb, power saver, location) and answers the
+     * phone-shaped fields neutral; a host without it at all has none, and the bar shows what ChromeState carries.
+     */
     status?(): Promise<SystemStatus | null>;
     /** Pulls Android's notification shade down ([open], the default) or puts it away. */
     notifications(open?: boolean): Promise<boolean>;
