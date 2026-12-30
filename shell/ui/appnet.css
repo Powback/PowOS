@@ -1,0 +1,24 @@
+/* An app's way to the network (appnet.tsx), in the shell's detail sheet. */
+.an, .an-form { display: flex; flex-direction: column; gap: 10px; }
+.an-rows { display: flex; flex-direction: column; gap: 2px; transition: opacity var(--spring-fast-ms) var(--spring-fast); }
+.an-rows.an-wait { opacity: 0.5; }
+.an-row { display: flex; align-items: center; gap: var(--gap); border-radius: 8px; }
+.an-row.on { background: var(--soft-fill); }
+.an-pick { flex: 1; min-width: 0; display: flex; align-items: center; gap: 12px; padding: 8px 10px; text-align: left; border-radius: 8px; }
+.an-row .sheet-item { margin-right: 6px; }
+.an-dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: color-mix(in oklab, var(--color-muted) 45%, transparent); transition: background var(--spring-fast-ms) var(--spring-fast); }
+.an-row.on .an-dot { background: var(--color-accent); }
+.an-row.pending .an-dot { background: var(--status-working); animation: an-pulse 1.2s var(--ambient) infinite alternate; }
+@keyframes an-pulse { to { opacity: 0.3; } }
+@media (prefers-reduced-motion: reduce) { .an-row.pending .an-dot { animation: none; } }
+.an-text { min-width: 0; display: flex; flex-direction: column; }
+.an-sub { color: var(--color-muted); font-size: var(--text-small); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.an-notes p { margin: 0 0 6px; }
+.an-notes p:first-child, .an-rows + .an-why { margin-top: 10px; }
+.an-notes, .an-why { color: var(--color-muted); font-size: var(--text-small); line-height: 1.35; }
+.an-why { color: var(--color-foreground); }
+.an-pair { display: flex; flex-wrap: wrap; gap: 8px; }
+.an-pair .an-input { flex: 1; }
+.an-input { min-width: 0; font: inherit; padding: 9px 12px; border: 0; outline: 0; border-radius: var(--radius); background: var(--soft-fill); color: inherit; }
+.an-pair .an-port { flex: 0 0 84px; }
+.sheet-item.an-on { background: var(--color-accent); color: var(--color-background); }

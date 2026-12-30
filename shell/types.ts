@@ -12,6 +12,40 @@ export interface PageRect {
   height: number;
 }
 
+/** A saved proxy, as the page gets it: whether it has a password, never the password. */
+export interface NetProxy {
+  id: string;
+  name: string;
+  type: "socks5" | "http";
+  host: string;
+  port: number;
+  user: string;
+  hasPassword: boolean;
+}
+/** The proxy's Test: the address the internet sees behind it, or why there is none. */
+export interface NetTest {
+  ok: boolean;
+  ip?: string;
+  country?: string;
+  ms?: number;
+  error?: string;
+}
+/**
+ * The answer to every apps.network request (lib/apps/powos-appnet; docs/APP-NETWORK.md). [dns]: the proxy resolves the
+ * app's names too; [privateDns]: Android's Private DNS isn't off and may answer first; [shared]: the packages Android runs
+ * under the same uid; [fixed]: a system one, not changeable; [saved]: the id of the proxy just saved.
+ */
+export interface AppNetwork {
+  root?: boolean;
+  app?: { mode: string; proxy?: string };
+  proxies: NetProxy[];
+  dns?: boolean;
+  privateDns?: boolean;
+  shared?: string[];
+  fixed?: boolean;
+  saved?: string;
+  error?: string;
+}
 /** One of an Android app's own shortcuts (Bridge apps.shortcuts): [icon] a data URL, null: none. */
 export type VoiceMode = "dictate" | "converse";
 
@@ -889,6 +923,11 @@ export interface Bridge {
      * only; an older APK rejects it ("no such call").
      */
     shortcuts?(key: string): Promise<AppShortcut[]>;
+    /**
+     * How an Android app reaches the network: { op: "get" | "set" | "save" | "delete" | "test", ... } (AppNetwork.kt). The
+     * phone's; an older APK rejects it ("no such call").
+     */
+    network?(q: Record<string, unknown>): Promise<AppNetwork>;
     /** Starts [key]'s shortcut [id] (into its window on the web desktop, as a launch); false: not the shortcut host. */
     startShortcut?(key: string, id: string): Promise<boolean>;
   };

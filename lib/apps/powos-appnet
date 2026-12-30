@@ -1,0 +1,675 @@
+#!/usr/bin/python3
+"""powos-appnet: how each Android app reaches the network (docs/APP-NETWORK.md). Per app: Normal (nothing here touches
+it), Direct (past the VPN), Proxy (a saved SOCKS5 or HTTP CONNECT proxy) or Blocked. Rooted phone, run as root inside
+PowOS by /data/powos/powos-appnet.sh; it never reads what an app sends, only where a connection wants to go.
+
+  powos-appnet call    one JSON request on stdin, its JSON answer on stdout (never argv: a proxy's password is in it)
+  powos-appnet run     the rules kept + the forwarder, in the foreground, until no app needs it
+  powos-appnet off     every rule gone; the settings stay (they apply again at the next start)
+  powos-appnet status  the answer to {"op": "get"}
+
+Fail closed, in layers that don't depend on each other: a Proxy app's IPv4 is routed to loopback and its IPv6 nowhere
+(ip rules by uid, before all of Android's), anything of its that would still leave is dropped (iptables raw), and only
+then its TCP and DNS are handed to the forwarder (iptables nat). Without the forwarder there is nobody on that port.
+"""
+import asyncio, base64, collections, contextlib, ctypes, fcntl, ipaddress, json, os, re, signal
+import socket, ssl, struct, subprocess, sys, time
+
+STATE = "/var/lib/powos/appnet"             # 0700 root: proxies.json holds the passwords
+PACKAGES = "/proc/1/root/data/system/packages.list"
+USERS = "/proc/1/root/data/system/users"
+BPFFS = "/proc/1/root/sys/fs/bpf"           # Android's; iptables sees the same files at /sys/fs/bpf
+TAGS = BPFFS + "/netd_shared/map_netd_cookie_tag_map"
+PIN = "powos_appnet_dns"
+ANDROID = ["/usr/bin/nsenter", "-t", "1", "-m", "--"]  # Android's own ip and iptables, in its mount namespace
+CHAIN = "powos-appnet"
+MODES = ("direct", "proxy", "blocked")
+# Ports under 1024: no app can take one while the forwarder is down and receive the traffic meant for it.
+DNS_PORT, BASE_PORT, MAX_PROXIES = 699, 700, 60
+TABLE = "7010"
+P_APP, P_CLOSED, P_DIRECT, P_LAND = 500, 501, 12900, 17500
+FAKE = ipaddress.ip_network("198.18.0.0/15")  # RFC 2544: never on a real network
+TRACE = ("one.one.one.one", "/cdn-cgi/trace")
+KEEP = {"com.powos.app", "com.wireguard.android"}
+
+
+# --- settings -------------------------------------------------------------------------------------------------------
+def load(name, default):
+    try:
+        with open(f"{STATE}/{name}.json") as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return default
+
+
+def store(name, value, raw=False):
+    os.makedirs(STATE, mode=0o700, exist_ok=True)
+    os.chmod(STATE, 0o700)
+    tmp = f"{STATE}/.{name}.new"
+    with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+        f.write(value if raw else json.dumps(value))
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, f"{STATE}/{name}" if raw else f"{STATE}/{name}.json")
+
+
+@contextlib.contextmanager
+def lock(name="lock", wait=True):
+    os.makedirs(STATE, mode=0o700, exist_ok=True)
+    with open(f"{STATE}/{name}", "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX | (0 if wait else fcntl.LOCK_NB))
+        yield
+
+
+def appids():
+    """package -> its app id. A shared uid is several packages with one id: a setting always counts for all of them."""
+    with open(PACKAGES) as f:
+        return {p[0]: int(p[1]) % 100000 for p in map(str.split, f) if len(p) > 1}
+
+
+def uids(appid):
+    """Every uid the app runs as: per Android user (a cloned app is another user's), and its SDK sandbox (+10000)."""
+    users = [int(m[1]) for m in (re.match(r"(\d+)\.xml$", n) for n in (os.listdir(USERS) if os.path.isdir(USERS) else [])) if m]
+    return [u * 100000 + a for u in sorted(users) or [0] for a in (appid, appid + 10000)]
+
+
+# --- rules ----------------------------------------------------------------------------------------------------------
+def android(*cmd, stdin=None, check=True):
+    pre = ANDROID if os.path.exists("/proc/1/root/system/bin/iptables") else []
+    tool = f"/system/bin/{cmd[0]}" if pre else cmd[0]
+    r = subprocess.run([*pre, tool, *cmd[1:]], input=stdin, capture_output=True, text=True)
+    if check and r.returncode:
+        raise RuntimeError(f"{' '.join(cmd[:4])}: {r.stderr.strip()[:300]}")
+    return r
+
+
+def plan(apps, proxies, ids):
+    """(uids by mode, uid -> forwarder port). An app that isn't installed has no uid; its setting waits for it."""
+    by, port = {m: set() for m in MODES}, {}
+    for pkg, a in apps.items():
+        if pkg not in ids:
+            continue
+        # A proxy app whose proxy is gone from the settings is blocked, never let out.
+        mode = "blocked" if a["mode"] == "proxy" and a.get("proxy") not in proxies else a["mode"]
+        for u in uids(ids[pkg]):
+            by[mode].add(u)
+            if mode == "proxy":
+                port[u] = proxies[a["proxy"]]["port"]
+    return by, port
+
+
+def wanted_rules(by, vpn_nets):
+    """The ip rules, as `ip rule` prints them. Android rewrites only its own (9999 and up)."""
+    r4, r6 = [], []
+    for u in sorted(by["blocked"] | by["proxy"]):
+        r6.append((P_CLOSED, f"from all uidrange {u}-{u} unreachable"))
+        r4.append((P_CLOSED, f"from all uidrange {u}-{u} unreachable"))
+        if u in by["proxy"]:
+            r4.append((P_APP, f"from all uidrange {u}-{u} lookup {TABLE}"))
+    for u in sorted(by["direct"]):
+        # Over Android's VPN rules (13000-17000) to its rules for the default network, which it keeps current itself. A
+        # socket the app bound to Wi-Fi or mobile itself (the explicit bit, 0x10000) keeps its network; one bound to
+        # the VPN's own network does not.
+        for r in (r4, r6):
+            r.append((P_DIRECT, f"from all fwmark 0x0/0x10000 uidrange {u}-{u} goto {P_LAND}"))
+            r += [(P_DIRECT, f"from all fwmark {hex(0x10000 | n)}/0x1ffff uidrange {u}-{u} goto {P_LAND}") for n in vpn_nets]
+    if by["direct"]:
+        r4.append((P_LAND, "from all nop"))
+        r6.append((P_LAND, "from all nop"))
+    return {"-4": r4, "-6": r6}
+
+
+def have_rules(fam):
+    out = []
+    for line in android("ip", fam, "rule").stdout.splitlines():
+        pref, _, rest = line.partition(":")
+        # (newer iproute2 prints a mark of zero as 0, Android's as 0x0)
+        rest = re.sub(r"fwmark (\w+)/(\w+)", lambda m: f"fwmark {int(m[1], 0):#x}/{int(m[2], 0):#x}", rest)
+        out.append((int(pref), " ".join(rest.replace("[detached]", "").replace("[unresolved]", "").split())))
+    return out
+
+
+def sync_rules(by):
+    for fam in ("-4", "-6"):
+        have = have_rules(fam)
+        # A VPN's network id: Android's fall-through rule for it (28000, "fwmark 0x<id>/0xffff lookup <default>").
+        nets = sorted({int(m[1], 16) for p, r in have if p == 28000 and (m := re.search(r"fwmark (0x[0-9a-f]+)/0xffff", r))})
+        want = wanted_rules(by, nets)[fam]
+        ours = [r for r in have if r[0] in (P_APP, P_CLOSED, P_DIRECT, P_LAND)]
+        if fam == "-4" and by["proxy"]:
+            android("ip", fam, "route", "replace", "local", "default", "dev", "lo", "src", "127.0.0.1", "table", TABLE)
+        # The landing first (a goto needs its target), the closing rules before the ones they back, removals last.
+        for r in sorted((r for r in want if r not in ours), key=lambda r: (r[0] != P_LAND, r[0] != P_CLOSED)):
+            android("ip", fam, "rule", "add", "pref", str(r[0]), *r[1].split())
+        for r in sorted((r for r in ours if r not in want), key=lambda r: (r[0] == P_LAND, r[0] == P_CLOSED)):
+            android("ip", fam, "rule", "del", "pref", str(r[0]), *r[1].split())
+        if fam == "-4" and not by["proxy"]:
+            android("ip", fam, "route", "flush", "table", TABLE, check=False)
+
+
+def tables(by, port, dns):
+    """Per (iptables, table): the chain's rules. raw = nothing leaves; filter = a quick no; nat = to the forwarder."""
+    closed = sorted(by["proxy"] | by["blocked"])
+    own = lambda u: f"-m owner --uid-owner {u}"
+    bpf = f"-m bpf --object-pinned /sys/fs/bpf/{PIN}"
+    raw = [f"{own(u)} ! -o lo -j DROP" for u in closed]
+    no4 = [r for u in closed for r in (f"-p tcp {own(u)} ! -d 127.0.0.0/8 -j REJECT --reject-with tcp-reset",
+                                       f"{own(u)} ! -d 127.0.0.0/8 -j REJECT")]
+    no6 = []
+    nat = []
+    if dns:
+        # Android's resolver asks on the app's behalf; IPv6 has no nat here, so an IPv6 DNS server is refused for it.
+        nat.append(f"-p udp --dport 53 {bpf} -j REDIRECT --to-ports {DNS_PORT}")
+        no4.append(f"-p tcp --dport 53 {bpf} -j REJECT --reject-with tcp-reset")
+        no6 += [f"-p {p} --dport 53 {bpf} -j REJECT" for p in ("udp", "tcp")]
+    nat.append("-d 127.0.0.0/8 -j RETURN")
+    for u in sorted(port):
+        nat += [f"-p udp --dport 53 {own(u)} -j REDIRECT --to-ports {DNS_PORT}", f"-p tcp {own(u)} -j REDIRECT --to-ports {port[u]}"]
+    return {("iptables", "raw"): raw, ("ip6tables", "raw"): raw, ("iptables", "filter"): no4,
+            ("ip6tables", "filter"): no6, ("iptables", "nat"): nat if closed else []}
+
+
+def sync_tables(want):
+    for (ipt, table), rules in want.items():
+        jump = ["-w", "-t", table, "{}", "OUTPUT", "-j", CHAIN]
+        op = lambda o, *n: [ipt, *[a.format(o) if a == "{}" else a for a in jump[:5]], *n, *jump[5:]]
+        if rules:
+            # One commit: the chain is replaced whole, never empty in between.
+            android(f"{ipt}-restore", "-w", "--noflush", stdin=f"*{table}\n:{CHAIN} - [0:0]\n" +
+                    "".join(f"-A {CHAIN} {r}\n" for r in rules) + "COMMIT\n")
+            if android(*op("-C"), check=False).returncode:
+                android(*op("-I", "1"))
+        elif not android(ipt, "-w", "-t", table, "-S", CHAIN, check=False).returncode:
+            while not android(*op("-D"), check=False).returncode:
+                pass
+            android(ipt, "-w", "-t", table, "-F", CHAIN)
+            android(ipt, "-w", "-t", table, "-X", CHAIN)
+
+
+def boot_script(by):
+    """The closing layer as plain Android shell, for the next boot: it holds with PowOS's Python or this file broken."""
+    out = ["#!/system/bin/sh", "# Written by powos-appnet; run at boot before anything else of it (powos-appnet.sh)."]
+    for u in sorted(by["proxy"] | by["blocked"]):
+        for ipt, fam in (("iptables", "-4"), ("ip6tables", "-6")):
+            r = f"OUTPUT -m owner --uid-owner {u} ! -o lo -j DROP"
+            out.append(f"{ipt} -w -t raw -C {r} 2>/dev/null || {ipt} -w -t raw -I {r}")
+            out.append(f"ip {fam} rule add pref {P_CLOSED} uidrange {u}-{u} unreachable 2>/dev/null")
+    return "\n".join(out) + "\n"
+
+
+def drop_boot_rules():
+    """The boot script's own drops, once the chain holds the same (or nothing should)."""
+    for ipt in ("iptables", "ip6tables"):
+        for line in android(ipt, "-w", "-t", "raw", "-S", "OUTPUT").stdout.splitlines():
+            if re.fullmatch(r"-A OUTPUT ! -o lo -m owner --uid-owner \d+ -j DROP", line.strip()):
+                android(ipt, "-w", "-t", "raw", "-D", *line.split()[1:])
+
+
+def chains():
+    """What the kernel has of ours now, every table: to see whether anything needs doing."""
+    out = [os.path.exists(f"{BPFFS}/{PIN}")]
+    for ipt, table in (("iptables", "raw"), ("ip6tables", "raw"), ("iptables", "filter"), ("ip6tables", "filter"), ("iptables", "nat")):
+        out.append([x for x in android(ipt, "-w", "-t", table, "-S").stdout.splitlines() if CHAIN in x.split()])
+    return out
+
+
+def whole(want, seen):
+    """Is [seen] (chains()) all of [want]? Something may have flushed a table while the pass ran: only a state checked
+    against the plan may be remembered as good, or the gap would be too."""
+    return all(sum(x.startswith(f"-A {CHAIN} ") for x in have) == len(rules) and (f"-A OUTPUT -j {CHAIN}" in have) == bool(rules)
+               for rules, have in zip(want.values(), seen[1:], strict=True))
+
+
+done = None  # (the plan, chains() after it): the pass every minute only looks, unless one of them changed
+
+
+def apply(on=True):
+    """The settings made the kernel's rules. Same settings, same rules: safe to run at any time, from anywhere."""
+    global done
+    with lock("rules.lock"):
+        apps = load("apps", {}) if on else {}
+        by, port = plan(apps, load("proxies", {}), appids() if apps else {})
+        plan_now = (by, port, os.path.exists(TAGS))
+        if on and done and done[0] == plan_now and done[1] == chains():
+            sync_rules(by)
+            return by
+        # The closing rules first, without the DNS part, so nothing the DNS part needs can hold them up.
+        if by["proxy"] | by["blocked"]:
+            raw = {k: v for k, v in tables(by, port, False).items() if k[1] == "raw"}
+            sync_tables(raw)
+        sync_rules(by)
+        dns = dns_match(sorted(by["proxy"] | by["blocked"]))
+        try:
+            sync_tables(tables(by, port, dns))
+        except RuntimeError as e:
+            if not dns:
+                raise
+            print(f"powos-appnet: DNS by app: {e}", file=sys.stderr, flush=True)
+            sync_tables(tables(by, port, dns := False))
+        drop_boot_rules()
+        if on:
+            store("closed.sh", boot_script(by), raw=True)
+            store("active", {"dns": dns, "any": bool(apps)})
+        if not (by["proxy"] | by["blocked"]):
+            with contextlib.suppress(OSError):
+                os.unlink(f"{BPFFS}/{PIN}")
+        seen = chains()
+        done = (plan_now, seen) if whole(tables(by, port, dns), seen) else None
+        return by
+
+
+# --- whose DNS question is it? --------------------------------------------------------------------------------------
+# Android's resolver (netd) sends every app's lookups as its own uid, but tags each socket with the uid it asks for
+# (netd's cookie -> {uid, tag} map, the one data usage is counted by). This small socket filter looks the tag up:
+# iptables -m bpf then matches the lookups of just these apps. Built here, for these uids; it reads the socket's
+# cookie, no packet data.
+def bpf(cmd, attr):
+    libc = ctypes.CDLL(None, use_errno=True)
+    nr = {"aarch64": 280, "x86_64": 321}[os.uname().machine]
+    buf = ctypes.create_string_buffer(attr, 128)
+    fd = libc.syscall(nr, cmd, buf, 128)
+    if fd < 0:
+        e = ctypes.get_errno()
+        raise OSError(e, f"bpf({cmd}): {os.strerror(e)}")
+    return fd
+
+
+def dns_prog(map_fd, ids):
+    i = lambda op, dst=0, src=0, off=0, imm=0: struct.pack("<BBhi", op, src << 4 | dst, off, imm)
+    head = [i(0x85, imm=46),                          # r0 = bpf_get_socket_cookie(skb)
+            i(0x7B, 10, 0, -8),                       # key = r0
+            i(0x18, 1, 1, 0, map_fd) + i(0),          # r1 = the map
+            i(0xBF, 2, 10), i(0x07, 2, imm=-8),       # r2 = &key
+            i(0x85, imm=1),                           # r0 = bpf_map_lookup_elem(r1, r2)
+            i(0x15, 0, 0, len(ids) + 1),              # not tagged -> no
+            i(0x61, 1, 0, 0)]                         # r1 = value->uid
+    # jump over the remaining compares and the two instructions of "no"
+    tests = [i(0x15, 1, 0, len(ids) - 1 - n + 2, u) for n, u in enumerate(ids)]
+    return b"".join(head + tests + [i(0xB7, 0, imm=0), i(0x95), i(0xB7, 0, imm=1), i(0x95)])
+
+
+def dns_match(ids):
+    """Pins the filter for [ids]; False where Android has no such map (names then resolve as for every app)."""
+    if not ids or not os.path.exists(TAGS):
+        return False
+    path = ctypes.create_string_buffer(TAGS.encode())
+    prog = None
+    try:
+        m = bpf(7, struct.pack("<QII", ctypes.addressof(path), 0, 1 << 3))  # OBJ_GET, read only
+        try:
+            code = ctypes.create_string_buffer(p := dns_prog(m, ids), len(p))
+            lic = ctypes.create_string_buffer(b"AGPL")
+            prog = bpf(5, struct.pack("<IIQQ", 1, len(p) // 8, ctypes.addressof(code), ctypes.addressof(lic)))  # SOCKET_FILTER
+        finally:
+            os.close(m)
+        # A new file in place of the old: a rule holds the program it was made with until it is replaced itself.
+        new = f"{BPFFS}/{PIN}"
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(new)
+        dst = ctypes.create_string_buffer(new.encode())
+        bpf(6, struct.pack("<QI", ctypes.addressof(dst), prog))  # OBJ_PIN
+        return True
+    except OSError as e:
+        print(f"powos-appnet: DNS by app: {e}", file=sys.stderr)
+        return False
+    finally:
+        if prog is not None:
+            os.close(prog)
+
+
+# --- the forwarder --------------------------------------------------------------------------------------------------
+class ProxyError(Exception):
+    pass
+
+
+async def dial(proxy, host, port, timeout=15):
+    """(reader, writer) to host:port through the proxy; the proxy resolves a name."""
+    async with asyncio.timeout(timeout):
+        try:
+            r, w = await asyncio.open_connection(proxy["host"], int(proxy["to"]))
+        except OSError as e:
+            raise ProxyError(f"no answer from the proxy ({e.strerror or e})") from None
+        try:
+            await (socks5 if proxy["type"] == "socks5" else connect)(proxy, r, w, host, port)
+        except (asyncio.IncompleteReadError, ConnectionError):
+            w.transport.abort()
+            raise ProxyError("the proxy closed the connection") from None
+        except BaseException:
+            w.transport.abort()
+            raise
+        return r, w
+
+
+async def socks5(proxy, r, w, host, port):
+    user, pw = (proxy.get("user") or "").encode(), (proxy.get("password") or "").encode()
+    w.write(b"\5\2\0\2" if user else b"\5\1\0")
+    ver, method = await r.readexactly(2)
+    if ver != 5:
+        raise ProxyError("not a SOCKS5 proxy")
+    if method == 2 and user:
+        w.write(bytes([1, len(user)]) + user + bytes([len(pw)]) + pw)
+        if (await r.readexactly(2))[1]:
+            raise ProxyError("the proxy refused the user or password")
+    elif method:
+        raise ProxyError("the proxy wants a user and password")
+    try:
+        addr = b"\1" + ipaddress.IPv4Address(host).packed
+    except ValueError:
+        name = host.encode("idna")
+        addr = bytes([3, len(name)]) + name
+    w.write(b"\5\1\0" + addr + struct.pack(">H", port))
+    _, code, _, kind = await r.readexactly(4)
+    if code:
+        why = {1: "failed", 2: "not allowed", 3: "network unreachable", 4: "host unreachable", 5: "refused", 6: "timed out"}
+        raise ProxyError(f"the proxy could not connect ({why.get(code, code)})")
+    await r.readexactly({1: 4, 4: 16}.get(kind) or (await r.readexactly(1))[0])
+    await r.readexactly(2)
+
+
+async def connect(proxy, r, w, host, port):
+    auth = ""
+    if proxy.get("user"):
+        auth = "Proxy-Authorization: Basic " + base64.b64encode(f"{proxy['user']}:{proxy.get('password') or ''}".encode()).decode() + "\r\n"
+    w.write(f"CONNECT {host}:{port} HTTP/1.1\r\nHost: {host}:{port}\r\n{auth}\r\n".encode())
+    try:
+        head = await r.readuntil(b"\r\n\r\n")
+    except asyncio.LimitOverrunError:
+        raise ProxyError("not an HTTP proxy") from None
+    m = re.match(rb"HTTP/1\.[01] (\d{3})", head)
+    if not m:
+        raise ProxyError("not an HTTP proxy")
+    if m[1] == b"407":
+        raise ProxyError("the proxy wants a user and password" if not auth else "the proxy refused the user or password")
+    if m[1][:1] != b"2":
+        raise ProxyError(f"the proxy could not connect (HTTP {m[1].decode()})")
+
+
+class Names:
+    """Lookups of proxied apps get an address that stands for the name (never cached: TTL 0, so no other app sees one);
+    the connection to it goes to the proxy by name. The name itself is never looked up on this side."""
+
+    def __init__(self):
+        self.of, self.ip, self.n = collections.OrderedDict(), {}, 0
+
+    def give(self, name):
+        if name in self.ip:
+            self.of.move_to_end(self.ip[name])
+            return self.ip[name]
+        self.n = self.n % (FAKE.num_addresses - 2) + 1
+        ip = str(FAKE[self.n])
+        self.ip.pop(self.of.pop(ip, None), None)
+        self.of[ip], self.ip[name] = name, ip
+        return ip
+
+    def answer(self, q, resolve):
+        """The reply to DNS question [q]: A for a proxied app, else "no such record" (not cached either: no SOA)."""
+        if len(q) < 17 or q[2] & 0xF8 or q[4:6] != b"\0\1":
+            return None
+        labels, i = [], 12
+        while q[i]:
+            if q[i] > 63 or i + q[i] + 6 > len(q):
+                return None
+            labels.append(q[i + 1:i + 1 + q[i]])
+            i += q[i] + 1
+        kind, end = struct.unpack(">H", q[i + 1:i + 3])[0], i + 5
+        rr = b""
+        if resolve and kind == 1 and labels:
+            ip = self.give(b".".join(labels).decode("ascii").lower())
+            rr = b"\xc0\x0c\0\1\0\1\0\0\0\0\0\4" + socket.inet_aton(ip)
+        return q[:2] + bytes([0x80 | q[2] & 1, 0x80]) + b"\0\1" + struct.pack(">H", bool(rr)) + b"\0\0\0\0" + q[12:end] + rr
+
+
+class Dns(asyncio.DatagramProtocol):
+    def __init__(self, names, resolve):
+        self.names, self.resolve = names, resolve
+
+    def connection_made(self, t):
+        self.t = t
+
+    def datagram_received(self, q, addr):
+        try:
+            a = self.names.answer(q, self.resolve())
+        except (IndexError, UnicodeDecodeError, struct.error):
+            return
+        if a:
+            self.t.sendto(a, addr)
+
+
+async def pipe(r, w):
+    while data := await r.read(65536):
+        w.write(data)
+        await w.drain()
+    if w.can_write_eof():
+        w.write_eof()
+
+
+class Forwarder:
+    def __init__(self):
+        self.names, self.servers, self.proxies, self.dns = Names(), {}, {}, None
+
+    async def reload(self):
+        apps, proxies = load("apps", {}), load("proxies", {})
+        used = {a.get("proxy") for a in apps.values() if a["mode"] == "proxy"}
+        want = {p["port"]: p for i, p in proxies.items() if i in used}
+        if not self.dns:
+            self.dns = await asyncio.get_running_loop().create_datagram_endpoint(
+                lambda: Dns(self.names, lambda: bool(self.proxies)), local_addr=("127.0.0.1", DNS_PORT))
+        for port in set(self.servers) - set(want):
+            self.servers.pop(port).close()
+        self.proxies = want
+        for port in set(want) - set(self.servers):
+            self.servers[port] = await asyncio.start_server(lambda r, w, p=port: self.serve(r, w, p), "127.0.0.1", port, backlog=256)
+
+    async def serve(self, r, w, port):
+        up = None
+        try:
+            raw = w.get_extra_info("socket").getsockopt(socket.SOL_IP, 80, 16)  # SO_ORIGINAL_DST
+            to, host = struct.unpack(">H", raw[2:4])[0], socket.inet_ntoa(raw[4:8])
+            # Only what iptables sent here: another app connecting to this port itself doesn't get to use the proxy.
+            if ipaddress.ip_address(host).is_loopback:
+                return
+            if ipaddress.ip_address(host) in FAKE and not (host := self.names.of.get(host)):
+                return  # from before a restart: the app looks the name up again
+            ur, up = await dial(self.proxies[port], host, to)
+            async with asyncio.TaskGroup() as g:
+                g.create_task(pipe(r, up))
+                g.create_task(pipe(ur, w))
+        except (ProxyError, OSError, TimeoutError, KeyError, ExceptionGroup):
+            pass
+        finally:
+            for x in (w, up):
+                if x:
+                    x.close()
+
+
+def watch_settings():
+    """An fd that wakes when packages.list is written (an app reinstalled: a new uid)."""
+    libc = ctypes.CDLL(None, use_errno=True)
+    fd = libc.inotify_init1(os.O_NONBLOCK | os.O_CLOEXEC)
+    libc.inotify_add_watch(fd, os.path.dirname(PACKAGES).encode(), 0x80 | 0x8)  # MOVED_TO | CLOSE_WRITE
+    return fd
+
+
+async def run():
+    try:
+        held = lock("run.lock", wait=False)
+        held.__enter__()
+    except BlockingIOError:
+        return
+    store("pid", str(os.getpid()), raw=True)
+    loop, wake, stop = asyncio.get_running_loop(), asyncio.Event(), asyncio.Event()
+    loop.add_signal_handler(signal.SIGHUP, wake.set)
+    for s in (signal.SIGTERM, signal.SIGINT):
+        loop.add_signal_handler(s, lambda: (stop.set(), wake.set()))
+    # Android rewriting the ip rules (a network or VPN change, netd restarted): the kernel says so.
+    nl = socket.socket(socket.AF_NETLINK, socket.SOCK_RAW | socket.SOCK_NONBLOCK, 0)
+    nl.bind((0, 1 << 7 | 1 << 18))  # RTNLGRP_IPV4_RULE, RTNLGRP_IPV6_RULE
+
+    def drained(fd):
+        with contextlib.suppress(OSError):
+            while os.read(fd, 65536):
+                pass
+        wake.set()
+    ino = watch_settings()
+    for fd in (nl.fileno(), ino):
+        loop.add_reader(fd, drained, fd)
+    fwd = Forwarder()
+    while not stop.is_set():
+        wake.clear()
+        try:
+            await asyncio.to_thread(apply)
+            if not load("apps", {}):
+                break
+            await fwd.reload()
+        except Exception as e:  # stays up: what is closed stays closed, and the next pass tries again
+            print(f"powos-appnet: {e}", file=sys.stderr, flush=True)
+        # iptables tells nobody when its rules go (netd starting again), so look once a minute too; soon, if the last
+        # pass didn't end with all of them there.
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(wake.wait(), 60 if done else 3)
+        await asyncio.sleep(0.1)
+    with contextlib.suppress(OSError):
+        os.unlink(f"{STATE}/pid")
+
+
+# --- requests -------------------------------------------------------------------------------------------------------
+def running():
+    try:
+        with lock("run.lock", wait=False):
+            return False
+    except BlockingIOError:
+        return True
+
+
+def public(i, p):
+    return {"id": i, "name": p["name"], "type": p["type"], "host": p["host"], "port": p["to"], "user": p.get("user") or "",
+            "hasPassword": bool(p.get("password"))}
+
+
+def get(pkg=None):
+    apps, proxies, active = load("apps", {}), load("proxies", {}), load("active", {})
+    out = {"proxies": [public(i, p) for i, p in proxies.items()], "dns": bool(active.get("dns")), "running": running()}
+    if pkg:
+        ids = appids()
+        if pkg not in ids:
+            raise ValueError("This app isn't installed.")
+        same = sorted(p for p in ids if ids[p] == ids[pkg])
+        set_on = next((p for p in same if p in apps), None)
+        out |= {"app": apps.get(set_on, {"mode": "normal"}), "shared": [p for p in same if p != pkg],
+                "fixed": ids[pkg] < 10000 or bool(KEEP & set(same))}
+    return out
+
+
+def set_app(pkg, mode, proxy=None):
+    ids = appids()
+    if pkg not in ids:
+        raise ValueError("This app isn't installed.")
+    same = {p for p in ids if ids[p] == ids[pkg]}
+    if mode != "normal" and (ids[pkg] < 10000 or KEEP & same):
+        raise ValueError("This one is part of the system's own network and stays as it is.")
+    if mode not in ("normal", *MODES):
+        raise ValueError("Unknown choice.")
+    if mode == "proxy" and proxy not in load("proxies", {}):
+        raise ValueError("This proxy is gone.")
+    apps = {p: a for p, a in load("apps", {}).items() if p not in same}
+    if mode != "normal":
+        apps[pkg] = {"mode": mode} | ({"proxy": proxy} if mode == "proxy" else {})
+    store("apps", apps)
+
+
+def save_proxy(q):
+    proxies = load("proxies", {})
+    old = proxies.get(q.get("id"), {})
+    host, port = str(q.get("host", "")).strip(), int(q.get("port") or 0)
+    if q.get("type") not in ("socks5", "http") or not re.fullmatch(r"[A-Za-z0-9.:_-]{1,253}", host) or not 0 < port < 65536:
+        raise ValueError("A proxy needs a type, a host and a port.")
+    user = str(q.get("user") or "")
+    pw = q["password"] if q.get("password") is not None else old.get("password", "")
+    if len(user.encode()) > 255 or len(pw.encode()) > 255 or re.search(r"[\r\n]", user + pw):
+        raise ValueError("The user or password is too long.")
+    free = next((p for p in range(BASE_PORT, BASE_PORT + MAX_PROXIES) if p not in {x["port"] for x in proxies.values()}), None)
+    if not old and free is None:
+        raise ValueError("Too many proxies.")
+    i = q["id"] if old else os.urandom(4).hex()
+    proxies[i] = {"name": str(q.get("name") or "").strip()[:60] or host, "type": q["type"], "host": host, "to": port, "user": user,
+                  "password": pw if user else "", "port": old.get("port", free)}
+    store("proxies", proxies)
+    return i
+
+
+def delete_proxy(i):
+    if any(a.get("proxy") == i for a in load("apps", {}).values()):
+        raise ValueError("An app still uses this proxy.")
+    proxies = load("proxies", {})
+    proxies.pop(i, None)
+    store("proxies", proxies)
+
+
+async def test_proxy(proxy):
+    """Does it answer, and which address does the internet see? Asks Cloudflare's trace page, through the proxy only."""
+    t = time.monotonic()
+    try:
+        r, w = await dial(proxy, TRACE[0], 443, 10)
+        took = round((time.monotonic() - t) * 1000)
+        try:
+            async with asyncio.timeout(10):
+                await w.start_tls(ssl.create_default_context(), server_hostname=TRACE[0])
+                w.write(f"GET {TRACE[1]} HTTP/1.1\r\nHost: {TRACE[0]}\r\nConnection: close\r\n\r\n".encode())
+                body = (await r.read(65536)).decode("latin-1")
+                while not (m := re.search(r"^ip=(\S+)$", body, re.M)) and (more := await r.read(65536)):
+                    body += more.decode("latin-1")
+        finally:
+            w.transport.abort()
+        loc = re.search(r"^loc=(\S+)$", body, re.M)
+        return {"ok": bool(m), "ip": m and m[1], "country": loc and loc[1], "ms": took, "error": None if m else "no address came back"}
+    except ProxyError as e:
+        return {"ok": False, "error": str(e)}
+    except TimeoutError:
+        return {"ok": False, "error": "no answer in time"}
+    except OSError as e:
+        return {"ok": False, "error": f"the proxy answers, the page behind it doesn't ({e.__class__.__name__})"}
+
+
+def call(q):
+    op, out = q.get("op"), {}
+    if op == "test":
+        p = load("proxies", {}).get(q.get("id"))
+        return asyncio.run(test_proxy(p)) if p else {"ok": False, "error": "This proxy is gone."}
+    if op != "get":
+        with lock():
+            if op == "set":
+                set_app(q["pkg"], q["mode"], q.get("proxy"))
+            elif op == "save":
+                out = {"saved": save_proxy(q)}
+            elif op == "delete":
+                delete_proxy(q["id"])
+            else:
+                raise ValueError("Unknown request.")
+        apply()
+        with contextlib.suppress(OSError, ValueError):
+            if running():
+                os.kill(int(open(f"{STATE}/pid").read()), signal.SIGHUP)
+    return get(q.get("pkg")) | out
+
+
+def main(a):
+    if a == ["call"]:
+        try:
+            print(json.dumps(call(json.load(sys.stdin))))
+        except (ValueError, KeyError) as e:
+            print(json.dumps({"error": str(e)}))
+        except Exception as e:
+            print(json.dumps({"error": f"It didn't take: {e}"}))
+    elif a == ["run"]:
+        asyncio.run(run())
+    elif a == ["off"]:
+        apply(on=False)
+    elif a == ["status"]:
+        print(json.dumps(get() | {"apps": load("apps", {})}, indent=1))
+    else:
+        print(__doc__)
+        return 0 if a in (["--help"], ["-h"]) else 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

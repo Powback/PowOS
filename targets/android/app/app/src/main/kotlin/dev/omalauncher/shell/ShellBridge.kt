@@ -533,6 +533,7 @@ class ShellBridge(
             in LOOKUPS -> lookups
             in REALM -> realmIo
             "devices.findMy" -> findIo
+            "apps.network" -> AppNetwork.io
             "ai.newSession" -> findIo
             "voice.catalog", "voice.preview" -> findIo
             "apps.iconDiagnostics" -> findIo
@@ -640,6 +641,8 @@ class ShellBridge(
             "apps.links" -> AppLinks.read(context, a.getString(0))
             // The app's own shortcuts for its long-press menu (Chrome "New tab"), and starting one (AppShortcuts.kt).
             "apps.shortcuts" -> android(a.getString(0))?.let { AppShortcuts.read(context, it) } ?: JSONArray()
+            // How an app reaches the network: its own proxy, past the VPN, or not at all (AppNetwork.kt, docs/APP-NETWORK.md).
+            "apps.network" -> AppNetwork.call(context, a.getJSONObject(0))
             "apps.startShortcut" -> android(a.getString(0))?.let { app ->
                 runtime.usage.record(a.getString(0))
                 dev.omalauncher.system.Switcher.launched("shortcut ${a.getString(0)}")

@@ -18,6 +18,7 @@ import { inLaunchers, toggleLauncher } from "./launchers.tsx";
 import { powos } from "../bridge.ts";
 import { memo } from "./memo.ts";
 import type { App, AppShortcut, AppWindow } from "../types.ts";
+import { AppNetSheet, hasNetwork, netApp } from "./appnet.tsx";
 import { usePresence } from "./reveal.tsx";
 import { POW_FOLDER, powGroups } from "./launcherview.ts";
 import { addToHome } from "./powtiles.ts";
@@ -408,6 +409,7 @@ function menuItems(app: App): Item[] {
     // On the page home shows (also from the launcher overlay's own page: state.ts shownHomePage), in its first free cell.
     // A web app as its shell tile (powtiles.ts: ShellHome pins Android/Linux shortcuts only).
     home,
+    ...(hasNetwork(app) ? ([["network", () => (netApp.value = { app, at: menu.value?.at ?? new DOMRect(innerWidth / 2, innerHeight / 2, 0, 0) })]] as Item[]) : []),
     ...(android ? ([["app info", () => powos.apps.info(app.key)]] as Item[]) : []),
     ...(android && !app.system ? ([["uninstall", () => powos.apps.uninstall(app.key)]] as Item[]) : []),
     // A .pow web app (issue #8): only its launcher entry goes, and the catalog sync leaves it out from then on (PowApps
@@ -431,6 +433,15 @@ function useMenuPresence() {
  * it vanished in one frame), as the switcher's card menu does (recents.tsx Menu).
  */
 export function AppMenu() {
+  return (
+    <>
+      <AppMenuCard />
+      <AppNetSheet />
+    </>
+  );
+}
+
+function AppMenuCard() {
   const { m, leaving } = useMenuPresence();
   const webKey = m?.app.kind === "web" ? m.app.key : null;
   const cuts = useShortcuts(m, leaving);

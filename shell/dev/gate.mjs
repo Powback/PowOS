@@ -9502,6 +9502,97 @@ async function webAppGrantsCheck() {
 }
 
 /**
+ * In the page: an app's way to the network from its long-press menu (ui/appnet.tsx, the host's "apps.network"): a pick
+ * shows at once and pulses until the host answers, a refusal puts the old one back with the reason, a proxy's Test says
+ * what the internet sees, a saved password is never in the page, and without root nothing can be picked.
+ */
+async function appNetworkSetup() {
+  const { powos } = await window.__gw.mod("./bridge.ts");
+  const S = await window.__gw.mod("./state.ts");
+  const g = { asked: [], root: true, hold: null, app: { mode: "normal" }, was: powos.apps.network };
+  g.proxies = [{ id: "p1", name: "Home server", type: "socks5", host: "10.0.0.5", port: 1080, user: "me", hasPassword: true }];
+  const set = async (q) => {
+    await new Promise((ok) => (g.hold = ok));
+    if (q.mode !== "blocked") g.app = { mode: q.mode, proxy: q.proxy };
+    return q.mode === "blocked" ? { error: "It didn't take.", proxies: [] } : null;
+  };
+  powos.apps.network = async (q) => {
+    g.asked.push(q);
+    if (q.op === "test") return { ok: true, ip: "203.0.113.7", country: "NO", ms: 84 };
+    const no = q.op === "set" ? await set(q) : null;
+    return no ?? { root: g.root, app: g.app, proxies: g.proxies, dns: true, shared: [], fixed: false, saved: q.id };
+  };
+  g.until = (f) => window.__gw.until(f, 2500);
+  g.rows = () => [...document.querySelectorAll(".wsheet:not(.leaving) .an-row")];
+  g.row = (t) => g.rows().find((r) => r.textContent.startsWith(t));
+  g.on = (t) => !!g.row(t)?.classList.contains("on");
+  g.text = (s) => document.querySelector(`.wsheet ${s}`)?.textContent ?? "";
+  g.open = async () => {
+    S.menu.value = { app: { key: "a:gate.net/.Main", label: "Gate Photos", icon: "", kind: "android" }, at: new DOMRect(150, 260, 60, 60) };
+    await g.until(() => document.querySelector(".menu:not(.leaving)"));
+    [...document.querySelectorAll(".menu .menu-item")].find((b) => b.textContent === "network")?.click();
+    await g.until(() => g.rows().length > 2 && !document.querySelector(".an-wait"));
+  };
+  g.pick = async (t) => {
+    g.row(t).querySelector(".an-pick").click();
+    await g.until(() => g.row(t)?.classList.contains("pending"));
+  };
+  window.__netGate = g;
+  await g.open();
+  return g.on("Normal") ? [] : ["a fresh app isn't on Normal"];
+}
+
+/** A pick shows before the phone answers; a refused one goes back with its reason. */
+async function appNetworkPick() {
+  const g = window.__netGate;
+  const fails = [];
+  const want = (ok, msg) => ok || fails.push(msg);
+  await g.pick("Home server");
+  want(g.on("Home server"), "the pick doesn't show before the phone answers");
+  g.hold();
+  await g.until(() => !document.querySelector(".an-row.pending"));
+  const q = g.asked.at(-1);
+  want(q.proxy === "p1" && q.pkg === "gate.net", `asked ${JSON.stringify(q)}`);
+  want(g.on("Home server") && /If the proxy is down/.test(g.text(".an-notes")), "the proxy isn't on, or its limits aren't said");
+  await g.pick("Blocked");
+  g.hold();
+  await g.until(() => document.querySelector(".an-why"));
+  want(g.on("Home server") && /didn't take/.test(g.text(".an-why")), "a refused pick isn't put back with its reason");
+  return fails;
+}
+
+/** A saved proxy's form: its password isn't in the page and stays when untouched; Test says what the internet sees. */
+async function appNetworkForm() {
+  const g = window.__netGate;
+  const fails = [];
+  const want = (ok, msg) => ok || fails.push(msg);
+  const button = (t) => [...document.querySelectorAll(".wsheet .an button")].find((b) => b.textContent.trim() === t);
+  button("edit").click();
+  await g.until(() => document.querySelector(".an-form"));
+  const pw = document.querySelector(".an-form input[type=password]");
+  want(pw.value === "" && /saved/.test(pw.placeholder), "the saved password isn't said, or is in the page");
+  button("save and test").click();
+  await g.until(() => /203/.test(g.text(".an-form .an-why")));
+  want(g.text(".an-form .an-why").includes("203.0.113.7 (NO)"), `Test says "${g.text(".an-form .an-why")}"`);
+  want(!("password" in g.asked.find((q) => q.op === "save")), "an untouched password was sent as empty (it would be erased)");
+  const box = document.querySelector(".wsheet").getBoundingClientRect();
+  want(box.top >= 0 && box.bottom <= innerHeight, `the sheet leaves the screen (${Math.round(box.top)}..${Math.round(box.bottom)})`);
+  return fails;
+}
+
+/** Without root the choices are off, with the reason. Restores the bridge. */
+async function appNetworkNoRoot() {
+  const g = window.__netGate;
+  (await window.__gw.mod("./ui/appnet.tsx")).netApp.value = null;
+  await g.until(() => !document.querySelector(".wsheet"));
+  Object.assign(g, { root: false, proxies: [], app: undefined });
+  await g.open();
+  (await window.__gw.mod("./bridge.ts")).powos.apps.network = g.was;
+  const off = g.rows().every((r) => r.querySelector(".an-pick").disabled);
+  return off && /rooted phone/.test(g.text(".an-notes")) ? [] : ["without root the choices aren't off with the reason"];
+}
+
+/**
  * In the page: an Android app's own shortcuts (apps.tsx ShortcutRows, the host's "apps.shortcuts", AppShortcuts.kt)
  * at the top of its long-press menu - placeholder rows while they're read (no blank wait), then the app's three with
  * their icons, above the menu's own lines; a tap starts that one ("apps.startShortcut") and the menu closes. A Linux
@@ -17929,6 +18020,19 @@ try {
           const fails = await r.page.evaluate(termPasteCheck);
           await r.page.screenshot({ path: "/cache/term-paste.png" }).catch(() => {});
           return fails;
+        }),
+      ),
+    );
+  // An app's way to the network, from the same menu (ui/appnet.tsx).
+  if (process.env.SHELL_PAGES !== "0")
+    runs.push(
+      open(browser, `${ORIGIN}/index.html`, "app-network", { width: 412, height: 915 }).then((r) =>
+        whenReady(r, async () => {
+          for (const step of [appNetworkSetup, appNetworkPick, appNetworkForm, appNetworkNoRoot]) {
+            const fails = await r.page.evaluate(step);
+            if (fails.length) return fails;
+          }
+          return [];
         }),
       ),
     );

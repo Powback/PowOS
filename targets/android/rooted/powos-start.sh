@@ -42,6 +42,10 @@ sdcard() {
 }
 sdcard || (for _ in $(seq 360); do sleep 5; sdcard && break; done) &
 
+# Each app's own way to the network (powos-appnet.sh, unit app-network; docs/APP-NETWORK.md): what must not get out is
+# closed here, early, before the user can open an app. Nothing set: nothing done.
+[ -f /data/powos/powos-appnet.sh ] && sh /data/powos/powos-appnet.sh boot
+
 # x86 programs (Steam, Proton games) run through FEX: register PowOS's binfmt rules with the kernel (Android's
 # kernel has BINFMT_MISC built in, unmounted). Flag F: the kernel opens /usr/bin/FEX at registration, from inside
 # PowOS's root, so the rule works from any mount namespace; Android itself never executes x86 ELFs.

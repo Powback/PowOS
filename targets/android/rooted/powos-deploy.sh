@@ -70,6 +70,8 @@ install -m 755 $T/powos-units.sh /data/powos/powos-units.sh
 # The VPN client kept running while the phone rests (unit vpn-keep): applied now, and at every boot by powos-start.sh.
 install -m 755 $T/powos-vpn-keep.sh /data/powos/powos-vpn-keep.sh
 real_phone && sh /data/powos/powos-vpn-keep.sh apply || true
+# Each app's own way to the network (unit app-network): only put in place; with no app set to one it does nothing.
+install -m 755 $T/powos-appnet.sh /data/powos/powos-appnet.sh
 # The Mac's adb key kept authorized (unit adb-mac-key-heal): the guarded heal (that one key, append-only), run at boot by
 # its Magisk hook and every 10 min by powos-periodic.sh, and once now. 11-08 the phone dropped the key and every phone
 # check waited ~8 h. The key alone is not the whole grant on this Oplus phone (docs/REMOTE-POWOS.md, adb authorization).
@@ -183,7 +185,7 @@ install -Dm644 $T/fex-Config.json $R/usr/share/fex-emu/Config.json
 install -Dm644 $T/fex-thunks.json $R/usr/share/fex-emu/thunks.json
 rm -f $T/fex-Config.json $T/fex-thunks.json
 rm -f $T/powos-start.sh $T/powos-session.sh $T/powos-run.sh $T/powos-rooted-session $T/powos-android-app $T/powos-android-tasks \
-  $T/powos-units.sh $T/powos-vpn-keep.sh $T/powos-periodic.sh $T/powos-appdata.sh $T/powos-idle-sysupdate.sh \
+  $T/powos-units.sh $T/powos-vpn-keep.sh $T/powos-appnet.sh $T/powos-periodic.sh $T/powos-appdata.sh $T/powos-idle-sysupdate.sh \
   $T/adb-key-heal.sh $T/powos-adbkey-heal.sh \
   $T/powos-android-tasks.desktop $T/powos-padd $T/powos-focus-watch $T/powos-apps-export $T/powos-open-task $T/powos-remote-app \
   $T/powos-apps-watch $T/powos-apps-watch.desktop $T/powos-plasma-bridge $T/powos-plasma-bridge.desktop \
