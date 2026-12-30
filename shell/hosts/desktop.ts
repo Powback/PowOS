@@ -13,29 +13,70 @@ const HOME = "desktop-home";
 const DOCK_DEFAULT = ["l:org.kde.konsole", "l:org.kde.dolphin", "l:firefox", "l:chromium", "l:org.kde.kate", "l:systemsettings"];
 const RECENT = "desktop-recent";
 
-/** About 100 px a column, 4 or more: the desktop's grid follows its surface (a screen, folded or not). */
-const columnsFor = (width: number) => Math.max(4, Math.round(width / 100));
+/**
+ * About 180 px a cell, 4 columns or more: a desktop's grid is measured in desktop pixels. At the phone's ~100 px this
+ * box's 5120 px screen came out 51 columns, and the one starter widget's 3x2 tile was 276x182 - a phone tile lost on
+ * 5 megapixels (the baseline's 01-desktop-home.png). At 180 px the same tile is ~540x360, an ultrawide is 28 columns
+ * by 7 rows and the portrait screen 8 by 14 - both read as a desktop without a count of their own.
+ */
+const CELL = 180;
+const columnsFor = (width: number) => Math.max(4, Math.round(width / CELL));
+/** The rows those columns leave on a screen this tall - grid.tsx lays home out in square cells (laidOut). */
+const rowsFor = (width: number, height: number) => Math.max(2, Math.floor(height / (width / columnsFor(width))));
 
 /**
- * A first home: PowOS AI's work board and PowOS apps' islands, side by side across a desktop-wide grid (about 110 px
- * a column, 4 or more), a free column and row between them - touching tiles merge into one surface on home, and these
- * are three. Apps stay in the drawer.
+ * The tiles a fresh desktop ships, widest first: the share of the grid's columns each takes, its floor in columns and
+ * its ceiling. ONLY what this host can answer today - PowOS AI's work board (ui/agents.tsx, the manager over the
+ * native port) and the apps you have opened (usage.recent, kept in this host's own store). An app's island is not
+ * here: it would read "not installed" on a machine without that app (the user, 12-14), and an island is named for a
+ * registry widget this host cannot enumerate. A clock, the window list, system status and notifications belong on
+ * this screen too and are not here either - none of them has a panel face or a bridge call yet (docs/DESKTOP-SHELL.md).
+ *
+ * The ceilings matter as much as the shares. Stretched to fill a 5120 px screen the two tiles came out 2141x950 and
+ * 1606x950 and read as two enormous empty rectangles on a machine with no agent running and nothing opened yet
+ * (shots/layout/probe-uw-stretched-tiles.png) - worse than the corner tile they replaced. A tile is as big as its
+ * content can honestly fill, and [has] says whether there is any content for it at all: ui/recentwidget.tsx draws an
+ * entirely blank tile with no recent apps, and a blank rectangle is not what a new desktop should open on.
  */
-function firstHome(): Home {
+const STARTERS: { name: string; share: number; min: number; max: number; has: (recent: string[]) => boolean }[] = [
+  { name: "agents", share: 0.3, min: 4, max: 8, has: () => true },
+  { name: "recents", share: 0.22, min: 3, max: 6, has: (recent) => recent.length > 0 },
+];
+
+/** The starters with something to show, packed left to right with a free column between them, into rows. */
+function bands(columns: number, recent: string[]) {
+  const rows: [string, number][][] = [[]];
+  for (const { name, share, min, max } of STARTERS.filter((t) => t.has(recent))) {
+    const w = Math.max(min, Math.min(max, Math.round(columns * share)));
+    const row = rows[rows.length - 1];
+    const used = row.reduce((n, [, taken]) => n + taken + 1, 0);
+    if (used + w > columns && row.length) rows.push([]);
+    rows[rows.length - 1].push([name, Math.min(w, columns)]);
+  }
+  return rows;
+}
+
+/**
+ * A first home: those tiles, as big as a desktop widget should be, in the MIDDLE of the screen. The old one shipped a
+ * single 3x2 agents tile into the top-left corner of a 51-column grid - 93% bare wallpaper, which is the whole of
+ * "super super trash" (the user, 2026-12-30). Centring the band is what makes the first frame read as composed
+ * rather than abandoned; it is still only tiles that work, so nothing on it is a promise the host cannot keep.
+ */
+function firstHome(recent: string[]): Home {
   const columns = columnsFor(innerWidth);
-  const w = columns >= 8 ? 3 : Math.max(2, Math.floor((columns - 1) / 2));
-  const across = Math.max(1, Math.floor((columns + 1) / (w + 1)));
-  // As small as each shows its content (the preview tool's fill check: the board at one row is a 4-16% status strip).
-  // Only what every desktop has: an app's island here would read "not installed" on a machine without that app (the
-  // user, 12-14: Lights and Shopping were starters, and they are phone apps). Installed apps' widgets: the edit sheet.
-  const starters: [string, number][] = [["agents", 2]];
-  let y = 0;
-  let rowH = 0;
-  const items = starters.map(([name, h], i): HomeItem => {
-    const col = i % across;
-    if (col === 0 && i > 0) (y += rowH + 1), (rowH = 0);
-    rowH = Math.max(rowH, h);
-    return { key: `panel:${name}`, kind: "panel", name, page: 1, cell: { x: col * (w + 1), y, w, h }, resizable: true, minSize: [2, 1], size: [w, h] };
+  const rows = rowsFor(innerWidth, innerHeight);
+  const band = bands(columns, recent);
+  // Each tile three rows short of the screen, and the whole band centred in what is left.
+  const h = Math.max(2, Math.min(4, rows - 3));
+  const top = Math.max(0, Math.floor((rows - (band.length * h + band.length - 1)) / 2));
+  const items: HomeItem[] = [];
+  band.forEach((row, r) => {
+    const across = row.reduce((n, [, w]) => n + w + 1, -1);
+    let x = Math.max(0, Math.floor((columns - across) / 2));
+    for (const [name, w] of row) {
+      items.push({ key: `panel:${name}`, kind: "panel", name, page: 1, cell: { x, y: top + r * (h + 1), w, h }, resizable: true, minSize: [2, 1], size: [w, h] });
+      x += w + 1;
+    }
   });
   return { columns, pages: [1], items };
 }
@@ -52,15 +93,26 @@ export function desktop(n: Bridge): Bridge {
     const [saved, list, last] = await Promise.all([n.store.get<Home>(HOME), n.apps.list().catch(() => []), n.store.get<string[]>(RECENT)]);
     apps = list;
     recent = Array.isArray(last) ? last : [];
-    Object.assign(home, saved && Array.isArray(saved.items) ? saved : firstHome());
+    Object.assign(home, saved && Array.isArray(saved.items) ? saved : firstHome(recent));
     fit();
   })();
-  /** The columns for this width; a tile that no longer fits is placed again (the grid's arrange), never left over the edge. */
+  /**
+   * The columns for this width. A tile keeps its SHARE of the grid across the change - the same widget is a third of
+   * the width on the ultrawide and a third of the width on the portrait screen beside it - instead of being dropped
+   * for the grid's arrange to re-place. Dropping it is how a first home laid out in the middle of a 28-column screen
+   * came back packed into the top-left corner: the surface is narrow for a moment while the host sizes its window,
+   * every cell past the edge is nulled, and arrange fills from (0, 0) and never undoes that.
+   */
   function fit(): boolean {
     const cols = columnsFor(innerWidth);
-    if (home.columns === cols) return false;
+    const was = home.columns;
+    if (was === cols) return false;
     home.columns = cols;
-    for (const i of home.items) if (i.cell && i.cell.x + i.cell.w > cols) i.cell = null;
+    for (const i of home.items) {
+      if (!i.cell) continue;
+      const w = Math.max(1, Math.min(cols, Math.round((i.cell.w * cols) / was)));
+      i.cell = { ...i.cell, w, x: Math.max(0, Math.min(cols - w, Math.round((i.cell.x * cols) / was))) };
+    }
     return true;
   }
   addEventListener("resize", async () => {

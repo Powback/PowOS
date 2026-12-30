@@ -207,3 +207,64 @@ A global hotkey (KGlobalAccel, Meta+Space), dictation (the GPU box's STT), the p
 session (the Android app writes Omarchy's `current/theme` there as it does for proot), a desktop-sized widget picker,
 the agents' mail into the page, x86 Plasma (the same build, `image-build.sh`), and autostart as a user unit with
 `powos-desktop-shell` as its switch.
+
+## Desktop sizes: the grid, the dock, the launcher, the library (2026-12-30)
+
+The complaint this answers: the desktop was "a phone screenshot pasted onto a wallpaper" - a 720 px column for the
+launcher, the chat and the search, a 76 px app cell, a 48 px dock rail and one 276x182 widget in a corner of
+5 megapixels. Two files carry the answer, and nothing else was touched: `shell/ui/desktop.css` (every rule scoped to
+`html[data-mode="desktop"]`, which only `ui/desktop.tsx` ever loads) and `shell/hosts/desktop.ts` (the grid and the
+first home). **No shared component was changed, so the phone cannot have moved**: the rules live in a stylesheet the
+phone's pages never fetch, and the host file is the desktop bridge.
+
+### What is where, and why those numbers
+
+- **The grid is 180 px a cell** (`hosts/desktop.ts` `CELL`), not ~100. SEEN: the ultrawide is 28 columns by 7 rows,
+  the portrait screen 8 by 14, and a widget that used to be 276x182 is 1427x760. One constant, no per-screen table.
+- **`fit()` keeps a tile's SHARE of the grid** when the column count changes, instead of nulling any cell past the
+  edge and letting `arrange()` re-place it. SEEN, and this one cost an hour: a carefully centred first home came back
+  packed into the top-left corner (`{x:0,w:8}`, `{x:8,w:6}` in the saved `desktop-home`), because the host's surface
+  is narrow for a moment while it sizes its window, every cell overflowed, and `arrange` fills from (0, 0) and never
+  undoes it. Proportional re-placing also means the same widget is a third of the width on the ultrawide and a third
+  of the width on the portrait screen beside it.
+- **The first home is centred, and a tile with nothing to show is not shipped.** `STARTERS` carries a `has()` per
+  tile; `recents` is skipped when `usage.recent` is empty. SEEN: on a fresh store that leaves ONE agents tile,
+  1427x760 in the middle of the ultrawide (shots/layout/after-uw-01-home.png) and 658x700 in the middle of the
+  portrait screen. REASONED, not seen: on a machine that has been used it is agents + recents side by side.
+- **The dock rail is 92 px with 64 px slots and 56 px icons, centred down its edge.** SEEN: `.dock-page` at y=549 of
+  a 1362 px rail on the ultrawide, y=1109 of 2482 in portrait - `ui/dockalign.ts`'s `dock-end` (thumb reach) is
+  overridden with `justify-content: center` on `.dock-pages`, for the desktop surface only.
+- **The launcher is `min(1800px, screen - edges - rail)`**, the pill and the search results `min(1040px, ...)`.
+  SEEN at 5120x1440: 15 app columns with full labels, A-L on screen without scrolling (before: 6 columns, names cut);
+  at 1440x2560 the whole alphabet A-W in one screen. 3200 px was tried first and is wrong - an A-Z list left-aligns
+  every section, so most letters ended as five icons and three metres of nothing.
+- **Searching narrows back to the pill's column** (`.launcher:has(.launcher-search-results)` redefines
+  `--desk-launcher`) and a result tile is a flat 132 px (`--w`), not one of home's 28 columns shared across a phone
+  column. SEEN: the results sit right over the field, no 720x1130 pane of empty frost anywhere (after-uw-09-search).
+- **The library's wide cards span two 340 px columns, fill with 72 px icons, and size to their own height.** SEEN:
+  nine category cards across the ultrawide, "Other (38)" seven icons across and five rows down. Before: full-width
+  strips with five icons and ~2100 px of empty card. `align-items: start` matters as much as the columns - stretched
+  to the row, a one-row category was as tall as the 38-app one beside it.
+
+### The four rules that are a copy, and how to delete them
+
+`html[data-mode="desktop"] .drawer{...}` in `desktop.css` mirrors `shell.css`'s `.home.wide .drawer` block - the
+phone's own "use the width, more columns" answer for the unfolded screen, down to the `12ch` columns that stop a name
+being cut. The desktop cannot simply wear that class: `wide` comes from `hosts/wide.ts`, whose bridge wrapper ALSO
+re-pages home into wide pages over a folded host layout, and the desktop host keeps a grid of its own. Widening those
+selectors to `:is(.home.wide, html[data-mode="desktop"] .home)` would delete all four and leave one rule; that is a
+change in `shell.css`, which this wave did not own.
+
+### Traps met while doing it
+
+- **The page's modules cannot be `import()`ed from `cdp-eval.py`.** `import("./state.ts")` fails on `@preact/signals`
+  (the page runs through es-module-shims); use `importShim(...)`, or drive the DOM - `dispatchEvent(new
+  KeyboardEvent("keydown", {key: "/"}))` opens the launcher, and setting the pill's `<textarea>` through the native
+  value setter plus an `input` event runs a real search.
+- **The app library page cannot be reached on the desktop** (a swipe does nothing; `followDesktops` never sets `page`
+  past `pages.length`). To look at it, set `--track-x: calc(-100% + 0px)` on `.page-track`: the page is already laid
+  out at full width off-screen, so the geometry in the shot is real. Reaching it for a user is window-management's.
+- **The offscreen host reads its store once at process start.** Seeding `$XDG_DATA_HOME/powos/shell-data/<key>.json`
+  and reloading the PAGE changes nothing - restart the instance, or the file is ignored.
+- **`readyMs` was 16 s on a loaded box.** Measure after `window.__powosBoot.ready` is true, not after a fixed sleep,
+  or the first `querySelectorAll` returns an empty home and you "find" a bug that is your own impatience.

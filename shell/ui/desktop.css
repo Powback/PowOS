@@ -1,20 +1,70 @@
 /*
- * The desktop's home (ui/desktop.tsx): the phone's home on a desktop-sized screen. Only what differs from the phone:
- * the pill and the launcher are a column in the middle, not the screen's width; no mic yet (dictation on the desktop
- * is round 2, docs/DESKTOP-SHELL.md).
+ * The desktop's home (ui/desktop.tsx): the phone's home, at the size of the screen it is on. Every rule here is
+ * scoped to html[data-mode="desktop"] - the phone's pages never load this file (desktop.tsx appends it) - and
+ * nothing in it changes what a shared component DOES, only the width, the cell and the slot it is given.
+ *
+ * All of it answers one complaint (the user, 2026-12-30): home was "a phone screenshot pasted onto a wallpaper" -
+ * a 720 px column, a 76 px app cell and a 48 px dock rail on 5 megapixels. Checked on both of this box's screens in
+ * sources/powos-shell/dev/offscreen.sh: 5120x1440 (the ultrawide) and 1440x2560 (the portrait); the before/after
+ * shots are in ~/.local/src/powos-desktop-work/shots/layout/.
  */
 html[data-mode="desktop"] {
-  --desk-column: 720px;
+  /* The search pill and the search results under it: a field at a reading width, centred - not the screen's whole
+     width (a 5120 px text field), and not a phone's 720 px either. */
+  --desk-column: min(1040px, calc(100% - 2 * var(--edge)));
+  /* The app grid's cell (theme.css's --cell is a phone's 76 px): a desktop icon with room for its whole name. */
+  --cell: 104px;
 }
 html[data-mode="desktop"] .home > .bar {
   width: min(var(--desk-column), 100%);
   margin: 0 auto var(--edge);
   transform: none;
 }
+/*
+ * The launcher: the screen it is on, less the dock rail and a margin, capped - an ultrawide must not spread one row
+ * of apps over three metres. The phone's own unfolded answer caps its drawer at 1600 px on an 821 px screen
+ * (shell.css .home.wide .drawer, "use the width, more columns"); this is that idea at desktop scale.
+ */
 html[data-mode="desktop"] .launcher {
-  left: max(0px, calc(50% - var(--desk-column) / 2));
-  right: max(0px, calc(50% - var(--desk-column) / 2));
+  --desk-launcher: min(1800px, calc(100% - 2 * var(--edge) - 2 * var(--side-dock, 0px)));
+  left: max(0px, calc(50% - var(--desk-launcher) / 2));
+  right: max(0px, calc(50% - var(--desk-launcher) / 2));
   bottom: calc(-1 * (48px + var(--strip-height) + var(--edge)));
+}
+/* Searching is not browsing: the results come back to the pill's own column, right over the field they answer. */
+html[data-mode="desktop"] .launcher:has(.launcher-search-results) {
+  --desk-launcher: var(--desk-column);
+}
+/* ...and a result is a desktop tile, not one of 26 home columns shared across a phone column (shell.css --scols: at
+   28 desktop columns every tile came out 64 px wide). */
+html[data-mode="desktop"] .launcher-search-results .scr-apps > .scr-row {
+  --w: 132px;
+}
+/*
+ * The drawer at desktop size. These four rules mirror shell.css's `.home.wide .drawer` block - the phone's own answer
+ * to "use the width, more columns" when it unfolds, down to the 12ch columns that stop a name being cut. The desktop
+ * cannot simply take that `wide` class: it comes from hosts/wide.ts, whose bridge wrapper ALSO re-pages home into
+ * wide pages over a folded host layout, and the desktop host keeps a grid of its own (hosts/desktop.ts). If those
+ * selectors are ever widened to :is(.home.wide, html[data-mode="desktop"] .home), delete these four.
+ */
+html[data-mode="desktop"] .drawer {
+  --wide-margin: 24px;
+  --wide-gutter: 16px;
+  max-width: 100%;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 0 var(--wide-margin);
+}
+html[data-mode="desktop"] .drawer :is(.drawer-list, .drawer-recents) {
+  padding-right: calc(var(--letter-bar) + var(--wide-gutter));
+}
+html[data-mode="desktop"] .drawer :is(.drawer-list .grid, .drawer-recents) {
+  font-size: var(--text-small);
+  grid-template-columns: repeat(auto-fill, minmax(max(var(--cell), calc(12ch + 4px)), 1fr));
+  column-gap: var(--gap);
+}
+html[data-mode="desktop"] .drawer .drawer-list .grid {
+  row-gap: var(--wide-margin);
 }
 /*
  * The launcher and its chat float as a column over the whole wallpaper: the reference fill with a deeper dim under
@@ -66,6 +116,47 @@ html[data-mode="desktop"] .dock-page.dock-recent {
 html[data-mode="desktop"] .dock .app {
   flex: 0 0 72px;
 }
+/*
+ * The side rail - what a PC actually gets (state.ts puts the desktop's dock on the left). The phone's rail is 48 px
+ * icons in 64 px, pushed to the thumb's end of the screen (ui/dockalign.ts adds dock-end), which on a 1440 px-tall
+ * desktop left four small icons huddled in a bottom corner. Here: desktop icons, centred down the edge, with air
+ * round them. The pins stay where the eye goes first instead of where a thumb would reach.
+ */
+html[data-mode="desktop"] .home:is(.dock-left, .dock-right) {
+  --side-dock: 92px;
+}
+html[data-mode="desktop"] .home:is(.dock-left, .dock-right) .dock-pages {
+  justify-content: center;
+}
+html[data-mode="desktop"] .home:is(.dock-left, .dock-right) .dock :is(.app, .dock-gap) {
+  flex: 0 0 64px;
+  width: 64px;
+  height: 64px;
+}
+html[data-mode="desktop"] .home:is(.dock-left, .dock-right) .dock .app-icon {
+  width: 56px;
+}
 
 /* With no bottom dock, the desktop launcher ends at the search bar instead of below the screen. */
 html[data-mode="desktop"] .home:is(.dock-left, .dock-right) .launcher { bottom: calc(-1 * (48px + var(--edge))); }
+
+/*
+ * The app library (ui/library.tsx, home's last page). A card of more than four apps spans the whole grid and lays its
+ * icons out in 44 px columns: on a 5056 px page that is a hundred columns for seven apps, so every category read as a
+ * full-width strip with a few icons at its left and two thousand pixels of empty card (the baseline's
+ * 07-library-page.png). Here a card is a card - wide ones take two columns of a 340 px grid and fill them with
+ * desktop-sized icons, as many rows down as the category needs, and the grid packs the small ones into the gaps.
+ */
+html[data-mode="desktop"] .lib-grid {
+  grid-auto-flow: dense;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
+  /* Each card its own height. Stretched to the row (the grid's default), a one-row category was as tall as the
+     38-app one beside it - eight cards of mostly empty card again, by another route. */
+  align-items: start;
+}
+html[data-mode="desktop"] .lib-card.wide {
+  grid-column: span 2;
+}
+html[data-mode="desktop"] .lib-card.wide .lib-icons {
+  grid-template-columns: repeat(auto-fill, minmax(72px, 1fr));
+}
