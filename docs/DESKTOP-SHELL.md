@@ -863,3 +863,56 @@ Nothing the page can do changes that. What would:
   already in the shape such a window would open at.
 
 Until then "raise over windows" means: above home's own grid, dock and pill (z 15), which it is.
+## The shade and the toasts on a desktop screen: the page side (2026-12-30)
+
+The data arrived with `src/notifications.cpp` (above); this is the surface that shows it. **No component was
+written.** `shell/ui/shade.tsx` and `ui/notifications.tsx` are the phone's, and a desktop now gets the same
+`NotificationPanel`, the same `Card` / `Stack` / `grouped()`, the same actions, reply, snooze menu and clear-all.
+What changed is the layout they are given and the input they answer to:
+
+- **One narrow column in a corner, never the phone's sheet blown up.** `align.ts wideShade` is `innerWidth >= 700`,
+  so every desktop took the *unfolded* two-column layout: on this box's 2560 px screen the notifications were a
+  992 px-wide list of stretched cards and the control center's four tiles sat alone in the 1550 px beside them
+  (`shots/notif-ui/before-01-shade-2560.png`). `NotificationPanel` now takes `two = wideShade && !deskShade`, so the
+  desktop renders the **folded** layout - the control center's card over the notification list, one column - and
+  `notifications.css`'s `.desk` rules put it at `right: var(--edge)`, `width: min(420px, …)`, from the top inset to
+  the foot. The phone's folded panel was designed for exactly that shape; nothing had to be redrawn. SEEN: the panel
+  is 420 px wide at both 2560x1440 and 5120x1440, anchored to the right edge (`after-01`, `after-06-*-5120.png`).
+- **`deskShade` is `powos.host === "powos"`, not a width.** A width test is what produced the stretched layout in the
+  first place, and the host is what actually differs: a mouse, a keyboard, windows, no thumb.
+- **Toasts.** `shade.tsx`'s `Peek` is unchanged as a card; what is new is `Peeks`, the fixed container it now sits
+  in, so more than one can stack (`MAX_PEEKS` is 1 on the phone - SystemUI shows one - and 3 on a desktop, with what
+  falls off counted on a `+N more` line that opens the shade). `.peek` itself is no longer `position: fixed`: the
+  container carries the geometry, which is also what `shade.peekHeight` now measures, so the phone's banner lands at
+  exactly the same place (SEEN: with `.desk` removed, the container is `x 16, y 6, w 1048` on a 1080 px screen - the
+  old `.peek` box to the pixel). A pointer resting on a toast holds it (SEEN: alive after 7.5 s with a `pointerenter`
+  on it, gone 6 s after `pointerleave`); drag, tap-to-open and drag-down-to-expand are the phone's own code.
+- **Mouse and keyboard.** `ui/notifkeys.ts` (new, ~80 lines, desktop only) gives the panel a roving tabindex:
+  ArrowUp/Down/Home/End walk the cards, Enter opens, Delete dismisses, Escape shuts. It adds nothing to the cards but
+  a `tabindex` - the one thing it needed from the shared component is `data-key` on the tile. A hover (or focus) x
+  dismisses with the mouse, since a mouse has no "slide the card away"; right-click opens the snooze choices **when
+  the host offers snooze** - Plasma's server has none (`list.snooze` false), so today it only swallows QtWebEngine's
+  own menu, and the day the host grows a snooze timer the menu appears with no page change.
+- **Nothing shows at all without the service.** `notifSupported` goes true the first time `notifications.list()`
+  resolves or a `notifications.changed` arrives; `DeskShade` renders `null` until then. SEEN on an offscreen
+  `/usr/bin/powos-shell` (which predates `notifications.cpp`): no panel in the DOM, no empty glass over the wallpaper.
+- **Every `shade.*` call is now guarded** (`shadeCall`). `shade.closed/expand/peekHeight` were called with no
+  `.catch` and this host serves none of them, so merely rendering the shade here threw unhandled rejections into the
+  host's error log on every banner and every close. On a host without a shade window, a banner's "expand" opens the
+  panel in the page instead (`notif.value = true`).
+
+### What is still missing, and whose it is
+
+- **There is no shade surface in `powos-shell` yet** (no `shade` role in `src/main.cpp`), so the page's own
+  `?mode=shade` has nothing to run in, and `DeskShade` - the same two components with no `.home` wrapper - is
+  exported for `ui/desktop.tsx` to mount in one line. That is a mount on the *bottom* layer: good enough to see your
+  notifications over the wallpaper, not good enough for a toast over a full-screen window. The real answer is the
+  overlay-layer shade role (`maps/map-notifications.json` item 0).
+- **Nothing opens the shade yet on a desktop.** It needs the bell in `ui/panel.tsx`, a KGlobalAccel shortcut or a
+  D-Bus verb (item 5). `notif.value = true` is all any of them has to do.
+- **No blur behind it.** The column leans on the shared glass machinery (`ui/glass.ts SURFACES` already lists
+  `.notif-panel`, and the desktop home page reports its surfaces to KWin over `b.r`), so on the home surface the
+  panel frosts itself; a shade surface of its own will need `KWindowEffects::enableBlurBehind` the way `home.cpp`
+  does it (item 16). The page deliberately adds **no** `backdrop-filter` of its own - `shade-design-check.js` SD1.
+- **`shade.peek` carries no urgency or timeout.** A critical notification should never expire and a server-supplied
+  timeout should win; the page can only tell an alarm or a call from its `category` today.

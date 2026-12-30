@@ -40,14 +40,21 @@
 }
 .notif-reply button:disabled { color: var(--color-muted); background: var(--color-surface); }
 
-/* The banner: at the top under the status bar, over whatever app is there (the window is only as tall as it). Never
- * reuse ".peek" on a stack: it made one a fixed, inset, veiled banner mid-pull (the user, 2026-10-28 19:53). */
-.peek {
+/* The banners (shade.tsx Peeks): at the top under the status bar, over whatever app is there (the window is only as
+ * tall as the stack). The phone shows one; a desktop stacks up to three in a corner (".desk" below). The box is the
+ * container's, so the card inside it is laid out in flow - never make ".peek" itself fixed and inset again: that made
+ * one a veiled banner mid-pull (the user, 2026-10-28 19:53). */
+.peeks {
   position: fixed;
   z-index: 20;
   top: calc(var(--inset-top, 0px) + 6px);
   left: var(--edge);
   right: var(--edge);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.peek {
   background: linear-gradient(var(--text-fill), var(--text-fill)), linear-gradient(var(--glass-veil), var(--glass-veil));
   backdrop-filter: blur(var(--glass-blur));
   -webkit-backdrop-filter: blur(var(--glass-blur));
@@ -192,3 +199,88 @@
 /* A focus mode's digest card (notifications.tsx Digest): the held apps' icons a little overlapped, the accent's edge. */
 .notif-digest { border-inline-start: 3px solid var(--color-accent); }
 .notif-digest .notif-icon + .notif-icon { margin-inline-start: -8px; }
+
+/*
+ * ────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ * The desktop's shade (".desk": ui/notifications.tsx deskShade, powos-shell only). Layout only - every card, group,
+ * action, reply and menu below and above this block is the phone's own, drawn by the same components.
+ *
+ * The baseline (shots/notif-ui/before-01-shade-2560.png) was the phone's sheet blown up: the panel took the whole
+ * 2560x1440, the notification column was 992 px of 9 cards stretched edge to edge, and the control center's four
+ * tiles sat alone in the 1550 px beside it. A desktop's shade is a column in ONE corner of the screen, the width of
+ * a card, with everything else left alone - that is what every desktop does, and it is also the shape the phone's
+ * FOLDED panel was already designed for (notifications.tsx: the desktop takes `two = false`).
+ */
+.notif-panel.desk {
+  /* A card's width, as the quickpage card is the house's narrow-surface precedent; a small screen keeps its edges. */
+  --desk-shade: min(420px, calc(100% - 2 * var(--edge)));
+  left: auto;
+  right: var(--edge);
+  width: var(--desk-shade);
+  padding: 0;
+}
+/* The corner's own inset at the top (the phone's panel starts at the status bar, which a desktop has not got here),
+   and the column ends the same distance above the screen's foot. */
+.notif-panel.desk:has(> .panel-body.together) {
+  top: var(--edge);
+  height: calc(100% - 2 * var(--edge));
+}
+/* The cards sit in the column's own width: the phone's list padding, not the sheet's screen-wide edge. */
+.notif-panel.desk .notif-own > .notif-list { padding: 0 0 12px; }
+.notif-panel.desk .panel-body.together { gap: 10px; }
+/*
+ * No full-screen dim: the shade is a panel in a corner, and what is behind it is the user's desktop and their
+ * windows, not a phone's home. It still takes the click that shuts it (notifications.tsx: the scrim's onClick).
+ */
+.notif-scrim.desk { background: none; }
+/*
+ * The mouse's dismiss (notifications.tsx DismissX): an x at the card's corner, there while the pointer is on the
+ * card - a thumb slides the card away instead, and the x would sit under it. Keyboard focus shows it too.
+ */
+.notif-x {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  margin: -2px -4px -2px 2px;
+  color: var(--color-muted);
+  background: none;
+  border: 0;
+  border-radius: 999px;
+  opacity: 0;
+  transition: opacity var(--spring-fast-ms) var(--spring-fast);
+}
+.notif:hover .notif-x, .notif:focus-within .notif-x, .notif-x:focus-visible { opacity: 1; }
+.notif-x:hover { color: var(--color-foreground); background: var(--soft-fill); }
+/* The card the arrow keys are on (ui/notifkeys.ts): edit mode's own selection mark, on the shade's cards. */
+.notif-panel.desk .notif:focus-visible {
+  outline: var(--frame) solid var(--color-accent);
+  outline-offset: -2px;
+}
+.notif-panel.desk .notif { cursor: default; }
+.notif-panel.desk .notif-head > .notif-icon[role="button"]:hover { opacity: 0.8; }
+/*
+ * The banners, on a desktop: a stack in the top-right corner, newest nearest it (column-reverse: the newest is last
+ * in the DOM, as the phone's one is), each the width of a shade card so a toast and the shade read as one thing.
+ * Three at most, and what fell off the stack while it was full is the "+N more" line at its foot, which opens the
+ * whole shade (shade.tsx Peeks).
+ */
+.peeks.desk {
+  top: var(--edge);
+  left: auto;
+  right: var(--edge);
+  width: min(420px, calc(100% - 2 * var(--edge)));
+  flex-direction: column-reverse;
+}
+.peeks.desk .peek { animation-name: peek-in-side; }
+@keyframes peek-in-side {
+  from { transform: translateX(120%); opacity: 0; }
+}
+.peek-more {
+  align-self: center;
+  padding: 4px 12px;
+  font: var(--text-small) var(--font-body);
+  background: none;
+  border: 0;
+}

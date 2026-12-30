@@ -16,10 +16,26 @@ import { PrivacyRow } from "./privacy.tsx";
 import { Icon } from "./icons.tsx";
 import { tick } from "./haptics.ts";
 import { animateLayout, closeGap, foldAway } from "./notifmotion.ts";
+import { useNotifKeys } from "./notifkeys.ts";
 import { followNotif, notifOpen, notifShown } from "./gesture.ts";
 import { ago } from "./time.ts";
 import { clearHeld, digestLine, digestTitle, focusOn, releaseDigest, splitHeld, trackListed } from "./focus.ts";
 import type { NotificationList, PhoneNotification } from "../types.ts";
+
+/**
+ * The desktop host (powos-shell): the SAME panel and the same cards as the phone's, laid out as a column in a screen
+ * corner and driven by a mouse and a keyboard instead of a thumb - notifications.css's ".desk" rules and ui/notifkeys.ts.
+ * Nothing below branches on it except the layout mode (one column, never the unfolded two) and the mouse's own
+ * affordances (a right-click menu, a hover x): the cards, the grouping, the actions, the reply and the snooze are the
+ * phone's, unchanged.
+ */
+export const deskShade = powos.host === "powos";
+/**
+ * The host serves notifications.* at all. The phone always has them; a desktop host older than the notification
+ * watcher (sources/powos-shell/src/notifications.cpp) rejects notifications.list, and then the desktop's shade is not
+ * drawn at all - an empty panel floating over the wallpaper is worse than no panel.
+ */
+export const notifSupported = signal(!deskShade);
 
 const list = signal<NotificationList>({ available: true, items: [] });
 // A focus ending keeps what it held by key (focus.ts ended).
@@ -234,10 +250,18 @@ function Reply({ n, index }: { n: PhoneNotification; index: number }) {
     </form>
   );
 }
-// A new list: what arrived slides in at its place, what left closes up (notifmotion.ts).
-powos.on("notifications.changed", (l: NotificationList) => animateLayout(() => (list.value = l)));
-// A host without notifications yet (the desktop's powos-shell) rejects: an empty list, not an uncaught error.
-powos.notifications.list().then((l) => (list.value = l), () => {});
+// A new list: what arrived slides in at its place, what left closes up (notifmotion.ts). A host that pushes one
+// clearly serves notifications.* (an older desktop host never does: notifSupported).
+powos.on("notifications.changed", (l: NotificationList) => {
+  notifSupported.value = true;
+  animateLayout(() => (list.value = l));
+});
+// A host without notifications yet (a powos-shell older than src/notifications.cpp) rejects: an empty list, not an
+// uncaught error - and on the desktop, no shade surface at all (notifSupported).
+powos.notifications.list().then((l) => {
+  notifSupported.value = true;
+  list.value = l;
+}, () => {});
 
 /** Slid this far sideways (of its width), or flicked, a card is dismissed. */
 const DISMISS = 0.35;
@@ -305,6 +329,42 @@ function settleCard(card: HTMLElement | null, dx: number, gone = dx !== 0) {
   card.style.opacity = gone ? "0" : "";
 }
 
+/** [n]'s card [el] out of the list: slid away, then its gap closed on the spring (the slide's end, and the x's). */
+function dismissCard(el: HTMLElement | null, n: PhoneNotification, dir = 1) {
+  if (!el) return;
+  snoozePeek.value = null;
+  settleCard(el, dir * el.clientWidth);
+  // Slid out, then its gap closes on the spring before it's dismissed (the cards around it move into its place).
+  setTimeout(() => closeGap(el, () => powos.notifications.dismiss(n.key)), 180);
+}
+
+/**
+ * A right-click on a card (notifications.css .desk; a mouse has no long press, which is the phone's way to the Snooze
+ * choices). Only ever the choices - never the WebView's own menu over the shade - and only where the host takes a
+ * snooze at all (list.snooze; Plasma's server has none, so on this desktop the hover x and the card's own tap are the
+ * mouse's whole vocabulary until the host grows one).
+ */
+function cardMenu(n: PhoneNotification, e: MouseEvent) {
+  if (!canSnooze(n)) return;
+  e.preventDefault();
+  if (deskShade) snoozeMenu.value = n.key;
+}
+
+/** The mouse's dismiss: an x in the card's corner while the pointer is on it - a thumb slides the card away instead. */
+function DismissX({ n, card }: { n: PhoneNotification; card: { current: HTMLDivElement | null } }) {
+  return (
+    <button
+      type="button"
+      class="notif-x"
+      aria-label="dismiss"
+      onPointerDown={(e) => e.stopPropagation()}
+      onClick={(e) => (e.stopPropagation(), dismissCard(card.current, n))}
+    >
+      <Icon name="close" size={14} />
+    </button>
+  );
+}
+
 /** This card slid part way (its side, 0: not); another card slid, the shade shut or a choice made, it goes back. */
 function usePeek(n: PhoneNotification, el: { current: HTMLDivElement | null }, dragging: () => boolean) {
   const peeked = snoozePeek.value?.key === n.key ? snoozePeek.value.side : 0;
@@ -341,13 +401,7 @@ function useCardGesture(n: PhoneNotification, locked = false) {
     const w = el.current!.clientWidth;
     const x = d.base + d.dx;
     const v = d.dx / Math.max(1, performance.now() - d.t);
-    if (n.clearable && (Math.abs(x) > w * DISMISS || Math.abs(v) > FLICK)) {
-      snoozePeek.value = null;
-      settleCard(el.current, Math.sign(x) * w);
-      // Slid out, then its gap closes on the spring before it's dismissed (the cards around it move into its place).
-      setTimeout(() => closeGap(el.current!, () => powos.notifications.dismiss(n.key)), 180);
-      return;
-    }
+    if (n.clearable && (Math.abs(x) > w * DISMISS || Math.abs(v) > FLICK)) return dismissCard(el.current, n, Math.sign(x));
     const side = canSnooze(n) && Math.abs(x) >= PEEK_PX * 0.6 ? Math.sign(x) : 0;
     settleCard(el.current, side * PEEK_PX, false);
     if (side || peeked) snoozePeek.value = side ? { key: n.key, side } : null;
@@ -380,8 +434,8 @@ function useCardGesture(n: PhoneNotification, locked = false) {
       drag.current = null;
       settleCard(el.current, peeked * PEEK_PX, false);
     },
-    // A long press is the Snooze choices, never the WebView's own menu.
-    onContextMenu: (e: MouseEvent) => canSnooze(n) && e.preventDefault(),
+    // A long press is the Snooze choices, never the WebView's own menu; a right-click is the mouse's way to them.
+    onContextMenu: (e: MouseEvent) => cardMenu(n, e),
   };
   return { el, handlers, peeked };
 }
@@ -413,7 +467,7 @@ export function Card({ n, name, more = 0, class: cls = "", small = false, locked
   const icon = notifIconSrc(n);
   const picture = (n as GroupedNotification).picture;
   return (
-    <div ref={el} class={`notif tile ${cls}${open ? " expanded" : ""}${locked ? opening(n) : ""}`} aria-expanded={open} {...handlers}>
+    <div ref={el} class={`notif tile ${cls}${open ? " expanded" : ""}${locked ? opening(n) : ""}`} data-key={n.key} aria-expanded={open} {...handlers}>
       <div class="notif-head">
         {/* PowOS's own (its app isn't in the drawer, no icon from the host): PowOS's mark; another without one: none. */}
         {/* The icon opens the app (a tap on the body only expands it). */}
@@ -440,6 +494,7 @@ export function Card({ n, name, more = 0, class: cls = "", small = false, locked
         {more > 0 && <span class="notif-more">+{more}</span>}
         <span class="notif-time muted">{ago(n.time)}</span>
         {locked && <ExpandChevron n={n} open={open} />}
+        {deskShade && !locked && n.clearable && <DismissX n={n} card={el} />}
       </div>
       {/* PowOS's own: the sender is the group's name already ("PowOS · coder") - not again as its title. */}
       {n.title && !titleIsName(n, name) && <div class="notif-title">{n.title}</div>}
@@ -742,9 +797,14 @@ function releaseAll() {
 export function NotificationPanel() {
   const shown = notifOpen.value;
   // The notifications and the control center: one panel (the default), or apart (settings -> style); unfolded, side
-  // by side.
-  const two = wideShade.value;
+  // by side. A desktop is "unfolded" by width alone (align.ts wideShade: innerWidth >= 700), which spread the phone's
+  // two columns over 2560 px with the control center's four tiles alone in 1500 px of them (the baseline shot). The
+  // desktop's shade is the FOLDED layout - one narrow column, the control center's card over the cards - in a corner
+  // of the screen (notifications.css .desk), which is the shape the phone's folded panel was designed for.
+  const two = wideShade.value && !deskShade;
   const together = two || separatePanels.value !== "on";
+  /** The desktop's corner column and its mouse/keyboard affordances (notifications.css ".desk", ui/notifkeys.ts). */
+  const desk = deskShade ? "desk" : "";
   // Shut: no reply left half-typed in it.
   useEffect(() => {
     if (!shown) replying.value = null;
@@ -823,6 +883,8 @@ export function NotificationPanel() {
   }, [together, two, shown]);
   // Opened where the finger started (align.ts anchorPull): the content around the pull's start (shadeanchor.ts).
   useAnchoredOpen(panelEl, together, two);
+  // A mouse and a keyboard walk the same cards: arrows move, Enter opens, Delete dismisses, Escape shuts (notifkeys.ts).
+  useNotifKeys(panelEl, shown && deskShade);
   // Bottom-aligned (ui/align.ts): the newest card nearest the thumb, so a list taller than its column opens scrolled to
   // its foot (newest in view) and scrolls up for more - folded too (its scroll there compacts the control center's card,
   // the sticky ride above). The cards still lay out after the open (the cascade, a group unfolding, more arriving), so
@@ -864,13 +926,13 @@ export function NotificationPanel() {
   return (
     <>
       <div
-        class={`notif-scrim ${shown ? "shown" : ""}`}
+        class={`notif-scrim ${desk} ${shown ? "shown" : ""}`}
         data-q
         ref={followNotif}
         onClick={() => (notif.value = false)}
       />
       <div
-        class={`notif-panel ${shown ? "shown" : ""} ${riding.value ? "riding" : ""}`}
+        class={`notif-panel ${desk} ${shown ? "shown" : ""} ${riding.value ? "riding" : ""}`}
         data-q
         ref={(n) => {
           panelEl.current = n;
