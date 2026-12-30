@@ -1741,3 +1741,93 @@ calls `windows.minimize/activate/close/move`, all implemented, and `minimize` an
 methods. And `home.*` is unsupported here **by design**: `hosts/desktop.ts` keeps the desktop's layout in
 `store.get/set("desktop-home")`. The one area that is genuinely missing and expected to land is `media.*` - four
 methods, still unimplemented on `main` on 12-30, so there is no now-playing anywhere in the desktop shell.
+
+## The gate's own verdict on this round (2026-12-30, verification)
+
+`shell/dev/gate.sh --head --all` was run on `ae2f416c` (the end of the build waves) and the same scenes on
+`cc7b8255` (the commit before `f2a73d26`, this round's foundation), so every failure below is this round's and not
+something that was already broken.
+
+**`ae2f416c`: 479 PASS, 3 FAIL.** All three reproduce alone and all three pass at `cc7b8255`. Each was attributed by
+running that single scene (`GATE_ONLY='^<scene>$'`) at a commit and at its parent, not by reading the diff:
+
+| scene | passes at | fails from | what breaks |
+|---|---|---|---|
+| `app-shortcuts` | `36cf830b` | `d44038fe` | the PHONE: a Linux app's menu reads and shows Android shortcuts (fixed in `78de8a5e`) |
+| `dock-position-desktop-left` / `-right` | `d9d0481b` | `6ff7e219` | the desktop's side dock, below - **still failing on main** |
+
+### The desktop side dock: a 56 px pitch the rail no longer has
+
+`6ff7e219` gave the desktop rail its own size - `--side-dock: 92px`, cells `flex: 0 0 64px; height: 64px`,
+`justify-content: center` - which is right, and is desktop-scoped CSS. But `ui/dockdrop.ts slotAt` works out which
+pin a drop lands on from a **hard-coded pitch**:
+
+```ts
+return Math.max(0, Math.min(n - 1, slotPast(Math.floor((point.y - top) / 56), n)));
+```
+
+56 px is the phone's side-dock cell. With 64 px cells plus their gap, the centre of the third pin is ~176 px down
+the column, and `floor(176 / 56)` is 3: **dragging an app onto the third pin of the desktop's rail inserts it in the
+fourth slot**, and every pin after it is off by one more. The scene's other line, `dock is not vertical inside
+viewport`, is `gate.mjs:158`'s `rect.width <= 80` - written for the phone's 64 px rail and now tripped by the
+deliberate 92 px one.
+
+So the fix is two parts, and neither is the CSS: `slotAt` should MEASURE the first cell's pitch
+(`.dock-page .app` box + the row gap) instead of naming 56, and `gate.mjs:158`'s width bound has to allow the
+desktop rail's own width. Measuring also removes a constant that nothing keeps in step with `theme.css`.
+
+### Host calls the phone now makes and did not before
+
+Not regressions a gate can see - no render moves - but each is a real round trip on a phone, found by reading the
+diff for calls that are not behind `powos.host`:
+
+- `ui/controldesk.ts askCaps()` runs at import. Its guard is `!powos.qs.caps`, but `bridge.ts` defines `qs.caps` on
+  **every** native host, so the phone makes the call, is rejected, and logs `[cc] qs.caps rejected:` once. `can()`
+  defaults to true, so no slider or tile moves - the warning is the whole effect.
+- `ui/control.tsx` calls `askOutputs()` unconditionally when the control center opens; the phone rejects
+  `audio.outputs` and logs `[cc] audio.outputs rejected:` once. `deskHost` is right there in the same file.
+- `ui/hostcaps.ts probeScreens()` is `screens.watch("store")` - and the phone ANSWERS it, because
+  `ShellScreens.watch` serves any name. `ShellScreens.opened()` then runs `runtime.widgets.market.refresh()` for
+  `STORE`: **opening the phone's `+ widget` sheet now fetches the widget market** once a page, as a side effect of a
+  capability probe. A probe has to be a read with no `opened()` behind it - `screens.state("store")` would do.
+
+### Phone-visible changes that are intended
+
+Recorded so nobody re-finds them as bugs. Each was read in the diff and is deliberate:
+
+- `ui/drawer.tsx useLauncherKeys` adds a **global `keydown` listener** whenever the launcher is open, on every host,
+  so a keyboard on the phone (a dock, a Bluetooth one) walks the same rows. `typeIntoPill` only fires for a
+  one-character key whose target is not already a field, so the soft keyboard is untouched.
+- `searchsources.ts asUrl`: typing `github.com` in the phone's launcher no longer runs a web SEARCH through the
+  phone's search app - the row reads "Open github.com" and opens it - and `nothingFound` no longer flips to a chat
+  while an address is being typed.
+- `ui/widgetsheet.tsx room()` now treats a dock taller than it is wide as a **wall**, not a floor. That is the
+  desktop's rail and also the phone's cover screen turned sideways, where a sheet used to lose its ceiling.
+- `ui/aidesk.css` is appended on every host (`powai.tsx` imports `ui/aidesk.ts`). Every rule but one is under
+  `html[data-mode="desktop"]`; the exception (`.ag-row-line.two` `max-width: none`) is a fix at every width.
+- `ui/shell.css`: the web-window launch progress bar went from a 45% to an 85% foreground mix, on both hosts.
+- `ui/chrome.tsx Notifs` shows a bold **count** where the host counts notifications but sends no per-app icons. On
+  the phone `useSystemStatus()` starts null, so the status bar can show that numeral for a beat at boot before the
+  icons arrive. Cosmetic, not fixed.
+- Roughly a dozen `.catch(() => {})` were added to host calls in `recents.tsx`, `stacks.tsx`, `screens.tsx` and
+  `shade.tsx` so the desktop host's rejections stop filling the error log. They also swallow the phone's real
+  failures silently.
+
+### What this round could NOT check
+
+The gate's Chromium is a desktop browser, so it cannot say what Android's WebView does with the `onContextMenu`
+handler `d44038fe` added to `ui/apps.tsx usePress`. `78de8a5e` gated it on `powos.host === "android"` for exactly
+that reason; **neither the bug nor the fix has been seen on a device**. It wants a `tools/phone/verify/` run.
+
+`47ab7b04` and `87d2b4cb` rewrote `ui/webwindows.tsx` and the Linux popup path inside this window. Those are phone
+surfaces too. They pass every `ww-*` scene including the new `dev/ww-size-check.js`, but no device run was done.
+
+### The gate could not run on this box at all, and said nothing
+
+`gate.sh` ended **rc 1 with no reason printed**, right after `gate: browser runs on default`, whenever the gate job
+fell back to the hub. `tools/jobs/job.sh job_capacity` reads the hub's load with `sysctl -n vm.loadavg | awk ...`,
+a Mac call: on Linux `sysctl` exits 1, `pipefail` fails the pipeline, the assignment is the last command of a `||`
+list, and `set -e` IN THE CALLER ended `gate.sh` inside the function - before `gate.sh` had armed the trap that
+prints a verdict for every exit. Every figure there is now read with `|| true` and the function returns 0. Until
+this, nobody on a PowOS box could get a browser verdict out of the gate while `pow58` was down, which is how three
+failing scenes reached main.

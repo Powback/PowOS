@@ -82,12 +82,18 @@ job_context() {
 
 # job_capacity: JOB_CPUS = the job machine's engine CPUs (docker info; "" if it doesn't say in 10 s), JOB_LOAD = its
 # 1-min load where this shell can see it (the hub: the Mac's own loadavg, which includes the Colima VM; elsewhere "").
+# Every figure here is read with `|| true`: the hub is a Mac OR a PowOS box, and on Linux there is no vm.loadavg, so
+# `sysctl -n vm.loadavg | awk` ends rc 1 - which, in a caller running `set -euo pipefail` (shell/dev/gate.sh does),
+# ENDED THE CALLER inside this function, before any trap of its own was armed. 12-30: every gate that fell back to the
+# hub on PowOS died right after "browser runs on default" with rc 1 and not one word of why, so the shell's browser
+# half had no verdict at all on this box. A missing figure is "" and the caller's own default, never an exit.
 job_capacity() {
   job_context
   JOB_CPUS=$(job_bounded 10 docker --context "$JOB_CTX" info --format '{{.NCPU}}' 2>/dev/null) || JOB_CPUS=""
   JOB_LOAD=""
-  [ -z "$JOB_ON_HUB" ] || JOB_LOAD=$(sysctl -n vm.loadavg 2>/dev/null | awk '{print $2}')
-  [ -n "$JOB_LOAD" ] || [ -z "$JOB_ON_HUB" ] || JOB_LOAD=$(awk '{print $1}' /proc/loadavg 2>/dev/null)
+  [ -z "$JOB_ON_HUB" ] || JOB_LOAD=$({ sysctl -n vm.loadavg 2>/dev/null || true; } | awk '{print $2}' || true)
+  [ -n "$JOB_LOAD" ] || [ -z "$JOB_ON_HUB" ] || JOB_LOAD=$(awk '{print $1}' /proc/loadavg 2>/dev/null || true)
+  return 0
 }
 
 # job_init SVC: the run's compose project (unique per run, so parallel runs never share containers) and image tag.
