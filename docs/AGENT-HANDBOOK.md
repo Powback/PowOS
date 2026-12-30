@@ -812,8 +812,13 @@ Git and process
   landed moments after a worktree branched without it), the worktree won't have it until it rebases - `ls` failing
   on a tool the handbook says should exist is the signal to `git fetch && git rebase origin/main`
   before doing anything else, not to hand-roll the tool's logic (friction f138).
-- `git push` runs tools/git-hooks/pre-push (core.hooksPath): the complexity lint on the pushed files; a failure is
-  yours to split, never `--no-verify` (e9af512's lint failure blocked every ship-apk, 2026-10-22).
+- `git push` runs tools/git-hooks/pre-push: tsc, the TS and Kotlin complexity lints, the shellcheck ratchet and the
+  HACK registry, on the pushed files only; a failure is yours to split, never `--no-verify` (e9af512's lint failure
+  blocked every ship-apk, 2026-10-22). `worktree.sh new` wires it (`git config core.hooksPath tools/git-hooks`),
+  which is per checkout - until 2026-12-30 nothing did, so this line described an enforcement that did not exist on
+  a single worktree or on the main checkout. CI does not run tsc or the TS/Kotlin lints either, so this hook is
+  still the ONLY thing between a type error and main: in a checkout you did not make with worktree.sh, set it
+  yourself (`git config core.hooksPath tools/git-hooks`) and check `git config --get core.hooksPath` before a push.
 - `HACK:` markers need a row in docs/REMOTE-POWOS.md section 4 in the same commit (test-hack-registry).
 - Permission denials: never route around a permission-classifier or sandbox denial (no other tool, script, agent or
   settings edit to get the same effect). Only the user's own approval counts - their message, or their own tap on a

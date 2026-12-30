@@ -57,6 +57,14 @@ git -C "$T/pw/a2" checkout -q -- .
 "$T/pw/a2/shell/dev/owl-jar.sh" "$T/pw/a2" >/dev/null 2>&1; rc=$?
 check "same sources again: current (rc 0)" '[ $rc = 0 ]'
 
+# tools/git-hooks/pre-push runs tsc, the TS/Kotlin complexity lints, the shellcheck ratchet and the HACK registry,
+# and core.hooksPath is PER CHECKOUT. Nothing set it: on 2026-12-30 not one worktree on this machine had it, nor the
+# main checkout, so every push for weeks ran no lint at all while docs/AGENT-HANDBOOK.md said each one did. CI does
+# not run tsc, so that was the only thing standing between a type error and main.
+echo "every new worktree pushes through the lint hook"
+check "new worktree sets core.hooksPath" '[ "$(git -C "$T/pw/a1" config --get core.hooksPath)" = tools/git-hooks ]'
+check "the hook it points at is there and runs" '[ -x "$T/pw/a1/tools/git-hooks/pre-push" ] || [ -f "$REPO/tools/git-hooks/pre-push" ]'
+
 echo "f400: gc keeps worktrees in use"
 age_out() {  # make every file of worktree $1 and its git admin dir 2 h old
   local d=$T/pw/$1 gd; gd=$(git -C "$d" rev-parse --path-format=absolute --git-dir)

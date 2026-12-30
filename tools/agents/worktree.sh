@@ -133,6 +133,12 @@ new)
     git -C "$REPO" worktree add -q --no-track -b "agent/$n" "$d" "origin/$BASE"
   fi
   date +%s > "$(git -C "$d" rev-parse --absolute-git-dir)/powos-created"   # gc's age floor (f407)
+  # tools/git-hooks/pre-push is what runs tsc, the TS/Kotlin complexity lints, the shellcheck ratchet and the HACK
+  # registry on a push - and core.hooksPath is per-checkout, so a worktree that never sets it pushes with NO lint at
+  # all. Nothing used to set it: on 2026-12-30 not one worktree on this machine had it, nor the main checkout, while
+  # docs/AGENT-HANDBOOK.md said every push ran the hook. CI does not run tsc either, so an untypechecked shell/ could
+  # (and did) reach main. Set per worktree, not --global: the path is relative to this checkout.
+  git -C "$d" config core.hooksPath tools/git-hooks
   # The setup steps below are independent of each other, and each is mostly waiting (cache hits, the board's ~10 s
   # answer): they run side by side, each writing its lines to its own file, printed in this order once all are done.
   # One after another they took 75-150 s on a loaded Mac (12-09: three agents reported `new` >120 s; measured fetch 5,
