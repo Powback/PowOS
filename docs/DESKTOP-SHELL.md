@@ -1839,3 +1839,94 @@ list, and `set -e` IN THE CALLER ended `gate.sh` inside the function - before `g
 prints a verdict for every exit. Every figure there is now read with `|| true` and the function returns 0. Until
 this, nobody on a PowOS box could get a browser verdict out of the gate while `pow58` was down, which is how three
 failing scenes reached main.
+## Verification: what is actually on the user's screen, against the baseline (2026-12-30)
+
+A pass over `origin/main` at `ae2f416c` with one question: of everything this day's waves landed, what can the
+user see? Shot-for-shot report and pictures in `~/.local/src/powos-desktop-work/AFTER.md` and `.../after/`.
+
+### The one thing to know: two hosts answer, and only one of them is installed
+
+`dev/offscreen.sh` builds nothing; it serves your `shell/` through a binary. The binary `dev/build.sh` makes is
+compiled against Fedora's Qt 6.12 and the image has 6.11.2, so it will not start on this box and `offscreen.sh`
+**falls back to `/usr/bin/powos-shell`** - the image's, which predates every `src/*.cpp` landed today. Measured
+against that binary, with today's `shell/`, the baseline's table of failing calls comes back **unchanged**:
+`unsupported: system.status`, `unsupported: notifications.list`, `unsupported: qs.open`,
+`unsupported: media.state`, `theme.get` → `null`, `windows.list` → `[]`.
+
+So a desktop change splits in two, and the split decides what can be demonstrated:
+
+* **`shell/` (page)** - seen immediately in an offscreen instance, and on the user's screen through the image
+  (`/usr/share/powos/shell`) or their override dir.
+* **`sources/powos-shell/` (host)** - `powos-shell` ships in the bootc image (`Containerfile:256`). It reaches
+  the user after an image build, `powos update` and a reboot. There is no faster path, and no amount of
+  reloading the page produces one.
+
+Also worth saying out loud, because several sections above read as if it were otherwise: the user's session runs
+`/usr/bin/powos-shell home` with `POWOS_DESKTOP_MODE=0`. **The `panel` role is not running**, so the taskbar, the
+clock, the status cluster, the notification popover and the control centre have no door on their machine today -
+they live on a surface nothing starts.
+
+### Seeing the host half at all: in-container.sh, and the bus it is missing
+
+The only way to run a freshly built host on this box is inside the dev container, where its Qt is at home:
+`sources/powos-shell/dev/in-container.sh PORT WORKTREE [role]` (session bus bind-mounted, `--userns=keep-id`,
+`--net=host`). **That script is not on main** - it exists untracked in a worktree. It should be landed; without
+it nobody can look at a host change.
+
+Two things it needs before it tells the truth:
+
+* **the system bus.** NetworkManager, BlueZ and UPower are not on the session bus. Without
+  `-v /run/dbus/system_bus_socket:/run/dbus/system_bus_socket` the control centre comes back with 2 tiles
+  (`dnd`, `night`) instead of 6 and `system.status` reads `bluetooth: "off"` - a bug that is not there.
+* **the host's `.desktop` files** (`-v /usr/share/applications:...:ro`), or `apps.list` is the container's own
+  two entries.
+
+A working variant is kept at `~/.local/src/powos-desktop-work/tools/verify-container.sh`.
+
+What it still cannot give you: **PipeWire** (so `audio.outputs()` is `[]` and the panel's volume reads `0%`
+while the box is at 100% - a capture artifact, never file it) and **Wayland** (so `windows.list` is `[]` and the
+taskbar's window strip cannot be seen at all). `dev/nested.sh` is the documented way to get a KWin; on this box
+`kwin_wayland` exits at once with an empty log, so it is not an option here either.
+
+### `<DeskShade />` is never mounted
+
+`ui/shade.tsx:323` documents the mount - *"for the home surface to mount (ui/desktop.tsx: `<DeskShade />`, one
+line)"* - and the line was never written. `grep -rn DeskShade shell/` finds only the definition.
+`ui/desktop.tsx` renders `.desk-wall` and `<Home/>`; `ui/home.tsx` does not mount it either. Because
+`<ControlCenter/>` is only ever mounted inside `NotificationPanel` (`ui/notifications.tsx:953/961/984`), the
+desktop **home** surface has no notifications, no toasts and no control centre. Both are reachable from the
+panel surface (`ui/panelstatus.tsx`), which is what the pictures in `AFTER.md` show - but see above for whether
+that surface runs.
+
+### The 23 "Page 1" virtual desktops are still on this box
+
+`src/desktops.cpp:25` explains how they got there and `2c548203` stopped it. Nobody cleared them: KWin still
+reports **25** desktops, `~/.config/kwinrc` has `Number=25` and 25 `Id_` lines, and the user's own "Desktop 1"
+and "Desktop 2" are at indices 23 and 24. It is persisted, so it survives a reboot. Clearing it is the user's
+call - windows are assigned to those desktops - but it should be put to them rather than left.
+
+Related, for anyone running an instance here: `dev/offscreen.sh` isolates `XDG_CONFIG_HOME` but **inherits the
+session bus**, and defaults `POWOS_DESKTOP_MODE=1`. A `mode=desktop` page then talks to the user's real KWin.
+With today's `desktops.cpp` that is safe (`ensure()` refuses to create against an empty list, `setCurrent` needs
+desktop mode) - with an older host it was exactly how the 23 appeared. For a capture that does not need KWin's
+desktops, pass `POWOS_DESKTOP_MODE=0`.
+
+### What I saw, and what I only reasoned about
+
+**Seen**, offscreen on port 9471 (installed host, this worktree's `shell/`) at 2560x1440 and 5120x1440, and in
+the container on 9472 (host built from `ae2f416c`, session + system bus): the AI page rendering instead of bare
+wallpaper; a PowOS app in a 1280x900 window with a title bar and a resize grip; the widget catalogue; the search
+panel shrinking to its results, with a calculator row and a System-settings row; `HdmiInScreen` mounting; the
+app menu's `open` / `uninstall` rows; `__powosBoot.errors` empty. In the container: three real
+`org.freedesktop.Notifications` messages arriving through the watcher and drawing as cards over a panel that
+grew 48px → 345px; the six-tile control centre with its two sliders; the calendar; the status cluster.
+
+**Not seen, and not claimed**: the taskbar's window strip (no Wayland), the Pow folder (no `.pow` app in this
+profile, so `powFolder` is `null`), the panel's media card (`media.state` is still `unsupported` on main - the
+MPRIS host code never landed), and anything that needs a theme (`theme.get` is `null` on both hosts).
+
+**Plausible, unconfirmed**: `apps.shortcuts("l:org.kde.konsole")` answered `[]` against the new host with
+`/usr/share/applications` bound in, although that file carries `[Desktop Action NewWindow]` and
+`[Desktop Action NewTab]`. `Apps::shortcuts` (`src/services.cpp:125`) and the menu's rows
+(`ui/apps.tsx:367`, `:416`) both look right, so this may be `withActions()` (`src/services.cpp:51`) failing to
+re-resolve an entry path inside a container. Check it on a real session before calling `.desktop` Actions done.
