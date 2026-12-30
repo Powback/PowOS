@@ -11,9 +11,11 @@
 #include "status.h"
 
 #include <KWindowEffects>
+#include <QClipboard>
 #include <QDesktopServices>
 #include <QFile>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QProcess>
 #include <QStandardPaths>
 #include <QTimer>
@@ -331,6 +333,16 @@ QJsonValue Bridge::dispatch(const QString &method, const QJsonArray &a)
         if (!m_services.power->setProfile(a.at(0).toString(), &why))
             throw std::runtime_error(why.toStdString());
         return m_services.power->profile();
+    }
+    // The launcher's inline math answer copies with this (searchsources.ts copyValue), and it was the one row on the
+    // search panel that silently did nothing. QtWebEngine shuts both of the page's own ways here - execCommand("copy")
+    // answers false, and navigator.clipboard.writeText never settles at all (measured on the offscreen instance: the
+    // promise hangs, so awaiting it wedges the caller) - which leaves the host. Text only.
+    if (method == QLatin1String("clipboard.read"))
+        return QGuiApplication::clipboard()->text();
+    if (method == QLatin1String("clipboard.write")) {
+        QGuiApplication::clipboard()->setText(a.at(0).toString());
+        return QJsonValue::Null;
     }
     if (method == QLatin1String("usage.recent"))
         return QJsonArray{};

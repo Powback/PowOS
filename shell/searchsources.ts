@@ -9,6 +9,7 @@
  */
 import { signal } from "@preact/signals";
 import { powos } from "./bridge.ts";
+import { openLink } from "./apps/native.ts";
 import { answer } from "./searchmath.ts";
 import type { SearchContact, SearchFile, SearchSourceState } from "./types.ts";
 import type { SearchGroup, SearchProvider, SearchResult } from "./search.ts";
@@ -100,24 +101,67 @@ export function personalProviders(): SearchProvider[] {
   ];
 }
 
+/**
+ * Puts [text] on the clipboard, the host's way. The browser's own two ways are both out here: document.execCommand
+ * ("copy") answers false in powos-shell's QtWebEngine (JavascriptCanAccessClipboard is off), and
+ * navigator.clipboard.writeText NEVER SETTLES there - measured on the offscreen instance, the promise just hangs - so
+ * awaiting it would wedge whatever called this. The host call is the only path, and a host without one does nothing
+ * rather than hang (powos-shell grew clipboard.read/write for exactly this row).
+ */
+export function copyValue(text: string) {
+  void powos.clipboard.write(text).catch(() => undefined);
+}
+
 /** The inline answer to [q] (math, a conversion): a result whose tap copies the value. Null: not math. */
 export function mathResult(q: string): SearchResult | null {
   const a = q ? answer(q) : null;
   if (!a) return null;
   return {
     id: "math", label: a.value, detail: `${a.expression} =`, source: "Calculator",
-    open: () => { void powos.clipboard.write(a.value.replace(/\s.*$/, "")); },
+    // The number alone, without the unit it was converted to: what you paste into a field.
+    open: () => copyValue(a.value.replace(/\s.*$/, "")),
   };
 }
 
-/** The last result: [q] on the web (the phone's web search; elsewhere the browser). */
+/**
+ * [q] read as an address, when it is one: "github.com", "http://10.0.0.5:8080", "localhost:3000". A bare word is not
+ * (it is a search), and neither is anything with a space in it.
+ */
+export function asUrl(q: string): string | null {
+  const text = q.trim();
+  if (/\s/.test(text)) return null;
+  if (/^https?:\/\/\S+$/i.test(text)) return text;
+  if (/^localhost(:\d+)?(\/\S*)?$/i.test(text)) return `http://${text}`;
+  // A dotted name with a real top-level domain, so "file.txt" and "1.5" stay a search.
+  if (/^[\w-]+(\.[\w-]+)+(:\d+)?(\/\S*)?$/.test(text) && /\.[a-z]{2,24}(:\d+)?(\/|$)/i.test(text)) return `https://${text}`;
+  return null;
+}
+
+/**
+ * Opens [url] in the browser. The desktop host has no window.open - view.cpp overrides acceptNavigationRequest and
+ * never implements createWindow, so the call is dropped WITHOUT AN ERROR and the row looks dead (the baseline's
+ * "Search the web that does not open a browser"). The native port's "open <url>" is the one that works there
+ * (bridge.cpp: QDesktopServices::openUrl behind an http/https/mailto allow-list), and it is the same port the rest of
+ * the shell opens links with (apps/native.ts). window.open stays as the last resort for the browser mock and the gate.
+ */
+export function openInBrowser(url: string) {
+  if (openLink(url)) return;
+  window.open(url, "_blank");
+}
+
+/** The last result: [q] on the web - or, when [q] is an address, that page. */
 export function webResult(q: string): SearchResult | null {
   if (!q) return null;
+  const url = asUrl(q);
+  const target = url ?? `https://www.google.com/search?q=${encodeURIComponent(q)}`;
   return {
-    id: "web", label: `Search the web for “${q}”`, source: "Web",
+    id: "web", label: url ? `Open ${url.replace(/^https?:\/\//, "")}` : `Search the web for \u201c${q}\u201d`, source: "Web",
     open: () => {
-      if (powos.search) void powos.search.web(q).catch(() => window.open(`https://www.google.com/search?q=${encodeURIComponent(q)}`, "_blank"));
-      else window.open(`https://www.google.com/search?q=${encodeURIComponent(q)}`, "_blank");
+      // The phone hands it to its own search app, which may be something other than a browser; everywhere else, and
+      // whenever that is rejected, the browser. powos-shell has no web search of its own ("search.web" is one of the
+      // calls bridge.cpp rejects), so asking it first would only cost a round trip before the same fallback.
+      if (!url && powos.host !== "powos") void powos.search?.web(q).catch(() => openInBrowser(target));
+      else openInBrowser(target);
     },
   };
 }

@@ -45,6 +45,9 @@ ui/shared/findmyactions.tsx ^(ai-devices-.*|app local\.devices.*)$
 ui/pet.*                ^pet$
 searchmath.ts           ^search-sources-.*$
 searchsources.ts        ^(search-sources-.*|launcher-search-.*)$
+searchwindows.ts        ^(search-sources-.*|launcher-search-.*)$
+searchsettings.ts       ^(search-sources-.*|launcher-search-.*)$
+searchdesk.*            ^(search-sources-.*|launcher-search-.*)$
 dev/search-sources-check.js  ^search-sources-.*$
 ui/pet/*                ^pet$
 ui/desktop.css          ^(desktops|dock-position-desktop-.*)$

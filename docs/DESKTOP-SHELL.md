@@ -1143,3 +1143,97 @@ host that can see windows - the running map was stubbed to see the row.
   runs **the version you loaded first**, with no sign that it is stale. Import it as `./dev/x.js?v=2`.
 - `cdp-eval.py` evaluates the expression bare, so top-level `await` / `importShim` is a SyntaxError. Wrap the whole
   thing: `(async () => { ... })()`.
+## Search that is worth typing into: windows, System Settings, the browser, the panel's height (2026-12-30)
+
+The baseline's worst-looking surface was the launcher's search: a 720x1130 slab of glass holding two app tiles, with
+no window, no system setting, a calculator row whose tap did nothing and a "Search the web" that opened no browser.
+Everything below is in `shell/search.ts`, `shell/searchsources.ts` and two new sources beside them. **No component was
+forked**: the rows are ordinary `SearchResult`s going through the one provider registry, so `ui/drawer.tsx` draws a
+window exactly as it already draws an Android setting - a list under its app's icon. The only new UI anywhere is one
+CSS rule, and it is written down below as a thing to delete.
+
+### Open windows are a search source (`shell/searchwindows.ts`)
+
+In desktop mode powos-shell **is** the desktop, so there is no Plasma task bar left to find a buried window in. The
+provider is synchronous over a cached list - `windows.list` once, then `windows.changed` - because window titles
+change on every tab switch and a per-keystroke host call would be both slow and already stale. The row's label is the
+title, its keywords carry the app's name (so "konsole" finds `~ : bash`) and the word "window", its detail is where it
+is ("Minimised · Page 2 · DP-3", from the `screen`/`desktop` fields the host grew in the section above), and opening
+it is `windows.activate`.
+
+Two small changes in `search.ts` the window rows needed, both narrow enough not to move anything else:
+- the dedup key is the window's own id, never `group + label + detail` - **two windows of one app usually have the
+  same title** (two empty Konsoles are both `~`), and the generic key hid one of them;
+- `tier()` puts a window above the settings pages and below the apps: after the apps themselves, a running window is
+  the thing most often being reached for.
+
+### The desktop's settings are the desktop's (`shell/searchsettings.ts`)
+
+`settingDestinations` is ~50 PowOS screens with no host filter, so a PC was offered Android settings, the phone's lock
+screen and nine edge-gesture rows per side, and the one row that was actually its own ("desktop dock position") sat
+under two that were not. Each destination now carries a **required** `where: "both" | "phone" | "desktop"` - required,
+not optional, so a new destination cannot silently vanish from one of the two shells - and the provider filters on
+`powos.host === "powos"`.
+
+What a PC gains instead is KDE's own modules. **No new host call was needed**: `Apps::launch` resolves any `.desktop`
+name through `KService`, so `apps.launch("l:kcm_kscreen")` already opens Display and monitor today. What the host
+cannot do is *list* them - every `kcm_*.desktop` sets `NoDisplay=true` and `Apps::list` filters exactly that - so the
+41 modules are written out in `searchsettings.ts` with their own keywords, and a module an image does not ship falls
+back to opening System Settings itself. **Handoff, not a design**: the honest end state is a host call that lists the
+KCMs with their own translated names and icons (`KApplicationTrader` over the `KCModule` service type).
+
+### The web row, and an address typed into the bar
+
+`window.open` is **dropped without an error** in this host: `view.cpp` overrides `acceptNavigationRequest` and never
+implements `createWindow`, so the row looked dead with nothing in the log. It goes through `openLink()` now - the
+native port's `open <url>`, which `bridge.cpp` hands to `QDesktopServices` behind an http/https/mailto allow-list, and
+which the rest of the shell already opens links with. The phone's own `search.web` is still asked first everywhere
+except powos-shell, which has no web search of its own.
+
+`asUrl()` also reads the text as an address when it is one ("github.com", "localhost:3000", "http://10.0.0.5:8080"),
+and the row becomes "Open github.com". That needed one more change: text that finds nothing switches the launcher to
+chat, and the switch took the web row with it - so an address was being swallowed by the very row that could open it.
+`nothingFound()` now counts an address as found. This one is **shared, not desktop-gated**: a bare domain is an
+address on a phone too.
+
+### The calculator row: `clipboard.write`, and two browser paths that are both shut
+
+`searchmath.ts` was already good ("12*7", "15% of 80", "5 km in miles", "100 f to c", "1gb in mb", "50 kg to lb" all
+answer); the only broken thing was the tap, which copies. Measured in the offscreen instance:
+`document.execCommand("copy")` returns **false** (QtWebEngine's `JavascriptCanAccessClipboard` is off), and
+`navigator.clipboard.writeText` **never settles at all** - the promise just hangs, so awaiting it wedges the caller.
+Do not reach for either from this shell. `bridge.cpp` grew `clipboard.read`/`clipboard.write` over
+`QGuiApplication::clipboard()` (text only), and `copyValue()` in `searchsources.ts` catches a rejection so a host
+without one does nothing rather than hang.
+
+### The panel that was 95% empty
+
+Measured with three results up on the offscreen instance at 2560x1440: `.launcher` **1040x1430**,
+`.launcher-search-results` **1040x315**. The launcher's frosted column is the screen's height whatever is in it. The
+chat already answers this for itself in `ui/desktop.css` ("as tall as its conversation, from the pill up"); giving the
+searching launcher the same `top: auto; max-height: 100%` takes it to **1040x212** for a two-row answer.
+
+That rule lives in `shell/searchdesk.css`, loaded by `shell/searchdesk.ts`, **only because `ui/desktop.css` had an
+owner this round**. It is one rule and it belongs there: fold it into `ui/desktop.css` next to the `.home.chatting
+.launcher` block, then delete both files and the import in `search.ts`.
+
+### What was SEEN, and what was not
+
+SEEN, offscreen instance on :9424 serving this worktree, 2560x1440 and the user's real 5120x1440, shots in
+`~/.local/src/powos-desktop-work/shots/search/`: "konsole" → the app tile plus two Konsole windows under a Konsole
+group with "Minimised · Page 2 · DP-3"; "display" → "Display and monitor" and "Login screen" under a System settings
+group with the real `powos://icon/systemsettings` icon, where before it found **nothing and fell through to a chat**;
+"fire" → Firefox, Firewall and the Firefox window; "github.com" → "Open github.com" instead of becoming a chat;
+"12*7" → 84; the panel 1040x1430 → 1040x212.
+
+NOT seen, reasoned about only, and each says why:
+- **the window rows against real windows.** An offscreen instance has no Wayland connection, so `TasksModel` is empty
+  and `windows.list` is `[]` there however well it works (the section above found the same). The list was seeded into
+  `openWindows` for the shots; everything downstream of the signal is real.
+- **`clipboard.write` running.** `dev/build.sh` compiles and links it, but that binary is built against another Qt and
+  `dev/offscreen.sh` falls back to `/usr/bin/powos-shell`, which still rejects the call. The nested-KWin bench in the
+  section above is where it can be run.
+- **the phone's own search checks** (`dev/search-check.js`, `dev/search-sources-check.js`). They need the gate's
+  browser job, and `pow58` did not answer while this was written. Both were read line by line against the change
+  instead: the mock host's name is `"mock"`, so it keeps the phone's `search.web` path and all three
+  "dock position" rows; the chat case's text has no dot, so `asUrl` leaves it a chat.

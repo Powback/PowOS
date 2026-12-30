@@ -8,7 +8,10 @@ import { powos } from "./bridge.ts";
 import { openQuickPage, returnAfterQuick } from "./ui/quickpage.tsx";
 import type { NativeSetting } from "./types.ts";
 import { net } from "./apps/net.ts";
-import { mathResult, personalProviders, sourcesRevision, webResult } from "./searchsources.ts";
+import { asUrl, mathResult, personalProviders, sourcesRevision, webResult } from "./searchsources.ts";
+import { systemSettingsProvider } from "./searchsettings.ts";
+import { windowProvider } from "./searchwindows.ts";
+import "./searchdesk.ts";
 
 const collator = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
 
@@ -55,46 +58,70 @@ export function searchRank(text: string, label: string, keywords = "") {
   if (!words.every((w) => haystack.includes(w))) return -1;
   return name.startsWith(text.trim().toLocaleLowerCase()) ? 0 : words.every((w) => name.includes(w)) ? 1 : 2;
 }
-export const settingDestinations: { screen: ScreenName; label: string; target?: string; keywords?: string }[] = [
-  { screen: "settings", label: "Settings", keywords: "preferences system updates" },
-  { screen: "settings", label: "Voice", target: "voice", keywords: "speech microphone dictation transcription whisper engine" },
-  { screen: "settings", label: "Android settings", target: "android settings", keywords: "wifi bluetooth network phone system" },
-  { screen: "settings", label: "Passwords", target: "passwords", keywords: "password passkey autofill keychain vault powpass login credentials" },
-  { screen: "settings", label: "System updates", target: "system updates", keywords: "upgrade download check version" },
+/**
+ * Which host a settings destination belongs to. Required, never optional: a new destination that forgot to say would
+ * otherwise quietly vanish from one of the two shells, and this list is the only place that knows (the map's own
+ * warning). "phone" is the Android launcher's, "desktop" powos-shell's, "both" what every host really has.
+ */
+export type SettingWhere = "both" | "phone" | "desktop";
+/** Rows of Settings > style, which is one screen with many controls: all share a word list, each says where it lives. */
+const DOCK_WORDS = "settings appearance launcher home docking bottom left right top align alignment reach thumb";
+const GLASS_WORDS = "settings appearance terminal font size blur liquid gestures glass lens uv map live blur method smooth swipe";
+const styleRows = (where: SettingWhere, labels: string[], keywords: string) =>
+  labels.map((label) => ({ screen: "style" as const, label, where, target: label, keywords }));
+const voiceRows = (where: SettingWhere, labels: string[]) =>
+  labels.map((label) => ({ screen: "voice" as const, label: `Voice: ${label}`, where, target: label, keywords: "voice speech talk speaking listening wake word dictation microphone" }));
+/** powos-shell's host, the only one with System Settings and a window list (bridge.ts: the phone's name is "android"). */
+const desktopHost = powos.host === "powos";
+export const settingDestinations: { screen: ScreenName; label: string; where: SettingWhere; target?: string; keywords?: string }[] = [
+  { screen: "settings", label: "Settings", where: "both", keywords: "preferences system updates" },
+  { screen: "settings", label: "Voice", where: "both", target: "voice", keywords: "speech microphone dictation transcription whisper engine" },
+  { screen: "settings", label: "Android settings", where: "phone", target: "android settings", keywords: "wifi bluetooth network phone system" },
+  { screen: "settings", label: "Passwords", where: "both", target: "passwords", keywords: "password passkey autofill keychain vault powpass login credentials" },
+  { screen: "settings", label: "System updates", where: "both", target: "system updates", keywords: "upgrade download check version" },
   // The owner (11-14): "theres no setting like that" - found by what it does, opened on the card's check button.
-  { screen: "settings", label: "Check for updates", target: "system updates/check for updates", keywords: "update upgrade new version software install app home screen linux system now" },
-  { screen: "join", label: "Your PowStation", keywords: "join hub enroll owner devices leave standalone setup" },
-  { screen: "store", label: "Widget store", keywords: "home widgets install" },
-  { screen: "style", label: "Theme", target: "theme", keywords: "appearance style colors colours" },
-  { screen: "style", label: "Wallpaper", target: "background", keywords: "background image" },
-  ...["folded dock position", "unfolded dock position", "desktop dock position", "side dock alignment", "recent apps in the drawer", "separate notifications & controls", "control center", "pet", "icon colours", "font"].map((label) => ({ screen: "style" as const, label, target: label, keywords: "settings appearance launcher home docking bottom left right top align alignment reach thumb" })),
+  { screen: "settings", label: "Check for updates", where: "both", target: "system updates/check for updates", keywords: "update upgrade new version software install app home screen linux system now" },
+  { screen: "join", label: "Your PowStation", where: "both", keywords: "join hub enroll owner devices leave standalone setup" },
+  { screen: "store", label: "Widget store", where: "both", keywords: "home widgets install" },
+  { screen: "style", label: "Theme", where: "both", target: "theme", keywords: "appearance style colors colours" },
+  { screen: "style", label: "Wallpaper", where: "both", target: "background", keywords: "background image" },
+  // The folded/unfolded rows are the phone's two shapes; a PC has neither, and leaving them in buried the one row that
+  // is the desktop's ("desktop dock position") under two that open a control the screen does not even show here.
+  ...styleRows("phone", ["folded dock position", "unfolded dock position"], DOCK_WORDS),
+  ...styleRows("both", ["desktop dock position", "side dock alignment", "recent apps in the drawer", "separate notifications & controls", "control center", "pet", "icon colours", "font"], DOCK_WORDS),
   // The search's spot (the user, 11-03 11:49: "Where is that setting? I couldn't find it"): found by what it is - the
   // search bar, the dock's button - and opened on its row (screens.tsx SearchOption), highlighted.
-  { screen: "style", label: "Folded search: bar / dock button", target: "folded search", keywords: "search bar dock button icon home launcher folded cover" },
-  { screen: "style", label: "Unfolded search: bar / dock button", target: "unfolded search", keywords: "search bar dock button icon home launcher unfolded inner" },
-  { screen: "style", label: "Home", target: "home", keywords: "dock search bar launcher" },
-  { screen: "style", label: "Swipe up panels", target: "swipe up from the left: PowOS AI", keywords: "launcher gestures assistant" },
-  ...["swipe up from a bottom corner over apps: apps, PowOS AI", "icon colors", "system colors", "glass", "glass edges", "text"].map((label) => ({ screen: "style" as const, label, target: label, keywords: "settings appearance terminal font size blur liquid gestures glass lens uv map live blur method smooth swipe" })),
-  ...["show handles", "sensitivity"].map((label) => ({ screen: "gestures" as const, label, target: label, keywords: "settings edge gestures swipe" })),
+  { screen: "style", label: "Folded search: bar / dock button", where: "phone", target: "folded search", keywords: "search bar dock button icon home launcher folded cover" },
+  { screen: "style", label: "Unfolded search: bar / dock button", where: "phone", target: "unfolded search", keywords: "search bar dock button icon home launcher unfolded inner" },
+  { screen: "style", label: "Home", where: "both", target: "home", keywords: "dock search bar launcher" },
+  { screen: "style", label: "Swipe up panels", where: "phone", target: "swipe up from the left: PowOS AI", keywords: "launcher gestures assistant" },
+  ...styleRows("phone", ["swipe up from a bottom corner over apps: apps, PowOS AI"], GLASS_WORDS),
+  ...styleRows("both", ["icon colors", "system colors", "glass", "glass edges", "text"], GLASS_WORDS),
+  // Edge gestures are the phone's screen edges: there is no such thing on a mouse-driven desktop.
+  ...["show handles", "sensitivity"].map((label) => ({ screen: "gestures" as const, label, where: "phone" as const, target: label, keywords: "settings edge gestures swipe" })),
   ...["left", "right"].flatMap((side) => ["handle", "where", "width", "swipe in", "swipe in and up", "swipe in and down", "swipe in and hold", "in and up, hold", "in and down, hold"].map((control) => ({
-    screen: "gestures" as const, label: `${side} edge ${control}`, target: `${side} edge/${control}`, keywords: "settings gestures quick tools swipe position size action",
+    screen: "gestures" as const, label: `${side} edge ${control}`, where: "phone" as const, target: `${side} edge/${control}`, keywords: "settings gestures quick tools swipe position size action",
   }))),
-  { screen: "style", label: "Experimental", target: "experimental", keywords: "experiments labs beta preview try options" },
-  { screen: "style", label: "A-Z bar: the letter's apps as a list", target: "A-Z bar: the letter's apps as a list", keywords: "experimental alphabet letters drawer launcher scrub index full names titles centred centered" },
-  { screen: "gestures", label: "Edge gestures", target: "edge gestures", keywords: "back swipe sensitivity handles" },
-  { screen: "lockscreen", label: "Lock screen", keywords: "customize lock clock font colour color wallpaper background glance shortcuts torch camera" },
+  { screen: "style", label: "Experimental", where: "both", target: "experimental", keywords: "experiments labs beta preview try options" },
+  { screen: "style", label: "A-Z bar: the letter's apps as a list", where: "both", target: "A-Z bar: the letter's apps as a list", keywords: "experimental alphabet letters drawer launcher scrub index full names titles centred centered" },
+  { screen: "gestures", label: "Edge gestures", where: "phone", target: "edge gestures", keywords: "back swipe sensitivity handles" },
+  // The shell's own lock screen is the phone's; a PC locks with KWin's screen locker (searchsettings.ts kcm_screenlocker).
+  { screen: "lockscreen", label: "Lock screen", where: "phone", keywords: "customize lock clock font colour color wallpaper background glance shortcuts torch camera" },
   // Settings > voice (voicesettings.tsx): found by "voice", "speech", "wake", "headset" and what each row does.
-  { screen: "voice", label: "Voice", keywords: "voice speech talk microphone dictation brain model assistant wake word tts stt headset bluetooth airpods buds" },
-  ...["brain", "voice", "speed", "listener cues", "barge-in", "end of speech", "wake word", "transcription", "when unreachable", "use headset mic during a session", "headset button starts PowOS"].map((label) => ({
-    screen: "voice" as const, label: `Voice: ${label}`, target: label, keywords: "voice speech talk speaking listening wake word dictation microphone",
-  })),
-  { screen: "linux", label: "Linux", keywords: "install gpu driver" },
-  { screen: "coding", label: "Coding agents", keywords: "assistant development" },
-  { screen: "aur", label: "Packages", keywords: "install software aur pacman" },
-  { screen: "themes", label: "Community themes", keywords: "download appearance" },
-  { screen: "licenses", label: "Licenses", keywords: "about version open source" },
+  { screen: "voice", label: "Voice", where: "both", keywords: "voice speech talk microphone dictation brain model assistant wake word tts stt headset bluetooth airpods buds" },
+  // Which model answers, and what happens offline, are the same on any host; the rest is dictation and a headset,
+  // and this host has no speech at all ("speech.start" answers "unavailable", so the pill hides its mic).
+  ...voiceRows("both", ["brain", "when unreachable"]),
+  ...voiceRows("phone", ["voice", "speed", "listener cues", "barge-in", "end of speech", "wake word", "transcription", "use headset mic during a session", "headset button starts PowOS"]),
+  { screen: "linux", label: "Linux", where: "both", keywords: "install gpu driver" },
+  { screen: "coding", label: "Coding agents", where: "both", keywords: "assistant development" },
+  { screen: "aur", label: "Packages", where: "both", keywords: "install software aur pacman" },
+  { screen: "themes", label: "Community themes", where: "both", keywords: "download appearance" },
+  { screen: "licenses", label: "Licenses", where: "both", keywords: "about version open source" },
 ];
-registerSearchProvider({ id: "settings", search: () => settingDestinations.map((s) => ({
+/** The destinations this host really has: a phone-only row on a PC opens a screen with nothing on it. */
+const hereDestinations = () => settingDestinations.filter((d) => d.where === "both" || (d.where === "desktop") === desktopHost);
+registerSearchProvider({ id: "settings", search: () => hereDestinations().map((s) => ({
   id: `settings:${s.screen}:${s.target ?? ""}`, label: s.label, source: "Settings", keywords: s.keywords, group: POWOS_SETTINGS,
   open: () => openScreen(s.screen, s.target),
 })) });
@@ -173,6 +200,10 @@ registerSearchProvider({ id: "app-api", async search(_text, signal) {
 
 // The phone's contacts and files (searchsources.ts), each streaming in on its own.
 for (const p of personalProviders()) registerSearchProvider(p);
+// The desktop's two: the windows that are open (searchwindows.ts) and System Settings' own modules
+// (searchsettings.ts). Both answer nothing on a host that has neither, so the phone's results are unchanged.
+registerSearchProvider(windowProvider());
+registerSearchProvider(systemSettingsProvider());
 
 const extra = signal<SearchResult[]>([]);
 /** The providers still out for the current text: their placeholder groups show until each answers. */
@@ -203,7 +234,9 @@ export const searchResults = computed(() => {
   const entries: SearchResult[] = rankApps(q, apps.value, recent.value, collator.compare)
     .map((a) => ({ id: `app:${a.key}`, label: a.label, source: "Apps", icon: a.icon, open: () => { void launch(a.key); } }));
   // Then settings pages; App API capabilities (hundreds of "open <url>" actions) are a capped tail so they cannot bury them.
-  const tier = (r: SearchResult) => r.id.startsWith("app-api:") ? 2 : r.group ? 1 : 0;
+  // An open window is what the user is most often reaching for after the apps themselves (the desktop has no taskbar
+  // left to find it in), so it sits above the settings pages; the App API's hundreds of "open <url>" actions stay last.
+  const tier = (r: SearchResult) => r.id.startsWith("app-api:") ? 3 : !r.group ? 0 : r.id.startsWith("window:") ? 1 : 2;
   const ranked = [...entries, ...extra.value.filter((r) => !r.hint).map((r) => ({ r, rank: searchRank(q, r.label, r.keywords) }))
     .filter(({ rank }) => rank >= 0).sort((a, b) => tier(a.r) - tier(b.r) || a.rank - b.rank || a.r.label.localeCompare(b.r.label)).map(({ r }) => r)];
   // The same thing twice - one setting indexed from two Android sources, an action under two ids - shows once: same
@@ -212,12 +245,23 @@ export const searchResults = computed(() => {
   const norm = (s = "") => s.trim().replace(/\s+/g, " ").toLocaleLowerCase();
   let capi = 0;
   return ranked.filter((r) => {
-    const key = `${r.group?.id ?? r.id}\u0000${norm(r.label)}\u0000${norm(r.detail)}`;
+    // Two windows of one app often carry the SAME title (two empty Konsoles are both "~"): they are still two
+    // windows, so a window row is only ever itself.
+    const key = r.id.startsWith("window:") ? r.id : `${r.group?.id ?? r.id}\u0000${norm(r.label)}\u0000${norm(r.detail)}`;
     if (seen.has(key)) return false;
     seen.add(key);
     return !r.id.startsWith("app-api:") || ++capi <= 8;
   }).slice(0, 60);
 });
+/**
+ * Nothing the launcher can open: the text becomes a chat. An address ("github.com", "localhost:3000") counts as
+ * found even with no result behind it - the web row then reads "Open github.com" and does, which is what someone
+ * typing a domain into a search bar meant. Without this the row was swallowed with the rest when the switch to chat
+ * happened, which is why the baseline's "Search the web" looked dead even where it worked.
+ */
+function nothingFound(q: string) {
+  return !searchResults.peek().length && !searchAnswer.peek() && !asUrl(q);
+}
 /** Rows under the results that aren't results (the "Allow" row): never make the search count as finding something. */
 export const searchHints = computed(() => (searched.value ? extra.value.filter((r) => r.hint) : []));
 /** The inline answer to the text (math, a unit conversion): first, nearest the bar. A result: "12*7" is no chat. */
@@ -304,9 +348,9 @@ queueMicrotask(() => effect(() => {
       extra.value = [...found.values()].flat();
       if (pendingSources.peek().includes(id)) pendingSources.value = pendingSources.peek().filter((p) => p !== id);
       searchPending.value = --remaining > 0;
-      if (!remaining && !searchResults.peek().length && !searchAnswer.peek()) noMatch.value = q;
+      if (!remaining && nothingFound(q)) noMatch.value = q;
     };
-    if (!remaining) { searchPending.value = false; if (!searchResults.peek().length && !searchAnswer.peek()) noMatch.value = q; }
+    if (!remaining) { searchPending.value = false; if (nothingFound(q)) noMatch.value = q; }
     for (const provider of sources) {
       let timeout: ReturnType<typeof setTimeout> | undefined;
       try {
