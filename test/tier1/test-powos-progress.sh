@@ -4,7 +4,11 @@
 set -uo pipefail
 HERE=$(cd "$(dirname "$0")/../.." && pwd)
 P=$HERE/targets/android/play/powos-progress
-W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+# The runtime dir is one level INSIDE the sandbox: the traversal check below looks at "$W/../x", and with W itself
+# the temp dir that is /tmp/x - a file this machine happened to have, so the suite was red for a reason that had
+# nothing to do with powos-progress. Nested, "$W/.." is the test's own dir and nobody else can put an x in it.
+ROOT=$(mktemp -d); trap 'rm -rf "$ROOT"' EXIT
+W=$ROOT/run; mkdir -p "$W"
 pass=0 fail=0
 ok() { if eval "$2"; then pass=$((pass + 1)); echo "  ok   - $1"; else fail=$((fail + 1)); echo "  FAIL - $1"; fi; }
 export XDG_RUNTIME_DIR=$W
