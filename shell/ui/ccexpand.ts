@@ -19,13 +19,18 @@
  */
 import { signal } from "@preact/signals";
 import { desktopScreen } from "../hosts/wide.ts";
+import { deskHost } from "./controldesk.ts";
 
 /** Every category's members shown (only in the one panel, only while it's open). */
 /**
  * Desktop mode opens expanded; the phone opens folded, its quick launchers still shown (the user, 2026-10-28). The mode
  * is home's one rule (hosts/wide.ts desktopScreen): the inner display in any orientation, never the cover's.
+ *
+ * The desktop host (powos-shell) is always expanded, whatever the surface measures: its control center has no pull to
+ * do the expanding - it opens as a card over the windows - and the user's portrait monitor (1440x2560) fails
+ * desktopScreen's landscape test, which would have opened a PC's control center folded at six tiles.
  */
-export const expandedByDefault = () => desktopScreen();
+export const expandedByDefault = () => deskHost || desktopScreen();
 export const ccExpanded = signal(expandedByDefault());
 /**
  * The mode changes under a live page (a fold, an unfold, a turn): the control center takes the new mode's state. It was

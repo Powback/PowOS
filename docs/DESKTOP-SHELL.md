@@ -348,6 +348,104 @@ that five other agents are building on is not a proof worth having.
   `window.__powosHost.emit("shade.drag", {q: 1})` then `("shade.settle", {open: true})`. The tiles in them are the
   real ones; the surface they sit on is not the desktop's final one.
 
+## A control center that is a desktop's, not a OnePlus's (2026-12-30)
+
+`qs.*` landing (above) gave the desktop six real tiles. The page then drew them as a PHONE: the card was the whole
+5120 px wide, the power profile read "saver" on a box set to performance, night colour had the generic apps-grid
+icon, the brightness slider carried an auto-brightness "A" for an ambient-light sensor no PC has, and the volume
+slider said "volume · ring" and cycled silent / vibrate / ring into a host that answers mute
+(`shots/control-center/before-02-phonecc-2560-card.png`, and the same at 5120 in `before-03-*`). This change is the
+curation and the sizing for that same component - `ui/control.tsx` is still ONE control center for both hosts.
+
+**Nothing was copied.** The whole item is 2 new leaf modules + 1 stylesheet + gated lines in 3 shared files:
+
+| file | what it is |
+|---|---|
+| `shell/ui/controldesk.ts` (new) | the desktop's tables - `DESK_QUICK`, `DESK_SECTIONS`, its words, its icons, what is never on a desktop - plus `deskHost` and the `qs.caps()` signal behind `can()` |
+| `shell/ui/audiopanel.tsx` (new) | the sound-output picker: the one genuinely desktop-only control (a phone picks its output inside the media card), drawn with the existing `cc-pick` / `cc-chip` card the remote-input and focus pickers use |
+| `shell/ui/controldesk.css` (new) | `.cc.desk`: layout only |
+| `ui/control.tsx` | picks the tables by host, consults `can()`, and gets a right click; every edit is `deskHost ? … : <the phone's expression, unchanged>` |
+| `ui/ccexpand.ts` | the desktop opens expanded |
+| `ui/quickpage.tsx` | **unchanged** - see below |
+
+### The curation
+
+`DESK_SECTIONS` is network / devices / display & focus / session / tools, with tools last because `Controls()` puts
+anything no section names into the LAST one; a tile the host adds tomorrow still appears. The tables already name
+ids the host does not serve yet (`vpn`, `audio`, `displays`, `screenshot`, `screenrecord`, `powstream`, `lock`,
+`suspend`, `logout`) - a table only says where a tile goes and what it is called IF it arrives, which is cheap, and
+the alternative is the next tile landing under Tools called "Lock screen". `battery`'s word is its profile
+("performance", "balanced", "saver"), because "saver: off" is not what a desktop user wants to read. `DESK_LEFT_OUT`
+drops the phone's hardware tiles and PowOS's phone-only ones (the controller overlay, the phone checks) whatever a
+host reports.
+
+### Hide, don't fake, proven live
+
+`qs.caps()` is read once a page into a signal; `can(k)` is `caps?.[k] ?? true`, so a host that answers no caps - the
+phone - keeps everything exactly as it was. The desktop's card then shows no auto-brightness "A", no
+silent/vibrate/ring (the volume icon is a mute switch: `qs.set("mute", 0|1)`), and the volume slider says which sink
+it is feeding instead of a ringer mode. `usePress` also refuses to open a settings page where `destinations` is
+false, so a box without `systemsettings` opens nothing instead of logging a rejection.
+
+What I SAW, driving the REAL host (the qs agent's `dev/build.sh` binary, run in its container with the host's two
+DBus sockets - `shots/control-center/run-real-host.sh`, a copy of `shots/qs-desk/run-container-host.sh` with
+`POWOS_DESKTOP_MODE=0`, because this item needs no `desktops.*` and desktop mode would switch the user's virtual
+desktop on load):
+
+- the real `qs.state()` six tiles render as wi-fi, bluetooth, night, dnd, airplane, (focus), performance, (fps);
+- inside the build image there is no `pactl` and no `systemsettings`, so the real `qs.caps()` answered
+  `volume/mute/outputs/destinations: false` - and **the volume row is simply not in the card**
+  (`shots/control-center/after-04-realhost-nocaps-2560-card.png`). That is the capability map doing its job against
+  a host that genuinely cannot, not a mock;
+- with those four caps put back to what this box really has, the whole card draws
+  (`after-05-realhost-full-2560-card.png`): brightness, volume · G935 Gaming Headset, the output chevron;
+- a right click on the wi-fi tile calls `qs.open("wifi")` exactly once (the host maps it to
+  `kcm_networkmanagement`), and the left click after it still toggles - the hold guard is not armed by a context
+  menu, which it would have been if `open()` had been reused as-is;
+- the volume icon calls `qs.set("mute", 1)`.
+
+REASONED, not seen: the phone is unchanged. Every edit in `control.tsx` is a `deskHost ? x : <the original
+expression>`, `expandedByDefault()` is `deskHost || desktopScreen()`, `<AudioPanel/>` is behind `deskHost`, and
+`controldesk.css` is only appended to `<head>` when `deskHost`. The browser gate (`shell/dev/gate.sh`) runs its
+scenes on the job machine and was not run from here - the box was at load 135 with six other agents on it.
+
+### Sizing: a control center is a card, not a wall
+
+`.cc.desk` is 560 px wide, centred, `grid-template-columns: repeat(auto-fill, minmax(100px, 1fr))` (five columns at
+that width, so "bluetooth" and "screenshot" fit under their chips), 52 px chips, 44 px sliders, and a hover state
+under `@media (hover: hover)` - the phone's markup has no "this is clickable" before the click because a finger is
+already on the tile. Two traps worth writing down:
+
+- **`.cc` fills its surface** (`flex: 1`) and `:root[data-align-control="bottom"]` puts `margin-top: auto` on its
+  body, because a phone shade IS the screen. On a 2560x1440 surface that made a 560x1261 card with 900 px of empty
+  glass over six toggles. `.cc.v3.desk` pins `flex: 0 1 auto` and zeroes those auto margins: the card is as tall as
+  its controls and the SURFACE decides where it sits.
+- **The phone's unfolded two-column shade body is not the desktop's.** `.panel-body.two` (shell.css) puts the
+  sliders upright beside the grid inside a size container - right for a folded-open phone, absurd at 5120 px
+  (`shots/control-center/before-01-asis-2560.png`: two tiles adrift, two 40 px vertical bars in the corner). This
+  file does NOT try to undo it, because the desktop's control surface mounts `ControlCenter` on its own. **Handoff:
+  whoever lands that surface must not render `NotificationPanel`'s `two` body on the desktop.**
+
+### Two things that are NOT here
+
+- **`ui/quickpage.tsx` needed no change.** The map expected a KCM table there; `quick.cpp`'s `kcmOf()` already maps
+  tile ids to KCMs inside `qs.open`, so the page only has to not reach for Android's quick pages first - one
+  `deskHost ? undefined : TILE_PAGES[t.id]` in `control.tsx`.
+- **Per-app volume is absent, not stubbed.** powos-shell serves `audio.outputs` / `audio.setOutput` and no
+  per-stream area; a row per playing app needs `audio.streams` (id, app, volume, muted) on the host first.
+- **The media card is mounted and dark**: `MediaCards` is in `Controls()` already and `media.state` still answers
+  `unsupported`, so no card draws. Nothing to do on the page the day the MPRIS item lands.
+
+### Seeing it yourself
+
+`dev/offscreen.sh` + `cdp-eval.py` cannot show a control center on `mode=desktop` (nothing mounts one yet), so both
+probes open `index.html?mode=shade` and set `panel = "control"`:
+`shots/control-center/../../tools/cc-desk-probe.js` (installed host + a stand-in for `qs.*`) and `cc-real-probe.js`
+(the real host, nothing stubbed). One trap in there cost a shot: **`cdp-eval.py --shot` overrides the device
+metrics, which fires a `resize`**, and `align.ts`'s resize listener put `wideShade` - and with it the phone's
+two-column body - straight back before the frame was taken. The probes pin the signal with
+`Object.defineProperty`, not an assignment.
+
 ## Notifications: the session's own, in the page (2026-12-30)
 
 `notifications.list / open / action / dismiss / clearAll / access` and the `notifications.changed` event are served

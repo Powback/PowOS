@@ -27,6 +27,8 @@ import { PAD_ID, askPad, editPad, padTile, togglePad } from "./padtile.ts";
 import { FPS_ID, askFps, fpsTile, toggleFps } from "./fpstile.ts";
 import { FOCUS_ID, editFocus, endFocus, focusLast, focusModes, focusOn, focusTile, modeOf, startFocus, toggleFocus } from "./focus.ts";
 import { TESTS_ID, askTests, testsTile, toggleTests } from "./tests.ts";
+import { DESK_QUICK, DESK_SECTIONS, askCaps, can, deskHost, deskIcon, deskLeftOut, deskWord } from "./controldesk.ts";
+import { AudioPanel, OutputButton, activeOutput, askOutputs, audioPicking, shortOutput } from "./audiopanel.tsx";
 import type { GlassesState, MediaState, QuickState, QuickTile, RemoteState, RemoteTarget } from "../types.ts";
 
 /** The phone's quick settings, kept up to date ("qs.changed"): the control center's and the notification panel's row. */
@@ -104,9 +106,12 @@ const APP_ICONS: Record<string, IconName> = {
   "com.microsoft.appmanager": "microsoftWindows",
 };
 
+// The desktop's own icons first (ui/controldesk.ts): its "battery" is the power profile, not the phone's saver.
+const iconOf = (t: QuickTile) => (deskHost ? deskIcon(t) : null) ?? TILE_ICONS[t.id];
+
 function tileIcon(t: QuickTile): IconName {
   if (t.id === FOCUS_ID) return modeOf(focusOn.value?.id ?? focusLast.value).icon;
-  const i = TILE_ICONS[t.id];
+  const i = iconOf(t);
   if (Array.isArray(i)) return t.on === false ? i[0] : i[1];
   return i ?? (t.app && APP_ICONS[t.app]) ?? "apps";
 }
@@ -128,11 +133,17 @@ function shut() {
 function usePress(t: QuickTile, hold = true) {
   const timer = useRef(0);
   const held = useRef(false);
-  const open = () => {
-    held.current = true;
+  /**
+   * The control's own settings page. A hold arms [held] so the click that follows it is swallowed; a right click (the
+   * desktop's way to the same thing - a 450 ms hold is wrong for a mouse) sends no click after it and must not.
+   */
+  const openPage = () => {
     // An action with no page of its own (Lock, Screenshot): a hold is nothing - the host has no page to open
     // ("no quick setting lockscreen", 2026-10-21 home rejection).
     if (NO_PAGE.has(t.id)) return;
+    // A host that cannot open a settings page at all (qs.caps().destinations: no systemsettings on the box) opens
+    // nothing rather than rejecting into the log - hide, don't fake (ui/controldesk.ts).
+    if (!can("destinations")) return;
     // A long press opening a page is a commit point: the haptic (§7), as home's long presses.
     tick();
     // The Controller tile's hold is the overlay's layout editor, not a page in Settings.
@@ -140,10 +151,15 @@ function usePress(t: QuickTile, hold = true) {
     // The focus tile's hold: its modes to pick from, in place (FocusPick).
     if (t.id === FOCUS_ID) return void (focusPicking.value = !focusPicking.value);
     shut();
-    // Wi-Fi, Bluetooth, hotspot, NFC: their page as a quick page springing out of the tile (ui/quickpage.tsx).
-    const page = TILE_PAGES[t.id];
+    // Wi-Fi, Bluetooth, hotspot, NFC: their page as a quick page springing out of the tile (ui/quickpage.tsx). Those
+    // are Android Settings pages; the desktop host opens the matching KCM in System Settings from qs.open itself.
+    const page = deskHost ? undefined : TILE_PAGES[t.id];
     if (page && openQuickPage(page)) return;
     powos.qs.open(t.id).catch((e) => console.warn("qs: no page for", t.id, e));
+  };
+  const open = () => {
+    held.current = true;
+    openPage();
   };
   const from = useRef<[number, number]>([0, 0]);
   return {
@@ -161,7 +177,11 @@ function usePress(t: QuickTile, hold = true) {
     onPointerUp: () => clearTimeout(timer.current),
     onPointerCancel: () => clearTimeout(timer.current),
     onPointerLeave: () => clearTimeout(timer.current),
-    onContextMenu: (e: Event) => e.preventDefault(),
+    // A right click is the desktop's long press: the control's settings page, with no hold timer and no click after it.
+    onContextMenu: (e: Event) => {
+      e.preventDefault();
+      if (deskHost) openPage();
+    },
     onClick: () => {
       if (held.current) return;
       // Another app's tile not hosted yet (no state from it): its own settings, or its app. Hosted, it switches here.
@@ -560,7 +580,8 @@ const GROUPS: Group[] = [
  * and OnePlus Share where Google's quick share is there. Settings is where they'd come back from, never a page here.
  */
 const LEFT_OUT = new Set(["lockscreen", REMOTE_ID, "app:com.microsoft.appmanager"]);
-const leftOut = (t: QuickTile) => LEFT_OUT.has(t.id) || (!!t.app && LEFT_OUT.has(`app:${t.app}`));
+// On a desktop the phone's hardware tiles and PowOS's phone-only ones go too (ui/controldesk.ts DESK_LEFT_OUT).
+const leftOut = (t: QuickTile) => LEFT_OUT.has(t.id) || (deskHost && deskLeftOut(t.id)) || (!!t.app && LEFT_OUT.has(`app:${t.app}`));
 
 const one = (tiles: QuickTile[], m: string) => (m.startsWith("app:") ? tiles.find((t) => t.app === m.slice(4)) : tiles.find((t) => t.id === m));
 /** A member's tile ("a|b": the first of them present). */
@@ -926,7 +947,7 @@ const WORD: Record<string, string> = {
 };
 const WORD_APP: Record<string, string> = { "com.oplus.eyeprotect": "eye", "com.google.android.gms": "share", "com.oneplus.oshare": "share", "com.oplus.linker": "cast" };
 // The phone checks' word is their state (tests.ts).
-const word = (t: QuickTile) => (t.id === TESTS_ID || t.id === PAD_ID || t.id === FOCUS_ID ? t.label : null) ?? WORD[t.id] ?? (t.app && WORD_APP[t.app]) ?? t.label.toLowerCase().split(/\s+/)[0];
+const word = (t: QuickTile) => (deskHost ? deskWord(t) : null) ?? (t.id === TESTS_ID || t.id === PAD_ID || t.id === FOCUS_ID ? t.label : null) ?? WORD[t.id] ?? (t.app && WORD_APP[t.app]) ?? t.label.toLowerCase().split(/\s+/)[0];
 
 /** Controls with a screen of their own: a tap shuts the panel and opens it. */
 const SCREENS: Record<string, () => void> = { [GLASSES_ID]: openGlasses, [REMOTE_ID]: openRemote };
@@ -1003,6 +1024,69 @@ function ownOrder(every: QuickTile[]): boolean {
   return saved.length > 0 && saved.join() !== curated.filter((id) => saved.includes(id)).join();
 }
 
+/** The brightness slider's end on a phone: auto-brightness, the ambient-light sensor behind it. */
+function AutoBrightness({ on }: { on: boolean }) {
+  return (
+    <button
+      type="button"
+      aria-label="auto brightness"
+      class={`cc-auto ${on ? "on" : ""}`}
+      onClick={() => (tick(), powos.qs.set("auto-brightness", on ? 0 : 1).then(update))}
+    >
+      A
+    </button>
+  );
+}
+
+type Volume = QuickState["volume"];
+/** What the volume slider says it feeds: the phone's ringer mode, or the output the sound is going to. */
+function volumeLabel(v: Volume): string {
+  if (can("ringer")) return `volume · ${RINGER[v.ringer] ?? "ring"}`;
+  const out = activeOutput();
+  return out ? `volume · ${shortOutput(out.label)}` : "volume";
+}
+/** Muted is ringer 0 on both hosts: the phone's silent, the desktop's mute (sources/powos-shell/src/quick.cpp). */
+function volumeIcon(v: Volume): IconName {
+  if (v.ringer === 0) return can("ringer") ? "bellOffOutline" : "volumeOff";
+  if (v.ringer === 1) return "vibrate";
+  return v.value <= 0 ? "volumeOff" : "volumeHigh";
+}
+/** Its icon tapped: the phone cycles silent / vibrate / ring, a desktop mutes - and a host that does neither has no button. */
+function volumeTap(v: Volume): (() => void) | undefined {
+  if (can("ringer")) return () => void powos.qs.set("ringer", ((v.ringer + 2) % 3) / 2).then(update);
+  if (can("mute")) return () => void (tick(), powos.qs.set("mute", v.ringer === 0 ? 0 : 1).then(update));
+  return undefined;
+}
+
+/**
+ * The two sliders, and only the ones this machine has (ui/controldesk.ts can(), from qs.caps): no brightness row on a
+ * box whose monitors take none, no auto-brightness "A" where there is no ambient-light sensor, no silent / vibrate /
+ * ring where there is no ringer. In the "A"'s place on a desktop sits the sound output picker (ui/audiopanel.tsx) -
+ * the same Slider component, the same end slot, a control that means something here instead of one that does nothing.
+ */
+function CcSliders({ b, v }: { b: QuickState["brightness"]; v: Volume }) {
+  return (
+    <>
+      <div class="cc-sliders cascade" data-q ref={followNotif} style={{ "--i": 1 }}>
+        {can("brightness") && (
+          <Slider name="brightness" value={b.value} label="brightness" icon="brightness6" end={can("autoBrightness") ? <AutoBrightness on={b.auto} /> : undefined} />
+        )}
+        {can("volume") && (
+          <Slider
+            name="volume"
+            value={v.value}
+            label={volumeLabel(v)}
+            icon={volumeIcon(v)}
+            onIcon={volumeTap(v)}
+            end={deskHost && can("outputs") ? <OutputButton /> : undefined}
+          />
+        )}
+      </div>
+      {deskHost && <AudioPanel />}
+    </>
+  );
+}
+
 /** Saved ids already reported as not shown (once each). */
 const unshownLogged = new Set<string>();
 /**
@@ -1022,6 +1106,8 @@ function Controls() {
   useEffect(() => {
     if (!open) return;
     loadLayout();
+    askCaps();
+    askOutputs();
     powos.qs.listening(true);
     askRemote();
     askTests();
@@ -1033,6 +1119,7 @@ function Controls() {
       clearInterval(timer);
       picking.value = false;
       focusPicking.value = false;
+      audioPicking.value = false;
       ccExpanded.value = expandedByDefault();
       ccEditing.value = false;
       chosen.value = null;
@@ -1056,17 +1143,18 @@ function Controls() {
   const ordered = (ts: QuickTile[]) => ts.map((t, i) => ({ t, i })).sort((a, c) => pos(a.t.id) - pos(c.t.id) || a.i - c.i).map((x) => x.t);
   const pick = (ms: string[]) => ms.map((m) => member(every, m)).filter((t): t is QuickTile => !!t);
   const placed = new Set<QuickTile>();
-  const sections = SECTIONS.map((sec) => {
+  // The desktop's list is the desktop's (ui/controldesk.ts): same component, same edit mode, its own controls.
+  const sections = (deskHost ? DESK_SECTIONS : SECTIONS).map((sec) => {
     sec.members.forEach((m) => named(every, m).forEach((t) => placed.add(t)));
     return { sec, ts: pick(sec.members) };
   });
   sections[sections.length - 1].ts.push(...every.filter((t) => !placed.has(t)));
   // The curated default: the most used first, then every other control by kind; the user's order over it.
-  const quickTs = pick(QUICK);
+  const quickTs = pick(deskHost ? DESK_QUICK : QUICK);
   const list = ordered([...quickTs, ...sections.flatMap((x) => x.ts).filter((t) => !quickTs.includes(t))]);
   const whole = ccExpanded.value;
   return (
-    <div class={`cc v3 ${ccEditing.value ? "cc-editing" : ""} ${whole ? "whole" : ""}`}>
+    <div class={`cc v3 ${deskHost ? "desk" : ""} ${ccEditing.value ? "cc-editing" : ""} ${whole ? "whole" : ""}`}>
       <div class="notif-bar cascade" data-q ref={followNotif} style={{ "--i": 0 }}>
         <Clock />
         {ccEditing.value ? (
@@ -1084,31 +1172,7 @@ function Controls() {
           </span>
         )}
       </div>
-      <div class="cc-sliders cascade" data-q ref={followNotif} style={{ "--i": 1 }}>
-        <Slider
-          name="brightness"
-          value={b.value}
-          label="brightness"
-          icon="brightness6"
-          end={
-            <button
-              type="button"
-              aria-label="auto brightness"
-              class={`cc-auto ${b.auto ? "on" : ""}`}
-              onClick={() => (tick(), powos.qs.set("auto-brightness", b.auto ? 0 : 1).then(update))}
-            >
-              A
-            </button>
-          }
-        />
-        <Slider
-          name="volume"
-          value={v.value}
-          label={`volume · ${RINGER[v.ringer] ?? "ring"}`}
-          icon={v.ringer === 0 ? "bellOffOutline" : v.ringer === 1 ? "vibrate" : v.value <= 0 ? "volumeOff" : "volumeHigh"}
-          onIcon={() => powos.qs.set("ringer", ((v.ringer + 2) % 3) / 2).then(update)}
-        />
-      </div>
+      <CcSliders b={b} v={v} />
       {/*
         * One ordered list (the user's order; edit mode rearranges it): the first six are the first pull's row, and a
         * further pull only reveals the rest under them - the row never moves (the user: icons mustn't reorganize).

@@ -1,0 +1,105 @@
+/*
+ * The control center at desktop size (ui/controldesk.ts adds .desk on the powos-shell host; the phone never loads this
+ * file). Nothing here is a second control center - every rule is layout or pointer feel over the SAME markup
+ * ui/control.tsx renders on the phone.
+ *
+ * What a 5120x1440 screen did to the phone's card before this file: the shade laid its unfolded two-column body out
+ * across the whole width, so the control center was two tiles adrift in the middle with its two sliders as 40 px
+ * vertical bars jammed into the bottom-right corner (shots/control-center/before-01-asis-2560.png). A control center
+ * is a CARD, not a wall: it takes the width it needs and leaves the rest.
+ */
+
+/*
+ * One column, always. The phone's unfolded shade splits into tiles | upright sliders beside them (shell.css
+ * .panel-body.two, for a folded-open phone ~820 px wide) by rotating the sliders inside a size container; a desktop
+ * surface mounts ControlCenter on its own (docs/DESKTOP-SHELL.md), never that body, so none of it applies here and
+ * this file does not try to undo it. A desktop surface that DID use .panel-body.two would get the upright phone
+ * sliders - see the handoff note in docs/DESKTOP-SHELL.md.
+ */
+
+/* The card: as wide as it needs, in the middle of whatever surface holds it. */
+.cc.desk {
+  width: 100%;
+  max-width: 560px;
+  margin-inline: auto;
+  gap: 14px;
+  /*
+   * As tall as its controls, not as tall as the surface: the phone's .cc fills the shade's column (flex: 1) because a
+   * shade IS the screen. A desktop control center is a card over the user's windows, and a card with 900 px of empty
+   * glass under six toggles is the same mistake the first desktop home made.
+   */
+  flex: 0 1 auto;
+}
+
+/*
+ * ...whatever the shade's alignment says. top / middle / bottom (ui/align.ts, :root[data-align-control]) is a choice
+ * about where a card sits in a SCREEN-tall panel; a desktop control center is a card the compositor anchors, so the
+ * auto margins that push the phone's body to the foot of its column must not stretch it here.
+ */
+:root[data-align-control] .panel-body .cc.v3.desk {
+  flex: 0 1 auto;
+}
+:root[data-align-control] .panel-body .cc.v3.desk > .notif-bar + * {
+  margin-top: 0;
+}
+:root[data-align-control] .panel-body .cc.v3.desk > :last-child:not(.notif-bar) {
+  margin-bottom: 0;
+}
+
+/*
+ * The grid takes the width it is given instead of the phone's fixed six columns: a desktop cell is ~108 px at the
+ * card's width, so the word under each chip has room for "bluetooth" and "screenshot" without an ellipsis.
+ */
+.cc.desk .cc3-grid {
+  grid-template-columns: repeat(auto-fill, minmax(100px, 1fr));
+  gap: 16px 6px;
+}
+.cc.desk .cc3-chip {
+  width: 52px;
+  height: 52px;
+  font-size: 24px;
+}
+.cc.desk .cc3-t {
+  gap: 6px;
+  font-size: 12px;
+}
+
+/* A slider a mouse can hit: the phone's 36 px is a thumb's, a pointer wants a taller rail and a wider end button. */
+.cc.desk .cc-slider {
+  height: 44px;
+}
+.cc.desk .cc-sliders {
+  gap: 10px;
+}
+
+/* The output picker under the volume slider (ui/audiopanel.tsx): the cc-pick card the remote and focus pickers use. */
+.cc.desk .cc-outputs .cc-pick-row {
+  flex-wrap: wrap;
+}
+.cc.desk .cc-outputs .cc-chip {
+  flex: 0 1 auto;
+  max-width: 100%;
+}
+.cc.desk .cc-outputs .cc-chip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/*
+ * A pointer gets a hover: on the phone a tile only ever answers a finger that is already on it (:active), so nothing in
+ * the shared markup says "this is clickable" before the click. Touch hosts are untouched - (hover: hover) is false on
+ * the phone's WebView.
+ */
+@media (hover: hover) {
+  .cc.desk .cc3-t:hover .cc3-chip,
+  .cc.desk .cc-chip:hover,
+  .cc.desk .cc-slider-icon.tap:hover,
+  .cc.desk .cc-auto:hover {
+    filter: brightness(1.12);
+  }
+  .cc.desk .cc3-t,
+  .cc.desk .cc-chip {
+    cursor: pointer;
+  }
+}
