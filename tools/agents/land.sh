@@ -198,6 +198,9 @@ if [ $committed = 1 ]; then
   mkdir -p "${LAND_TMP_ROOT:-$HOME/.cache/powos-land}"
   tmpwt=$(mktemp -d "${LAND_TMP_ROOT:-$HOME/.cache/powos-land}/$(basename "$top").XXXXXX")/wt
   git worktree add -q --detach "$tmpwt" HEAD || { echo "land.sh: couldn't make the detached landing copy" >&2; exit 3; }
+  # The copy is a fresh worktree, so it has no shell/node_modules - and the pre-push tsc never skips, so every
+  # --committed landing of a shell change was refused with "no shell/node_modules" (12-30, land-watch's own mode).
+  [ -x "$top/tools/agents/node-base.sh" ] && "$top/tools/agents/node-base.sh" link "$tmpwt" >/dev/null 2>&1
   cd "$tmpwt" || exit 3
   echo "land: --committed: ${#unl[@]} unlanded commit(s) up to $sha, ${#paths[@]} path(s) - landing from a detached copy, this tree untouched"
 fi
