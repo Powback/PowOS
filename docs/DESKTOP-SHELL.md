@@ -782,3 +782,84 @@ gate's container host (`pow58`) was not answering.
 4. `windows.maximize(id)` + `maximized` on `DesktopWindow`, which lights up the strip's third control.
 5. Nothing else. No `chrome.state`, no `chrome.regions`: a layer surface's input region is its own window, and the
    page's state is its own.
+## A PowOS app gets a window, not the whole screen (2026-12-30)
+
+The baseline (`~/.local/src/powos-desktop-work/baseline/README.md` #12) had `p:local.lights` take all 2560x1440 for a
+phone-shaped column with ~1250 px of blur under it, with home blanked behind it. On the desktop a PowOS app now opens
+as a **window**: a frame of its own size, dragged by its bar, resized by its grip, full screen and back, folded to its
+bar, closed - and home stays where it is behind it.
+
+### The frame reuses the chrome; it does not re-implement a window
+
+`ui/appwindow.tsx` (desktop only) is the frame, and everything inside it is already-shared code:
+
+- the title bar is `ui/chrome.tsx`'s **`WindowBar`** - THE bar Android's `FrameChrome` draws over a web window - fed
+  the same `ChromeState` (`kind:"window"`, title, icon, maximised) and answering its same three actions. Its
+  "maximise" mark becomes "restore" by itself because that logic already lives in the component;
+- the corner is its **`WindowGrip`**;
+- the page inside is `ui/appscreen.tsx`'s own surface, unchanged: the same module, props, hot reload, SpacetimeDB
+  connection and open/close motion. `appscreen.tsx` gained ~10 lines (which style object, which classes, and the
+  frame round it when `mode=desktop`), nothing else;
+- the work area and the "a third of the bar stays in reach" rule come from `ui/webwindows.tsx` (`maxArea()`, its DB1
+  clamp), so a maximised app stops at the side dock and the pill exactly where a phone window does.
+
+**`ui/webwindows.tsx` itself could not be the frame**, and that is not a style call: it manages NATIVE windows - the
+app's pixels are the host's buffers in a layer *under* home's surface, its body is deliberately a transparent hole,
+and its whole model arrives over `webwindows.list` and the geometry channel (`apps/port.ts`), none of which
+powos-shell has. A PowOS app's page is DOM in this very page. What was reusable from it - the chrome and the geometry
+rules - is reused.
+
+### Three traps, all of them seen
+
+1. **`document.documentElement.dataset.mode` is "home" at module time.** `app.tsx` sets `data-mode` in its own body,
+   but it imports `ui/home.tsx` (and so `appscreen.tsx`, and so anything they import) at the top of the file - module
+   bodies run first. A module-level `dataset.mode === "desktop"` is therefore false on the desktop too; the first run
+   of this frame rendered nothing and the page looked unchanged. Read `new URLSearchParams(location.search)` instead,
+   as `app.tsx`, `chrome.tsx` and `ui/glass.ts` do. Anything read during render (`ui/grid.tsx`, `ui/agents.tsx`) is
+   fine with `dataset.mode`.
+2. **`.sheet` is "hide home behind me".** `shell.css`'s `html:has(.sheet:not(.pop))` steps the stage, bar and dock out
+   under a page-sized sheet, which is right for a phone's full-screen app page and wrong for a window. The shell
+   already has the word for this: `.pop` - "a small popover leaves home in place and blurs what is under it itself"
+   (`theme.css`). The windowed app page carries `app-screen tile sheet pop`, so every frost rule still applies and
+   home stays. No new material was invented.
+3. **A `.window-chrome` paints nothing by itself.** `chrome.css` has `html:root .window-chrome { background: none }`;
+   the strip's glass is the inset `.window-glass` element, inset 8 px because in the native hosts that is the drop
+   shadow's room. Hiding it (my first pass) left the caption floating over whatever was behind the window - the home
+   widget behind it read straight through. The frame pulls that same element to `inset: 0` with the frame's top
+   corners instead.
+
+### What I SAW, on the offscreen instance (port 9426, this worktree, `/usr/bin/powos-shell`)
+
+Shots in `~/.local/src/powos-desktop-work/shots/app-windows/`. Driven with real pointer events
+(`Input.dispatchMouseEvent` through `tools/cdp-drive.py`, which now takes `{"drag":[x0,y0,x1,y1]}` and
+`{"mouse":"down|move|up"}` steps), not synthesised DOM events - so the input path is proven, not just the handler.
+
+| | seen |
+|---|---|
+| opens windowed, 2560x1440 | 1280x900 at (686, 235) - centred in the work area, clear of the 92 px dock rail (`after-01`) |
+| opens windowed, 5120x1440 | the same 1280x900, at (1966, 235) - a window on an ultrawide, not a 5 Mpx takeover (`after-06`) |
+| dragged by its bar | +600,+450 exactly, home untouched behind it (`after-02`) |
+| resized by its grip | 1280x900 → 661x471, floor 420x280 (`after-03`) |
+| full screen | (92, 0) 2468x1370 - stops at the dock rail and above the pill; the bar's button became "Restore" (`after-04`) |
+| folded (minimise) | the bar alone, 661x34, page kept mounted; a second press restored it exactly (`after-05`) |
+| remembered | closed and reopened at 661x471 (500, 160); `store.set("app-windows")` wrote `{"local.lights":{...}}` |
+
+Not seen, only reasoned about: more than one app window at once (`appView` holds one app, so there is nothing to
+stack yet), and the backdrop-filter cost of `.pop` at window size on the real GPU - the capture ran `--disable-gpu`.
+
+### What the host still needs for a REAL window
+
+This frame is still inside home's layer surface, which KWin keeps under every real window (`LayerBottom`,
+`src/home.cpp`), so an app window cannot be raised over a Konsole, is not in Alt-Tab and is not in any task list.
+Nothing the page can do changes that. What would:
+
+- an **`app` role** in `src/main.cpp`: a plain top-level `QWebEngineView` (NOT a LayerShellQt window - it must be
+  created after the layer-shell env HACK at `main.cpp:38-52` is unset) loading `index.html?mode=app&app=<id>`, with
+  `shell/app.tsx` rendering `AppScreen` alone;
+- **`apps.openWindow(id)`** on the bridge, which the desktop's `launch()` would route `p:<id>` to instead of
+  `appView`;
+- then `ui/appwindow.tsx` stops drawing the frame for that app and `WindowBar` moves onto the toplevel, where its
+  three actions become real window operations. The frame's geometry (`{x, y, w, h}` per app in the shell's store) is
+  already in the shape such a window would open at.
+
+Until then "raise over windows" means: above home's own grid, dock and pill (z 15), which it is.

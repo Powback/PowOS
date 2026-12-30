@@ -8,12 +8,20 @@
  *
  * Trusted, as islands are: the page runs with the shell's bridge. Third-party apps get the isolated kind (their own
  * origin, a scoped bridge - docs/POWOS-APPS-FEASIBILITY.md section 3).
+ *
+ * On the desktop (index.html?mode=desktop) the very same page is given a window instead of the whole screen:
+ * ui/appwindow.tsx frames it with ui/chrome.tsx's shared WindowBar and WindowGrip. Only where it sits and what class
+ * it carries differ - the module, its props, its hot reload and its open/close motion are the phone's. The one class
+ * is ".pop": the shell's own word (theme.css) for a surface that sits OVER home and leaves it in place, blurring what
+ * is behind it itself, instead of a page-sized sheet, which hides home's content under it (shell.css html:has(.sheet)).
+ * A window that blanks the desktop behind it is not a window.
  */
 import { Component, type ComponentType } from "preact";
 import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
 import { appRev, appView, closeApp, installedApps, manifestOf, moduleUrl, openApp, retryDelay, retryUrl } from "../apps/pages.ts";
 import { host } from "../apps/stdb.ts";
 import { addIsland } from "./apppicker.tsx";
+import { AppWindow, appFrames } from "./appwindow.tsx";
 import { spring } from "./spring.ts";
 
 declare function importShim(url: string): Promise<{ default: ComponentType<any> }>;
@@ -33,6 +41,23 @@ const own = {
   onTouchMove: (e: TouchEvent) => e.stopPropagation(),
   onPointerDown: (e: PointerEvent) => e.stopPropagation(),
 };
+
+/**
+ * Where the page sits. Full screen it is the surface, inset by the host's bars and keyboard; in a desktop window
+ * (ui/appwindow.tsx) it is the window's body and the frame holds the insets - the same page, the same flex column.
+ */
+const SURFACE = { boxSizing: "border-box", color: "var(--color-foreground)", display: "flex", flexDirection: "column", overflow: "hidden" } as const;
+const FULL = {
+  ...SURFACE,
+  position: "fixed",
+  zIndex: 15,
+  inset: 0,
+  paddingTop: "var(--inset-top, 0px)",
+  paddingBottom: "max(var(--inset-bottom, 0px), var(--inset-keyboard, 0px))",
+  paddingLeft: "var(--inset-left, 0px)",
+  paddingRight: "var(--inset-right, 0px)",
+} as const;
+const INSIDE = { ...SURFACE, position: "relative", flex: 1, minHeight: 0 } as const;
 
 /** A failure, reported (console.error: the shell's error capture reads it from the console) and shown. */
 function fail(id: string, what: string, e: unknown) {
@@ -112,7 +137,9 @@ export function AppScreen() {
     if (!el || !v || v.closing) return;
     el.style.transition = "none";
     el.style.opacity = "0";
-    el.style.transform = v.from ? `translate(${v.from.left + v.from.width / 2 - innerWidth / 2}px, ${v.from.top + v.from.height / 2 - innerHeight / 2}px) scale(0.2)` : "translateY(6%) scale(0.96)";
+    // Where it was tapped, against this element's OWN centre: the screen's on a full-screen page, the window's in a frame.
+    const to = el.getBoundingClientRect();
+    el.style.transform = v.from ? `translate(${v.from.left + v.from.width / 2 - (to.left + to.width / 2)}px, ${v.from.top + v.from.height / 2 - (to.top + to.height / 2)}px) scale(0.2)` : "translateY(6%) scale(0.96)";
     void el.offsetWidth;
     el.style.transition = `transform ${MS}ms ${EASE}, opacity ${MS / 2}ms linear`;
     el.style.transform = "none";
@@ -133,27 +160,9 @@ export function AppScreen() {
   if (!v) return null;
   const C = mod && mod.id === v.id ? mod.c : null;
   const name = app?.name ?? v.id;
-  return (
-    <div
-      ref={box}
-      class={page?.background === "own" ? "app-screen sheet" : "app-screen tile sheet"}
-      data-app={v.id}
-      style={{
-        position: "fixed",
-        zIndex: 15,
-        inset: 0,
-        paddingTop: "var(--inset-top, 0px)",
-        paddingBottom: "max(var(--inset-bottom, 0px), var(--inset-keyboard, 0px))",
-        paddingLeft: "var(--inset-left, 0px)",
-        paddingRight: "var(--inset-right, 0px)",
-        boxSizing: "border-box",
-        color: "var(--color-foreground)",
-        display: "flex",
-        flexDirection: "column",
-        overflow: "hidden",
-      }}
-      {...own}
-    >
+  const mark = app ? manifestOf(app).icon : undefined;
+  const surface = (
+    <div ref={appFrames ? undefined : box} class={`${page?.background === "own" ? "app-screen" : "app-screen tile"} sheet${appFrames ? " pop" : ""}`} data-app={v.id} style={appFrames ? INSIDE : FULL} {...own}>
       {error && !(mod && mod.id === v.id) ? (
         <Fault name={name} error={error} />
       ) : !app && installedApps.value.length ? (
@@ -166,5 +175,13 @@ export function AppScreen() {
         </div>
       ) : null}
     </div>
+  );
+  // The desktop gives the same page a window instead of the screen (ui/appwindow.tsx); the phone's is the screen.
+  return appFrames ? (
+    <AppWindow key={v.id} id={v.id} title={name} icon={app && mark ? moduleUrl(app.id, mark, app.version) : undefined} close={closeApp} box={box}>
+      {surface}
+    </AppWindow>
+  ) : (
+    surface
   );
 }

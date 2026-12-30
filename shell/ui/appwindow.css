@@ -1,0 +1,104 @@
+/*
+ * The desktop frame round a PowOS app's page (ui/appwindow.tsx). Loaded by that file on the desktop only - the phone's
+ * pages never see it, and nothing in here touches what a shared component DOES: it is the frame's own geometry and the
+ * few sizes the shared chrome (ui/chrome.css .window-chrome / .window-grip, drawn for native hosts at a 24 px strip)
+ * needs to read as a desktop title bar.
+ *
+ * Answers the baseline (~/.local/src/powos-desktop-work/baseline/README.md #12): a PowOS app took all 2560x1440 for a
+ * phone-shaped column with ~1250 px of blur under it.
+ */
+.app-window {
+  position: fixed;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: var(--radius);
+  box-shadow: var(--lift-window);
+  transition: box-shadow var(--spring-fast-ms) var(--spring-fast);
+  /* The bar's own height, shared with the page (ui/appwindow.tsx BAR). */
+  --app-bar: 34px;
+}
+.app-window.focused {
+  box-shadow: var(--lift-window-focused);
+}
+/* Full screen: a window that fills the work area has no corners and no shadow to cast (as .webwindow.maximised). */
+.app-window.maxed {
+  border-radius: 0;
+  box-shadow: none;
+}
+/* The bar: the whole strip drags the window; its buttons (WindowBar) keep their own presses. */
+.app-window > .app-window-bar {
+  flex: 0 0 var(--app-bar);
+  touch-action: none;
+  cursor: grab;
+}
+.app-window.moving > .app-window-bar {
+  cursor: grabbing;
+}
+/* Folded to its bar (the minimise button, until the panel has a running-app list): the page keeps its state, unseen. */
+.app-window.folded > :not(.app-window-bar) {
+  display: none;
+}
+.app-window > .app-window-body {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+/* The grip in the corner (ui/chrome.tsx WindowGrip, the same mark the phone's hosts put on a resize handle). */
+.app-window > .app-window-grip {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 22px;
+  height: 22px;
+  touch-action: none;
+  cursor: nwse-resize;
+  opacity: 0.55;
+  transition: opacity var(--spring-fast-ms) var(--spring-fast);
+}
+.app-window:is(:hover, .focused) > .app-window-grip {
+  opacity: 1;
+}
+.app-window .window-grip svg {
+  width: 14px;
+  height: 14px;
+}
+/*
+ * The shared bar at desktop size. chrome.css lays it out for a native strip whose top 8 px are the host's shadow room
+ * (.window-glass inset 8px, the caption and buttons padded down into it); in a frame of our own the strip IS the bar,
+ * so that room goes and the caption reads at the shell's own small text.
+ */
+.app-window .window-chrome {
+  padding: 0 2px 0 12px;
+}
+.app-window :is(.window-caption, .window-chrome button) {
+  padding-top: 0;
+}
+/* The bar's glass is the shared chrome's own element - here it is the whole strip, with the frame's top corners (in
+   the native hosts it is inset 8px, which is their drop-shadow room). Hiding it leaves the bar painting NOTHING: the
+   desktop behind it reads straight through the caption. */
+.app-window .window-glass {
+  inset: 0;
+  border-radius: var(--radius) var(--radius) 0 0;
+}
+.app-window.maxed .window-glass {
+  border-radius: 0;
+}
+.app-window .window-caption {
+  font: var(--text-small) var(--font-body);
+  gap: 10px;
+}
+.app-window .window-caption img {
+  width: 16px;
+  height: 16px;
+}
+.app-window .window-chrome button {
+  flex: 0 0 40px;
+}
+.app-window .window-chrome svg {
+  width: 14px;
+  height: 14px;
+}
