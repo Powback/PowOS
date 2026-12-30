@@ -1237,3 +1237,81 @@ NOT seen, reasoned about only, and each says why:
   browser job, and `pow58` did not answer while this was written. Both were read line by line against the change
   instead: the mock host's name is `"mock"`, so it keeps the phone's `search.web` path and all three
   "dock position" rows; the chat case's text has no dot, so `asUrl` leaves it a chat.
+## Terminals that behave like a desktop terminal (2026-12-30)
+
+`shell/ui/terminal.tsx` is ONE component for both hosts, and that is how it stays: nothing here is a desktop copy of
+it. What changed is which parts of it run where (`data-mode="desktop"`), plus one tab strip, which is a thing the
+phone has no equivalent of. Files: `ui/terminal.tsx`, `ui/terminal.css`, `ui/termpicker.tsx`, `ui/terms.tsx`.
+
+### The host has no ptys at all, and the page said the opposite
+
+`sources/powos-shell/src/bridge.cpp` answers `unsupported` to **every** `term.*` call, so on the desktop a session
+screen opened, showed black, and said **"exited · tap to restart"** - a lie: nothing had ever started. Worse, two
+calls rejected into nobody's hands. Measured on the offscreen instance (port 9430, 13 s, picker and one session
+open): **5 unhandled rejections before, 0 after** -
+
+| call | who asked | what it did |
+|---|---|---|
+| `term.style` | `Session.show()` awaited it | one unhandled rejection per terminal, **and** `show()` never finished: xterm kept its own 15 px default, took no pad and never asked for the terminal face |
+| `ai.sessions` | `terms.tsx useSessions` | re-asked **every 5 s** for as long as any surface listing sessions was open, each one unhandled |
+
+Now: `styleFor` falls back to `DESK_STYLE` (14 px, 12 px pad, system monospace) when the host has no `term.style`;
+`useSessions` asks once and stops on `unsupported`, and the picker says *"this host cannot list sessions yet ·
+unsupported: ai.sessions"* instead of *"no sessions yet"*; and a terminal whose `term.open` was rejected says
+**"no terminal service on this host yet (term.open)"** instead of pretending a shell died. All four are SEEN.
+
+### The phone's keyboard chrome is an answer to a problem a desktop does not have
+
+Everything the phone's terminal does on focus - mounting the two keycap rows (`ExtraKeys.kt`'s), lifting the home
+screen clear of the keyboard, and `html.term-focus :is(.bar, .dock, .launcher, .launcher-frame) { visibility:
+hidden }` - exists because a soft keyboard eats half the screen. On the desktop it only blanked the shell's own pill
+and dock for a keyboard that never comes. `mountExtraKeys()`, `powos.keyboard.show` and `lift()` are now gated on
+`softKeys()` (= not `data-mode="desktop"`), and the three CSS rules are scoped `:not([data-mode="desktop"])`.
+SEEN, one build, both modes: desktop → `.term-extra-host` absent, `.bar`/`.dock` `visible` while typing;
+`?mode=home` → 16 keycaps mounted, `.bar` `hidden`. In its place a focused desktop terminal answers Konsole's and
+GNOME Terminal's keys, taken in xterm's `attachCustomKeyEventHandler` so they never reach the shell:
+`Ctrl+Shift+C/V`, `Shift+Insert`, `Shift+PgUp/PgDn`, `Shift+Home/End`, `Ctrl+=` / `Ctrl+-` / `Ctrl+0`. `Ctrl+C` is
+deliberately NOT bound - it still interrupts.
+
+### There is no clipboard on this host, by three separate routes
+
+All three measured on the offscreen instance, 2026-12-30: `powos.clipboard.read/write` → `unsupported`;
+`navigator.clipboard.writeText` **and** `readText` → never settle (the permission request has no handler in the
+host - a bare `await` on either hangs the keystroke forever, so every call here is raced with a 400 ms timeout);
+`document.execCommand("copy")` → `false` (QtWebEngine's `JavaScriptCanAccessClipboard` is off). Until the host grows
+one, the page keeps its own last copy (`pageClip`, also fed by every mouse selection, as a primary selection would
+be): copy in one terminal and paste in another works, the paste picker shows that text, and the moment
+`clipboard.read/write` lands on the bridge all of it goes through the host instead, with no change here.
+
+### Tabs, and the one bug they turned up
+
+`termpicker.tsx` grew the desktop's own strip: the terminals open in the page, over the session screen. A tab switch
+is **the same `SessionScreen` showing another session** - nothing is re-implemented, and the terminal left behind
+keeps its pty and its scrollback, because `terminal.tsx` keys sessions by id and only the id prop changes.
+Ctrl+Alt+T (and Ctrl+Shift+T) opens the picker from anywhere, Ctrl+Tab / Alt+1..9 pick a tab, Ctrl+Shift+W closes
+one; the keys are taken in the capture phase so a focused xterm does not swallow them.
+
+Two traps, both SEEN:
+
+- **A module-scope `data-mode` check is always wrong.** `app.tsx` sets `document.documentElement.dataset.mode` in
+  its own body, which runs *after* every module it imports. A `if (desktop()) addEventListener(...)` at module scope
+  armed nothing. Ask inside the handler.
+- **Two xterms in one box.** Changing a `<TerminalView>`'s `id` keeps the component and its elements, so the old
+  session's holder stayed in the same `.term-screen` and both terminals drew over each other, letter on letter (the
+  first tab-switch shot). The view's cleanup now removes its own holder. This is a shared fix - the phone hits it
+  too whenever one session is opened over another.
+
+### Looks, and what is still missing
+
+`ui/desktop.css` takes every scrollbar away in desktop mode, which left a terminal with no cue to where the
+scrollback is; `.term-holder .xterm-viewport` gets a thin one back, and `Session.show()` stops pulling the holder
+past the view by the fit addon's 14 px scrollbar reserve on this host (the phone still does: a drag scrolls there).
+The picker was a 2528 px-wide bottom sheet across the ultrawide; on the desktop it is a 640 px dialog in the middle.
+Shots, before and after, 2560x1440 and 5120x1440: `~/.local/src/powos-desktop-work/shots/terminals/`.
+
+Not done here, and not fakeable from the page: the pty service itself (`term.open/write/resize/close/style`),
+`clipboard.read/write`, `ai.sessions/hosts/newSession`, and `_font/terminal/<family>` - all host-side. The terminal
+content in the "after" shots was drawn by stubbing `term.open` **in the page** over CDP to prove the layout, the
+keys and the tabs; nothing in the tree stubs anything. `tmux-control.ts` needed no change at all: control mode is
+already what a session opens with wherever xterm draws (`session.tsx control()`), so it starts working the day the
+ptys do. Also not done: `Ctrl+Shift+F` (xterm's search addon is not vendored) and a terminal tile on the home grid.

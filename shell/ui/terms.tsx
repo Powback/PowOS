@@ -21,6 +21,20 @@ powos.on("ai.hosts", (h: AgentHost[]) => (hosts.value = h));
 /** How often the sessions are listed again while something showing them is on screen. */
 const REFRESH_MS = 5000;
 
+/**
+ * Why this host lists no sessions, when it is the host that cannot: `powos terms` reaches the page as "ai.sessions",
+ * which powos-shell rejects with "unsupported" (sources/powos-shell/src/bridge.cpp implements neither it nor the
+ * ptys under it). It was asked again every 5 s and the rejection was caught by nobody: an unhandled rejection on a
+ * timer for as long as any surface showing sessions was open, and a picker that said "no sessions yet" as though the
+ * machine had none. Asked once now; the picker says this instead (termpicker.tsx).
+ */
+export const sessionsGap = signal<string | null>(null);
+const noSessions = (e: unknown) => {
+  const why = String((e as { message?: string })?.message ?? e);
+  if (/unsupported|no such (call|method)/i.test(why)) sessionsGap.value = why.replace(/^Error:\s*/, "");
+  else console.warn("ai.sessions", e);
+};
+
 /** Claude Code titles its pane with a braille spinner frame while it works (and a mark when it's done). */
 export const working = (s: AgentSession) => /^[⠀-⣿]/.test(s.title);
 export const task = (s: AgentSession) => s.title.replace(/^[⠀-⣿✳*·\s]+/, "") || s.command;
@@ -35,7 +49,10 @@ export const hostOf = (s: AgentSession) => s.host ?? localHost();
 export function useSessions(shown: boolean) {
   useEffect(() => {
     if (!shown) return;
-    const ask = () => document.hidden || powos.ai.sessions();
+    const ask = () => {
+      if (document.hidden || sessionsGap.peek()) return;
+      void powos.ai.sessions().catch(noSessions);
+    };
     ask();
     const timer = window.setInterval(ask, REFRESH_MS);
     document.addEventListener("visibilitychange", ask);

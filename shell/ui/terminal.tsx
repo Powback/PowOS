@@ -77,6 +77,19 @@ export const nativeFeeds = () => feeds;
 /** How often (frames) a shown native terminal checks that nothing of the page covers it. */
 const COVER_EVERY = 6;
 
+/**
+ * This is the desktop's shell (index.html?mode=desktop: powos-shell under the windows, docs/DESKTOP-SHELL.md). The
+ * terminal is ONE component for both hosts - what differs is that a desktop has a hardware keyboard, a pointer, a
+ * scrollbar and a screen that nothing slides up over. So everything the phone's terminal does for a soft keyboard -
+ * the two keycap rows docked over it (ExtraKeys.kt's), the home screen lifted to clear it, the pill and the dock
+ * hidden behind it - is an answer to a problem this host does not have, and is not mounted here. What takes its
+ * place: the keys a desktop terminal is expected to answer ([DESK_KEYS]), the pointer's selection and menu
+ * ([copySelection], [deskMenu]), a visible scrollbar, and the desktop's own size ([DESK_STYLE]).
+ */
+const desktop = () => document.documentElement.dataset.mode === "desktop";
+/** A soft keyboard and the chrome that belongs to it: every host but the desktop. */
+const softKeys = () => !desktop();
+
 // --- looks -----------------------------------------------------------------------------------------------------------
 
 /** The theme's terminal colors: terminal.css's --term-* tokens (from the shell's --color-* ones). */
@@ -100,11 +113,20 @@ function theme(): ITheme {
   return t as ITheme;
 }
 
+/**
+ * What a terminal looks like on a host with no terminal style of its own. powos-shell answers "unsupported:
+ * term.style" (its pty service is not built yet, docs/DESKTOP-SHELL.md "Terminals"), and before this every one of
+ * those rejections was awaited inside [Session.show]: an unhandled rejection per terminal, and an xterm left at
+ * xterm's own 15 px default with no pad and no face asked for. 14 px is a desktop terminal's size (Konsole's default
+ * at this box's 96 dpi), the pad the gutter a window would have.
+ */
+const DESK_STYLE: TermStyle = { size: 14, pad: 12, fontScale: 1, family: "monospace", font: false, own: false };
+
 /** The host's style by text size (points; "" for the terminal text size), asked for once. */
 const styles = new Map<string, Promise<TermStyle>>();
 const styleFor = (points: number | null) => {
   const k = points == null ? "" : String(points);
-  if (!styles.has(k)) styles.set(k, powos.term.style(points));
+  if (!styles.has(k)) styles.set(k, powos.term.style(points).catch(() => ({ ...DESK_STYLE, size: points ?? DESK_STYLE.size })));
   return styles.get(k)!;
 };
 
@@ -177,6 +199,11 @@ class Session {
   readonly holder = document.createElement("div");
   readonly views: View[] = [];
   readonly status = signal<Status>("starting");
+  /**
+   * Why there is no shell here at all, when the host has no pty service ("unsupported: term.open"): shown in place of
+   * "exited - tap to restart", which on the desktop was a lie - nothing had ever started.
+   */
+  readonly missing = signal<string | null>(null);
   /** The host's run of it this shows, and the offset of its output shown so far. */
   private run = 0;
   private seen = 0;
@@ -221,6 +248,14 @@ class Session {
       allowProposedApi: false,
     });
     this.term.loadAddon(this.fit);
+    // The desktop's keys reach xterm first (its textarea has the focus): the ones a terminal answers itself are taken
+    // here and never sent to the shell.
+    if (desktop()) {
+      this.term.attachCustomKeyEventHandler((e) => deskKey(this, e));
+      // Selecting with the mouse is a copy on X11 and Wayland (the primary selection). The host has no clipboard to
+      // put it in yet, so it goes to the page's own: selected here, pasted in the terminal beside it.
+      this.term.onSelectionChange(() => (pageClip = this.term.getSelection() || pageClip));
+    }
     if (nativeTerms) this.renderer = "native";
     else this.openXterm();
     this.term.onData((d) => this.send(modify(d)));
@@ -266,6 +301,8 @@ class Session {
       st = await powos.term.open(this.id, this.owner, this.command, dims?.cols ?? this.term.cols, dims?.rows ?? this.term.rows, restart);
     } catch (e) {
       console.warn("term.open", this.id, e);
+      // "unsupported: term.open" is not a shell that ended - it is a host with no ptys. Say so instead.
+      this.missing.value = /unsupported|no such call/.test(String(e)) ? "no terminal service on this host yet (term.open)" : null;
       this.queue = null;
       this.opening = false;
       this.status.value = "exited";
@@ -276,6 +313,7 @@ class Session {
       this.run = st.run;
       this.seen = 0;
     }
+    this.missing.value = null;
     this.opened(st);
     const queued = this.queue;
     this.queue = null;
@@ -431,7 +469,8 @@ class Session {
     // drag scrolls), so that was an empty strip down the tile. The holder reaches that far past the view (.term clips
     // it), so the columns fill the width as the Compose terminal's do. Real fix: an addon option for the reserve (or
     // fitting from the renderer's cell size ourselves once xterm exposes it).
-    this.holder.style.right = `${style.pad - FIT_SCROLLBAR}px`;
+    // ...and a desktop keeps it, with the scrollbar in it: a mouse has no other cue to where the scrollback is.
+    this.holder.style.right = `${style.pad - (desktop() ? 0 : FIT_SCROLLBAR)}px`;
     const sp = viewText(view);
     if (nativeTerms) {
       this.look = { textPx: sp != null ? sp * style.fontScale : style.size, pinch: atTerminalText(view), bg: String(theme().background ?? "") };
@@ -736,8 +775,13 @@ export async function pinchText(dir: 1 | -1) {
   sessions.forEach((s) => s.show());
   clearTimeout(pinchSave);
   pinchSave = window.setTimeout(async () => {
-    await powos.screens.act("style", "text", next).catch((e) => console.warn("term: text size not saved", e));
-    if (pinchSp !== next) return;
+    const saved = await powos.screens.act("style", "text", next).then(
+      () => true,
+      (e) => (console.warn("term: text size not saved", e), false),
+    );
+    // A host with no terminal setting (powos-shell: "unsupported: screens.act") keeps the size it was given for this
+    // session instead of snapping back to the default 400 ms after every Ctrl+= .
+    if (!saved || pinchSp !== next) return;
     pinchSp = null;
     styles.clear();
     sessions.forEach((s) => s.show());
@@ -848,16 +892,16 @@ function focus(view: View) {
   s.show();
   focused.value = view;
   document.documentElement.classList.add("term-focus");
-  mountExtraKeys();
+  if (softKeys()) mountExtraKeys();
   if (nativeTerms) {
     // PowTerm's view has the keys (its IME connection, as PowTerm's showKeyboard): placed first, so the host has it.
     s.placeNative();
     void powos.term.focus!(s.id, true);
   } else {
     s.term.focus();
-    powos.keyboard.show("terminal");
+    if (softKeys()) powos.keyboard.show("terminal");
   }
-  requestAnimationFrame(lift);
+  if (softKeys()) requestAnimationFrame(lift);
 }
 
 function release() {
@@ -985,6 +1029,103 @@ powos.on("term.tap", ({ id }: { id: string }) => {
 });
 // A pinch on PowTerm's view (Termux's onScale, a step per 10%): the terminal text size, as the page's pinch.
 powos.on("term.pinch", ({ dir }: { dir: number }) => void pinchText(dir > 0 ? 1 : -1));
+
+// --- the desktop: hardware keys, the pointer's selection, the clipboard ------------------------------------------------
+
+/**
+ * The page's own last copy. powos-shell has no clipboard at all today: `clipboard.write` and `clipboard.read` answer
+ * "unsupported" (sources/powos-shell/src/bridge.cpp), navigator.clipboard never answers either (its permission
+ * request has no handler in the host - writeText and readText both hang, measured on the offscreen instance
+ * 2026-12-30) and document.execCommand("copy") returns false (QtWebEngine's JavaScriptCanAccessClipboard is off). So
+ * the page keeps what was copied or selected in it, and the terminals and the paste picker share that: select in one
+ * terminal, paste into another. It stops being the fallback the moment the host answers clipboard.read/write.
+ */
+let pageClip: string | null = null;
+
+/** A clipboard call that may never answer, bounded: a keystroke must not hang on it. */
+const CLIP_WAIT_MS = 400;
+function soon<T>(p: Promise<T> | undefined): Promise<T | null> {
+  if (!p) return Promise.resolve(null);
+  return Promise.race([p.catch(() => null), new Promise<null>((r) => setTimeout(() => r(null), CLIP_WAIT_MS))]);
+}
+
+/** [text] to the clipboard this host has, and to the page's own either way. */
+async function writeClip(text: string) {
+  pageClip = text;
+  try {
+    await powos.clipboard.write(text);
+  } catch {
+    void soon(navigator.clipboard?.writeText(text));
+  }
+}
+
+/** What to paste: the host's clipboard, else the browser's, else what was last copied or selected in the page. */
+async function readClip(): Promise<string | null> {
+  const host = await powos.clipboard.read().catch(() => null);
+  return host || (await soon(navigator.clipboard?.readText())) || pageClip;
+}
+
+async function copySelection(s: Session) {
+  // Kept selected, as every desktop terminal does (the phone's copy key clears it: that view has no pointer to see it).
+  const text = s.term.getSelection();
+  if (text) await writeClip(text);
+}
+
+async function pasteInto(s: Session) {
+  const text = await readClip();
+  if (text) s.term.paste(text);
+}
+
+/**
+ * The pointer's menu. powos-shell gives the page no menu of its own (view.cpp sets Qt::NoContextMenu), so the right
+ * button does what the second button does in xterm and urxvt: it pastes, or copies when there is something selected.
+ */
+async function deskMenu(s: Session) {
+  const text = s.term.getSelection();
+  if (text) return writeClip(text);
+  return pasteInto(s);
+}
+
+/** Back to the size the host chose (Ctrl+0), the pinched one forgotten. */
+function resetText() {
+  pinchSp = null;
+  styles.clear();
+  sessions.forEach((x) => x.show());
+}
+
+/**
+ * What a focused desktop terminal answers itself - Konsole's and GNOME Terminal's bindings, which is the muscle
+ * memory a Linux desktop arrives with. Everything not named here goes to the shell, Ctrl+C included: the copy key is
+ * Ctrl+Shift+C exactly so Ctrl+C still interrupts what is running.
+ */
+const DESK_KEYS: Record<string, (s: Session) => void> = {
+  "ctrl+shift+c": (s) => void copySelection(s),
+  "ctrl+shift+insert": (s) => void copySelection(s),
+  "ctrl+shift+v": (s) => void pasteInto(s),
+  "shift+insert": (s) => void pasteInto(s),
+  "shift+pageup": (s) => s.term.scrollPages(-1),
+  "shift+pagedown": (s) => s.term.scrollPages(1),
+  "shift+home": (s) => s.term.scrollToTop(),
+  "shift+end": (s) => s.term.scrollToBottom(),
+  "ctrl+=": () => void pinchText(1),
+  "ctrl++": () => void pinchText(1),
+  "ctrl+shift++": () => void pinchText(1),
+  "ctrl+-": () => void pinchText(-1),
+  "ctrl+0": () => resetText(),
+};
+
+/** A key as [DESK_KEYS] names it: the modifiers that are down, then the key itself. */
+const chord = (e: KeyboardEvent) => `${e.ctrlKey ? "ctrl+" : ""}${e.altKey ? "alt+" : ""}${e.shiftKey ? "shift+" : ""}${e.key.toLowerCase()}`;
+
+/** xterm's custom key handler on the desktop: false keeps the key out of the shell (attachCustomKeyEventHandler). */
+function deskKey(s: Session, e: KeyboardEvent): boolean {
+  if (e.type !== "keydown") return true;
+  const run = DESK_KEYS[chord(e)];
+  if (!run) return true;
+  e.preventDefault();
+  run(s);
+  return false;
+}
 
 /** A key's bytes: cursor keys follow the application's cursor mode; with modifiers, xterm's CSI 1;m form. */
 function keySeq(key: string, term: Terminal) {
@@ -1145,7 +1286,7 @@ async function openClips() {
   // The phone keeps the history (ClipHistory.kt, the clipboard now first); elsewhere the clipboard now is the card.
   const list: Clip[] =
     (await powos.clipboard.history?.().catch(() => null)) ??
-    [await powos.clipboard.read().catch(() => null)].filter((t): t is string => !!t).map((text) => ({ text, at: Date.now() }));
+    [await readClip()].filter((t): t is string => !!t).map((text) => ({ text, at: Date.now() }));
   if (clips.peek() === "loading") clips.value = list;
   requestAnimationFrame(lift);
 }
@@ -1350,6 +1491,10 @@ export function TerminalView({ id, owner = null, command = null, interactive = t
       cancelAnimationFrame(frame);
       if (focused.value === v) release();
       session.views.splice(session.views.indexOf(v), 1);
+      // This box may be about to hold ANOTHER session: the id prop changing (a desktop tab switch) keeps the same
+      // <TerminalView> and the same elements, so this terminal's screen is taken out of it here. Left in, both
+      // xterms stayed in the one box and drew over each other, letter on letter.
+      if (session.holder.parentElement === v.screen) session.holder.remove();
       // The view under it shows the terminal again (a screen closed over its tile).
       session.show();
     };
@@ -1503,12 +1648,16 @@ export function TerminalView({ id, owner = null, command = null, interactive = t
       // Touch events stop here: xterm's own touch scrolling would scroll a second time.
       onTouchStartCapture={(e) => isFocused && e.stopPropagation()}
       onTouchMoveCapture={(e) => isFocused && e.stopPropagation()}
+      // The right button is the terminal's own menu on a desktop ([deskMenu]); the host gives the page none.
+      onContextMenu={desktop() ? (e: MouseEvent) => (e.preventDefault(), void deskMenu(session)) : undefined}
       {...(isFocused ? focusedHandlers : {})}
     >
       <div ref={screen} class="term-screen" />
-      {status === "exited" ? (
+      {status === "exited" && session.missing.value ? (
+        <div class="term-cover term-note">{session.missing.value}</div>
+      ) : status === "exited" ? (
         <div class="term-cover term-note" {...onTap(() => session.start(true))}>
-          exited · tap to restart
+          exited · {desktop() ? "click" : "tap"} to restart
         </div>
       ) : status === "starting" ? (
         <div class="term-cover term-note">starting…</div>

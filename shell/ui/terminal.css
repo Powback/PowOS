@@ -53,10 +53,16 @@
   background: var(--term-background);
 }
 
-/* Focused: the home screen keeps its size (the grid doesn't squeeze over the keyboard), lifted instead. */
-html.term-focus .home { padding-bottom: var(--inset-bottom, env(safe-area-inset-bottom)); }
-html.term-focus .stage { transform: translateY(calc(-1 * var(--term-lift, 0px))); }
-html.term-focus :is(.bar, .dock, .launcher, .launcher-frame) { visibility: hidden; }
+/*
+ * Focused: the home screen keeps its size (the grid doesn't squeeze over the keyboard), lifted instead. All three are
+ * answers to a SOFT keyboard - it covers the bottom half of the screen, so home rises and the pill and the dock get
+ * out of its way. A desktop has none: there the pill and the dock stay where they are while you type in a terminal
+ * (the baseline's complaint was a shell that blanks its own chrome for a keyboard that never comes up), and nothing
+ * lifts. terminal.tsx mounts no extra keys there either, so .term-extra-host never exists to make room for.
+ */
+html.term-focus:not([data-mode="desktop"]) .home { padding-bottom: var(--inset-bottom, env(safe-area-inset-bottom)); }
+html.term-focus:not([data-mode="desktop"]) .stage { transform: translateY(calc(-1 * var(--term-lift, 0px))); }
+html.term-focus:not([data-mode="desktop"]) :is(.bar, .dock, .launcher, .launcher-frame) { visibility: hidden; }
 .widget-face:has(.term.focused) { border-color: var(--color-accent); }
 
 /* The extra keys (ExtraKeys.kt): two rows of keycaps docked above the keyboard. */
@@ -121,3 +127,97 @@ html.term-focus :is(.bar, .dock, .launcher, .launcher-frame) { visibility: hidde
 .term-clip-at { font: var(--text-small) var(--font-body); }
 .term-clip.pending { grid-column: 1 / -1; opacity: 0.5; }
 .term-clips-empty { grid-column: 1 / -1; align-self: center; text-align: center; padding: 24px 0; font: var(--text-small) var(--font-body); }
+
+/*
+ * --- the desktop (html[data-mode="desktop"], ui/desktop.tsx) ----------------------------------------------------
+ * Layout and material only: the same terminal.tsx component, given the room, the pointer affordances and the chrome
+ * a desktop terminal has. Nothing here changes what the terminal DOES - the keys and the clipboard are terminal.tsx,
+ * gated on the same mode.
+ */
+
+/* The scrollback's only cue for a mouse: a drag scrolls on the phone, so the phone draws no scrollbar - and
+   ui/desktop.css takes every scrollbar in the page away. The terminal's viewport keeps one (terminal.tsx leaves the
+   fit addon's reserve in place on this host so it has somewhere to be drawn). */
+html[data-mode="desktop"] .term-holder .xterm-viewport {
+  scrollbar-width: thin;
+  overscroll-behavior: contain;
+}
+
+/* A terminal is a mouse surface here: the pointer selects text in it, it does not pan the page. */
+html[data-mode="desktop"] .term { touch-action: auto; cursor: text; }
+html[data-mode="desktop"] .term-cover { cursor: text; }
+
+/*
+ * The tabs over a session screen (termpicker.tsx TermTabs): the desktop's own idea - a phone shows one terminal and
+ * goes Back out of it. A strip at the top edge, above the session's own head, in the menus' material so it reads as
+ * chrome and not as part of the shell's output.
+ */
+.term-tabs {
+  position: fixed;
+  z-index: 16;
+  top: var(--inset-top, 0px);
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px var(--edge);
+  overflow-x: auto;
+  scrollbar-width: none;
+  background: var(--menu-tint);
+}
+.term-tab {
+  display: flex;
+  align-items: center;
+  flex: 0 1 auto;
+  min-width: 0;
+  padding: 0 2px 0 10px;
+  border-radius: var(--radius);
+  opacity: 0.7;
+}
+.term-tab.on { opacity: 1; }
+.term-tab-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 28ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 7px 4px;
+  background: none;
+  color: var(--color-foreground);
+  font: var(--text-small) var(--font-body);
+}
+.term-tab-close,
+.term-tab-new {
+  flex: none;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius);
+  background: none;
+  color: var(--color-muted);
+  font: var(--text-small) var(--font-body);
+}
+.term-tab.on .term-tab-close { color: var(--color-foreground); }
+.term-tab-new { color: var(--accent-text); }
+/* The screen starts under the strip (its head, then the terminal), never behind it. ui/home.tsx mounts the picker
+   before the session screen, so the strip is always the earlier sibling. */
+html[data-mode="desktop"] :is(.term-tabs, .term-picker-scrim:has(.term-tabs)) ~ .session-screen {
+  padding-top: calc(var(--inset-top, 0px) + 40px);
+}
+
+/*
+ * The picker at desktop size. It is the phone's sheet (shell.css .term-picker.tile): left: edge / right: edge put a
+ * 2528 px-wide bottom sheet across this box's screen, with two rows in it - the baseline's picture. A dialog in the
+ * middle of the screen instead, at a reading width, which is what every other pick-one-thing surface here is.
+ */
+html[data-mode="desktop"] .term-picker.tile {
+  left: 50%;
+  right: auto;
+  bottom: auto;
+  top: 50%;
+  translate: -50% -50%;
+  width: min(640px, calc(100% - 2 * var(--edge)));
+  max-height: min(70vh, 720px);
+}
+html[data-mode="desktop"] .term-picker-scrim { background: var(--backdrop-tint); }
