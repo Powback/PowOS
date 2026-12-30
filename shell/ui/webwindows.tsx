@@ -812,6 +812,11 @@ function launchPlaceholder(m: { kwin?: number; key: string; alts?: string[] }): 
   return webWins.value.find((w) => w.pending && (w.key === m.key || !!m.alts?.includes(w.key)));
 }
 
+/** What a transient's page record says about it: modal (KWin 0079), and that it is a dialog (it came with its size). */
+function dialogFlags(m: { modal?: boolean; size?: Size }) {
+  return { modal: m.modal || undefined, dialog: !!m.size || undefined };
+}
+
 async function adoptNow(
   m: { task?: number; kwin?: number; key: string; label: string; body?: WebWindowRect; ownFrame?: boolean; alts?: string[]; parent?: number; size?: Size; own?: Size; modal?: boolean },
   page: number,
@@ -829,7 +834,7 @@ async function adoptNow(
   const at = adoptAt(m.body, bar, page, { parent, size: m.size ?? m.own });
   const id = await ww.open(m.key, at.body, m.task, m.kwin).catch(() => -1);
   if (id < 0) return false;
-  adopted(id, m, { ...at.win, ...(parent && { modal: m.modal || undefined, dialog: !!m.size || undefined }) });
+  adopted(id, m, { ...at.win, ...(parent && dialogFlags(m)) });
   return true;
 }
 

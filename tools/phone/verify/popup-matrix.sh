@@ -14,6 +14,7 @@
 #   tooltip  kwin 3.99+: a tap outside a tooltip sends the app no Escape
 # Without the phone: tools/emu/linux.sh check popup-matrix. Exit 0 PASS, 1 FAIL, 3 not now.
 set -uo pipefail
+# shellcheck disable=SC2034  # wwc-lib.sh reads NAME
 NAME=popup-matrix; WWC_DEADLINE_S=${WWC_DEADLINE_S:-270}; . "$(dirname "$0")/wwc-lib.sh"
 D=/data/powos/root/tmp/powos-pm
 wwc_extra() { sh_ "echo quit > $D/cmd; sleep 1; rm -rf $D /data/powos/root/tmp/popup-matrix-probe.py"; }
@@ -32,6 +33,8 @@ never() { local l; l=$(since); if grep -qE "$2" <<<"$l"; then bad "$1: $3 (app l
 # popat <fraction down>: the middle of the last popup at that height, screen px (KWin's "popup P N at X,Y WxH").
 popat() { "$A" shell "logcat -d -s PowosPopups:*" 2>/dev/null | tr -d '\r' | grep -oE 'popup [0-9]+ [0-9]+ at [-0-9]+,[-0-9]+ [0-9]+x[0-9]+' | tail -1 |
   python3 -c "import re,sys; x,y,w,h=map(int,re.search(r'at (-?\d+),(-?\d+) (\d+)x(\d+)',sys.stdin.read()).groups()); l,t=map(int,'$BODY'.split()[:2]); print(l+x+w//2, t+y+int(h*$1))"; }
+# tappop <fraction down>: a tap there.
+tappop() { local x y; read -r x y <<<"$(popat "$1")"; tap "$x" "$y"; }
 page_upd() { ev "importShim('./ui/webwindows.tsx').then(m=>{m.update(${W#w},$1);return 'ok'})" >/dev/null; }
 
 run() { local be=$1 before
@@ -41,12 +44,12 @@ run() { local be=$1 before
   [ -n "$W" ] || { bad "$be: the probe came as no web window in 40 s"; return; }
   MINE_W="$MINE_W $W"; sleep 3; BODY=$(wwbody "$W"); say "$be: $W body $BODY ($kw)"
   local l t r b; read -r l t r b <<<"$BODY"
-  cmd menu; tap $(popat 0.18); sleep 1.5; want "$be pick" '^pick Save' "a tap on the menu's Save picked nothing"
+  cmd menu; tappop 0.18; sleep 1.5; want "$be pick" '^pick Save' "a tap on the menu's Save picked nothing"
   cmd close 1; cmd menu; tap $((r + 60)) $((t + 40)); sleep 1.5; want "$be outside" '^gone menu' "a tap beside the window left the menu open"
   cmd close 1; cmd menu; page_upd '{minimised:true}'; sleep 1.5; want "$be minimise" '^gone menu' "the menu outlived its window's minimise"
   page_upd '{minimised:false}'; sleep 1.5; cmd close 1
   [ "$new" = 1 ] || { say "$kw: the 3.99 cases not run"; return; }
-  cmd menu; tap $(popat 0.43); sleep 1.5; want "$be submenu" '^up submenu' "a tap on Recent opened no submenu"
+  cmd menu; tappop 0.43; sleep 1.5; want "$be submenu" '^up submenu' "a tap on Recent opened no submenu"
   tap $((r + 60)) $((t + 40)); sleep 2; want "$be nested" '^gone menu' "a tap outside closed the submenu only"
   cmd close 1
   if [ "$be" = wayland ]; then
@@ -54,7 +57,7 @@ run() { local be=$1 before
     never "$be click-through" '^click' "the tap that closed the menu clicked the window under it"
   else
     cmd grow 2.5; want "$be grow" '^grown' "the probe's window did not grow"
-    tap $(popat 0.36); sleep 1.5; want "$be grow pick" '^pick grow Save' "the grown menu did not show or took no tap"
+    tappop 0.36; sleep 1.5; want "$be grow pick" '^pick grow Save' "the grown menu did not show or took no tap"
     cmd close 1; cmd tooltip 1; tap $((r + 60)) $((t + 40)); sleep 1.5; never "$be tooltip" '^key .* 16777216' "a tap outside a tooltip sent the app an Escape"
   fi; }
 run xcb
