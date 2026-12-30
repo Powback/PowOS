@@ -518,4 +518,15 @@ User login:   powos / powos
 
 ## License
 
-MIT
+PowOS is licensed under the **GNU Affero General Public License v3.0 or later** (AGPL-3.0-or-later), see
+[`LICENSE`](LICENSE). Copyright (C) 2026 Mats Bakken.
+
+In short: you may use, change and share PowOS, but if you distribute it, or a changed version, or run a changed
+version as a service that others use over a network, you must offer those users the complete corresponding
+source code under the same licence.
+
+Parts that come from other projects keep their own licence, stated in a `LICENSE` or notice file next to them
+(for example `targets/android/app/LICENSE`, `targets/android/app/engine/LICENSE` and
+`targets/android/app/THIRD_PARTY.md`). The root licence covers everything that has no such file.
+
+Versions of this repository published before this notice named MIT in this section.
