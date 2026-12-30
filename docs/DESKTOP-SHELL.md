@@ -1650,10 +1650,13 @@ dots draw; all five desk panels render and feature-detect in words rather than g
 
 ### SEEN broken, and none of it is the old binary's fault
 
-- **`DeskShade` has no caller.** `ui/shade.tsx:323` says it is "for the home surface to mount (`ui/desktop.tsx`:
-  `<DeskShade />`, one line)" and `grep -rn DeskShade shell/` finds only its own definition. So the desktop home
-  has no shade, no toasts and - because the control centre opens from `ui/panelstatus.tsx` - no control centre
-  either unless the taskbar role is switched on.
+- **`DeskShade` had no caller** - fixed in this same commit, and left here because the shape of the mistake is
+  worth keeping. `ui/shade.tsx:323` named its own mount ("`ui/desktop.tsx`: `<DeskShade />`, one line") and
+  `grep -rn DeskShade shell/` found only the definition, so the desktop home had no shade, no toasts and no
+  control centre. What is still true after the mount: **nothing opens it**. There is no bell, no shortcut and no
+  D-Bus verb that sets `notif.value = true` on the desktop, and the shade still rides the home surface's bottom
+  layer, so a toast cannot appear over a full-screen window until the overlay `shade` role exists
+  (`maps/map-notifications.json` items 0 and 5).
 - **Right-click on the wallpaper does nothing.** No `onContextMenu` on the home's empty area (`grep -rn
   onContextMenu shell/` has app tiles, control tiles, notification cards, terminals and the pill - not the wall),
   and `ui/desktop.tsx:96-105` binds only `Escape`, `/` and `Ctrl+Space`. Edit mode is the only door to widgets,
