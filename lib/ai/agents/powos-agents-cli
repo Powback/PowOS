@@ -2432,7 +2432,10 @@ def full_text(open_, decided):
     return "\n".join(out) + "\n"
 
 
-STDB_DATA = "/var/lib/powos/stdb"
+# POWOS_STDB_DATA: the test fixture points this at its own tmp dir. It is an absolute host path, so setting HOME
+# does not isolate a test from it - test-device-local-defaults.py asserts the fresh-device fallback and passed in
+# CI only because a CI runner has no /var/lib/powos/stdb; on any real PowOS machine, which has one, it failed.
+STDB_DATA = os.environ.get("POWOS_STDB_DATA", "/var/lib/powos/stdb")
 
 
 def board_remote():

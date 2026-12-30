@@ -34,7 +34,11 @@ class Fresh(unittest.TestCase):
         self.env = {k: v for k, v in os.environ.items() if not k.startswith("POWOS_")}
         self.env.update(HOME=self.tmp, XDG_STATE_HOME=os.path.join(self.tmp, "state"), POWOS_OWNER_CONF=self.own,
                         POWOS_STDB="http://127.0.0.1:1", POWOS_AGENTS_OUTBOX=os.path.join(self.tmp, "outbox"),
-                        POWOS_AGENTS_ADB=os.path.join(self.tmp, "no-adb.sh"), GIT_CONFIG_GLOBAL="/dev/null")
+                        POWOS_AGENTS_ADB=os.path.join(self.tmp, "no-adb.sh"), GIT_CONFIG_GLOBAL="/dev/null",
+                        # "a fresh device" means one that does not run the module: /var/lib/powos/stdb is an absolute
+                        # path, so HOME above cannot isolate it, and on a machine that HAS one the CLI correctly dies
+                        # instead of falling back. Without this the suite was green in CI and red on every PowOS box.
+                        POWOS_STDB_DATA=os.path.join(self.tmp, "no-stdb"))
 
     def tearDown(self):
         shutil.rmtree(self.tmp, ignore_errors=True)
