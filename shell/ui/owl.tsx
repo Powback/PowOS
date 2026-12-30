@@ -703,10 +703,12 @@ export const OwlWidget = memo(function OwlWidget({ widget, cells, screen = false
   const el = useRef<HTMLDivElement>(null);
   const images = useRef(new Map<string, HTMLImageElement>());
   useEffect(() => {
-    powos.widgets.watch(widget, screen);
+    // A host without widgets.* (powos-shell) rejects both: a widget panel that mounts there draws nothing
+    // rather than throwing into the host's log.
+    void powos.widgets.watch(widget, screen).catch(() => {});
     return () => {
       if (!screen) toldSize.delete(widget);
-      void powos.widgets.unwatch(widget, screen);
+      void powos.widgets.unwatch(widget, screen).catch(() => {});
     };
   }, [widget, screen]);
   useLayoutEffect(() => {

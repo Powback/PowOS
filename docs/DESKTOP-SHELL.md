@@ -1569,3 +1569,112 @@ at the app menu and at a second notification.
 **Not resolved**: whether the desktop wants both a `mode=statusbar` strip and the taskbar's own status cluster. They
 were built in parallel by two agents and duplicate the clock's date format, the battery chip and the battery
 subscription (and `deskpanels.tsx` has a third subscription, `lock.tsx` a fourth). That is a decision, not a merge.
+## Verification pass over the 2026-12-30 wave: what was built but not reachable
+
+A check of the eighteen desktop commits between `f2a73d26` and `ae2f416c` against what a desktop page actually does.
+Most of the wave holds up - the host services are real (2401 lines of new QtDBus code, no stubs), the merged C++
+compiles and links, `tsc` and all three lints are green on `main`, and the reuse rule was kept: `ui/panelstatus.tsx`,
+`ui/deskpanels.tsx` and `ui/appwindow.tsx` import and mount the phone's own `Card`, `MediaCard`, `SystemIcons`,
+`LockGlance`, `Units`, `WindowBar` rather than redrawing them. The one new component, `ui/panelcal.tsx` (70 lines,
+a month calendar), is a thing the phone's shell genuinely has none of.
+
+**The gap that mattered: four landings were invisible.** `ui/shade.tsx`'s `DeskShade` carried a doc comment saying
+it was "for the home surface to mount (`ui/desktop.tsx`: `<DeskShade />`, one line)" - and nothing in the tree ever
+imported it. `ui/desktop.tsx` came out of the wave byte-identical to `f2a73d26`, still mounting `<Home />` and
+nothing else. SEEN on an offscreen instance at 2560x1440: `document.querySelectorAll` found **0** notification
+panels, **0** control-centre elements and **0** status-chrome elements on the desktop home. So the shade (`82f88ece`),
+the control centre inside it (`ae2f416c`), and the notification watcher's live cards (`d91f2cde`) were all finished,
+correct and unreachable. Mounting `<DeskShade />` is the whole fix, and it is now in `ui/desktop.tsx`.
+
+It is safe on a host that has none of this, which is why the line can land ahead of the image: `deskShade` is
+`powos.host === "powos"` and `notifSupported` starts false until `notifications.list` resolves, so on the installed
+binary the component returns `null` - SEEN, 0 elements, and `document.elementFromPoint` at the screen's centre still
+returns the agents tile. Opened with real cards it is a 420x1408 column at x=2124 on a 2560 screen, the control
+centre's sliders and tiles above the list, exactly the corner shape `notifications.css`'s `.desk` rules describe.
+
+**Still not reachable, and not one line.** There is no `statusbar` role: `main.cpp` takes `home` and `panel` only, so
+`06081e5e`'s status strip has no surface to live on. `media.*` never landed at all - `media.state` answers
+`unsupported`, so `ui/deskpanels.tsx`'s media panel can only ever draw its "no media sessions yet" line.
+
+**A handoff that names the wrong line.** The notifications work was handed off as "`apps/notifdots.ts:27` excludes
+pkgs starting with `linux:`, which never matches `l:` - so no desktop icon will carry a dot until that line is
+widened". The conclusion is right and the diagnosis is not. Line 27 is the *inclusion* test, and `l:` passes it, so
+desktop notifications are counted into the map fine. They are never read back out: `notifCountOf` opens with
+`if (!key?.startsWith("a:")) return 0`, and a desktop app's key is `l:<id>`. SEEN:
+`notifCountOf("l:org.kde.konsole")` is 0 after feeding two `l:` notifications through `takeNotifications`. Widening
+line 27 changes nothing; `notifCountOf` is the line to change.
+
+**Uncaught host calls, three of them, now caught.** `screens.ts`'s `useScreen` cleanup, `ui/owl.tsx`'s
+`widgets.watch`/`unwatch` and `ui/termpicker.tsx`'s `ai.sessions` all rejected into the log on this host (SEEN:
+each answers `unsupported: ...`). They are one `.catch` each and improve both hosts, since every one of them goes
+through `bridge.ts`'s `call()` and is already a promise on Android.
+
+**`shell/dev/desktop-host-test.mjs` fails on `main`** (`npm run test:desktop`; it is in no tier-1 runner, so CI is
+not red from it). Its first case asserts `columns === 8` and `items[0].cell === null` for an 800 px screen, which
+encoded `CELL = 100`; `6ff7e219` moved it to 180, so the real values are 4 and `{x:3,y:0,w:1,h:2}`. The test's own
+intent - the saved agents panel is not replaced by an empty desktop during startup - still holds. It was left
+unfixed here on purpose: its second half asserts a store write after a resize to 600 px, and a probe of the same
+path recorded **no write at all**, which may be a real behaviour change rather than a stale number. That belongs
+with the grid's owner, with the expectations recomputed from `columnsFor`, not hand-edited to green.
+
+## Walking the whole desktop afterwards: what is true, and the two things that hide it (2026-12-30)
+
+A verification pass over the day's eighteen desktop commits, driven with real pointer and keyboard events on one
+offscreen instance at the user's own 5120x1440 (`dev/offscreen.sh 9450 ~/pw/verify`, role `home` and then `panel`;
+the live shell and DevTools 9222 untouched). Shots: `~/.local/src/powos-desktop-work/shots/verify/`. The full work
+list that came out of it is `~/.local/src/powos-desktop-work/NEXT.md`.
+
+### Two traps that make all of this look like it did not happen
+
+**The installed binary is not the repo.** `strings /usr/bin/powos-shell | grep -x notifications.list` → 0, while
+`windows.list` → 1: the binary on this box predates every service that landed today. The host only ships through
+`Containerfile:251-259, 811-812`, so **nothing** of `9182648d`, `d91f2cde`, `68323535`, `c846ac67` or `2c548203`
+is running here, and every section above that says "not seen, only reasoned about" stays that way until an image
+build. When you read a surface saying "this host does not report its status yet", check the binary before the code.
+
+**The user's override dir shadows the shipped tree, file by file, forever.** `server.cpp shellRoots()` serves
+`$XDG_CONFIG_HOME/powos/shell` over `/usr/share/powos/shell`. On this box that dir holds seven files from
+2026-12-24, three of which differ from main - and one of them is `hosts/desktop.ts`, whose line 31 is still
+`const starters: [string, number][] = [["agents", 2]]`: the single corner tile that is the whole of "super super
+trash". Ship the new image and the user still boots the old first home. `dev/offscreen.sh` already closes this for
+agents (its own empty `XDG_CONFIG_HOME`); nothing closes it for the user. `server.cpp` should log one line per
+shadowed file at start - a silent override that wins over an image is not a safe default.
+
+### SEEN working, at 5120x1440, on the page as the user would drive it
+
+Page -1 renders (the AI page's three columns); HDMI in mounts instead of being a dead click; `__powosBoot.errors`
+is `[]` even on a host that still rejects `theme.list` and `agents.default`; the dock is vertically centred
+(`.dock-page` 92x280 at y=549); the app menu has five rows; the library is content-sized cards, not full-width
+strips; the search panel fits its results, and `display` finds System settings rows while `2+2` gives `4`; the page
+dots draw; all five desk panels render and feature-detect in words rather than going blank.
+
+### SEEN broken, and none of it is the old binary's fault
+
+- **`DeskShade` has no caller.** `ui/shade.tsx:323` says it is "for the home surface to mount (`ui/desktop.tsx`:
+  `<DeskShade />`, one line)" and `grep -rn DeskShade shell/` finds only its own definition. So the desktop home
+  has no shade, no toasts and - because the control centre opens from `ui/panelstatus.tsx` - no control centre
+  either unless the taskbar role is switched on.
+- **Right-click on the wallpaper does nothing.** No `onContextMenu` on the home's empty area (`grep -rn
+  onContextMenu shell/` has app tiles, control tiles, notification cards, terminals and the pill - not the wall),
+  and `ui/desktop.tsx:96-105` binds only `Escape`, `/` and `Ctrl+Space`. Edit mode is the only door to widgets,
+  wallpaper and themes, and a mouse cannot open it.
+- **Pages move only by dragging the wallpaper.** `ui/pagedots.tsx` (47 lines) has no handler of any kind, a `wheel`
+  on `.desk-wall` moves nothing, and page -1 and the library are deliberately not virtual desktops
+  (`ui/desktop.tsx:47`), so KWin's own switching cannot reach them. A synthesized pointer drag does page - the
+  phone's swipe is the whole navigation model on a box with no touchscreen.
+- **`windows.list` never reaches the home surface.** Its consumers are `ui/chrome.tsx:170`, `ui/panel.tsx:72` and
+  `shell/searchwindows.ts:33`. With the taskbar off there is no window list anywhere on the desktop.
+- **The first home is still one tile.** `hosts/desktop.ts:41` `STARTERS` is `agents` plus `recents` (skipped when
+  the store has none), so a fresh desktop is one tile - now stretched to 8x4, which reads worse than the small card
+  did. The five panels in `ui/deskpanels.tsx:44` are in the catalogue and in no starter.
+
+### How to repeat it
+
+`SIZE=5120x1440 sources/powos-shell/dev/offscreen.sh <port> <worktree>`, then drive with real events, not signals:
+`new PointerEvent("pointerdown"/"pointermove"/"pointerup", {pointerId:1, pointerType:"mouse"})` across
+`.desk-wall` pages home; `new KeyboardEvent("keydown",{key:"/"})` opens the launcher; typing goes through
+`Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,"value").set` on `.pill textarea` plus an `input`
+event. To ask the host anything directly, swap `window.__powosHost` for a shim that routes your own ids and calls
+`window.PowosHost.call(id, method, argsJson)` - that is how the "unsupported" table was produced
+(`~/.local/src/powos-desktop-work/tools/probe-bridge.js`). The page declares 310 methods in `shell/bridge.ts`; the
+host dispatches 60. Keep that ratio in mind before believing any surface is "wired".

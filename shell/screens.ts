@@ -69,7 +69,8 @@ export function useScreen<T>(name: ScreenName): T | null {
     return () => {
       live = false;
       off();
-      powos.screens.unwatch(name);
+      // A host without screens.* (powos-shell) rejects: closing a settings screen is not an uncaught error.
+      void powos.screens.unwatch(name).catch(() => {});
     };
   }, [name]);
   return state;

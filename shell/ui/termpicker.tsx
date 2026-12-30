@@ -206,7 +206,7 @@ function NewRow({ host }: { host: string }) {
     const name = await powos.ai.newSession?.(local ? "local" : host).catch(() => null);
     setMaking(false);
     if (!name) return setNote(`couldn't start a session on ${host || "this device"}`);
-    void powos.ai.sessions();
+    void powos.ai.sessions().catch(() => {});
     close();
     openSession(name, null, undefined, { host: local ? localHost() || undefined : host, local, agent: false });
     takeOver();

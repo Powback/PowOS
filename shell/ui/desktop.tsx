@@ -17,6 +17,7 @@ import { effect, signal } from "@preact/signals";
 import { powos } from "../bridge.ts";
 import type { GlassSource } from "../types.ts";
 import { Home } from "./home.tsx";
+import { DeskShade } from "./shade.tsx";
 import { back, chatting, closeDrawer, drawer, launcherIsOverlay, openPanel, page, pages, pullKind } from "../state.ts";
 
 // Its own stylesheet, here so the phone's pages never load it (hot.ts swaps it in place like the others).
@@ -118,6 +119,9 @@ export function Desktop() {
     <>
       <div class="desk-wall" style={wall.value ? { backgroundImage: `url("${wall.value}")` } : undefined} />
       <Home />
+      {/* The notification panel and its banners, in a screen corner (ui/shade.tsx DeskShade): the phone's own two
+          components, drawn only where the host serves notifications.* and nothing at all where it does not. */}
+      <DeskShade />
     </>
   );
 }
