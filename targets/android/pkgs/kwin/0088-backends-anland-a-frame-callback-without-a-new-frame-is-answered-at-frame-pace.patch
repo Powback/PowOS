@@ -1,0 +1,177 @@
+From d95eadc6def8ff23c555bc0c78952cc1b99712ec Mon Sep 17 00:00:00 2001
+From: Mats Bakken <mats@powback.com>
+Date: Wed, 30 Dec 2026 02:09:28 +0100
+Subject: [PATCH] backends/anland: a frame callback without a new frame is
+ answered at frame pace
+
+A window only its task draws is on no scene view, so a commit with a frame callback but no damage was answered by the
+task's 2 s keepalive: the client drew its next frame up to 2 s late, every time.
+---
+ src/backends/anland/anland_window_task.cpp | 32 ++++++++++++++++++++++
+ src/backends/anland/anland_window_task.h   |  3 ++
+ src/scene/surfaceitem_wayland.cpp          |  8 ++++++
+ src/window.h                               |  5 ++++
+ 4 files changed, 48 insertions(+)
+
+diff --git a/src/backends/anland/anland_window_task.cpp b/src/backends/anland/anland_window_task.cpp
+index 03bac5c..ebcf310 100644
+--- a/src/backends/anland/anland_window_task.cpp
++++ b/src/backends/anland/anland_window_task.cpp
+@@ -89,6 +89,8 @@ static void setShownByTask(Window *window, bool shown)
+ 
+ // The consumer gives up on a buffer it handed over after 5 s (refresh_done): answer well before.
+ static constexpr int s_keepaliveMs = 2000;
++// PowOS (0088): the pace of frame callbacks nothing is drawn for - one 120 Hz frame.
++static constexpr int s_frameRequestMs = 8;
+ // Touch ids of a task's fingers: never the desktop's own (Android's are small).
+ static constexpr qint32 s_touchIdBase = 1 << 16;
+ static const QString s_tasksDesktopName = QStringLiteral("Android tasks");
+@@ -139,6 +141,10 @@ AnlandWindowTask::AnlandWindowTask(AnlandWindowTasks *tasks, Window *window, uin
+     connect(&m_keepalive, &QTimer::timeout, this, [this]() {
+         render(true);
+     });
++    m_frameRequest.setSingleShot(true);
++    m_frameRequest.setInterval(s_frameRequestMs);
++    m_frameRequest.setTimerType(Qt::PreciseTimer);
++    connect(&m_frameRequest, &QTimer::timeout, this, &AnlandWindowTask::answerFrameRequest);
+ 
+     connect(window, &Window::captionChanged, this, [this]() {
+         m_tasks->send({QStringLiteral("title"), QString::number(m_id), m_window->caption()});
+@@ -216,6 +222,10 @@ AnlandWindowTask::AnlandWindowTask(AnlandWindowTasks *tasks, Window *popup, uint
+     connect(&m_keepalive, &QTimer::timeout, this, [this]() {
+         render(true);
+     });
++    m_frameRequest.setSingleShot(true);
++    m_frameRequest.setInterval(s_frameRequestMs);
++    m_frameRequest.setTimerType(Qt::PreciseTimer);
++    connect(&m_frameRequest, &QTimer::timeout, this, &AnlandWindowTask::answerFrameRequest);
+     // Its surface of the daemon: the app's consumer for it says hello with this id after "popup".
+     if (connect_to_deamon_begin(&m_display, m_tasks->socketPath().toLocal8Bit().constData(), m_id) < 0) {
+         qCWarning(KWIN_ANLAND) << "popup surface" << m_id << ": no display daemon";
+@@ -889,10 +899,18 @@ void AnlandWindowTask::watchWindow(Window *window)
+         }
+         scheduleRender();
+     });
++    // PowOS (0088): a commit that asks for a frame callback without damage draws nothing here, so nothing but the 2 s
++    // keepalive answered it: the client waited 2 s for each of its next frames.
++    watched.frameRequested = connect(window, &Window::frameRequested, this, [this]() {
++        if (!m_frameRequest.isActive()) {
++            m_frameRequest.start();
++        }
++    });
+     watched.closed = connect(window, &Window::closed, this, [this, window]() {
+         for (qsizetype i = 0; i < m_watched.size(); i++) {
+             if (m_watched[i].window == window) {
+                 disconnect(m_watched[i].damaged);
++                disconnect(m_watched[i].frameRequested);
+                 disconnect(m_watched[i].closed);
+                 window->unrefOffscreenRendering();
+                 m_watched.removeAt(i);
+@@ -938,6 +956,7 @@ void AnlandWindowTask::unwatch(Window *window)
+     for (qsizetype i = 0; i < m_watched.size(); i++) {
+         if (m_watched[i].window == window) {
+             disconnect(m_watched[i].damaged);
++            disconnect(m_watched[i].frameRequested);
+             disconnect(m_watched[i].closed);
+             window->unrefOffscreenRendering();
+             if (!m_isPopup) {
+@@ -962,6 +981,7 @@ void AnlandWindowTask::unwatchAll()
+     dropAllPopups("its task stopped drawing"); // PowOS (0063): exported again when it is live again
+     for (const Watched &w : std::as_const(m_watched)) {
+         disconnect(w.damaged);
++        disconnect(w.frameRequested);
+         disconnect(w.closed);
+         if (w.window) {
+             w.window->unrefOffscreenRendering();
+@@ -1748,6 +1768,18 @@ void AnlandWindowTask::onBufferReady()
+     }
+ }
+ 
++void AnlandWindowTask::answerFrameRequest()
++{
++    // Not shown: no callbacks, the client rests (its first frame when it is live again answers them). New content not
++    // sent yet: render() answers with that frame, at the consumer's pace.
++    if (m_state != State::Live || !m_newestQueued) {
++        return;
++    }
++    for (Window *w : paintedWindows()) {
++        w->windowItem()->framePainted(nullptr, w->output(), nullptr, now());
++    }
++}
++
+ void AnlandWindowTask::markStale()
+ {
+     // The window changed: no buffer holds its newest content, the next one offered is drawn (onBufferReady).
+diff --git a/src/backends/anland/anland_window_task.h b/src/backends/anland/anland_window_task.h
+index a7bf6aa..16d46ef 100644
+--- a/src/backends/anland/anland_window_task.h
++++ b/src/backends/anland/anland_window_task.h
+@@ -207,6 +207,7 @@ private:
+     void onInputReadable();
+     void processInputEvent(const InputEvent &ev);
+     void markStale();
++    void answerFrameRequest(); // PowOS (0088)
+     void scheduleRender();
+     void render(bool keepalive);
+     void watchWindow(Window *window);
+@@ -287,6 +288,7 @@ private:
+     QSocketNotifier *m_inputNotifier = nullptr;
+     QSocketNotifier *m_bufReadyNotifier = nullptr;
+     QTimer m_retry; // asks again after a failed hand-over
++    QTimer m_frameRequest; // PowOS (0088): a frame callback asked for without a new frame to draw
+     QTimer m_keepalive; // the consumer gives up on a buffer held for 5 s: answer before, changed or not
+ 
+     int m_bufCount = 0;
+@@ -362,6 +364,7 @@ private:
+     {
+         QPointer<Window> window;
+         QMetaObject::Connection damaged;
++        QMetaObject::Connection frameRequested; // PowOS (0088)
+         QMetaObject::Connection closed;
+     };
+     QList<Watched> m_watched; // while live: the window and its popups, each holding an offscreen-rendering ref
+diff --git a/src/scene/surfaceitem_wayland.cpp b/src/scene/surfaceitem_wayland.cpp
+index ca08f01..b40111a 100644
+--- a/src/scene/surfaceitem_wayland.cpp
++++ b/src/scene/surfaceitem_wayland.cpp
+@@ -8,6 +8,7 @@
+ #include "core/backendoutput.h"
+ #include "core/drmdevice.h"
+ #include "core/renderbackend.h"
++#include "scene/windowitem.h"
+ #include "texture.h"
+ #include "wayland/linuxdmabufv1clientbuffer.h"
+ #include "wayland/subcompositor.h"
+@@ -116,6 +117,13 @@ void SurfaceItemWayland::handleSurfaceCommitted()
+ {
+     if (m_surface->hasFrameCallbacks() || m_surface->hasFifoBarrier() || m_surface->hasPresentationFeedback()) {
+         scheduleFrame();
++        // PowOS (0088): the scene's views don't show a window that only its task draws (anland): tell its window.
++        for (Item *item = parentItem(); item; item = item->parentItem()) {
++            if (auto windowItem = qobject_cast<WindowItem *>(item)) {
++                Q_EMIT windowItem->window()->frameRequested();
++                break;
++            }
++        }
+     }
+ }
+ 
+diff --git a/src/window.h b/src/window.h
+index 3ba8ff5..3485d62 100644
+--- a/src/window.h
++++ b/src/window.h
+@@ -1428,6 +1428,11 @@ Q_SIGNALS:
+     void stackingOrderChanged();
+     void opacityChanged(KWin::Window *window, qreal oldOpacity);
+     void damaged(KWin::Window *window);
++    /**
++     * PowOS (0088): a surface of the window committed with frame callbacks (or a presentation feedback, a FIFO
++     * barrier) pending - with or without damage.
++     */
++    void frameRequested();
+     void inputTransformationChanged();
+     void closed();
+     /**
+-- 
+2.50.1 (Apple Git-155)
+
