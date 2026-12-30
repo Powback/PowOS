@@ -2000,13 +2000,26 @@ Both full runs used the working tree, so both include my two lines; the dock sce
 
 ### CI has not had a verdict on any of this
 
-`gh run list --branch main` over the last 60 runs: **31 cancelled**. The workflow's concurrency group cancels the
-run in flight on every push, and this round landed ~33 commits in about 100 minutes, so each run was killed by the
-next landing. The last run on `main` that reached a conclusion is **`d9d0481b`, success, 05:02Z** - the sixth
-commit of the round. Everything after it, including `f2a73d26`'s own fix wave, has never been built or tested by
-CI. (`f2a73d26` and `751e8d5d` did get runs, and both *failed*; `d9d0481b`'s success is after them, so whatever
-those were is gone.) A green `main` badge today means "nothing has finished", not "nothing is broken" - which is the
-whole reason the local gate had to be made to work on a PowOS box (`35898353`).
+`gh run list --branch main` over the last 60 runs: **31 of them cancelled**. A push cancels the run in flight, and
+this round landed ~40 commits in about three hours, so most runs were killed by the next landing - while a full run
+that succeeds takes **70-85 minutes**, longer than the gap between landings for the whole round.
+
+Read that listing twice, an hour apart, and it says two different things - which is the trap. At 07:40Z the newest
+run with a conclusion was `d9d0481b` (success, started 05:02Z, the sixth commit of the round) and `a46bbfc6`'s was
+still `in_progress`, so "CI has verified nothing since the sixth commit" looked true. By 08:40Z `a46bbfc6` had
+**succeeded** (06:07Z -> 07:27Z), and it is 20 commits further up. So:
+
+- CI *has* built and tested `main` through **`a46bbfc6`** - most of the round, including every desktop surface
+  commit up to the control center.
+- The **20 commits above it have no CI verdict at all**, `35898353`'s run (07:00Z) being the one in flight; a
+  failure usually shows at 19-33 min and that one passed 27 min, which is suggestive and is not a verdict.
+- `f2a73d26` and `751e8d5d` each *failed* CI; both are below `d9d0481b`'s and `a46bbfc6`'s successes, so whatever
+  they were is gone.
+
+The lesson for the next agent is the reading, not the number: an `in_progress` row is not a missing verdict, and a
+wall of `cancelled` rows says runs were superseded, not that anything broke. Check `conclusion` per commit, oldest
+unverified first - and do not wait on a run, because the next landing is likely to cancel it. That is the whole
+reason the local gate had to be made to work on a PowOS box (`35898353`).
 
 ### What this round did NOT verify
 
