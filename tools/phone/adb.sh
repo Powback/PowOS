@@ -140,7 +140,12 @@ fi
 # (user.sh with a /tmp script, apps/install.sh's mktemp stage, 2026-10-24), so the file is copied in with `docker cp`,
 # which reads through the Docker client on the Mac, and a pull's result is copied back out the same way.
 sub=; for a in "$@"; do [[ "$a" == -* ]] || { sub=$a; break; }; done
-shared() { [[ "$1" == "$HOME" || "$1" == "$HOME"/* ]]; }
+# Compared PHYSICALLY: the directories below are resolved with `pwd -P`, and on a bootc box /home is a symlink to
+# /var/home, so a plain "$HOME" compare called every path under the user's own home unshared. Every push and pull
+# from a PowOS machine therefore took the `docker cp` path instead of a bind mount - and that path then died on
+# podman's `cp` (see below). CI, on Ubuntu with a real /home, never saw either.
+HOME_P=$(cd "$HOME" 2>/dev/null && pwd -P || echo "$HOME")
+shared() { [[ "$1" == "$HOME" || "$1" == "$HOME"/* || "$1" == "$HOME_P" || "$1" == "$HOME_P"/* ]]; }
 args=() mounts=() cp_in=() cp_out=() i=0
 for a in "$@"; do
   i=$((i + 1)); role=
@@ -251,8 +256,11 @@ fi
 c=$(docker create -i "${run[@]}"); sk=$(mktemp -d)
 trap 'docker rm -f "$c" >/dev/null 2>&1 || true; rm -rf "$sk"' EXIT
 mkdir -p "$sk/stage/out"; for ((j = 1; j < ${#cp_in[@]}; j += 2)); do mkdir -p "$sk${cp_in[j]}"; done
-docker cp -q "$sk/stage" "$c:/stage"
-for ((j = 0; j < ${#cp_in[@]}; j += 2)); do docker cp -q "${cp_in[j]}" "$c:${cp_in[j + 1]}/"; done
+# No -q: `docker cp` has it, `podman cp` does not, and on a PowOS box docker IS podman (6.2.1 here), where the flag
+# is an error - rc 99 on every copy, so this whole path failed on the machines PowOS runs on while CI, on real
+# Docker, was green. -q only hid the progress bar; redirecting does that on both.
+docker cp "$sk/stage" "$c:/stage" >/dev/null
+for ((j = 0; j < ${#cp_in[@]}; j += 2)); do docker cp "${cp_in[j]}" "$c:${cp_in[j + 1]}/" >/dev/null; done
 rc=0; docker start -ai "$c" || rc=$?
-for ((j = 0; j < ${#cp_out[@]}; j += 2)); do docker cp -q "$c:${cp_out[j]}" "${cp_out[j + 1]}" || { [ "$rc" != 0 ] || rc=1; }; done
+for ((j = 0; j < ${#cp_out[@]}; j += 2)); do docker cp "$c:${cp_out[j]}" "${cp_out[j + 1]}" >/dev/null || { [ "$rc" != 0 ] || rc=1; }; done
 exit "$rc"

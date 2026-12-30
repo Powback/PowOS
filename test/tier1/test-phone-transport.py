@@ -76,9 +76,15 @@ esac
             # File transfers run as an owned `docker create` + `start -ai` + `rm -f` (bounded, cancellable):
             # the transfer container's argv is what `create` received.
             arguments = (self.directory / 'create-args').read_text().splitlines()
-            self.assertIn(str(blob), arguments)
-            self.assertIn(f'{blob.parent}:{blob.parent}', arguments)
+            # adb.sh resolves every local path to its PHYSICAL location (a mount of an unresolved path made adb say
+            # "cannot stat", 2026-10-23), so that is what the container gets. On a bootc box, where /home is a symlink
+            # to /var/home, that differs from the path we handed it - comparing the logical one made this assertion
+            # fail on PowOS itself while passing anywhere /home is a real directory.
+            real = blob.resolve()
+            self.assertIn(str(real), arguments)
+            self.assertIn(f'{real.parent}:{real.parent}', arguments)
             self.assertNotIn(str(link), arguments)
+            self.assertNotIn(str(link.resolve().parent / link.name), arguments)
 
 
 if __name__ == '__main__':

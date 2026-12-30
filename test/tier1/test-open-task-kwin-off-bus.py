@@ -25,6 +25,24 @@ def load(run):
     return mod
 
 
+def _kwins():
+    """Every kwin_wayland of this user, by pid - what kwin_running_since searches."""
+    out = []
+    for d in os.listdir("/proc"):
+        if not d.isdigit():
+            continue
+        try:
+            with open(f"/proc/{d}/comm") as f:
+                if f.read().strip() != "kwin_wayland":
+                    continue
+            if os.stat(f"/proc/{d}").st_uid != os.getuid():
+                continue
+        except OSError:
+            continue
+        out.append(int(d))
+    return out
+
+
 class KWinOffBus(unittest.TestCase):
     def test_kwin_running_since_finds_our_kwin_by_age(self):
         with tempfile.TemporaryDirectory() as run:
@@ -34,7 +52,16 @@ class KWinOffBus(unittest.TestCase):
             p = subprocess.Popen([fake, "30"])
             try:
                 time.sleep(0.3)
-                self.assertEqual(mod.kwin_running_since(0), p.pid)
+                # kwin_running_since scans all of /proc and returns the first kwin_wayland of ours, so on a machine
+                # that is actually running Plasma it returns the user's real KWin and never the fake. That is the
+                # function working; it made this suite fail on every PowOS desktop while passing in CI, where no
+                # compositor runs. Say so instead, and keep the assertion where it means something.
+                others = [q for q in _kwins() if q != p.pid]
+                if others:
+                    print(f"  SKIP - a kwin_wayland of ours is already running (pid {others[0]}): "
+                          "cannot tell the fake apart from it")
+                else:
+                    self.assertEqual(mod.kwin_running_since(0), p.pid)
                 # A KWin that just started (still registering on the bus) doesn't count as one off the bus.
                 self.assertIsNone(mod.kwin_running_since(10 ** 9))
             finally:
