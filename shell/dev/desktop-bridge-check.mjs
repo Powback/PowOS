@@ -82,8 +82,8 @@ if (process.argv.includes("--update")) {
 
 test("every method bridge.cpp answers is written down in dev/desktop-bridge.json", { skip: have ? false : "no sources/powos-shell/src/bridge.cpp in this checkout" }, () => {
   const host = hostMethods();
-  assert.deepEqual(diff(host, ledger.implemented), [], "in bridge.cpp, missing from desktop-bridge.json's implemented list");
-  assert.deepEqual(diff(ledger.implemented, host), [], "in desktop-bridge.json's implemented list, gone from bridge.cpp");
+  assert.deepEqual(diff(host, ledger.implemented), [], "in bridge.cpp, missing from desktop-bridge.json's implemented list - run: node shell/dev/desktop-bridge-check.mjs --update");
+  assert.deepEqual(diff(ledger.implemented, host), [], "in desktop-bridge.json's implemented list, gone from bridge.cpp - run: node shell/dev/desktop-bridge-check.mjs --update");
 });
 
 test("the host answers nothing the page cannot ask for", { skip: have ? false : "no bridge.cpp" }, () => {
@@ -98,7 +98,7 @@ test("a stub is a method the host answers", () => {
 test("every area the host leaves unsupported says what that costs", () => {
   const page = pageMethods();
   const dark = [...new Set(diff(page, ledger.implemented).map(area))].sort();
-  assert.deepEqual(diff(dark, Object.keys(ledger.gaps)), [], "unsupported on the desktop with no line in desktop-bridge.json's gaps - write what the desktop loses");
+  assert.deepEqual(diff(dark, Object.keys(ledger.gaps)), [], "unsupported on the desktop with no line in desktop-bridge.json's gaps - add one saying what the desktop loses, then: node shell/dev/desktop-bridge-check.mjs --update");
   assert.deepEqual(diff(Object.keys(ledger.gaps), dark), [], "a gap note for an area that is fully implemented now - delete the line");
 });
 
