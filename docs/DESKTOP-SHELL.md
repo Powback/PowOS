@@ -1735,6 +1735,14 @@ flat near-black page to the user's wallpaper behind the real tiles
 (`~/.local/src/powos-desktop-work/shots/bridge/02-offscreen-with-wallpaper-seeded.png`). The *emptiness* of the
 desktop layout in the baseline pictures is real; the *blackness* of them was the tool.
 
+**And the shell tree is as old as the binary.** `/usr/share/powos/shell/ui/desktop.tsx` is 150 lines and does not
+import `ui/home` at all (the pre-`f2a73d26` desktop), and there is no `ui/deskpanels.tsx` in it. So the user's live
+desktop today is the pre-wave *page* on the pre-wave *host*: nothing this wave landed is on their screen until the
+image is rebuilt. Worth saying plainly in any report, so "it still looks like the baseline" is not read as "the work
+did not land". Checked and found innocent while here: the seven files in `~/.config/powos/shell` (dated 12-24) that
+the live shell serves over the installed tree break nothing - an offscreen instance given exactly that override set,
+the installed base and the installed binary boots with `__powosBoot.errors` empty and renders home and the dock.
+
 Two things the table makes clear and a reader keeps getting wrong. `windows.area/desktop/maximise/minimise/restore/
 slide` are the **phone's** web-desktop calls (`types.ts:1686`), not six missing window controls - the desktop's UI
 calls `windows.minimize/activate/close/move`, all implemented, and `minimize` and `minimise` are different wire
