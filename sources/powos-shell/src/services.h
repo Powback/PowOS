@@ -13,11 +13,15 @@
 #include <QProcess>
 #include <QTimer>
 
+#include <KService>
+
+class Agents;
 class Audio;
 class Desktops;
 class Power;
 class Quick;
 class SystemState;
+class Windows;
 
 namespace TaskManager {
 class TasksModel;
@@ -27,13 +31,41 @@ class TasksModel;
 class Apps : public QObject {
     Q_OBJECT
 public:
-    explicit Apps(QObject *parent = nullptr);
-    /** App[] (types.ts): key "l:<desktop id>", label, icon (powos://icon/<name>), kind "linux". */
+    /** [windows]: what the app menu's window rows and the run marks under the icons read (apps.running / .close). */
+    explicit Apps(Windows *windows, QObject *parent = nullptr);
+    /**
+     * App[] (types.ts): key "l:<desktop id>", label, icon (powos://icon/<name>), kind "linux", and [categories] -
+     * the .desktop Categories line the app library's folders are built from (library.tsx categoryOf).
+     */
     QJsonArray list() const;
     /** KIO::ApplicationLauncherJob: systemd app scope, xdg-activation token, startup feedback. False: no such app. */
     bool launch(const QString &key);
+    /** AppShortcut[]: the app's own .desktop Actions ("New Private Window"), as the phone lists an app's shortcuts. */
+    QJsonArray shortcuts(const QString &key) const;
+    /** Starts one of [shortcuts]'s by its Action name. False: no such app or action. */
+    bool startShortcut(const QString &key, const QString &id);
+    /**
+     * "app info": the app's page in Plasma Discover (appstream://<id>). False where Discover is absent - a bootc image
+     * is exactly that case, and the menu must leave the row out rather than open nothing.
+     */
+    bool info(const QString &key);
+    /**
+     * Removes the app, only where that is honest: a .desktop under a Flatpak exports dir (`flatpak uninstall --user`).
+     * False for anything from the image, which cannot be removed app by app at all - those are marked [system] in
+     * [list], which is how the menu already knows not to offer the row (apps.tsx menuItems).
+     */
+    bool uninstall(const QString &key);
+    /** Record<string, RunState>: the apps with a window now ("apps.running" carries it again on every change). */
+    QJsonObject running() const;
+    /** Closes every window of app [key] (each asked, as its own close button does). False: it has none. */
+    bool close(const QString &key);
 Q_SIGNALS:
     void changed();
+
+private:
+    /** [key] ("l:<desktop id>") as KSycoca knows it, or null. */
+    static KService::Ptr service(const QString &key);
+    Windows *m_windows;
 };
 
 /** windows.*: the window list over TaskManager::TasksModel (org_kde_plasma_window_management on KWin). */
@@ -84,13 +116,22 @@ private:
 /**
  * theme.*: PowOS's theme on Linux, Omarchy's current one: ~/.local/state/omarchy/current/theme/colors.toml, mapped
  * to the page's tokens as the phone's ThemePalette does. Watched: a picked theme recolors the page ("theme.changed").
+ *
+ * Without Omarchy (a plain Plasma box: this PC has no ~/.local/state/omarchy at all) the colors in use are KDE's
+ * own - kdeglobals holds the applied scheme's [Colors:*] groups - and the themes to pick from are the installed
+ * color schemes (share/color-schemes/*.colors), picked with plasma-apply-colorscheme. So the page always has a
+ * theme and html[data-light] is always set, instead of falling back to theme.css's kanagawa defaults forever.
  */
 class Theme : public QObject {
     Q_OBJECT
 public:
     explicit Theme(QObject *parent = nullptr);
-    /** ThemeColors (types.ts), or null when there is no theme (the page keeps theme.css's defaults). */
+    /** ThemeColors (types.ts), or null when there is no theme at all (the page keeps theme.css's defaults). */
     QJsonValue get() const;
+    /** ThemeChoice[]: Omarchy's themes where it is installed, else this box's Plasma color schemes. */
+    QJsonArray list() const;
+    /** Picks [name] from [list] (omarchy-theme-set, else plasma-apply-colorscheme). False: no such theme. */
+    bool pick(const QString &name);
 Q_SIGNALS:
     void changed(const QJsonValue &theme);
 
@@ -99,6 +140,10 @@ private:
     /** "changed" only when the theme is another: with no theme yet, the watch sits on an ancestor (~/.local/state)
      * every other app writes to, and each write re-sent the same null (66 page errors in 3 min on a fresh .58). */
     void refresh();
+    /** Omarchy's colors.toml mapped to the page's tokens, or null: the file is absent or unreadable. */
+    QJsonValue omarchy() const;
+    /** The folders Omarchy keeps its themes in (the user's, then the shipped set), those that exist. */
+    static QStringList themeDirs();
     QString m_file;
     QFileSystemWatcher m_watcher;
     QJsonValue m_last;
@@ -150,6 +195,8 @@ struct Services {
     Power *power;
     /** system.status: the status row's icons - NetworkManager, BlueZ, do not disturb, airplane (status.h). */
     SystemState *status;
+    /** agents.*: powos-agentsd's spool, what the Agents panel and screen show (agents.h). */
+    Agents *agents;
 };
 
 /** powos://icon/<name>: a theme icon by name (QIcon::fromTheme), percent-encoded. */

@@ -504,3 +504,115 @@ device's battery, a hotspot, and airplane mode - all reasoned from the daemons' 
 - **`QDBusConnection::connect` is not const**, so a service handle passed to a watch helper has to be a value or a
   non-const reference - the compile error is "passing 'const QDBusConnection' as 'this' argument".
 
+## The three calls that threw or came back empty: agents.*, theme.*, the app menu's rows (2026-12-30)
+
+The baseline's two unhandled rejections (`unsupported: theme.list`, `unsupported: agents.default`) and the Agents
+widget's "No agent working" were all one thing: `bridge.cpp` answered 17 method names and the page's own components
+were asking for more. This wave adds the host side only - `src/agents.{h,cpp}` (new), `Apps` and `Theme` in
+`src/services.{h,cpp}`, and the dispatch lines. **No shared component changed**, which is the point: the phone's
+`ui/agents.tsx`, `ui/editsheet.tsx` and `ui/apps.tsx` already draw all of this and were simply dark here.
+
+### agents.*: powos-agentsd's spool, read in Qt
+
+`src/agents.cpp` is the Qt port of `AgentsSpool.kt` (581 lines of Kotlin, ~360 of C++): the same three sources
+(`state.json`, `messages.json`, `events/<agent>.json`, plus `mirror/<host>.json`), the same merge by agent id, the
+same "a delta names only the rows whose JSON changed". The spool directory follows powos-agentsd's own
+`spool_dir()` three-way choice (`POWOS_AGENTS_DIR`, `$XDG_RUNTIME_DIR/agents`, `$TMPDIR|/tmp/powos-agents-$USER`) -
+pick anything else and the service watches an empty folder for ever.
+
+- **Subscription is per page, and the subscriber is the `Bridge`.** `agents.snapshot(this)` adds it to a set and
+  connects its `destroyed()`; with the set empty the `QFileSystemWatcher` paths are removed and nothing is read.
+  That is the "0 frames at rest" rule applied to file watching: a desktop nobody is looking at costs nothing.
+- SEEN, against the box's real `/run/user/1000/agents`: `agents.snapshot()` answered one live session
+  (`devops / working / "show comms settings and list inboxes…"`) with the comms feed behind it.
+- SEEN, against a fixture spool: the Agents widget's head line became **"1 working · 1 needs you"** with the ask row
+  (`Wants to run a command … allow`) and the working helper under it, where the baseline had the idle line
+  (`shots/deskhostwire/02-agents-widget-live.png`, `03-edit-theme-strip.png`).
+- SEEN: changing ONE field of ONE row in `state.json` produced exactly `{"agents":[{…"step":"landing the commit"}]}` -
+  no `full`, no other agent, no tasks.
+- SEEN: `agents.events(<id>)` emitted `{eventsOf, events, convo}`, and `agents.answer("ask-…","deny","…")` wrote
+  `{"answer":"deny","by":"user","reason":"…"}` into `<spool>/asks/` - the exact file `powos-agent-ask` waits on.
+- **The widget can read "0 working" while an agent IS working, and that is not a host bug.** `fleet.ts`
+  `projectOfDir` calls an agent whose `cwd` is a bare folder name ("deskhome") another project, and `workingNow()`
+  shows PowOS's own unless "other projects" is on. The phone behaves identically. Check `agents.snapshot()` before
+  believing the widget.
+- `agents.default()` answers "PowOS AI" when `powos` is on PATH, which on a PowOS box it is (`/usr/bin/powos`) -
+  the same answer `Agents.kt` gives inside the PowOS session. `newWidget`/`newApp` then start a turn of the
+  manager's own chat (`Ai::send`), so edit mode's two chips do something instead of rejecting.
+- `agents.takeOpen()` answers false on purpose: the agents' notification here is Plasma's, not this shell's, so
+  nothing of ours was ever tapped to open.
+
+### theme.*: Plasma's colours are a theme, and this box has no Omarchy
+
+`Theme::get()` returned null on every PC in the fleet, because it only ever read
+`~/.local/state/omarchy/current/theme/colors.toml` and **no PowOS desktop has Omarchy installed**. Null meant
+`ui/theme.ts` returned at line 11, so `html[data-light]` was never set at all - the switch every light/dark and
+frost rule in the tree reads - and the page kept theme.css's kanagawa `#1f1f28` over a BreezeDark desktop.
+
+The fallback is KDE's own: `kdeglobals` holds the **applied** scheme's `[Colors:*]` groups, so that is the colours
+in use with no guessing, mapped into the same `ThemeColors` shape Omarchy's toml is mapped to. `theme.list()` then
+enumerates `share/color-schemes/*.colors` into `ThemeChoice`, and `theme.pick()` runs `plasma-apply-colorscheme`,
+which recolours *the whole desktop*, not just this shell - one theme, as on the phone.
+
+- SEEN: `theme.get()` → `{name: "BreezeDark", light: false, css: {background: "#202326", accent: "#3daee9", …}}`;
+  the page's `html[data-light]` is `"false"` and `--color-background` is `#202326` where it used to be `#1f1f28`.
+- SEEN: edit mode's **theme** button is no longer a dead click - 8 swatches in their own colours with
+  `.swatch.on` on *breeze dark* (`shots/deskhostwire/03-edit-theme-strip.png`), and `window.__powosBoot.errors` is
+  now `[]` where the baseline had two unhandled rejections.
+- SEEN: writing another scheme's `[Colors:*]` into the instance's own `kdeglobals` recoloured the live page -
+  `data-light` flipped to `"true"`, `--color-background` to `#eff0f1`, the whole shell in light mode
+  (`shots/deskhostwire/04-theme-light-live-recolour.png`). The watcher follows `kdeglobals` exactly as it follows
+  `omarchy-theme-set`.
+- **Name the scheme by its FILE, not its `ColorScheme` key.** `Vapor.colors` says `ColorScheme=Breeze Dark` and
+  `VGUI.colors` says `BreezeDark`; a name that `plasma-apply-colorscheme` cannot take is not a name.
+- **Match the applied scheme on more than one colour.** This box's `kdeglobals` has only `ColorSchemeHash` (a
+  look-and-feel package set it), so the name comes from matching colours - and BreezeClassic and BreezeLight share
+  their window AND selection colours. Matching those two framed the wrong swatch; the fingerprint is six keys.
+- NOT run, on purpose: `theme.pick()` itself. It exists at `/usr/bin/plasma-apply-colorscheme`, but running it
+  would recolour the user's live desktop, and this wave's instance is not theirs to spend.
+
+### The app menu's rows
+
+- `apps.list()` now carries **`categories`** (the `.desktop` Categories line) - SEEN:
+  `"Qt;KDE;Utility;Archiving;Compression;X-KDE-Utilities-File"` on Ark, so `library.tsx categoryOf` has real data
+  instead of guessing folders from app names - and **`system: true`** for everything that is not a Flatpak, which is
+  the field `apps.tsx menuItems` already uses to decide whether "uninstall" may be offered.
+- `apps.shortcuts` / `startShortcut` are the `.desktop` **Actions**. SEEN: Spectacle's nine ("Capture Entire
+  Desktop", "Start/Stop Region Recording", …) and Bazaar's "New Window". **KSycoca's copy of an app carries no
+  Actions**: `KService::serviceByDesktopName(...)->actions()` is empty however many the file declares, and the file
+  has to be read again (`new KService(entryPath)`) - that cost a build cycle and an empty list that looked like a
+  bug in the page.
+- `apps.running()` folds the window list into `{appKey: "running"}` and is re-emitted as `"apps.running"` on every
+  `Windows::changed`, so the run marks under the icons and the app menu's close/minimise/window rows light up with
+  no page change at all. NOT SEEN working with real windows: the only instance this box can run the new binary in is
+  a container with no Wayland window-management socket, so `windows.list()` is empty there and `apps.running()`
+  correctly answered `{}`. The fold itself is three lines over `Windows::list()`.
+- `apps.info` opens Plasma Discover and `apps.uninstall` runs `flatpak uninstall --user` for a `.desktop` under a
+  Flatpak exports dir. **Both answer false on this box rather than pretending**: there is no `plasma-discover` on a
+  bootc image (SEEN: `apps.info("l:org.kde.konsole")` → `false`), and an app from the image cannot be removed one by
+  one. That is the honest scope the map asked for, not a stub.
+
+### Seeing a C++ change on this box at all
+
+`dev/build.sh` builds against the container's Qt 6.12 and this box has an older one, so `dev/offscreen.sh` falls
+back to `/usr/bin/powos-shell` and says so - **your C++ is then not in the page you are looking at**, and every
+probe you run is of the installed host. The way round it, used for everything marked SEEN above: let
+`offscreen.sh` do its compile step and make its scratch profile, kill it, then run YOUR binary inside
+`localhost/powos-shell-build:f45` with `--net=host` and that same scratch dir, DevTools on your own port
+(`-v <worktree>:<worktree>:ro -v <build out>:<build out>:ro -v $T:$T`, plus `/usr/share/icons`,
+`/usr/share/applications`, `/usr/share/color-schemes` and the spool, `HOME=$T`, `XDG_CONFIG_HOME=$T/config`,
+`QTWEBENGINE_CHROMIUM_FLAGS="--disable-gpu --no-sandbox"`). Two things to know about it: the container's
+`XDG_CONFIG_HOME` is a scratch dir, so **copy the box's `kdeglobals` into it** or `theme.get()` honestly answers
+null; and `plasma-discover`, `plasma-apply-colorscheme` and the Wayland window list are not in there, so those
+calls answer false in the container and only there.
+
+Two traps in the drivers themselves:
+
+- **`window.powos` does not exist in the page** - only a host sets it, and `bridge.ts` keeps it module-local - so
+  probing a host call from `cdp-eval.py` means wrapping `window.__powosHost.resolve/reject` and calling
+  `window.PowosHost.call(id, method, argsJson)` yourself. Re-install the wrapper before EVERY eval: `bridge.ts`
+  reassigns those handlers, and a stale wrapper makes every call hang for ever with no error.
+- **`cdp-eval.py --shot` used to die with `KeyError: 'result'`** when `Page.captureScreenshot`'s
+  `captureBeyondViewport` failed (seen over an open edit-mode popover). It now reports the CDP error and retries
+  the plain capture, which works - so a failed shot says why instead of printing a traceback over a perfectly
+  capturable page.

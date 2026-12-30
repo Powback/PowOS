@@ -1,3 +1,4 @@
+#include "agents.h"
 #include "bridge.h"
 #include "audio.h"
 #include "desktops.h"
@@ -40,7 +41,12 @@ Bridge::Bridge(const Services &services, QObject *parent)
     , m_net(new Net(this))
 {
     connect(m_net, &Net::reply, this, &Bridge::nativeMessage);
-    connect(services.windows, &Windows::changed, this, [this](const QJsonArray &list) { emitEvent(QStringLiteral("windows.changed"), list); });
+    connect(services.windows, &Windows::changed, this, [this](const QJsonArray &list) {
+        emitEvent(QStringLiteral("windows.changed"), list);
+        // A window opened or closed IS an app starting or ending here, so the run marks under the icons and the app
+        // menu's window rows follow it (ui/running.ts keeps the host's map by this event; nothing polls).
+        emitEvent(QStringLiteral("apps.running"), m_services.apps->running());
+    });
     connect(services.apps, &Apps::changed, this, [this] { emitEvent(QStringLiteral("apps.changed"), QJsonValue::Null); });
     connect(services.theme, &Theme::changed, this, [this](const QJsonValue &t) { emitEvent(QStringLiteral("theme.changed"), t); });
     connect(services.ai, &Ai::changed, this, [this](const QJsonObject &c) { emitEvent(QStringLiteral("ai.changed"), c); });
@@ -50,6 +56,7 @@ Bridge::Bridge(const Services &services, QObject *parent)
     connect(services.audio, &Audio::changed, this, [this] { emitEvent(QStringLiteral("audio.changed"), QJsonValue::Null); });
     connect(services.power, &Power::batteryChanged, this, [this](const QJsonObject &b) { emitEvent(QStringLiteral("battery.changed"), b); });
     connect(services.status, &SystemState::changed, this, [this](const QJsonObject &s) { emitEvent(QStringLiteral("system.status"), s); });
+    connect(services.agents, &Agents::delta, this, [this](const QJsonObject &d) { emitEvent(QStringLiteral("agents.delta"), d); });
 }
 
 void Bridge::native(const QString &message)
@@ -149,6 +156,18 @@ QJsonValue Bridge::dispatch(const QString &method, const QJsonArray &a)
             throw std::runtime_error("no such app: " + a.at(0).toString().toStdString());
         return QJsonValue::Null;
     }
+    if (method == QLatin1String("apps.shortcuts"))
+        return m_services.apps->shortcuts(a.at(0).toString());
+    if (method == QLatin1String("apps.startShortcut"))
+        return m_services.apps->startShortcut(a.at(0).toString(), a.at(1).toString());
+    if (method == QLatin1String("apps.info"))
+        return m_services.apps->info(a.at(0).toString());
+    if (method == QLatin1String("apps.uninstall"))
+        return m_services.apps->uninstall(a.at(0).toString());
+    if (method == QLatin1String("apps.running"))
+        return m_services.apps->running();
+    if (method == QLatin1String("apps.close"))
+        return m_services.apps->close(a.at(0).toString());
     if (method == QLatin1String("windows.list"))
         return m_services.windows->list();
     if (method == QLatin1String("windows.activate"))
@@ -228,6 +247,46 @@ QJsonValue Bridge::dispatch(const QString &method, const QJsonArray &a)
     }
     if (method == QLatin1String("theme.get"))
         return m_services.theme->get();
+    if (method == QLatin1String("theme.list"))
+        return m_services.theme->list();
+    if (method == QLatin1String("theme.pick"))
+        return m_services.theme->pick(a.at(0).toString());
+    // agents.*: powos-agentsd's spool (agents.h). Subscribed per page - this Bridge is the subscriber, so a page that
+    // goes takes its watch with it and an idle desktop reads nothing.
+    if (method == QLatin1String("agents.snapshot"))
+        return m_services.agents->snapshot(this);
+    if (method == QLatin1String("agents.unsubscribe")) {
+        m_services.agents->unsubscribe(this);
+        return QJsonValue::Null;
+    }
+    if (method == QLatin1String("agents.events")) {
+        m_services.agents->events(this, a.at(0).toString());
+        return QJsonValue::Null;
+    }
+    if (method == QLatin1String("agents.default")) {
+        const QString name = Agents::defaultAgent();
+        return name.isEmpty() ? QJsonValue::Null : QJsonValue(name);
+    }
+    if (method == QLatin1String("agents.answer"))
+        return m_services.agents->answer(a.at(0).toString(), a.at(1).toString(), a.at(2).toString());
+    if (method == QLatin1String("agents.message"))
+        return m_services.agents->message(a.at(0).toString(), a.at(1).toString());
+    if (method == QLatin1String("agents.type"))
+        return m_services.agents->type(a.at(0).toString(), a.at(1).toString(), a.at(2).toString(), a.at(3).toString());
+    if (method == QLatin1String("agents.interrupt"))
+        return m_services.agents->interrupt(a.at(0).toString());
+    // The agents' notification is Plasma's on this host, not this shell's: nothing of ours was ever tapped to open.
+    if (method == QLatin1String("agents.takeOpen"))
+        return false;
+    // "new widget" / "new app" with PowOS AI: a turn of the manager's own chat, which is this host's agent.
+    if (method == QLatin1String("agents.newWidget") || method == QLatin1String("agents.newApp")) {
+        if (Agents::defaultAgent().isEmpty())
+            return QStringLiteral("agents");
+        const bool widget = method.endsWith(QLatin1String("Widget"));
+        m_services.ai->send(widget ? QStringLiteral("Make me a new home-screen widget. Ask me what it should show first.")
+                                   : QStringLiteral("Make me a new PowOS app. Ask me what it should do first."));
+        return QStringLiteral("started");
+    }
     if (method == QLatin1String("ai.chat"))
         return m_services.ai->chat();
     if (method == QLatin1String("ai.send")) {

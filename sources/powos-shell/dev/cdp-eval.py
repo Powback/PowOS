@@ -115,12 +115,27 @@ if sys.argv[1] == "--shot":
     send({"id": 3, "method": "Emulation.setDefaultBackgroundColorOverride", "params": {}})
     send({"id": 6, "method": "Emulation.clearDeviceMetricsOverride", "params": {}})
     pending = {2, 3, 5, 6}  # the screenshot answers after the others: wait for all
+    shot = None
     while pending:
         msg = recv()
         if msg.get("id") == 2:
-            open(sys.argv[2], "wb").write(base64.b64decode(msg["result"]["data"]))
-            print(sys.argv[2])
+            shot = msg
         pending.discard(msg.get("id"))
+    # captureBeyondViewport fails on some pages (a tall popover over an off-screen instance: "Unable to capture
+    # screenshot"), and the whole frame is in the viewport anyway here - so take the plain one rather than printing a
+    # KeyError traceback over a page that is perfectly capturable.
+    if "result" not in shot:
+        send({"id": 7, "method": "Page.captureScreenshot", "params": {"format": "png"}})
+        while True:
+            msg = recv()
+            if msg.get("id") == 7:
+                shot = msg
+                break
+    if "result" not in shot:
+        print("cdp-eval.py: no screenshot: " + json.dumps(shot.get("error", shot)), file=sys.stderr)
+        sys.exit(1)
+    open(sys.argv[2], "wb").write(base64.b64decode(shot["result"]["data"]))
+    print(sys.argv[2])
     sys.exit(0)
 
 send({"id": 1, "method": "Runtime.evaluate",
