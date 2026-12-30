@@ -60,13 +60,27 @@ export function slotPast(cell: number, n: number) {
   return homePage && searchInDock.value && cell > buttonSlot(n) ? cell - 1 : cell;
 }
 
+/**
+ * The pitch of a side dock's cells, MEASURED from the column: one cell's box plus the gap under it. This used to be a
+ * named 56 - the phone's 48 px icon in its 8 px gap - and the desktop's rail is deliberately bigger (ui/desktop.css
+ * gives `.home:is(.dock-left, .dock-right)` 64 px cells in a 92 px column), so every drop past the second pin landed
+ * one slot too far down there: the gate's `dock-position-desktop-left` said "vertical drop targets slot 3, expected
+ * 2" from 6ff7e219 on. Nothing kept that constant in step with the CSS, and the column itself already knows.
+ */
+function cellPitch(row: HTMLElement | null) {
+  const cell = row?.querySelector<HTMLElement>(":scope > .app, :scope > .dock-gap");
+  const h = cell?.getBoundingClientRect().height ?? 0;
+  const gap = Number.parseFloat(row ? getComputedStyle(row).rowGap : "");
+  return h > 1 ? h + (Number.isFinite(gap) ? gap : 0) : 56;
+}
+
 /** Which of [n] slots of the dock [el] (at [r]) [x] is over. */
 function slotAt(el: HTMLElement, r: DOMRect, point: { x: number; y: number }, n: number) {
   const cells = n + (homePage && searchInDock.value ? 1 : 0);
   if (dockPosition.value !== "bottom") {
     const row = el.querySelector<HTMLElement>(".dock-page");
     const top = row?.getBoundingClientRect().top ?? r.top;
-    return Math.max(0, Math.min(n - 1, slotPast(Math.floor((point.y - top) / 56), n)));
+    return Math.max(0, Math.min(n - 1, slotPast(Math.floor((point.y - top) / cellPitch(row)), n)));
   }
   // Wide (one bar: home.tsx .home.wide), the pinned row is as long as its icons, not the dock's whole side.
   const row = wideHome.value ? el.querySelector<HTMLElement>(".dock-page")?.getBoundingClientRect() : null;

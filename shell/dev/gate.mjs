@@ -127,6 +127,10 @@ async function dockKeyMigration(r) {
  * Side docks keep usable icons, reserve home space, and calculate drops on the vertical axis. [part]: "home" (home's
  * page: no launcher of its own since the launcher is one overlay, pull.tsx), "launcher" (the overlay's page,
  * index.html?mode=pull: the launcher keeps its width and its pill at the bottom beside a side dock), "all" (desktop).
+ *
+ * The column's width bound follows the mode: 80 px fits the phone's 64 px rail, and the desktop's rail is 92 px on
+ * purpose (ui/desktop.css --side-dock), which one bound for both hosts failed for being the size it was designed to
+ * be. Every figure is in the message - four clauses share it, and a run that prints none of them teaches nothing.
  */
 async function dockPositionCheck(position, part = "all") {
   const S = await importShim("./state.ts");
@@ -155,7 +159,7 @@ async function dockPositionCheck(position, part = "all") {
   const cells = [...dock.querySelectorAll(".dock-page:first-child > .app")].map(n => n.getBoundingClientRect());
   if (cells.length < 4) fails.push("missing pinned icons");
   function checkVertical() {
-    if (![rect.width <= 80, rect.height >= 200, rect.top >= 0, rect.bottom <= document.querySelector(".home > .bar").getBoundingClientRect().top + 1].every(Boolean)) fails.push("dock is not vertical inside viewport");
+    if (![rect.width <= (document.documentElement.dataset.mode === "desktop" ? 120 : 80), rect.height >= 200, rect.top >= 0, rect.bottom <= document.querySelector(".home > .bar").getBoundingClientRect().top + 1].every(Boolean)) fails.push(`dock is not vertical inside viewport: ${Math.round(rect.width)}x${Math.round(rect.height)} at ${Math.round(rect.top)}..${Math.round(rect.bottom)}`);
     const invalid = (r, i) => r.width < 40 || r.height < 40 || (i > 0 && r.top < cells[i-1].bottom - 1);
     if (cells.some(invalid)) fails.push("icons overlap or are too small");
     const stage = document.querySelector(".home > .stage > .home-content").getBoundingClientRect();

@@ -1937,3 +1937,84 @@ section above has the detail and the fix).
 (`ui/apps.tsx:367`, `:416`) both look right, so this may be `withActions()` (`src/services.cpp:51`) failing to
 re-resolve an entry path inside a container - the same class of harness lie as `audio.outputs` and `theme.get`.
 Check it on a real session before calling `.desktop` Actions done.
+
+## Does main still build and pass its gates? (2026-12-30, verification)
+
+Run on `89221ca4`, the tip after the build waves and the two verification rounds before this one. Every figure below
+is something a command printed here, not a reading of the diff.
+
+**Everything that gates a landing passes.**
+
+| gate | verdict at `89221ca4` |
+|---|---|
+| `shell/node_modules/.bin/tsc --noEmit -p shell` | ok, 3 s |
+| `shell/dev/lint-style.sh` / `lint-complexity.sh` / `lint-design.sh` | ok (design's app-radius count is report-only: 15, unchanged) |
+| `tools/lint/changed-lints.sh` over all 132 files the round changed (`LINT_BASE=f2a73d26`) | ok - complexity, Kotlin complexity, style, design, shellcheck ratchet, shell pitfalls, hack registry |
+| `sources/powos-shell/dev/build.sh` (Qt6/KF6 container) | links, 18 objects, 8 s |
+| the 54 tier-1 suites that name `shell/` or `sources/powos-shell` | 54 pass, 0 fail |
+| `shell/dev/gate.sh --tree --all` | **exit 0** - 482 PASS, 0 FAIL, 5 flaky (see below) |
+
+Two notes on those rows. The host **compile** covers `89221ca4` even though it was run at `ae2f416c`:
+`git diff --name-only ae2f416c..89221ca4 -- sources/powos-shell/` is `dev/offscreen.sh` alone, so no C++ of the round
+is untested. And `net.cpp:236` warns (`converting to 'QTimer' from initializer list would use explicit constructor`)
+- that is `924c7282`'s, from before this round, not a new one.
+
+### The two scenes the previous round handed over are fixed
+
+`dock-position-desktop-left` and `-right` failed on `main` from `6ff7e219` and still failed at `89221ca4`; I
+reproduced both alone before touching anything
+(`shots/gatecheck/gate-dock-before.log`: *0 PASS, 2 FAIL*, each failing again on its rerun). Both lines are fixed:
+
+- **`ui/dockdrop.ts slotAt` worked the drop slot out from a hard-coded 56 px pitch** - the phone's 48 px icon plus
+  its 8 px gap. The desktop's rail is 64 px cells in a 92 px column on purpose, so `floor(176 / 56)` is 3 and
+  dragging an app onto the **third** pin of the desktop rail inserted it in the **fourth** slot, every pin after it
+  one further out. It now measures the column it is actually over: one cell's box plus that row's computed
+  `row-gap`, falling back to 56 only if there is no cell to measure. Shared code, both hosts - which is why the
+  phone's own side-dock scenes are the proof that the measurement is right, and they pass.
+- **`dev/gate.mjs`'s `rect.width <= 80`** was the phone's rail with room to spare, and failed the desktop's rail for
+  being the 92 px it was designed to be. The bound now follows `data-mode`, and the message prints the measured box
+  - four clauses shared one line of output, so a run told you nothing about which one broke.
+
+`GATE_ONLY='^dock-'` after the fix: **47 PASS, 0 FAIL** (`shots/gatecheck/gate-dock-after.log`), every
+`dock-position-*` scene for cover, inner and desktop, left/right/bottom, home and launcher.
+
+### What the full gate says, and the three scenes that only fail under load
+
+`--tree --all` was run twice with the fix in, and the difference between the two runs is the whole point:
+
+| run | verdict |
+|---|---|
+| first, box at load 9+ (`gate-full-after.log`) | 484 PASS, **1 FAIL (`home`)**, 2 flaky, browser 370 s |
+| second, box at load ~5 (`gate-full-confirm.log`) | **482 PASS, 0 FAIL**, 5 flaky, browser 485 s, **exit 0** |
+
+Not one of the six scenes involved is a real failure, and the set of them changes run to run: `restyle-edges`,
+`restyle-edges-shade`, `assist-draw-folded`, `assist-draw-unfolded` and `drawer-order` each passed 2/2 alone on the
+gate's own rerun and went in its flake ledger. `home` ("not idle: 18 layer paints in 2 s after settling") is the one
+that reached FAIL, because it failed its first rerun too - and it **passes alone at the same commit on a quieter
+box**: `GATE_ONLY='^home$'` at `89221ca4` in a detached worktree, *1 PASS, 0 FAIL*
+(`shots/gatecheck/home-89221ca4.log`), and again in the second full run. The gate itself had scaled concurrency from
+18 scenes down to 9 at load 9+ while the first run went. **What I did not do**: find out which paint is the slow
+one, or why the idle check in particular gives way first. If `home` fails on a quiet box, that is new and real.
+
+Both full runs used the working tree, so both include my two lines; the dock scenes are the only ones they touch.
+
+### CI has not had a verdict on any of this
+
+`gh run list --branch main` over the last 60 runs: **31 cancelled**. The workflow's concurrency group cancels the
+run in flight on every push, and this round landed ~33 commits in about 100 minutes, so each run was killed by the
+next landing. The last run on `main` that reached a conclusion is **`d9d0481b`, success, 05:02Z** - the sixth
+commit of the round. Everything after it, including `f2a73d26`'s own fix wave, has never been built or tested by
+CI. (`f2a73d26` and `751e8d5d` did get runs, and both *failed*; `d9d0481b`'s success is after them, so whatever
+those were is gone.) A green `main` badge today means "nothing has finished", not "nothing is broken" - which is the
+whole reason the local gate had to be made to work on a PowOS box (`35898353`).
+
+### What this round did NOT verify
+
+- **Nothing was run on the user's live shell**, by design: no file was put in `~/.config/powos/shell`,
+  `powos-shell` was never restarted, and no offscreen instance was started at all here - every verdict above comes
+  from `gate.sh`'s headless Chromium and the container compile. So *"the page renders and the host answers"* is
+  still only as true as the previous rounds' own offscreen runs say.
+- The tier-1 run is the 54 suites that name the shell or the host, not all 305. `test-resize-state.py` skips
+  (no `mksh` on this box) and `test-open-task-kwin-off-bus.py` skips (the user's own `kwin_wayland` is running and
+  it cannot tell its fake apart from it) - both pass in CI, which has neither problem.
+- `GATE_WIDGETS=0` throughout: the widget sweep (`dev/preview.sh`) did not run.
