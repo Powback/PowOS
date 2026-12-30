@@ -214,11 +214,6 @@
       "count": 4
     }
   },
-  "ui/editsheet.tsx": {
-    "max-lines-per-function": {
-      "count": 1
-    }
-  },
   "ui/gesture.ts": {
     "complexity": {
       "count": 1

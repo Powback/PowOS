@@ -5,12 +5,15 @@
  */
 import { addToHome } from "./powtiles.ts";
 import { useEffect, useRef, useState } from "preact/hooks";
+import type { ComponentChildren } from "preact";
 import { signal } from "@preact/signals";
 import { powos } from "../bridge.ts";
 import { tick } from "./haptics.ts";
 import { carry, editing, home, page, pages } from "../state.ts";
 import { act, openScreen } from "../screens.ts";
 import { AppWidgetPicker, picker } from "./appwidget.tsx";
+import { useHostCaps, type Cap } from "./hostcaps.ts";
+import { Icon } from "./icons.tsx";
 import { geometry, placeNew, placeNewCells, storedRows } from "./grid.tsx";
 import { hasRecentsWidget, recentsSpot } from "./recentwidget.tsx";
 import { footAim, footBelow, pillBelow, SEARCH_KEY, hasSearchWidget, putBackInBar, undockSearch } from "./searchwidget.tsx";
@@ -100,90 +103,152 @@ const carriedAway = () => !!carry.value && carry.value.item?.key !== SEARCH_KEY;
 /**
  * What the "+ widget" picker offers besides Android's widgets (ui/appwidget.tsx AppWidgetPicker heads its list with
  * these, and PowOS apps' widgets): the shell's own widgets, the stores, and new ones made with the coding agent.
+ *
+ * Every card here is checked against the host first (ui/hostcaps.ts): a card whose widget this host cannot fill is
+ * not drawn at all. On powos-shell the terminal card, the widget store and the AUR store were dead clicks and the
+ * Android row said "no widgets" over an empty list (the desktop baseline, 2026-12-30) - a picker that offers four
+ * things and means one is worse than a picker that offers one.
  */
+/** A card in the picker: what it is, the tile it lands on, and the host area it needs (none: the page can fill it). */
+type Add = {
+  key: string;
+  label: string;
+  desc: string;
+  preview: ComponentChildren;
+  /** Its tile in cells: on a phone, and on a desktop screen (hosts/desktop.ts: ~180 px a cell, 14x7 at 2560). */
+  cells: [number, number];
+  desk?: [number, number];
+  /** Any one of these host areas answers: no card without one. */
+  caps?: Cap[];
+  add: () => void;
+};
+
+const onDesk = () => document.documentElement.dataset.mode === "desktop";
+const hasPanel = (name: string) => home.value.items.some((i) => i.key === `panel:${name}`);
+
 /**
- * The picker's head: PowOS's own widgets as cards like every app's (a "PowOS" group - the search bar, the agents, the
- * recent apps), found by the picker's search too ("search" found nothing when they were plain lines hidden while
- * typing), then the makers and the stores. [q]: the picker's search, lowercased.
+ * The desktop's own panels (ui/deskpanels.tsx). Offered on the desktop only: the phone shows all of this in its
+ * status bar, its control centre and PowOS AI's pages already, and this is the screen that has nothing. The faces
+ * themselves are host-agnostic, so a layout that carries one anywhere still draws.
  */
-function ShellAdds({ done, q }: { done: () => void; q: string }) {
-  const who = (agent.value ?? "an agent").toLowerCase();
-  const run = (f: () => void) => () => {
-    done();
-    f();
-  };
-  const fullRow = () => {
-    const n = pages.value[page.value] ?? 1;
-    return recentsSpot(n, storedRows(geometry.value) || 6) ?? placeNewCells(home.value.columns, 1);
-  };
-  const widgets: { key: string; label: string; desc: string; preview: any; add: () => void }[] = [];
-  if (!hasSearchWidget()) {
-    widgets.push({
+const PANELS: Omit<Add, "add">[] = [
+  { key: "clock", label: "clock", desc: "the time and the date, in your lock screen's clock", preview: <span class="aw-glyph">12:30</span>, cells: [4, 2], desk: [4, 2] },
+  { key: "status", label: "network", desc: "Wi-Fi, Bluetooth, the next alarm - the status bar's own icons", preview: <span class="aw-glyph"><Icon name="wifi" /></span>, cells: [2, 1], desk: [3, 2], caps: ["status"] },
+  { key: "power", label: "power", desc: "the battery, and which power profile this machine runs", preview: <span class="aw-glyph"><Icon name="battery" /></span>, cells: [2, 1], desk: [3, 2], caps: ["battery", "power"] },
+  { key: "media", label: "now playing", desc: "what is playing, with its controls", preview: <span class="aw-glyph"><Icon name="musicNote" /></span>, cells: [4, 2], desk: [5, 1], caps: ["media"] },
+  { key: "fleet", label: "fleet", desc: "every host's units: what runs, what sleeps, what drifted", preview: <span class="aw-glyph">▰ ▰ ▱</span>, cells: [4, 3], desk: [5, 4] },
+  { key: "agents", label: "agents", desc: "your coding agents: what each is on, asks to allow", preview: <span class="aw-glyph">◐ ● ○</span>, cells: [4, 2], desk: [5, 3] },
+];
+
+/** A panel card: it lands on a desktop-sized tile on the desktop and a phone-sized one on the phone. */
+const panelAdd = (p: Omit<Add, "add">): Add => ({
+  ...p,
+  add: () => {
+    const [w, h] = (onDesk() && p.desk) || p.cells;
+    const spot = placeNewCells(w, h);
+    void powos.home.addPanel(p.key, spot.page, spot.cell);
+  },
+});
+
+/** The lowest free full-width row of the page in view (the search bar and the recent apps are rows, not tiles). */
+function fullRow() {
+  const n = pages.value[page.value] ?? 1;
+  return recentsSpot(n, storedRows(geometry.value) || 6) ?? placeNewCells(home.value.columns, 1);
+}
+
+/** The search pill's cards: onto home, into home's foot, or back into the bar - whichever it is not now. */
+function searchAdds(): Add[] {
+  const pill = <span class="aw-pill-preview">search</span>;
+  if (hasSearchWidget())
+    return [{ key: "search", label: "search bar", desc: "on home now: put it back in the bar", preview: pill, cells: [1, 1], add: () => void putBackInBar() }];
+  const below = pillBelow();
+  return [
+    {
       key: "search",
       label: "search bar",
       desc: "the search pill as a widget: move it anywhere on home",
-      preview: <span class="aw-pill-preview">search</span>,
+      preview: pill,
+      cells: [1, 1],
       // A full-width row (the pill is as wide as its cells): the lowest free row of the page on screen.
+      // Docked on this screen it leaves the dock for the grid (searchwidget.tsx undockSearch, logged).
       add: () => {
         const spot = fullRow();
-        // Docked on this screen it leaves the dock for the grid (searchwidget.tsx undockSearch, logged).
         undockSearch(spot.page, spot.cell).catch(() => (note.value = "the search widget needs the app updated"));
       },
-    });
-    widgets.push({
+    },
+    {
       key: "search-foot",
-      label: pillBelow() ? "search above the dock" : "search under the dock",
-      desc: pillBelow() ? "the pill back over the dock" : "the pill in home's foot, below the dock",
-      preview: <span class={`aw-foot-preview ${pillBelow() ? "" : "below"}`}><i /><span class="aw-pill-preview">search</span></span>,
-      add: () => (footBelow.value = pillBelow() ? "0" : "1"),
-    });
-  } else
-    widgets.push({
-      key: "search",
-      label: "search bar",
-      desc: "on home now: put it back in the bar",
-      preview: <span class="aw-pill-preview">search</span>,
-      add: () => void putBackInBar(),
-    });
-  if (!home.value.items.some((i) => i.key === "panel:agents"))
-    widgets.push({
-      key: "agents",
-      label: "agents",
-      desc: "your coding agents: what each is on, asks to allow",
-      preview: <span class="aw-glyph">◐ ● ○</span>,
-      // The Agents widget: about 4x2 cells, in the first free spot.
-      add: () => {
-        const cell = innerWidth / home.value.columns;
-        const spot = placeNew(4 * cell - 8, 2 * cell - 8);
-        powos.home.addPanel("agents", spot.page, spot.cell);
-      },
-    });
+      label: below ? "search above the dock" : "search under the dock",
+      desc: below ? "the pill back over the dock" : "the pill in home's foot, below the dock",
+      preview: <span class={`aw-foot-preview ${below ? "" : "below"}`}><i /><span class="aw-pill-preview">search</span></span>,
+      cells: [1, 1],
+      add: () => (footBelow.value = below ? "0" : "1"),
+    },
+  ];
+}
+
+/** Every card this host can fill, in the picker's order: the panels (desktop), search, recents, the terminal. */
+function shellAdds(have: Set<Cap>): Add[] {
+  const out: Add[] = [];
+  for (const p of PANELS)
+    if (!hasPanel(p.key) && (!p.caps || p.caps.some((c) => have.has(c))) && (onDesk() || p.key === "agents")) out.push(panelAdd(p));
+  out.push(...searchAdds());
   if (!hasRecentsWidget())
-    widgets.push({
+    out.push({
       key: "recents",
       label: "recent apps",
       desc: "the apps you opened lately",
       preview: <span class="aw-glyph">▢ ▢ ▢</span>,
+      cells: [1, 1],
       add: () => {
         const spot = fullRow();
         powos.home.addPanel("recents", spot.page, spot.cell);
       },
     });
-  // The terminal: the same built-in the widget store offers (screens.tsx Store "built in"), here too - it was only
-  // there, under All with no search, and "+ widget" never showed it (Powback/PowOS#7). Add as many as you like.
-  widgets.push({
-    key: "terminal",
-    label: "terminal",
-    desc: "a shell in ~ · 6x4 · tap one to type",
-    preview: <span class="aw-glyph">&gt;_</span>,
-    add: () => void act("store", "terminal"),
-  });
-  const found = widgets.filter((w) => !q || `${w.label} ${w.desc} powos`.includes(q));
+  // The terminal: the same built-in the widget store offers (screens.tsx Store "built in"), added through screens.act.
+  // A host whose screens reject (powos-shell: no screen service and no pty) never shows the card - it did nothing at
+  // all there, which is the dead click the baseline found.
+  if (have.has("screens"))
+    out.push({ key: "terminal", label: "terminal", desc: "a shell in ~ · 6x4 · tap one to type", preview: <span class="aw-glyph">&gt;_</span>, cells: [6, 4], add: () => void act("store", "terminal") });
+  return out;
+}
+
+/** The makers and the stores under the cards: each one only where the host answers for it. */
+function Chips({ have, run }: { have: Set<Cap>; run: (f: () => void) => () => void }) {
+  const who = (agent.value ?? "an agent").toLowerCase();
   const chip = (label: string, f: () => void) => (
-    <button type="button" class="sheet-item" onClick={run(f)}>
+    <button type="button" class="sheet-item" key={label} onClick={run(f)}>
       {label}
     </button>
   );
+  return (
+    <div class="sheet-items">
+      {have.has("agents") && chip(`new widget with ${who}`, () => void powos.agents.newWidget())}
+      {/* PowOS AI builds a PowOS app in its own chat thread (ui/appbuild.tsx); another agent, in a terminal. */}
+      {have.has("agents") && chip(`new app with ${who}`, () => (agent.value === "PowOS AI" ? startNewApp() : void powos.agents.newApp()))}
+      {have.has("screens") && chip("widget store", () => openScreen("store"))}
+      {have.has("screens") && chip("AUR app store", () => openScreen("aur"))}
+    </div>
+  );
+}
+
+/** The areas the cards above ask about - probed once per page, together, so the catalogue draws in one go. */
+const CARD_CAPS: Cap[] = ["agents", "battery", "media", "power", "screens", "status"];
+
+/**
+ * The picker's head: PowOS's own widgets as cards like every app's (a "PowOS" group), found by the picker's search
+ * too ("search" found nothing when they were plain lines hidden while typing), then the makers and the stores.
+ * [q]: the picker's search, lowercased.
+ */
+function ShellAdds({ done, q }: { done: () => void; q: string }) {
+  const have = useHostCaps(CARD_CAPS);
+  const run = (f: () => void) => () => {
+    done();
+    f();
+  };
+  // Nothing until every probe is in: a card that appears and then disappears is worse than a beat of nothing.
+  if (!have) return null;
+  const found = shellAdds(have).filter((w) => !q || `${w.label} ${w.desc} powos`.includes(q));
   return (
     <>
       {found.length > 0 && (
@@ -203,15 +268,7 @@ function ShellAdds({ done, q }: { done: () => void; q: string }) {
           </div>
         </div>
       )}
-      {!q && (
-        <div class="sheet-items">
-          {chip(`new widget with ${who}`, () => powos.agents.newWidget())}
-          {/* PowOS AI builds a PowOS app in its own chat thread (ui/appbuild.tsx); another agent, in a terminal. */}
-          {chip(`new app with ${who}`, () => (agent.value === "PowOS AI" ? startNewApp() : powos.agents.newApp()))}
-          {chip("widget store", () => openScreen("store"))}
-          {chip("AUR app store", () => openScreen("aur"))}
-        </div>
-      )}
+      {!q && <Chips have={have} run={run} />}
     </>
   );
 }
@@ -261,6 +318,55 @@ function AppPicker() {
   );
 }
 
+/** The theme popover over the bar: the host's themes as swatches, the picked one framed, and the way to settings. */
+function ThemePop({ strip }: { strip: { current: HTMLDivElement | null } }) {
+  const current = themes.value.find((t) => t.name === picked.value);
+  const stop = (e: Event) => e.stopPropagation();
+  return (
+    <div class="theme-pop tile sheet pop" onPointerDown={stop} onTouchStart={stop}>
+      <div class="sheet-row">
+        <span class="muted">theme · {current?.title.toLowerCase()}</span>
+        <button type="button" class="sheet-done" onClick={() => ((themesOpen.value = false), openScreen("settings"))}>
+          settings
+        </button>
+      </div>
+      <div class="swatches" ref={strip}>
+        {themes.value.map((t) => (
+          <Swatch key={t.name} theme={t} />
+        ))}
+        <button type="button" class="swatch browse" onClick={() => openScreen("themes")}>
+          <span class="swatch-name">browse…</span>
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** The bar itself: "+ widget", "+ app", the theme button where there are themes, what the last add came to, done. */
+function EditBar({ hasThemes }: { hasThemes: boolean }) {
+  const stop = (e: Event) => e.stopPropagation();
+  const opens = (f: () => void) => () => ((themesOpen.value = false), (note.value = null), f());
+  return (
+    <div class={`edit-sheet tile ${footAim.value === "bar" ? "drop-here" : ""}`} onPointerDown={stop} onTouchStart={stop}>
+      <button type="button" class="edit-act" onClick={opens(() => (picker.value = true))}>
+        + widget
+      </button>
+      <button type="button" class="edit-act" onClick={opens(() => (appPicker.value = true))}>
+        + app
+      </button>
+      {hasThemes && (
+        <button type="button" class={`edit-act ${themesOpen.value ? "on" : ""}`} onClick={() => (themesOpen.value = !themesOpen.value)}>
+          theme
+        </button>
+      )}
+      <span class="edit-note muted">{note.value ?? ""}</span>
+      <button type="button" class="edit-act done" onClick={() => (editing.value = false)}>
+        done
+      </button>
+    </div>
+  );
+}
+
 /**
  * Edit mode's bar: one slim strip at the foot of the screen, where the search bar and the dock were - "+ widget"
  * (one picker: the shell's widgets, PowOS apps', Android's, the stores, new ones with the agent), the theme (a small
@@ -292,48 +398,14 @@ export function EditSheet() {
   // The picker in its place while it's open (over home, its own scrolling list).
   if (picker.value) return <AppWidgetPicker onPick={addAppWidget} head={(close, q) => <ShellAdds done={close} q={q} />} />;
   if (appPicker.value) return <AppPicker />;
-  const current = themes.value.find((t) => t.name === picked.value);
   const stop = (e: Event) => e.stopPropagation();
   // No themes from this host: no strip to open, so no "theme" button either - a button whose popover would be empty
   // is a dead click (the desktop's, until the host grows theme.list). The phone's host answers, so it keeps it.
   const hasThemes = themes.value.length > 0;
   return (
     <>
-      {themesOpen.value && hasThemes && (
-        <div class="theme-pop tile sheet pop" onPointerDown={stop} onTouchStart={stop}>
-          <div class="sheet-row">
-            <span class="muted">theme · {current?.title.toLowerCase()}</span>
-            <button type="button" class="sheet-done" onClick={() => ((themesOpen.value = false), openScreen("settings"))}>
-              settings
-            </button>
-          </div>
-          <div class="swatches" ref={strip}>
-            {themes.value.map((t) => (
-              <Swatch key={t.name} theme={t} />
-            ))}
-            <button type="button" class="swatch browse" onClick={() => openScreen("themes")}>
-              <span class="swatch-name">browse…</span>
-            </button>
-          </div>
-        </div>
-      )}
-      <div class={`edit-sheet tile ${footAim.value === "bar" ? "drop-here" : ""}`} onPointerDown={stop} onTouchStart={stop}>
-        <button type="button" class="edit-act" onClick={() => ((themesOpen.value = false), (note.value = null), (picker.value = true))}>
-          + widget
-        </button>
-        <button type="button" class="edit-act" onClick={() => ((themesOpen.value = false), (note.value = null), (appPicker.value = true))}>
-          + app
-        </button>
-        {hasThemes && (
-          <button type="button" class={`edit-act ${themesOpen.value ? "on" : ""}`} onClick={() => (themesOpen.value = !themesOpen.value)}>
-            theme
-          </button>
-        )}
-        <span class="edit-note muted">{note.value ?? ""}</span>
-        <button type="button" class="edit-act done" onClick={() => (editing.value = false)}>
-          done
-        </button>
-      </div>
+      {themesOpen.value && hasThemes && <ThemePop strip={strip} />}
+      <EditBar hasThemes={hasThemes} />
     </>
   );
 }

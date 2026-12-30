@@ -1,0 +1,148 @@
+/*
+ * Layout for the desktop's own home panels (ui/deskpanels.tsx). Only size and place: every colour, radius, blur and
+ * motion is the shell's own material, and each panel's body is a component the phone already draws (the lock clock,
+ * the status bar's icons, the control centre's media card, the AI page's units view) - what changes here is the room
+ * it is given. A tile is a size container, so the type scales with the tile the way ui/agents.tsx's does.
+ */
+.desk-panel {
+  height: 100%;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4em;
+  padding: 0.8em 1em;
+  overflow: hidden;
+  container-type: size;
+  font-family: var(--font-ui);
+  font-size: clamp(12px, 5.2cqmin, 19px);
+}
+.desk-panel-head {
+  flex: none;
+  font-weight: 600;
+  font-size: 1em;
+}
+/* A panel with nothing to show yet says which call is missing, centred in the tile it was given. */
+.desk-panel-wait {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  font-size: 0.95em;
+}
+.desk-panel-words {
+  flex: none;
+  font-size: 0.85em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* The clock: the lock face's own .lock-time, sized from the tile instead of the lock screen's fixed 88 px. */
+.desk-clock {
+  justify-content: center;
+  gap: 0.1em;
+}
+.desk-clock .lock-time {
+  font-size: min(34cqw, 46cqh);
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.desk-clock .lock-date {
+  margin-top: 0.2em;
+  font-size: 0.95em;
+}
+.desk-clock .lock-glance {
+  justify-content: flex-start;
+}
+
+/*
+ * The status bar's own icons (ui/statusicons.tsx SystemIcons under .status-chrome, styled by ui/chrome.css) at tile
+ * scale: the bar draws them 16 px in an 18 px row because that is a status bar. Here they are sized from the tile.
+ */
+.desk-status-icons {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  width: auto;
+  height: auto;
+  font-size: min(11cqw, 26cqh);
+}
+.desk-status-icons :is(.status-sys, .status-notifs, .status-row, .status-row > *) {
+  height: auto;
+}
+.desk-status-icons .status-row {
+  flex-wrap: wrap;
+  column-gap: 0.5em;
+  row-gap: 0.3em;
+}
+.desk-status-icons.status-chrome svg,
+.desk-status-icons .status-icon svg {
+  width: 1em;
+  height: 1em;
+}
+.desk-power-level {
+  flex: none;
+  font-size: min(24cqw, 34cqh);
+  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+}
+.desk-power .scr-seg {
+  flex: none;
+  align-self: flex-start;
+  font-size: 0.85em;
+}
+
+/*
+ * The media cards keep the height the control centre gives them and sit in the middle of the tile: stretched to a
+ * desktop tile the card is one small row of controls over 250 px of empty glass (its art, title and transport are
+ * laid out for a 110 px shade row). A tile with more room shows more SESSIONS, not a taller card.
+ */
+.desk-media {
+  padding: calc(var(--gap) / 2);
+  gap: calc(var(--gap) / 2);
+  justify-content: center;
+}
+.desk-media .cc-media {
+  flex: 0 0 auto;
+}
+
+/* The units view keeps its own scroll inside the tile - a fleet is longer than any tile on any screen. */
+.desk-fleet {
+  padding: 0.6em 0.8em;
+}
+.desk-fleet .aip {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  margin: 0;
+}
+.desk-fleet .ais-h {
+  margin-top: 0;
+}
+
+/*
+ * The "+ widget" picker at desktop size (ui/editsheet.tsx, ui/appwidget.tsx). The sheet already spans the screen -
+ * what did not was a card: 140 px wide with a 96 px preview, which is a phone's card sitting in a 5088 px sheet
+ * (before-02-picker-2560.png). Here a card is a desktop card and the row WRAPS instead of scrolling sideways, so a
+ * catalogue of ten is one glance rather than a horizontal scroll nobody finds with a mouse.
+ *
+ * These four rules are desktop-only and would sit just as well in ui/desktop.css, which another agent owns today
+ * (handoff note, 2026-12-30: move them there and delete this block).
+ */
+html[data-mode="desktop"] .aw-row {
+  flex-wrap: wrap;
+  overflow-x: visible;
+  gap: var(--gap);
+}
+html[data-mode="desktop"] .aw-provider {
+  width: 232px;
+  gap: 6px;
+  padding: 10px;
+}
+html[data-mode="desktop"] .aw-preview {
+  height: 132px;
+}
+html[data-mode="desktop"] .aw-glyph {
+  font-size: 30px;
+}

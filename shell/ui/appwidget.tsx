@@ -15,6 +15,7 @@
  *   the one picked (editsheet.tsx).
  */
 import { AppWidgetList } from "./apppicker.tsx";
+import { useHostCaps } from "./hostcaps.ts";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { signal, type Signal } from "@preact/signals";
 import { powos } from "../bridge.ts";
@@ -186,12 +187,16 @@ export function AppWidgetPicker({ onPick, head }: { onPick: (p: AppWidgetProvide
   const [list, setList] = useState<AppWidgetProvider[] | null>(null);
   const [query, setQuery] = useState("");
   const open = picker.value;
+  // A host with no Android widget host at all (powos-shell: "unsupported: appWidgets.providers") is not an empty
+  // catalogue, it is a catalogue that does not exist here - the sheet is the head's, with no row and no "no widgets"
+  // line under it (the desktop baseline, 2026-12-30: the picker's last line said "no widgets" over four that worked).
+  const android = useHostCaps(["appwidgets"])?.has("appwidgets") ?? null;
   useEffect(() => {
-    if (!open) return;
+    if (!open || !android) return;
     setQuery("");
     // Fresh each time: apps are installed and removed.
     powos.appWidgets.providers().then(setList, () => setList([]));
-  }, [open]);
+  }, [open, android]);
   if (!open) return null;
   const q = query.trim().toLowerCase();
   const shown = (list ?? [])
@@ -225,8 +230,8 @@ export function AppWidgetPicker({ onPick, head }: { onPick: (p: AppWidgetProvide
               apps' widgets (the registry: ui/apppicker.tsx), then every Android app's. */}
           {head?.(close, q)}
           {!q && <AppWidgetList onAdded={close} />}
-          {list == null && <div class="muted">loading…</div>}
-          {list != null && !shown.length && <div class="muted">no widgets{q ? ` for "${query}"` : ""}</div>}
+          {android && list == null && <div class="muted">loading…</div>}
+          {android && list != null && !shown.length && <div class="muted">no widgets{q ? ` for "${query}"` : ""}</div>}
           {[...groups].map(([app, items]) => {
             const icon = iconOf(items[0].package);
             return (

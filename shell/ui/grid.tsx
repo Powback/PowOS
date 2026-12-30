@@ -33,6 +33,7 @@ import { FolderFace, folderable, morphing, folderName, groupIntoFolder, loadFold
 import { chosen, isChosen, marquee, MARQUEE_DWELL, partyCells, partyOf, startMarquee, toggleChosen } from "./homeselect.ts";
 import { OwlWidget } from "./owl.tsx";
 import { AppWidgetFace, picker } from "./appwidget.tsx";
+import { DeskPanelFace, isDeskPanel } from "./deskpanels.tsx";
 import { Island } from "./island.tsx";
 import { AgentsPanel } from "./agents.tsx";
 import { migrateRecents, RecentsPanel } from "./recentwidget.tsx";
@@ -983,6 +984,7 @@ function WidgetFace({ item, isSelected }: { item: HomeItem; isSelected: boolean 
 /** A shell panel's face, by name. */
 function PanelFace({ item }: { item: HomeItem }) {
   if (item.name === "agents") return <AgentsPanel item={item} />;
+  if (isDeskPanel(item.name)) return <DeskPanelFace item={item} />;
   if (item.name?.startsWith("app:")) return <Island item={item} />;
   if (item.name === "recents") return <RecentsPanel item={item} />;
   return item.name === "search" ? <SearchPanel /> : null;

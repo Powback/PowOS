@@ -1315,3 +1315,82 @@ content in the "after" shots was drawn by stubbing `term.open` **in the page** o
 keys and the tabs; nothing in the tree stubs anything. `tmux-control.ts` needed no change at all: control mode is
 already what a session opens with wherever xterm draws (`session.tsx control()`), so it starts working the day the
 ptys do. Also not done: `Ctrl+Shift+F` (xterm's search addon is not vendored) and a terminal tile on the home grid.
+## Widgets you can actually add (2026-12-30)
+
+The desktop's `+ widget` picker used to offer four things and mean one. On `powos-shell` the **terminal** card,
+**widget store** and **AUR app store** chips all went through `screens.*`, which the host rejects, so they did
+nothing at all; the **new widget / new app with an agent** chips went through `agents.*`, same; and the last line
+of the sheet read **"no widgets"** because `appWidgets.providers()` had rejected into an empty list. Two things
+worked: the search bar and the recent apps. That is the picker in `shots/widgets-desktop/before-02-picker-2560.png`.
+
+### The picker now asks the host before it draws a card
+
+`shell/ui/hostcaps.ts` probes one area at a time - a single harmless READ per area (`system.status`,
+`system.battery`, `power.profile`, `media.state`, `agents.default`, `screens.watch`+`unwatch`,
+`appWidgets.providers`) - caches the answer for the life of the page, and `useHostCaps([...])` gives the picker a
+set. A card whose area rejects is not drawn.
+
+Probing beats a static "powos-shell cannot do X" list for one reason that is specific to this host: `bridge.cpp`
+grows a service at a time, and `hosts/desktop.ts` passes the native calls straight through, so a method being
+**present on the bridge object** says nothing about whether the host behind it answers. Measured on the installed
+`/usr/bin/powos-shell` on 2026-12-30: `system.status`, `system.battery`, `power.profile`, `media.state`,
+`qs.state`, `notifications.list`, `agents.snapshot`, `theme.list`, `screens.watch`, `appWidgets.providers` all
+reject with `unsupported: …`; only `windows.list` answers. The same page, with those answers injected, offers ten
+cards. The catalogue grows by itself as each host service lands - nobody has to come back and edit a list.
+
+The terminal card is gated on `screens`, not on `term.*`: what the card *does* is `screens.act("store",
+"terminal")`. Gating it on `powos.term?.view` would have hidden it in the gate's mock too (`term.view` only exists
+there with `?termfeed`), and `dev/gate.mjs searchDefaultCheck` requires it.
+
+### The desktop's own panels
+
+`shell/ui/deskpanels.tsx` adds five shell panels - `clock`, `status`, `power`, `media`, `fleet` - dispatched from
+`grid.tsx PanelFace` (two lines there). **None of them draws anything of its own.** Each is a frame that gives a
+component the phone already has the room a desktop tile has instead of a status bar's 24 px:
+
+| panel | is | from |
+|---|---|---|
+| clock | the lock face's time and date, in the user's own clock style, with its glance chips | `ui/time.ts useMinuteClock`, `.lock-time`/`.lock-date`, `ui/lockstyle.ts clockVars`, `ui/lockglance.tsx` |
+| status | the status bar's icon set, with `statusWords` as its line | `ui/statusicons.tsx useSystemStatus + SystemIcons + statusWords` |
+| power | the stock lock screen's charging words, and the machine's power profiles | `ui/charge.ts chargeLine`, `ui/scrkit.tsx Segmented`, `power.profile` / `power.setProfile` |
+| media | the control centre's media card, one per session | `ui/media.tsx MediaCard + askMedia + sessionsOf` |
+| fleet | the AI page's units view, whole - its own STDB subscription, host cards and empty line | `ui/units.tsx Units` |
+
+The only genuinely new code is the frames, the "this host does not report X yet" line, and `ui/deskpanels.css`,
+which is sizing: a panel is a size container (`container-type: size`) and its type comes from the tile in `cqmin`,
+the way `ui/agents.tsx`'s does. The cards are offered **on the desktop only** (`data-mode="desktop"`): the phone
+already shows all of this in its status bar, its control centre and PowOS AI's pages. The faces are host-agnostic,
+so a layout that carries one anywhere still draws.
+
+`SystemIcons` needed one thing to work off the status bar page: every rule its icons need is written against
+`.status-chrome` in `ui/chrome.css`, which only `chrome.tsx`'s own entry page loads. So `deskpanels.tsx` appends
+that stylesheet as well, and the panel's icon row carries `class="desk-status-icons status-chrome"`. Without it the
+row renders and is invisible - no width, no stroke (seen: the Network tile drew its words and nothing else).
+
+### Sizes
+
+`hosts/desktop.ts` is ~180 px a cell, so a 2560-wide screen is a 14x7 grid and the ultrawide 28x7. Each card states
+its tile in cells and lands there: clock 4x2, network 3x2, power 3x2, now playing 5x1, fleet 5x4, agents 5x3 - and
+its phone size separately. A media card keeps the height the control centre gives it and a taller tile shows more
+**sessions**, not a taller card: stretched to a 2-row desktop tile the card is one small row of controls over
+250 px of empty glass. In the picker itself a card was 140 px wide with a 96 px preview in a 5088 px sheet; on the
+desktop it is 232 px with a 132 px preview and the row wraps instead of scrolling sideways, which no mouse finds.
+
+### What I saw, and what I only reasoned about
+
+**Seen** on `dev/offscreen.sh` port 9429 at 2560x1440 and 5120x1440, shots in
+`~/.local/src/powos-desktop-work/shots/widgets-desktop/`: the catalogue with the installed host (clock, fleet,
+search ×2, recents, the Lights island - no dead card, no "no widgets" line); the catalogue with the host's answers
+injected (ten cards); all five panels placed and drawing, including the power profile segmented control, the status
+icons, the lock clock in the user's clock style and the media card; the same at the ultrawide; and `?mode=home` on
+the same instance showing the phone path unchanged apart from the gating.
+
+**Injected, not real**: `system.status`, `system.battery`, `power.profile` and `media.state` were answered from a
+`PowosHost.call` shim in the page, because the installed binary predates every one of those services. The code path
+is the real one (`__powosHost.resolve`, the same promise the host resolves); the numbers are made up. Re-check on a
+machine whose image carries `68323535` / the MPRIS work.
+
+**Not seen**: the fleet panel with rows - the offscreen instance cannot reach SpacetimeDB on 127.0.0.1:3410
+(`ERR_NETWORK_ACCESS_DENIED`), and nothing publishes `powos units publish` on this box anyway, so it drew its own
+"No host has published yet" line. The phone's picker with Android's widget row, and the agent/store chips, which
+need a host that answers `agents.*` and `screens.*`.
