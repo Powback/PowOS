@@ -9,7 +9,11 @@ pass=0 fail=0
 ok() { if [ "$2" = "$3" ]; then pass=$((pass + 1)); else fail=$((fail + 1)); echo "FAIL $1: got '$2', want '$3'"; fi; }
 # Polls instead of fixed sleeps: the holder ticks once a second, and on a loaded host (.58 under tier1) a tick can be
 # late by seconds - fixed sleeps flaked there. waitfor <secs> <cmd...>: until the command succeeds or the deadline.
-waitfor() { local end=$((SECONDS + $1)); shift; until "$@"; do [ $SECONDS -ge $end ] && return 1; sleep 0.1; done; }
+# Say so on a timeout: every call here ignores the return value, so a wait that ran out used to be silent and only
+# showed up as the NEXT assertion failing with no hint that nothing had been waited for successfully (2026-12-30:
+# "fight logged: got '0', want '1'" on a loaded box was really this wait timing out).
+waitfor() { local n=$1 end=$((SECONDS + $1)); shift
+  until "$@"; do [ $SECONDS -ge $end ] && { echo "  TIMEOUT after ${n}s waiting for: $*"; return 1; }; sleep 0.1; done; }
 is() { [ "$(cat "$1" 2>/dev/null)" = "$2" ]; }
 logged() { grep -q "$1" $T/state/log 2>/dev/null; }
 T=$(mktemp -d); trap 'rm -rf "$T"' EXIT
