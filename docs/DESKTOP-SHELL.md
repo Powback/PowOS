@@ -1888,15 +1888,18 @@ while the box is at 100% - a capture artifact, never file it) and **Wayland** (s
 taskbar's window strip cannot be seen at all). `dev/nested.sh` is the documented way to get a KWin; on this box
 `kwin_wayland` exits at once with an empty log, so it is not an option here either.
 
-### `<DeskShade />` is never mounted
+### `<DeskShade />` - found unmounted, fixed by someone else an hour later
 
-`ui/shade.tsx:323` documents the mount - *"for the home surface to mount (ui/desktop.tsx: `<DeskShade />`, one
-line)"* - and the line was never written. `grep -rn DeskShade shell/` finds only the definition.
-`ui/desktop.tsx` renders `.desk-wall` and `<Home/>`; `ui/home.tsx` does not mount it either. Because
-`<ControlCenter/>` is only ever mounted inside `NotificationPanel` (`ui/notifications.tsx:953/961/984`), the
-desktop **home** surface has no notifications, no toasts and no control centre. Both are reachable from the
-panel surface (`ui/panelstatus.tsx`), which is what the pictures in `AFTER.md` show - but see above for whether
-that surface runs.
+Worth recording because two passes found it independently within the hour, from opposite ends. At `ae2f416c`,
+which is what my pictures are of, `grep -rn DeskShade shell/` found only the definition: `ui/desktop.tsx`
+rendered `.desk-wall` and `<Home/>` and nothing else, so the desktop **home** surface had no notifications, no
+toasts and - since `<ControlCenter/>` is only ever mounted inside `NotificationPanel`
+(`ui/notifications.tsx:953/961/984`) - no control centre either. `b13d24e6` mounted it. **Every picture in
+`AFTER.md` predates that commit**: the notification and control-centre shots there are of the *panel* surface
+(`ui/panelstatus.tsx`), which was the only door at the time.
+
+The lesson for a verifier, not the bug: a report is a photograph of one commit. Say which one at the top and
+re-read `git log` before you publish, because an hour of a build wave is enough to make a finding false.
 
 ### The 23 "Page 1" virtual desktops are still on this box
 
@@ -1922,11 +1925,15 @@ app menu's `open` / `uninstall` rows; `__powosBoot.errors` empty. In the contain
 grew 48px → 345px; the six-tile control centre with its two sliders; the calendar; the status cluster.
 
 **Not seen, and not claimed**: the taskbar's window strip (no Wayland), the Pow folder (no `.pow` app in this
-profile, so `powFolder` is `null`), the panel's media card (`media.state` is still `unsupported` on main - the
-MPRIS host code never landed), and anything that needs a theme (`theme.get` is `null` on both hosts).
+profile, so `powFolder` is `null`), and the panel's media card - `media.state` is still `unsupported` on main,
+because the MPRIS host code (`src/media.cpp`, `src/media.h`) exists only as uncommitted files in a worktree and
+never landed. `theme.get` answered `null` for me on both hosts too, but do **not** read that as a product bug:
+the scratch `XDG_CONFIG_HOME` both harnesses use hides the real `kdeglobals` that `Theme::get()` reads (the
+section above has the detail and the fix).
 
 **Plausible, unconfirmed**: `apps.shortcuts("l:org.kde.konsole")` answered `[]` against the new host with
 `/usr/share/applications` bound in, although that file carries `[Desktop Action NewWindow]` and
 `[Desktop Action NewTab]`. `Apps::shortcuts` (`src/services.cpp:125`) and the menu's rows
 (`ui/apps.tsx:367`, `:416`) both look right, so this may be `withActions()` (`src/services.cpp:51`) failing to
-re-resolve an entry path inside a container. Check it on a real session before calling `.desktop` Actions done.
+re-resolve an entry path inside a container - the same class of harness lie as `audio.outputs` and `theme.get`.
+Check it on a real session before calling `.desktop` Actions done.
