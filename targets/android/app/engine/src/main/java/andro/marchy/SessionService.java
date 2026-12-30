@@ -638,7 +638,7 @@ public class SessionService extends Service {
             ConnectivityManager.NetworkCallback.FLAG_INCLUDE_LOCATION_INFO) {
         @Override
         public void onLinkPropertiesChanged(Network n, android.net.LinkProperties lp) {
-            StringBuilder dns = new StringBuilder(); // for omarchy-dns "DHCP": the network's own DNS servers
+            StringBuilder dns = new StringBuilder(); // android-nm keeps resolv.conf on these
             for (java.net.InetAddress a : lp.getDnsServers())
                 dns.append(dns.length() > 0 ? " " : "").append(a.getHostAddress());
             writeState("dns", dns.toString());

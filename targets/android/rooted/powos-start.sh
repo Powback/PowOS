@@ -53,10 +53,10 @@ for f in "$R"/usr/lib/binfmt.d/FEX-*.conf; do
   [ -e "$BM/$n" ] || m chroot "$R" /usr/bin/env PATH=/usr/bin /bin/sh -c "cat /usr/lib/binfmt.d/${f##*/} > /proc/sys/fs/binfmt_misc/register" && echo "binfmt $n"
 done
 
-# DNS: Android keeps no resolv.conf; PowOS asks Android's resolver (netd) via the first DNS server it knows,
-# else the LAN's Pi-hole.
-dns=$(getprop net.dns1); [ -n "$dns" ] || dns=192.168.50.100
-printf 'nameserver %s\nnameserver 1.1.1.1\n' "$dns" > "$R/etc/resolv.conf"
+# DNS until the session is up: the last network's, as the session's android-nm left it (it keeps this file on the DNS of
+# Android's current network); on a first start the LAN's Pi-hole. This also runs while a session does: never overwrite.
+grep -qs '^options timeout' "$R/etc/resolv.conf" ||
+  printf 'options timeout:1\nnameserver 192.168.50.100\nnameserver 1.1.1.1\n' > "$R/etc/resolv.conf"
 
 # The PowOS app's home layout and store, backed up into PowOS's root once an hour when they changed (one instance;
 # docs/APP-DATA-BACKUP.md): an app-data wipe then loses at most that hour.

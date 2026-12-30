@@ -65,8 +65,8 @@ if [ "$mode" = system ]; then
     /^\[/ && $0 != "[options]" && !done { printf "%s\n", r; done = 1 } { print }' /etc/pacman.conf > "$conf"
 fi
 
-# Away from home on the WireGuard VPN the store's name may not resolve (the non-root image's resolv.conf is a fixed
-# 8.8.8.8, Android's Private DNS, a tunnel without Pi-hole's DNS), while the hub itself answers: every peer routes
+# Away from home on the WireGuard VPN the store's name may not resolve (Android's Private DNS,
+# a tunnel without Pi-hole's DNS), while the hub itself answers: every peer routes
 # 192.168.50.0/24, and Traefik admits the VPN's addresses to .pow names. pacman then downloads through curl with the
 # name pinned to the hub's address (the Host header stays android.pow, which Traefik routes by). No public route (#2).
 # HACK: a fixed hub address (PowosUpdates.kt UpdatePlan.HUB, the same). Real fix: the host directory's hub row

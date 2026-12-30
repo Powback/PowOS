@@ -52,9 +52,9 @@ imported into Android's WireGuard app). Every peer routes `192.168.50.0/24` and 
 |---|---|---|---|---|
 | name | `android.pow` -> Pi-hole -> `192.168.50.100` | same | doesn't resolve | - |
 | app (`PowosUpdates`) | by name | by name | `UnknownHostException` -> `http://192.168.50.100/...` with `Host: android.pow` (`Store.connect`, the rest of that run too) | Settings/notification: "away from home, connect the PowOS VPN (WireGuard) to update" |
-| image (`phone-update.sh`) | by name | by name if the image follows Android's DNS (`android-nm`) | `getent hosts android.pow` fails -> a pinned copy of the config with `XferCommand = curl --resolve android.pow:80:192.168.50.100` | "the repo isn't reachable ... home network or the PowOS VPN only" |
+| image (`phone-update.sh`) | by name | by name (`android-nm` keeps resolv.conf on Android's DNS) | `getent hosts android.pow` fails -> a pinned copy of the config with `XferCommand = curl --resolve android.pow:80:192.168.50.100` | "the repo isn't reachable ... home network or the PowOS VPN only" |
 
-"Other DNS" is common: the non-root image's resolv.conf is a fixed `8.8.8.8` (`Bootstrap.configure`), Android's Private
+"Other DNS" is common: Android's Private
 DNS (strict) replaces the tunnel's, or a tunnel imported without `DNS = 172.30.0.100`. `UpdatePlan.HUB` and
 `POWOS_UPDATE_HUB` hold the hub's address (HACK: fixed; real fix: the host directory's hub row, REMOTE-POWOS.md §2).
 

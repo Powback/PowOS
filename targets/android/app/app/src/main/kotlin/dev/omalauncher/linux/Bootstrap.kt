@@ -2,6 +2,7 @@ package dev.omalauncher.linux
 
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
 import android.system.Os
 import android.util.Log
 import dev.omalauncher.LauncherData
@@ -502,7 +503,10 @@ class Bootstrap(
         val root = proot.rootfs
         File(root, "etc/resolv.conf").apply {
             delete()
-            writeText("nameserver 8.8.8.8\nnameserver 1.1.1.1\n")
+            // The network's own DNS first, as android-nm keeps it once a session runs (session/android-nm resolv_conf).
+            val cm = context.getSystemService(ConnectivityManager::class.java)
+            val own = cm.getLinkProperties(cm.activeNetwork)?.dnsServers.orEmpty().mapNotNull { it.hostAddress }.take(2)
+            writeText("options timeout:1\n" + (own + "1.1.1.1").distinct().joinToString("") { "nameserver $it\n" })
         }
         File(root, "etc/hosts").writeText("127.0.0.1 localhost\n::1 localhost\n")
         File(root, "etc/locale.conf").writeText("LANG=C.UTF-8\n")

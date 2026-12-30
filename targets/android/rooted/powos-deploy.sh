@@ -135,6 +135,7 @@ if ! cmp -s $T/android-nm $R/usr/local/bin/android-nm; then
       setsid -f sh -c 'exec android-nm >> /run/powos-app/android-nm.log 2>&1' < /dev/null > /dev/null 2>&1
   fi
 fi
+rm -f $R/usr/local/bin/omarchy-dns  # android-nm alone writes resolv.conf
 # The phone's controller (Steam Deck over uhid) and the focus watcher, which the session starts (powos-rooted-session).
 install -m 755 $T/powos-play $R/usr/bin/powos-play
 install -m 755 $T/powos-pack $R/usr/bin/powos-pack

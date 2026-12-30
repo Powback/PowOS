@@ -14,7 +14,6 @@
 set -euo pipefail
 POWOS_TARGET=${POWOS_TARGET:-phone}
 P=${P:-/tmp/lotfix/powos}
-L=/tmp/lotfix
 C=/etc/pacman.conf
 echo "powos: from $(cat $P/manifest/image.txt)"
 
@@ -278,9 +277,7 @@ install -Dm 644 "$P/session/plasma/menus/powos-android.directory" /usr/share/des
 install -Dm 644 "$P/session/plasma/breezerc" /etc/xdg/breezerc
 install -Dm 755 "$P/session/powos-devtest-agent" /usr/lib/powos/phone/powos-devtest-agent
 # first-boot.sh goes to /opt/lotfix/ in build-inside.sh's own install step (patched to take ours).
-# HACK: Omarchy command names the engine calls; see each file. omarchy-dns is Andromarchy's own
-# Android version (resolv.conf from Android's network), unchanged.
-install -m 755 "$L/native/omarchy-dns-android.sh" /usr/local/bin/omarchy-dns
+# HACK: Omarchy command names the engine calls; see each file.
 install -m 755 "$P/shims/omarchy-toggle-idle" /usr/local/bin/omarchy-toggle-idle
 install -m 755 "$P/shims/omarchy-lock-screen" /usr/local/bin/omarchy-lock-screen
 else

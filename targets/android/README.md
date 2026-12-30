@@ -168,7 +168,7 @@ Every workaround is marked `HACK:` at the spot in the code. Summary:
 | Session launcher installed as `/usr/bin/Hyprland` ([session/Hyprland](session/Hyprland)) | Andromarchy's app hardcodes `exec /usr/bin/Hyprland` | App reads the session command from the rootfs (upstream PR or our own app) |
 | Launcher touches `$XDG_RUNTIME_DIR/desktop-ready` itself | The app ends its splash only on seeing Omarchy's `quickshell` (2-min timeout otherwise) | App waits for the file alone |
 | `first-boot.sh` at `/opt/lotfix/`, rootfs named `lotfix-rootfs.tar.gz` | The paths the app calls / looks for | Our own PowOS-branded app |
-| `omarchy-dns`, `omarchy-toggle-idle`, `omarchy-lock-screen` ([shims](shims)) | Andromarchy's engine calls these Omarchy names | Neutral command names in the engine |
+| `omarchy-toggle-idle`, `omarchy-lock-screen` ([shims](shims)) | Andromarchy's engine calls these Omarchy names | Neutral command names in the engine |
 | `omarchy-lock-screen` does nothing | KDE's locker needs a PAM password the app user doesn't have (would lock you out); Android's lock screen protects the phone | Hand-off to Android's keyguard via the two-way bridge |
 | Our KWin is `pkgname=kwin`, `pkgrel=3.1`, held with `IgnorePkg` | Satisfies every Plasma package's `depends=(kwin)` and keeps Arch's (which can't draw on Android) out | Anland backend upstream in KWin |
 | `DisableSandbox` in pacman.conf of build containers | pacman 7's Landlock sandbox isn't permitted in Docker (Andromarchy's rootfs does the same on-device) | A container runtime that allows Landlock |

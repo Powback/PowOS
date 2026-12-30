@@ -4,6 +4,7 @@
 # /usr/local/bin/android-nm: org.freedesktop.NetworkManager on the session's system bus, fed by Android. Apps cannot
 # see the network interfaces, so the app (SessionService) writes the active network to $XDG_RUNTIME_DIR/network:
 #   "wifi <strength 0-100> <ssid...>" | "wired" | "none"
+# (and its DNS servers to $XDG_RUNTIME_DIR/dns, which this keeps /etc/resolv.conf on: follow_dns)
 # and this serves the minimum Quickshell's Networking (Omarchy's bar and network panel) reads: one Wi-Fi device with
 # its access point, saved connection and active connection, and one wired device (mobile data, USB, Ethernet: Quickshell
 # knows no other kind). Read-only: connecting to another network is done in Android.
@@ -17,6 +18,7 @@
 # IP4Config: with D-Bus paths as Udi and no IP4Config it saw no device up, so the login still waited 10 s. So each
 # device is the REAL interface (its sysfs path as Udi, its MAC) with a real IP4Config (address, gateway, DNS), as
 # NetworkManager serves it; where the interfaces can't be read (the app's unprivileged session), the old values stay.
+import ipaddress
 import os
 import re
 import socket
@@ -395,21 +397,41 @@ def emit_changed(path, iface):
 
 
 DNS_FILE = os.path.join(os.environ["XDG_RUNTIME_DIR"], "dns")
-dns_seen = None
+RESOLV = "/etc/resolv.conf"
 
 
-def follow_dhcp_dns():  # resolv.conf on "DHCP" (omarchy-dns) follows the DNS of Android's current network
-    global dns_seen
+def resolv_conf(servers):  # the network's own DNS first (the VPN's while it is up: .pow names, Pi-hole), a public one last
+    own = []
+    for a in servers:
+        try:
+            ipaddress.ip_address(a)
+        except ValueError:
+            continue
+        if a not in own:
+            own.append(a)
+    if not own:
+        return ""
+    # glibc reads three servers. timeout:1: a server that doesn't answer costs 1 s per lookup, not glibc's 5.
+    lines = [f"nameserver {a}" for a in (own[:2] + ["1.1.1.1"] * ("1.1.1.1" not in own[:2]))]
+    return "\n".join(["# Android's current network, kept by android-nm", "options timeout:1", *lines]) + "\n"
+
+
+def follow_dns():  # resolv.conf = the DNS of Android's current network, which the app writes on every network change
     try:
         with open(DNS_FILE) as f:
-            dns = f.read()
-        with open("/etc/resolv.conf") as f:
-            dhcp = "# andromarchy-dns: DHCP" in f.read()
-    except OSError:
-        return
-    if dns != dns_seen and dhcp:
-        subprocess.run(["omarchy-dns", "DHCP"])
-    dns_seen = dns
+            want = resolv_conf(f.read().split()).encode()
+        if not want:  # no network, or one without DNS: keep the last one
+            return
+        # In place, never a new file: sandboxes and containers have this very file bind-mounted (powos-runtime).
+        fd = os.open(RESOLV, os.O_RDWR | os.O_CREAT, 0o644)
+        try:
+            if os.read(fd, 65536) != want:
+                os.pwrite(fd, want, 0)  # then cut: a reader never sees an empty file
+                os.ftruncate(fd, len(want))
+        finally:
+            os.close(fd)
+    except OSError as e:
+        print(f"android-nm: {RESOLV}: {e}", flush=True)
 
 
 ticks = 0
@@ -417,7 +439,7 @@ ticks = 0
 
 def update():
     global gen, link, ticks
-    follow_dhcp_dns()
+    follow_dns()
     old, old_link, old_dns = (kind, strength, ssid), link, dns
     read_state()
     ticks += 1
@@ -470,6 +492,7 @@ try:  # the process's name: `pgrep android-nm` found nothing (it was "python3"),
         f.write("android-nm")
 except OSError:
     pass
+follow_dns()
 read_state()
 link = read_links()
 Gio.bus_own_name(Gio.BusType.SYSTEM, P, Gio.BusNameOwnerFlags.NONE, on_bus, None, None)
