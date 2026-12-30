@@ -344,3 +344,70 @@ that five other agents are building on is not a proof worth having.
   `index.html?mode=shade` in the same host, opened by emitting the host's own events into the page:
   `window.__powosHost.emit("shade.drag", {q: 1})` then `("shade.settle", {open: true})`. The tiles in them are the
   real ones; the surface they sit on is not the desktop's final one.
+
+## Notifications: the session's own, in the page (2026-12-30)
+
+`notifications.list / open / action / dismiss / clearAll / access` and the `notifications.changed` event are served
+by `sources/powos-shell/src/notifications.{h,cpp}`. Nothing in `shell/` changed: the contract in `types.ts` already
+described all of it, so the phone's own `ui/notifications.tsx` - `Card`, `Stack`, `grouped()` - draws Linux
+notifications with no branch of its own. That was the whole point of the item; a desktop copy of the card would have
+been the failure.
+
+**PowOS does not own `org.freedesktop.Notifications`, and must not.** plasmashell owns it; a second owner does not
+"also" get notifications, it takes the name and the other side goes dark. The route is Plasma's own watcher
+extension - `org.kde.NotificationManager.RegisterWatcher`, the same one KDE Connect uses and the same one
+`targets/android/session/powos-plasma-bridge` has been using on the phone. We export `/NotificationWatcher`
+(`org.kde.NotificationWatcher`, `Notify(ususssasa{sv}i)` + `CloseNotification(u)`), Plasma calls us for every
+notification it takes, and the page acts through `org.kde.NotificationManager.InvokeAction` and
+`org.freedesktop.Notifications.CloseNotification`. Plasma keeps its history and its applet; we only read and act, so
+nothing is lost by us being here, and a `kill -9` of powos-shell leaves the session exactly as it was.
+
+**No double banners, today or later.** This item adds a data source, not a surface: the desktop shell still mounts no
+shade and no heads-up banner, so the only popup on screen is Plasma's, as before. We deliberately do NOT call
+`Inhibit` - that belongs with the surface that replaces the popup (the separate "one banner, not two" item), and
+inhibiting before there is anything to show would leave the user with no banner at all. `Inhibited` is still `b
+false` with our watcher registered (SEEN).
+
+### What was measured on this box, against Plasma 6.8.4 (all SEEN)
+
+- The id a watcher gets in `Notify` **is** the id the sending app got back, so it is the id `InvokeAction` and
+  `CloseNotification` take. (An earlier probe seemed to show a 32000 offset; that was `tr -dc '0-9'` eating the "32"
+  out of gdbus's `uint32`. Parse the reply, do not strip it.)
+- **A popup that merely times out does not reach the watcher at all.** A 3 s notification's popup went and no
+  `CloseNotification` followed, 9 s later it was still a card. That is exactly right - Plasma keeps it in its history
+  - and it means the `BecomeMonitor` connection the Python bridge needs (to read `NotificationClosed`'s *reason*, a
+  signal Plasma unicasts to the sending app only) is **not** needed here. The map's approach called for one; the
+  measurement says the watcher's own `CloseNotification` already means "gone for good". One connection, no monitor.
+- `notify-send -i foo` arrives as the **`image-path` hint**, not as `app_icon`, and it is an icon NAME, not a path.
+  `powos://icon/` takes either, so the card's icon is `desktop-entry`'s own app icon first, then `app_icon`, then
+  `image-path`.
+- `notify-send` sends no `desktop-entry`; real apps do. Without it a card has no `pkg`, which is why grouping falls
+  back to the app name (see the grouping item).
+- The big picture (`image-data`, `(iiibiiay)`) goes to the page as a **`data:` URL**, scaled into 640 px and dropped
+  past 512 KB - no new route in `server.cpp`, which another agent owns this wave.
+
+### The trap that cost an hour, twice
+
+- **`QDBusArgument` demarshalling only works on a CONST one.** `QDBusArgument arg = v.value<QDBusArgument>(); arg
+  .beginStructure();` compiles, then libdbus **aborts the process**: `QDBusArgument: write from a read-only object`
+  followed by `type struct 114 not a basic type`. Non-const `beginStructure()` is the *marshalling* one.
+  `desktops.cpp` gets this right; copy it (`const QDBusArgument arg = ...`).
+- **A dev-container powos-shell has no session bus unless the container runs `--userns=keep-id`.** libdbus's EXTERNAL
+  auth sends the uid the container sees (root), the bus sees host uid 1000, the mismatch is refused and the `Hello`
+  times out - which Qt reports as the useless `"Did not receive a reply"` on the *next* call, e.g. "`/NotificationWatcher`
+  not exported". `busctl` inside the same container works fine (sd-bus), so the bus looks reachable and it is not.
+  `--userns=keep-id` fixes it outright (SEEN: `connected: false` -> `connected: true` on a 12-line QtDBus test).
+  Any container harness for powos-shell wants that flag, and `QT_FORCE_STDERR_LOGGING=1` with it: QtWebEngine
+  otherwise swallows every `qWarning` the host prints, so a failing host start says nothing at all.
+- The binary `dev/build.sh` makes still cannot run on this box (container Qt 6.12 vs the image's), so `dev/offscreen.sh`
+  falls back to `/usr/bin/powos-shell` and your C++ is NOT in the page it shows. Running the built binary *inside*
+  the build container, on `--net host` with the session bus bind-mounted and `--userns=keep-id`, is the way to drive
+  your own host over CDP.
+
+### What is not here yet
+
+Snooze (`list.snooze` is `false`: Plasma's server has none, and a timer of our own would hide a card its applet still
+shows), inline reply (Plasma advertises the `inline-reply` capability but exposes no DBus method that carries the
+typed text to it - `types.ts`'s `action(key, index, text)` takes the text and drops it), grouping keys, focus modes,
+and the shade surface that would make any of this visible to a user. Each is its own item in
+`maps/map-notifications.json`.

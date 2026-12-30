@@ -2,6 +2,7 @@
 #include "audio.h"
 #include "desktops.h"
 #include "net.h"
+#include "notifications.h"
 #include "quick.h"
 #include "server.h"
 #include "services.h"
@@ -42,6 +43,7 @@ Bridge::Bridge(const Services &services, QObject *parent)
     connect(services.theme, &Theme::changed, this, [this](const QJsonValue &t) { emitEvent(QStringLiteral("theme.changed"), t); });
     connect(services.ai, &Ai::changed, this, [this](const QJsonObject &c) { emitEvent(QStringLiteral("ai.changed"), c); });
     connect(services.desktops, &Desktops::currentChanged, this, [this](int index) { emitEvent(QStringLiteral("desktops.current"), index); });
+    connect(Notifications::instance(), &Notifications::changed, this, [this](const QJsonObject &l) { emitEvent(QStringLiteral("notifications.changed"), l); });
     connect(services.quick, &Quick::changed, this, [this](const QJsonObject &s) { emitEvent(QStringLiteral("qs.changed"), s); });
     connect(services.audio, &Audio::changed, this, [this] { emitEvent(QStringLiteral("audio.changed"), QJsonValue::Null); });
 }
@@ -183,6 +185,24 @@ QJsonValue Bridge::dispatch(const QString &method, const QJsonArray &a)
             throw std::runtime_error("no such output: " + a.at(0).toString().toStdString());
         return QJsonValue::Null;
     }
+    // notifications.*: the session's own notifications, watched off Plasma's server (notifications.h). Every call is
+    // additive - a host whose server has no watcher answers an empty list, never an error.
+    if (method == QLatin1String("notifications.list"))
+        return Notifications::instance()->list();
+    if (method == QLatin1String("notifications.open"))
+        return Notifications::instance()->open(a.at(0).toString());
+    if (method == QLatin1String("notifications.action"))
+        return Notifications::instance()->action(a.at(0).toString(), a.at(1).toInt());
+    if (method == QLatin1String("notifications.dismiss"))
+        return Notifications::instance()->dismiss(a.at(0).toString());
+    if (method == QLatin1String("notifications.clearAll")) {
+        Notifications::instance()->clearAll();
+        return QJsonValue::Null;
+    }
+    // Nothing to grant on Linux: left unsupported, the panel offers "allow the launcher to show your notifications"
+    // (ui/notifications.tsx) for a permission screen no PC has.
+    if (method == QLatin1String("notifications.access"))
+        return QJsonValue::Null;
     if (method == QLatin1String("panel.height")) {
         Q_EMIT surfaceHeight(a.at(0).toInt());
         return QJsonValue::Null;
