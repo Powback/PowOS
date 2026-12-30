@@ -300,11 +300,6 @@
       "count": 3
     }
   },
-  "ui/panel.tsx": {
-    "max-lines-per-function": {
-      "count": 1
-    }
-  },
   "ui/pet.tsx": {
     "complexity": {
       "count": 9

@@ -916,3 +916,75 @@ What changed is the layout they are given and the input they answer to:
   does it (item 16). The page deliberately adds **no** `backdrop-filter` of its own - `shade-design-check.js` SD1.
 - **`shade.peek` carries no urgency or timeout.** A critical notification should never expire and a server-supplied
   timeout should win; the page can only tell an alarm or a call from its `category` today.
+
+## The panel is a taskbar: the phone's dock, this screen's windows, a clock and the status cluster (2026-12-30)
+
+`index.html?mode=panel` (one layer surface per screen, `src/panel.cpp`) was a launcher button, a hand-rolled strip
+of `AppCell`s and a window list. It is now a desktop bar:
+
+```
+[launcher] [the phone's Dock] [this screen's windows] [now playing · notifications · system icons · battery · volume · clock]
+```
+
+**Nothing in it is a desktop copy of a phone component.** The pins are `ui/home.tsx`'s exported `<Dock/>` - the same
+component `ui/desktop.tsx` mounts - with `<AppMenu/>` beside it, so drag-to-reorder, drop-to-pin, the recent apps,
+the running/minimised marks and the long-press menu are the dock's own and arrive here the day
+`windows`/`apps.running` reach the page (the dock-data item). The cluster is `ui/statusicons.tsx`'s `SystemIcons` /
+`NotificationIcons` over `system.status`, `ui/chrome.tsx`'s `Mark` for the charging bolt, `ui/control.tsx`'s `Tile`
+and `Slider` over the same `quick` signal Quick Tools composes, `ui/notifications.tsx`'s `Card` and `ui/media.tsx`'s
+`MediaCard`. The whole cluster is wrapped in `.status-chrome`, so `ui/chrome.css` - loaded by `ui/panel.tsx` the way
+`ui/desktop.tsx` loads its own - draws it here exactly as it draws the phone's status bar.
+
+The one new component is `ui/panelcal.tsx`, a month calendar: the phone's shell has no calendar anywhere, so there
+was nothing to reuse. It takes no panel state, so home or a widget can render it as it is.
+
+`ui/panelstatus.tsx` owns the cluster and the panes. Every piece probes its own host call once and renders **nothing**
+until it answers: on a host with no notifications there is no bell, not a dead button showing 0. The panes (calendar,
+control, notifications, now playing, launcher) all open in the room the launcher already used - `panel.height` grows
+the surface before the pane draws and a `ResizeObserver` hands back what the pane does not use, so three
+notifications get a 300 px surface, not 620.
+
+### Two CSS traps that make a shared component vanish or shrink in a bar
+
+Both were **seen** on the offscreen panel, and both are about a component written for a phone's full-width strip
+being asked to size itself by its contents:
+
+- **`container-type: inline-size` zeroes a component's intrinsic width.** `shell.css` makes `.dock-pages` a size
+  container so the recent apps can be six to the dock's width (`100cqw`). A size container contributes nothing to
+  its own intrinsic width, so inside a bar - where the dock is sized by its contents, not by the screen - the whole
+  dock measured **0 px wide** and the bar showed no pins at all. `.panel-dock .dock-pages { container-type: normal }`,
+  with a fixed slot per cell, is the fix. `width: max-content` is not: with the container still in place it also
+  resolves to 0.
+- **`margin-inline: auto` means "do not stretch".** `.drawer` is capped at 600 px and centred that way. In the
+  panel's pane that made the whole drawer **255 px wide** - two columns of apps in a 720 px panel. `width: 100%;
+  max-width: none; margin-inline: 0` under `html[data-mode="panel"]` gives it the pane, and the drawer's own
+  `repeat(auto-fill, …)` grid then lays out eight columns by itself. A flex item also needs `min-height: 0` in the
+  room, or the drawer's 2449 px of apps grow the pane out of the top of the surface instead of scrolling.
+
+### Per-screen windows
+
+`DesktopWindow.screen` (landed with the windows/desktops work) against the surface's own `index.html?screen=` name:
+each bar lists its own screen's windows, and a bar whose host names neither lists everything, which is what a single
+monitor wants. **Seen**: six windows injected through the host's own event path, one of them on `DP-4`, five buttons
+on the `render` bar.
+
+### How this was looked at, and what is NOT proven
+
+`sources/powos-shell/dev/offscreen.sh 9421 <worktree> panel` renders the panel role offscreen on the installed
+binary - the role needs no change for that (`panel.cpp`'s `applyLayer` was already safe here). Shots, before and
+after, at 2560x1440 and at the user's 5120x1440:
+`~/.local/src/powos-desktop-work/shots/panel-taskbar/`.
+
+What the pictures show was driven through `window.__powosHost.emit`, the same path `bridge.cpp` uses, with the probe
+calls patched to resolve (`shots/panel-taskbar/drive/services.js`): the C++ services for `system.status`,
+`system.battery`, `notifications.list`, `qs.state` and `media.state` landed on main the same day, but the **installed**
+`/usr/bin/powos-shell` is older, and a binary built in the dev container will not start on this box (Qt ABI). So:
+**seen** - the bar's layout, the dock in it, the per-screen filter, every pane opening and sizing itself, the cluster
+drawing real `SystemStatus`/`Battery`/`QuickState`/`MediaState`/`NotificationList` shapes. **Reasoned only** - that
+the same shapes arrive from the new host binary without a page change (they are the same events and the same types),
+and the bar on real hardware with three monitors, where only a running `powos-desktop-shell taskbar on` can show it.
+
+The desktop's **status strip** (`shell/chrome.tsx`, `.status-chrome.desk`) and this **panel cluster** are not the
+same surface and must not become two answers to one question: the strip is a window's own chrome (caption, minimise,
+close) at the top of a focused window; the bar's cluster is the screen's. Both are `ui/statusicons.tsx` underneath -
+keep it that way.

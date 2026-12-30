@@ -116,12 +116,17 @@ html[data-mode="panel"] .panel-task.minimized { opacity: 0.5; }
 /* The launcher, above the bar while it's open. */
 html[data-mode="panel"] .panel-room {
   flex: 1;
+  /* min-height: 0 - a flex item will not shrink under its content's own height without it, and the drawer's app list
+     is as tall as the apps (2449 px here): the launcher grew out of the top of the surface instead of scrolling. */
+  min-height: 0;
   display: flex;
   align-items: flex-end;
   padding: 0 6px 6px;
 }
 html[data-mode="panel"] .panel-launcher {
-  width: min(560px, 100%);
+  /* A desktop screen has the room for more than the phone drawer's two columns: the drawer lays itself out from the
+     width it is given (ui/drawer.tsx), so this one number is the whole change. */
+  width: min(720px, 100%);
   height: 100%;
   display: flex;
   flex-direction: column;
@@ -168,17 +173,121 @@ html[data-mode="panel"] .panel-app span {
   text-overflow: ellipsis;
 }
 
-/* Desktop mode (ui/panel.tsx docked): the phone dock's pinned apps at the bar's start - its cells (shell.css .app),
-   icons only, and the drawer's own list in the launcher. */
+/*
+ * Desktop mode (ui/panel.tsx docked): the bar's dock IS the phone's dock (home.tsx <Dock/>), so there is no dock CSS
+ * here - only the size the bar gives it. shell.css lays the dock out from --strip-height / --strip-icon and the
+ * dock's own container width, so a bar-sized row is those two numbers and letting its pages sit side by side (on the
+ * phone each page is 100% of the dock and swiped between; in a 48 px bar they are one row: the pins, then the recent
+ * apps after a hairline). Everything else - reorder, drop-to-pin, the running and minimised marks, the long-press
+ * menu - is the component's own and is not touched here.
+ */
 html[data-mode="panel"] .panel-dock {
+  --strip-height: 44px;
+  --strip-icon: 30px;
+  /* The dock's give-way for the launcher is home's (shell.css --p); the bar never slides, so it is pinned at 0. */
+  --p: 0;
+  flex: none;
+  max-width: 42%;
   display: flex;
   align-items: center;
-  gap: 4px;
-  height: 100%;
-  padding: 0 6px;
-  flex: none;
+  padding: 0 4px;
 }
-html[data-mode="panel"] .panel-dock .app { width: 44px; height: 44px; }
-html[data-mode="panel"] .panel-dock .app img { width: 32px; height: 32px; }
-html[data-mode="panel"] .panel-drawer .drawer { position: relative; flex: 1; min-height: 0; overflow: hidden; display: flex; }
-html[data-mode="panel"] .panel-drawer .drawer-list { flex: 1; overflow-y: auto; }
+html[data-mode="panel"] .panel-dock .dock { max-width: 100%; overflow: visible; }
+/*
+ * container-type: normal, deliberately: shell.css makes .dock-pages a size container so the recent apps can be six to
+ * the dock's own width (100cqw). A size container contributes NOTHING to its own intrinsic width, and in a bar the
+ * dock is sized BY its contents instead of filling a phone's screen - so the whole dock measured 0 px wide and the
+ * bar showed no pins at all (seen on the offscreen panel, 2026-12-30). The bar gives every cell a fixed slot below,
+ * so it has no use for the query container.
+ */
+html[data-mode="panel"] .panel-dock .dock-pages { container-type: normal; width: auto; max-width: 100%; height: var(--strip-height); align-items: center; }
+html[data-mode="panel"] .panel-dock .dock-page { flex: 0 0 auto; align-items: center; }
+html[data-mode="panel"] .panel-dock .dock :is(.app, .dock-gap) { flex: 0 0 44px; }
+html[data-mode="panel"] .panel-dock .dock .dock-recent .app { flex: 0 0 44px; }
+/* DK2's separator, as a bar draws it: the recent apps follow the pins across a hairline, not a swipe. */
+html[data-mode="panel"] .panel-dock .dock-recent { margin-left: 6px; padding-left: 8px; border-left: 1px solid var(--line); }
+/*
+ * The launcher IS the phone's drawer (ui/drawer.tsx AppList), so the panel only gives it the pane's width: shell.css
+ * caps it at 600 px and centres it with margin-inline: auto, which in a flex column means "size to your content, do
+ * not stretch" - in the bar's pane the whole drawer sat 255 px wide, two columns of apps in a 720 px panel. Nothing
+ * else of the drawer's layout is touched (it stays its own grid, with its A-Z bar in the second column).
+ */
+html[data-mode="panel"] .panel-drawer .drawer { position: relative; flex: 1; min-height: 0; width: 100%; max-width: none; margin-inline: 0; overflow: hidden; }
+html[data-mode="panel"] .panel-drawer .drawer-list { overflow-y: auto; }
+
+/*
+ * The bar's right end (ui/panelstatus.tsx). The cluster is wrapped in .status-chrome so the phone's status-bar CSS
+ * (ui/chrome.css, loaded by panel.tsx) draws its icons and battery here exactly as it draws them on the phone; these
+ * rules only undo the strip's full-width shape and give the bar's own pieces their size.
+ */
+html[data-mode="panel"] .panel-status {
+  flex: none;
+  width: auto;
+  height: 40px;
+  gap: 12px;
+  padding: 0 6px 0 10px;
+  justify-content: flex-end;
+}
+html[data-mode="panel"] .panel-status > button { border-radius: 8px; padding: 2px 8px; }
+html[data-mode="panel"] .panel-status > button:hover { background: var(--color-surface); }
+html[data-mode="panel"] .panel-status > button.on { background: var(--color-surface); }
+html[data-mode="panel"] .panel-chip { max-width: 220px; gap: 6px; }
+html[data-mode="panel"] .panel-chip .icon { width: 16px; height: 16px; }
+html[data-mode="panel"] .panel-chip-text { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+/* The count beside the bell: a filled pill in the accent, as the phone's badges are. */
+html[data-mode="panel"] .panel-count {
+  min-width: 18px;
+  padding: 0 5px;
+  border-radius: 8px;
+  background: var(--color-accent);
+  color: var(--color-background);
+  font-size: var(--text-small);
+  line-height: 18px;
+  text-align: center;
+}
+html[data-mode="panel"] .panel-volume { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
+html[data-mode="panel"] .panel-volume .icon { width: 16px; height: 16px; }
+/* The clock: the time, the date under it (both in the user's locale) - a bar's corner, read at a glance. */
+html[data-mode="panel"] .panel-clock { flex-direction: column; align-items: flex-end; gap: 0; line-height: 1.15; }
+html[data-mode="panel"] .panel-clock time { font-size: 14px; font-variant-numeric: tabular-nums; }
+html[data-mode="panel"] .panel-date { font-size: var(--text-small); color: var(--color-muted); }
+
+/*
+ * What opens above the bar (the launcher, the calendar, the control tiles, the notifications, the media card): one
+ * room, the pane by the button that opened it - the launcher at the bar's start, the cluster's panes at its end.
+ */
+html[data-mode="panel"] .panel-room.pane-calendar,
+html[data-mode="panel"] .panel-room.pane-control,
+html[data-mode="panel"] .panel-room.pane-notifications,
+html[data-mode="panel"] .panel-room.pane-media { justify-content: flex-end; }
+html[data-mode="panel"] .panel-pop {
+  width: min(400px, 100%);
+  max-height: 100%;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--color-background) 96%, transparent);
+  box-shadow: var(--lift);
+}
+html[data-mode="panel"] .panel-pop-empty { color: var(--color-muted); text-align: center; }
+html[data-mode="panel"] .panel-tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+html[data-mode="panel"] .panel-sliders { display: flex; flex-direction: column; gap: 8px; }
+
+/* The calendar (ui/panelcal.tsx): a month, today marked. */
+html[data-mode="panel"] .panel-pop-calendar { width: min(320px, 100%); }
+.cal { display: flex; flex-direction: column; gap: 8px; }
+.cal-head { display: flex; align-items: center; gap: 4px; }
+.cal-month { flex: 1; text-align: center; font-weight: 600; }
+.cal-step { width: 28px; height: 28px; border-radius: 8px; font-size: 18px; line-height: 1; }
+.cal-step:hover, .cal-today:hover { background: var(--color-surface); }
+.cal-today { padding: 2px 8px; border-radius: 8px; font-size: var(--text-small); color: var(--color-muted); }
+.cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; text-align: center; }
+.cal-weekday { padding: 2px 0; font-size: var(--text-small); color: var(--color-muted); }
+.cal-day { padding: 5px 0; border-radius: 8px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.cal-day.cal-blank { visibility: hidden; }
+/* Today: the accent, filled - the one mark the grid has. */
+.cal-day.cal-today-day { background: var(--color-accent); color: var(--color-background); }
