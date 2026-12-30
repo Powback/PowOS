@@ -3,7 +3,7 @@
  * (the same one its own app and the desktop's manager widget show), newest by the bar. Enter asks it what's typed.
  */
 import { useEffect, useRef } from "preact/hooks";
-import { chat, query } from "../state.ts";
+import { chat, closeDrawer, page, query } from "../state.ts";
 import { powos } from "../bridge.ts";
 import type { ChatItem } from "../types.ts";
 import { MailCard, PerfCard, Queued, Said, SentImages, Thread, ToolRun, mailOf, perfOf } from "./rich.tsx";
@@ -36,6 +36,17 @@ export function Item({ item, reply = null }: { item: ChatItem; reply?: string | 
   }
 }
 
+/**
+ * "open ↗": the host's own PowOS AI, else - every host but the phone's, where `ai.open` is Unsupported and the
+ * rejection went nowhere (the desktop baseline, 2026-12-30: a button that did nothing) - the page this shell has of
+ * its own, left of home. The launcher goes with it: the page is the whole screen.
+ */
+const openAi = () =>
+  powos.ai.open().catch(() => {
+    closeDrawer(true);
+    page.value = -1;
+  });
+
 /** Thread's [render]: one function for every entry and render (a new one each render re-rendered every entry). */
 export const renderItem = (item: ChatItem, reply: string | null) => <Item item={item} reply={reply} />;
 
@@ -53,7 +64,7 @@ export function ChatView({ head = true }: { head?: boolean } = {}) {
       {head && (
         <div class="chat-head">
           <span class="muted">PowOS AI</span>
-          <button type="button" class="chat-open" onClick={() => powos.ai.open()}>
+          <button type="button" class="chat-open" onClick={openAi}>
             open ↗
           </button>
         </div>

@@ -988,3 +988,89 @@ The desktop's **status strip** (`shell/chrome.tsx`, `.status-chrome.desk`) and t
 same surface and must not become two answers to one question: the strip is a window's own chrome (caption, minimise,
 close) at the top of a focused window; the bar's cluster is the screen's. Both are `ui/statusicons.tsx` underneath -
 keep it that way.
+## PowOS AI on the desktop: the phone's page, given room (2026-12-30)
+
+The complaint it answers: PowOS AI's page was "a 720 px phone column in the middle of a 2560 px screen", the pill
+sat under the wrong column, and the agents' rows read `2.` where they meant `2/6`. None of that was a missing
+feature - since `f2a73d26` the desktop mounts `ui/home.tsx`'s `PowAiPage`, the phone's own, whole. It was all
+width.
+
+So the work is layout and one breakpoint, not a desktop edition of anything. There is no new chat, no new agents
+list, no new board: `ui/aidesk.css` says how wide the phone's own panes are here, and `powai.tsx` gains a third
+column for a thing the phone has no screen for.
+
+### `ui/aidesk.css` - the AI surface's own stylesheet
+
+`ui/powai.tsx` appends it (via `ui/aidesk.ts`, as `ui/desktop.tsx` appends `ui/desktop.css`) rather than
+`index.html` listing it, so it follows the page wherever it is mounted - the phone's, the desktop's, the launcher's
+AI panel. Everything in it is scoped to `html[data-mode="desktop"]` except one rule (below).
+
+Three tokens carry the whole layout:
+
+| token | what it is |
+|---|---|
+| `--ai-chat-w` | `clamp(480px, 32vw, 840px)` - the conversation's column. 840 px of 14 px text is ~90 characters. |
+| `--ai-pane-w` | `clamp(520px, 42vw, 1180px)` - a pane of lists (the status column, the work board). |
+| `--ai-pane-read` | `960px` - how wide a **row inside** such a pane may get. Past it a row is a title at one edge and its count a metre away, which is what the baseline's agent rows and library cards looked like. |
+
+The panel is centred, and `--ai-row-w` (the sum, one or two list panes wide) is published on `html` so the one
+shared bar can find the chat's column **in CSS alone**: `.home > .bar` is a sibling of `.ai-screen`, nothing
+measures it, and `ui/desktop.css` centres it on home's own 1040 px column - which on the AI page put the pill under
+the *status* column. The bar's `margin-right` is `max(gutter + 12px, half the slack + gutter + 12px)`: exact when
+the panel fits with room to spare, and exact again when it fills the screen and the list panes shrink, because the
+chat column is `flex: 0 0` and never gives its measure up. Measured at 5120x1440: chat `3644..4484`, pill
+`3656..4472`.
+
+### The third column (`powai.tsx` `BoardPane`, `WIDE3_PX = 2000`)
+
+`useWide()` had two states (`wide`, `rail`); it has a third, `three`, at 2000 CSS px of page width. An unfolded
+phone never reaches it. Three columns are **board | status | chat** (the board takes `order: -1` so the chat stays
+beside the pill in both layouts, and the DOM still reads status -> chat -> board). The board pane is the Progress
+tab's own screen (`aimenu.tsx MenuScreen`), not a second board, so while it shows, `AiSegs` drops its Progress
+segment and `aiScreen` is pushed back to `chat` - a tab that opens what is already on screen is a dead tab. That is
+the only genuinely desktop-only idea here: the chat never has to disappear to show the board, which is the one
+thing a phone with one column cannot do.
+
+`AiSegs` therefore takes `hide?: ReadonlySet<AiScreen>`, and its counts are now looked up by screen rather than by
+place in the row, so hiding a segment cannot shift the others' numbers. `TabHead` takes `back = false` for a pane
+that never closes.
+
+### Two smaller things, both seen
+
+- **Code in an answer.** `.ai-screen.panes *` forces the UI's proportional font on everything, which turns a shell
+  command or a diff into prose. On the desktop, where most answers are code, `pre`/`code`/`.tl-in`/`.tl-out` get
+  `var(--font)` back at the body size. Desktop-only on purpose: the proportional pane font is the phone's own
+  decision, not a bug.
+- **`.ag-row-state` was clipped at every width** - the one rule here that is *not* desktop-scoped. A working
+  agent's row draws its plan bar, so it is `.ag-row-line.two`, a grid; `.ag-row-state`'s `max-width: 45%`
+  (shell.css, written for the flex row) then resolves against its own `auto` track instead of the row. **Seen**, by
+  deleting the fix from the live page at 1080x2400 in `?mode=home`: `2/6` came out `8px` wide where it needs `17`,
+  i.e. `2.`. With the fix, 17 px on both hosts.
+
+### `ai.open` from the launcher's chat
+
+`chat.tsx`'s "open ↗" called `powos.ai.open()`, which is `Unsupported` on every host but the phone's, and the
+rejection went nowhere - a button that did nothing. It now falls back to this shell's own page: close the launcher,
+`page.value = -1`.
+
+### What was seen, and what was not
+
+Seen in `dev/offscreen.sh` on port 9425 against this worktree, with a sample conversation, fleet and work board
+driven in over CDP (the scripts are kept beside the shots): 2560x1440 and 5120x1440 three columns, 1600x1200 two
+columns, 1080x2400 in `?mode=home` unchanged, the launcher's AI panel, the Agents tab, `scrollWidth == innerWidth`
+at every size, and no new console errors. Before/after in
+`~/.local/src/powos-desktop-work/shots/ai-surface/`.
+
+**Not seen, only reasoned about:** any of it on the live compositor (an offscreen instance has no KWin blur, so the
+glass reads flat and the wallpaper is absent from every shot - the slack at the panel's edges is wallpaper there);
+and the portrait screen (1440x2560), which lands in the two-column case by width.
+
+### Still wrong, and not mine to fix
+
+- `ui/desktop.css`'s `.home.chatting .launcher` **never matches**: `chatting` is a signal, not a class on home
+  (checked in the page). So the launcher's AI panel kept the full screen's height with the conversation at its
+  foot. `aidesk.css` carries that rule under `.home:has(.ai-panel)` for now; it belongs back in `desktop.css`, with
+  the launcher.
+- The launcher's frost (`.stage > .launcher-frame`) is still the whole screen behind a 1040 px panel. shell.css's
+  own comment says "the desktop keeps the frost inside the launcher" - that stopped being true when `desktop.tsx`
+  started rendering `home.tsx` whole.

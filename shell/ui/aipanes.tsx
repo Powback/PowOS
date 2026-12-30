@@ -231,13 +231,15 @@ function devicesGlance() {
  * reads aren't tracked (as aistatus.tsx whileShown;
  * not imported: aistatus.tsx imports this file).
  */
-export function TabHead({ s, title, shown }: { s: AiScreen; title: string; shown: boolean }) {
+export function TabHead({ s, title, shown, back = true }: { s: AiScreen; title: string; shown: boolean; back?: boolean }) {
   const glance = shown ? glanceOf(s) : untracked(() => glanceOf(s));
   return (
     <header class="ag-top ai-tab-head">
-      <button type="button" class="session-back" aria-label="back" onClick={() => (aiScreen.value = "chat")}>
-        ‹
-      </button>
+      {back && (
+        <button type="button" class="session-back" aria-label="back" onClick={() => (aiScreen.value = "chat")}>
+          ‹
+        </button>
+      )}
       <span class="ai-title">{title}</span>
       {glance && <span class="muted fl-head">{glance}</span>}
     </header>
@@ -271,8 +273,12 @@ const segShown = computed(() => {
   return JSON.stringify({ n: segCounts(f), board: needsBoard(f) });
 });
 
-/** The right column's segmented row. [shown]: the feeds behind its counts run only then (the board's is the status column's, beside it). */
-export function AiSegs({ shown }: { shown: boolean }) {
+/**
+ * The right column's segmented row. [shown]: the feeds behind its counts run only then (the board's is the status
+ * column's, beside it). [hide]: a screen that already has a pane of its own gets no segment - the desktop's third
+ * column holds the board, and a segment that opens what is on screen is a dead tab (powai.tsx BoardPane).
+ */
+export function AiSegs({ shown, hide }: { shown: boolean; hide?: ReadonlySet<AiScreen> }) {
   useAgents();
   const { n, board } = JSON.parse(segShown.value) as { n: string[]; board: boolean };
   const s = aiScreen.value;
@@ -281,7 +287,7 @@ export function AiSegs({ shown }: { shown: boolean }) {
     <nav class="ai-segs" aria-label="PowOS AI">
       {shown && <UnitsFeed />}
       {shown && board && <BoardFeed />}
-      {SEGS.map(([k, name], i) => (
+      {SEGS.filter(([k]) => !hide?.has(k)).map(([k, name]) => (
         <button
           key={k}
           type="button"
@@ -290,9 +296,12 @@ export function AiSegs({ shown }: { shown: boolean }) {
           onClick={() => ((aiAgent.value = null), (aiScreen.value = k))}
         >
           <span class="ai-seg-name">{name}</span>
-          {n[i] && <span class="ai-seg-n">{n[i]}</span>}
+          {segCount(n, k) && <span class="ai-seg-n">{segCount(n, k)}</span>}
         </button>
       ))}
     </nav>
   );
 }
+
+/** A segment's live count by its screen, not by its place in the row: a hidden segment must not shift the rest. */
+const segCount = (n: string[], k: AiScreen) => n[SEGS.findIndex(([j]) => j === k)] ?? "";

@@ -27,6 +27,7 @@ import { aiAgent } from "../agents.ts";
 import { fleet, workingNow } from "../fleet.ts";
 import { untried } from "./trycard.tsx";
 import { AiSegs, FleetPane, TabHead, useAgentsInPane } from "./aipanes.tsx";
+import "./aidesk.ts";
 import { AiStatus, noteAsked, openChat, OtherProjectsItem, otherProjectsCount, whileShown } from "./aistatus.tsx";
 import { Icon } from "./icons.tsx";
 import { SignInSheet } from "./claudesignin.tsx";
@@ -316,11 +317,23 @@ function AiHeader({ sub, shown = false, strip = true, title = true }: { sub: AiS
 
 /** The page's width, not the device's, picks the layout: chat + Progress side by side from WIDE_PX (the inner screen). */
 const WIDE_PX = 700;
+/**
+ * Past this the page is three columns: the work board beside the status column and the chat (ui/aidesk.css). A third
+ * pane, not a wider second one - on a 2560 or 5120 px screen the two columns were a reading column and 1.6 k px of
+ * empty glass (the desktop baseline, 2026-12-30). An unfolded phone never reaches it.
+ */
+const WIDE3_PX = 2000;
 /** Under this height, wide is the folded screen turned sideways (.rail: the two columns' spacing tighter). */
 const RAIL_H = 600;
+interface Size {
+  wide: boolean;
+  rail: boolean;
+  three: boolean;
+}
+const sameSize = (a: Size, b: Size) => a.wide === b.wide && a.rail === b.rail && a.three === b.three;
 function useWide() {
   const ref = useRef<HTMLDivElement>(null);
-  const [size, setSize] = useState({ wide: false, rail: false });
+  const [size, setSize] = useState<Size>({ wide: false, rail: false, three: false });
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
@@ -330,13 +343,14 @@ function useWide() {
     const flip = () => {
       const wide = el.clientWidth >= WIDE_PX;
       const rail = wide && el.clientHeight < RAIL_H;
-      setSize((s) => (s.wide === wide && s.rail === rail ? s : { wide, rail }));
+      const next = { wide, rail, three: wide && !rail && el.clientWidth >= WIDE3_PX };
+      setSize((s) => (sameSize(s, next) ? s : next));
     };
     const ro = new ResizeObserver(() => (cancelAnimationFrame(frame), (frame = requestAnimationFrame(flip))));
     ro.observe(el);
     return () => (ro.disconnect(), cancelAnimationFrame(frame));
   }, []);
-  return [ref, size.wide, size.rail] as const;
+  return [ref, size] as const;
 }
 
 /** A menu's screen as a glass sheet over the chat's side (wide, Progress only): its own header with back, its own scroll; a tap beside it closes it. */
@@ -463,10 +477,10 @@ const tabName = (s: AiScreen) => (s === "agents" ? "Agents" : nameOf(s));
  * the search entirely from the AI page: we reuse the main search bar"): unfolded, under the row, the room home's shared
  * bar takes (.ai-bar-slot, as folded); folded (not [beside]) the row is the screen's foot, the bar's room under it (CSS).
  */
-function RightBody({ s, shown, beside = false }: { s: AiScreen; shown: boolean; beside?: boolean }) {
+function RightBody({ s, shown, beside = false, hide }: { s: AiScreen; shown: boolean; beside?: boolean; hide?: ReadonlySet<AiScreen> }) {
   const foot = (
     <>
-      <AiSegs shown={shown} />
+      <AiSegs shown={shown} hide={hide} />
       {beside && <div class="ai-bar-slot" data-bar-slot="ai" aria-hidden="true" />}
     </>
   );
@@ -493,18 +507,47 @@ function RightBody({ s, shown, beside = false }: { s: AiScreen; shown: boolean; 
  * segmented row picked - the chat (its field at the column's foot) by default - and the row under it. Both on the
  * backdrop's glass.
  */
-function AiPanes({ shown }: { shown: boolean }) {
+function AiPanes({ shown, three = false }: { shown: boolean; three?: boolean }) {
   const s = aiScreen.value;
   useAgentsInPane(shown);
+  useBoardPane(three);
   return (
     <>
       <section class="ai-left tile" aria-label="status">
         <StatusColumn shown={shown} beside />
       </section>
       <div class="ai-right tile">
-        <RightBody s={s} shown={shown} beside />
+        <RightBody s={s} shown={shown} beside hide={three ? BESIDE_BOARD : undefined} />
       </div>
+      {three && <BoardPane shown={shown} />}
     </>
+  );
+}
+
+/** Three columns: the board has a pane of its own, so its segment would open what is already on screen. */
+const BESIDE_BOARD: ReadonlySet<AiScreen> = new Set<AiScreen>(["progress"]);
+
+/** Progress open when the third column takes it over: back to the chat, so the board isn't drawn twice. */
+function useBoardPane(three: boolean) {
+  useEffect(() => {
+    if (three && aiScreen.peek() === "progress") aiScreen.value = "chat";
+  }, [three]);
+}
+
+/**
+ * The desktop's third column (ui/aidesk.css .ai-board): the work board kept beside the chat instead of behind a tab -
+ * the one thing an ultrawide holds that a phone cannot, so it is the only part of this page the phone has no seat for.
+ * It is the Progress tab's own screen (aimenu.tsx MenuScreen), not a second board, under the same tab header the tab
+ * draws, without its back arrow: there is nothing to go back to when the pane never closes.
+ */
+function BoardPane({ shown }: { shown: boolean }) {
+  return (
+    <section class="ai-board tile" aria-label="work board">
+      <TabHead s="progress" title="Progress" shown={shown} back={false} />
+      <div class="ai-scroll ai-sub">
+        <MenuScreen s="progress" shown={shown} back={() => (aiScreen.value = "chat")} />
+      </div>
+    </section>
   );
 }
 
@@ -528,11 +571,11 @@ const foldedTabbed = (s: AiScreen) => SEGMENTED.has(s) && !(s === "fleet" && aiA
 const foldedClass = (s: AiScreen) => `${s === "chat" ? "status" : ""} ${foldedTabbed(s) ? "stacked" : ""}`;
 
 export function AiView({ shown, cls, pill = true, panes = false }: { shown: boolean; cls: string; pill?: boolean; panes?: boolean }) {
-  const [ref, wide, rail] = useWide();
+  const [ref, { wide, rail, three }] = useWide();
   if (panes && wide)
     return (
-      <div ref={ref} class={`${aiViewClass(cls, true, false)} panes ${rail ? "rail" : ""}`}>
-        <AiPanes shown={shown} />
+      <div ref={ref} class={`${aiViewClass(cls, true, false)} panes ${rail ? "rail" : ""} ${three ? "three" : ""}`}>
+        <AiPanes shown={shown} three={three} />
       </div>
     );
   // The page folded: one pane of the backdrop's glass under the stacked status, the chat and the tabs (shell.css .ai-glass).

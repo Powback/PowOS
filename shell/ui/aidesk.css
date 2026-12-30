@@ -1,0 +1,138 @@
+/*
+ * PowOS AI at desktop size (ui/powai.tsx, aipanes.tsx, chat.tsx, aiboard.tsx), loaded by powai.tsx.
+ *
+ * Nothing here is a second PowOS AI. The desktop mounts the phone's own AI page (home.tsx's PowAiPage, its panes, its
+ * status column, its chat, its tabs); this file only says how wide each of those is and where it sits when the page
+ * is 2560 or 5120 px instead of 1080. The user, 2026-12-30: the desktop should "reuse the mobile stuff".
+ *
+ * Everything is scoped to html[data-mode="desktop"] except the last block, which fixes a clip that is wrong at every
+ * size and so is the phone's too.
+ */
+html[data-mode="desktop"] {
+  /* The conversation: a reading measure. 840 px of 14 px text is ~90 characters - past that the eye loses the line. */
+  --ai-chat-w: clamp(480px, 32vw, 840px);
+  /* A pane of lists (the status column, the work board): grows with the screen, then stops. */
+  --ai-pane-w: clamp(520px, 42vw, 1180px);
+  /* ...and the rows inside one stop here. Past this a card is a name at the far left and a count a metre away. */
+  --ai-pane-read: 960px;
+  /* The gutter between the panes and round them. The phone's 16 px reads as "no margin" on a 27" screen. */
+  --ai-desk-gut: 24px;
+}
+/*
+ * The panes are a panel centred on the desktop, not a sheet stretched over it: past their widths the slack is
+ * wallpaper at both edges. --ai-row-w is how wide the panel comes out, so the one shared bar (bar.tsx) can find the
+ * chat's column in CSS alone - it is a sibling of the page, not a child, and nothing measures it.
+ */
+html[data-mode="desktop"] .ai-screen.panes {
+  --ai-gut: var(--ai-desk-gut);
+  justify-content: center;
+}
+html[data-mode="desktop"]:has(.ai-screen.panes) {
+  --ai-row-w: calc(var(--ai-pane-w) + var(--ai-chat-w) + var(--ai-desk-gut));
+}
+html[data-mode="desktop"]:has(.ai-screen.panes.three) {
+  --ai-row-w: calc(2 * var(--ai-pane-w) + var(--ai-chat-w) + 2 * var(--ai-desk-gut));
+}
+html[data-mode="desktop"] .ai-screen.panes > .ai-left {
+  flex: 1 1 var(--ai-pane-w);
+  max-width: var(--ai-pane-w);
+}
+/* The conversation never gives its measure up to a list pane: those shrink, it does not. */
+html[data-mode="desktop"] .ai-screen.panes > .ai-right {
+  flex: 0 0 var(--ai-chat-w);
+}
+/*
+ * The third column (powai.tsx BoardPane, .three): the work board, kept on screen beside the chat instead of behind a
+ * tab - the one thing an ultrawide holds that a phone cannot. It takes the far side so the chat stays next to the
+ * pill in both layouts; order, not DOM, so the page still reads status -> chat -> board to a screen reader.
+ */
+html[data-mode="desktop"] .ai-screen.panes > .ai-board {
+  order: -1;
+  flex: 1 1 var(--ai-pane-w);
+  max-width: var(--ai-pane-w);
+  align-self: flex-start;
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px 12px;
+  overflow: hidden;
+}
+html[data-mode="desktop"] .ai-board > .ai-scroll {
+  flex: 1;
+  min-height: 0;
+  padding-inline: 4px;
+}
+html[data-mode="desktop"] .ai-board > .ag-top {
+  flex: none;
+  min-height: 36px;
+}
+/*
+ * A list pane may be wider than its rows want to be: the rows stop at a measure and the rest of the pane is its own
+ * glass, which reads as padding. Stretching them instead is what the baseline's library and agent rows did
+ * (2026-12-30) - a title at one edge, its count a metre away, and nothing between them.
+ */
+html[data-mode="desktop"] :is(.ai-left, .ai-board) > :is(.ai-scroll, .ais-top, .ais-foot, .ag-top) {
+  padding-inline: max(var(--ais-side, 12px), calc((100% - var(--ai-pane-read)) / 2));
+}
+/*
+ * The one shared pill (bar.tsx; the AI page has no field of its own) over the conversation it feeds, not over the
+ * middle of the page: ui/desktop.css centres it on home's own column, which on the AI page left it under the status
+ * column. Only while the page is up.
+ */
+html[data-mode="desktop"]:has(.ai-screen.ai-onscreen.panes) .home > .bar {
+  /* The column's own width less its 12 px padding (shell.css .ai-right), so the pill's edges are the chat's. */
+  width: calc(var(--ai-chat-w) - 24px);
+  /* The chat is the panel's last column, so: the page's gutter, half the slack the centring left, its own padding.
+     No slack (the panes filled the screen and shrank): the gutter, which is where its edge then is. */
+  margin: 0 max(calc(var(--ai-desk-gut) + 12px), calc((100% - 2 * var(--ai-desk-gut) - var(--ai-row-w)) / 2 + var(--ai-desk-gut) + 12px)) var(--edge) auto;
+}
+/*
+ * Code in an answer. `.ai-screen.panes *` puts the UI's proportional font on everything, which turns a shell command
+ * or a diff into prose; on a desktop the answers are mostly code. Monospace, at the body size, scrolling sideways
+ * rather than wrapping mid-token.
+ */
+html[data-mode="desktop"] :is(.ai-screen, .ai-panel) :is(pre, code, .tl-in, .tl-out) { font-family: var(--font); }
+html[data-mode="desktop"] :is(.ai-screen, .ai-panel) .md pre {
+  padding: 10px 12px;
+  font-size: var(--text-body);
+  line-height: 1.5;
+}
+html[data-mode="desktop"] :is(.ai-screen, .ai-panel) .md pre code {
+  font-size: inherit;
+}
+/* A bubble stops at a measure of its own even when the column is wider (a long answer in a 840 px pane). */
+html[data-mode="desktop"] .ai-right .ai-chat-in > .msg {
+  max-width: min(92%, 68ch);
+}
+/* The segmented row's four tabs at the foot of a wide column: a label every 500 px reads as four separate things. */
+html[data-mode="desktop"] .ai-screen.panes .ai-segs {
+  align-self: center;
+  width: 100%;
+  max-width: 560px;
+}
+/*
+ * The launcher's AI panel (home.tsx pullKind "ai": the pill's own chat) is the same AiView without panes, so its glass
+ * is the launcher's frame - 1800 px of frost round a 680 px column. --desk-launcher is ui/desktop.css's own knob for
+ * that frame, and its search results already use it the same way: the glass comes back to the column it holds.
+ */
+html[data-mode="desktop"] .home:has(.ai-panel) .launcher {
+  --desk-launcher: min(1040px, calc(100% - 2 * var(--edge)));
+  /* As tall as the conversation, from the pill up. ui/desktop.css means to say this already, but its `.home.chatting`
+     never matches: `chatting` is a signal, not a class on home (checked in the page, 2026-12-30). Hand this rule back
+     to that file once the selector there is fixed - it belongs with the launcher, not with PowOS AI. */
+  top: auto;
+  max-height: 100%;
+}
+html[data-mode="desktop"] .ai-panel > * {
+  max-width: min(920px, 100%);
+}
+/*
+ * NOT desktop-only - a clip that is wrong at every width. A working agent's row (aipanes.tsx WorkingRow) draws its
+ * plan bar, so the row is `.ag-row-line.two`, a grid; `.ag-row-state`'s `max-width: 45%` (shell.css, written for the
+ * flex row) then resolves against its own auto track instead of the row, so "2/6" came out 8 px wide and read "2.".
+ * In a grid the track already holds it.
+ */
+.ag-row-line.two :is(.ag-row-state, .ag-row-ago) {
+  max-width: none;
+}
