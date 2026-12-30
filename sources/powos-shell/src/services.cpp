@@ -1,4 +1,5 @@
 #include "services.h"
+#include "desktops.h"
 
 #include <KApplicationTrader>
 #include <KIO/ApplicationLauncherJob>
@@ -10,10 +11,12 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QGuiApplication>
 #include <QJsonDocument>
 #include <QProcess>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QScreen>
 #include <QSet>
 #include <QStandardPaths>
 #include <QJsonObject>
@@ -247,17 +250,28 @@ QString Windows::idOf(const QModelIndex &index)
     return ids.isEmpty() ? QString() : ids.first().toString();
 }
 
-QSet<QString> Windows::desktopsInUse() const
+void Windows::setDesktops(Desktops *desktops)
 {
-    QSet<QString> out;
-    for (int row = 0; row < m_model->rowCount(); ++row) {
-        const QModelIndex index = m_model->index(row, 0);
-        if (!index.data(AbstractTasksModel::IsWindow).toBool() || index.data(AbstractTasksModel::IsOnAllVirtualDesktops).toBool())
-            continue;
-        for (const QVariant &desktop : index.data(AbstractTasksModel::VirtualDesktops).toList())
-            out.insert(desktop.toString());
-    }
-    return out;
+    m_desktops = desktops;
+}
+
+/**
+ * The screen a window is on, by name, as the page knows its own (index.html?screen=<name>): a panel shows the windows
+ * of ITS screen and no other. The model gives the screen's geometry, not its name - matched exactly first, then by the
+ * screen holding the rect's centre (a fractional scale can leave the two a pixel apart). "": it matched none.
+ */
+static QString screenName(const QRect &geometry)
+{
+    if (geometry.isEmpty())
+        return {};
+    const QList<QScreen *> screens = QGuiApplication::screens();
+    for (const QScreen *screen : screens)
+        if (screen->geometry() == geometry)
+            return screen->name();
+    for (const QScreen *screen : screens)
+        if (screen->geometry().contains(geometry.center()))
+            return screen->name();
+    return {};
 }
 
 QModelIndex Windows::find(const QString &id) const
@@ -270,44 +284,63 @@ QModelIndex Windows::find(const QString &id) const
     return {};
 }
 
+QJsonObject Windows::describe(const QModelIndex &index, const QHash<QString, int> &pages) const
+{
+    const QString id = idOf(index);
+    const QIcon icon = index.data(Qt::DecorationRole).value<QIcon>();
+    m_icons.insert(id, icon);
+    // An Android app (the phone's rooted session: app id android-<package>, targets/android/session): in a window of
+    // its own when scrcpy draws it (powos-android-app), else a stand-in for an app on the phone's own screen
+    // (powos-android-tasks: activating it moves the app into a window).
+    const QString appId = index.data(AbstractTasksModel::AppId).toString();
+    const bool android = appId.startsWith(QLatin1String("android-"));
+    bool mirrored = false;
+    if (android) {
+        QFile comm(QStringLiteral("/proc/%1/comm").arg(index.data(AbstractTasksModel::AppPid).toUInt()));
+        mirrored = comm.open(QIODevice::ReadOnly) && comm.readAll().trimmed() == "scrcpy";
+    }
+    // A theme name when the icon has one (cacheable, any size); else the window's own pixmap, by id.
+    const QString url = !icon.name().isEmpty()
+        ? iconUrl(icon.name())
+        : QStringLiteral("powos://icon/_task/") + QString::fromLatin1(QUrl::toPercentEncoding(id));
+    // Its home page: the index of the virtual desktop it is on. On all of them, or on one this process cannot name
+    // (KWin did not answer), it belongs to no single page and the page shows it on every one: -1.
+    const bool all = index.data(AbstractTasksModel::IsOnAllVirtualDesktops).toBool();
+    const QVariantList desktops = index.data(AbstractTasksModel::VirtualDesktops).toList();
+    const int page = all || desktops.isEmpty() ? -1 : pages.value(desktops.first().toString(), -1);
+    return QJsonObject{
+        {QStringLiteral("id"), id},
+        {QStringLiteral("title"), index.data(Qt::DisplayRole).toString()},
+        {QStringLiteral("app"), appId},
+        {QStringLiteral("appName"), index.data(AbstractTasksModel::AppName).toString()},
+        {QStringLiteral("icon"), url},
+        {QStringLiteral("active"), index.data(AbstractTasksModel::IsActive).toBool()},
+        {QStringLiteral("minimized"), index.data(AbstractTasksModel::IsMinimized).toBool()},
+        {QStringLiteral("screen"), screenName(index.data(AbstractTasksModel::ScreenGeometry).toRect())},
+        {QStringLiteral("desktop"), page},
+        {QStringLiteral("onAllDesktops"), all},
+        {QStringLiteral("android"), android},
+        {QStringLiteral("onPhone"), android && !mirrored},
+    };
+}
+
 QJsonArray Windows::list() const
 {
     QJsonArray out;
     m_icons.clear();
+    // Every window's page in one read of KWin's desktops, not one per window (list() runs on every model change).
+    const QHash<QString, int> pages = m_desktops ? m_desktops->indexes() : QHash<QString, int>();
     for (int row = 0; row < m_model->rowCount(); ++row) {
         const QModelIndex index = m_model->index(row, 0);
         if (!index.data(AbstractTasksModel::IsWindow).toBool() || index.data(AbstractTasksModel::IsStartup).toBool())
             continue;
-        const QString id = idOf(index);
-        if (id.isEmpty())
+        // A window that asks to stay out of task bars (a splash, a tooltip window, a shell surface of our own) is not
+        // one the dock or the switcher may offer: that flag IS the window saying so.
+        if (index.data(AbstractTasksModel::SkipTaskbar).toBool())
             continue;
-        const QIcon icon = index.data(Qt::DecorationRole).value<QIcon>();
-        m_icons.insert(id, icon);
-        // An Android app (the phone's rooted session: app id android-<package>, targets/android/session): in a window of
-        // its own when scrcpy draws it (powos-android-app), else a stand-in for an app on the phone's own screen
-        // (powos-android-tasks: activating it moves the app into a window).
-        const QString appId = index.data(AbstractTasksModel::AppId).toString();
-        const bool android = appId.startsWith(QLatin1String("android-"));
-        bool mirrored = false;
-        if (android) {
-            QFile comm(QStringLiteral("/proc/%1/comm").arg(index.data(AbstractTasksModel::AppPid).toUInt()));
-            mirrored = comm.open(QIODevice::ReadOnly) && comm.readAll().trimmed() == "scrcpy";
-        }
-        // A theme name when the icon has one (cacheable, any size); else the window's own pixmap, by id.
-        const QString url = !icon.name().isEmpty()
-            ? iconUrl(icon.name())
-            : QStringLiteral("powos://icon/_task/") + QString::fromLatin1(QUrl::toPercentEncoding(id));
-        out.append(QJsonObject{
-            {QStringLiteral("id"), id},
-            {QStringLiteral("title"), index.data(Qt::DisplayRole).toString()},
-            {QStringLiteral("app"), index.data(AbstractTasksModel::AppId).toString()},
-            {QStringLiteral("appName"), index.data(AbstractTasksModel::AppName).toString()},
-            {QStringLiteral("icon"), url},
-            {QStringLiteral("active"), index.data(AbstractTasksModel::IsActive).toBool()},
-            {QStringLiteral("minimized"), index.data(AbstractTasksModel::IsMinimized).toBool()},
-            {QStringLiteral("android"), android},
-            {QStringLiteral("onPhone"), android && !mirrored},
-        });
+        if (idOf(index).isEmpty())
+            continue;
+        out.append(describe(index, pages));
     }
     return out;
 }
@@ -336,6 +369,18 @@ bool Windows::close(const QString &id)
     if (!index.isValid())
         return false;
     m_model->requestClose(index);
+    return true;
+}
+
+bool Windows::move(const QString &id, int index)
+{
+    const QModelIndex row = find(id);
+    if (!row.isValid() || !m_desktops)
+        return false;
+    const QString desktop = m_desktops->idAt(index);
+    if (desktop.isEmpty())
+        return false;
+    m_model->requestVirtualDesktops(row, {desktop});
     return true;
 }
 

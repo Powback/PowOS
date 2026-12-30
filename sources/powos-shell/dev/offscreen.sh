@@ -18,7 +18,10 @@
 #     left in the user's live shell afterwards).
 #   - QT_QPA_PLATFORMTHEME=kde and XDG_ICON_THEME are REQUIRED: without them ~45% of app icons come back as blank
 #     placeholders and you "find" a bug that is your own capture.
-#   - POWOS_DESKTOP_MODE=1 is REQUIRED or Bridge::dispatch rejects every desktops.* call.
+#   - POWOS_DESKTOP_MODE=1 is the default here, because the desktop's own calls need it. Beware what it means on a
+#     box whose KWin is the user's: in desktop mode a mode=desktop page SWITCHES THE USER'S VIRTUAL DESKTOP on load
+#     (ui/desktop.tsx followDesktops sends setCurrent for home's page). POWOS_DESKTOP_MODE=0 in the environment is
+#     kept now - that is the shell beside Plasma, which reads KWin's desktops and never drives them.
 #   - a powos-shell from before server.cpp served .ts/.tsx as "text/javascript", and index.html takes that content
 #     type to mean "already compiled": the page then ran raw TSX and EVERY module failed to parse, so home never
 #     rendered and the page looked empty with no clue why (`cdp-eval.py --console` is the clue). So each .ts/.tsx is
@@ -100,7 +103,7 @@ fi
 start() {
     XDG_CONFIG_HOME="$T/config" XDG_DATA_HOME="$T" XDG_STATE_HOME="$T/state" \
     POWOS_SHELL_DIR="$WT/shell" POWOS_APPS_DIR="${POWOS_APPS_DIR:-$HOME/.local/share/powos/apps}" \
-    POWOS_SHELL_PROFILE="powos-shell-render-$PORT" POWOS_DESKTOP_MODE=1 \
+    POWOS_SHELL_PROFILE="powos-shell-render-$PORT" POWOS_DESKTOP_MODE="${POWOS_DESKTOP_MODE:-1}" \
     QT_QPA_PLATFORMTHEME=kde XDG_ICON_THEME="${XDG_ICON_THEME:-breeze-dark}" \
     QTWEBENGINE_CHROMIUM_FLAGS=--disable-gpu \
     QT_QPA_PLATFORM="offscreen:configfile=$T/screens.json" \

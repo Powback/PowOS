@@ -576,6 +576,12 @@ export interface DesktopWindow {
   icon: string;
   active: boolean;
   minimized: boolean;
+  /** The screen it is on, by name ("DP-3"), as a surface knows its own (index.html?screen=): "" where none matched.
+   * A panel shows the windows of ITS screen; a host that does not say leaves the field out. */
+  screen?: string;
+  /** The home page it belongs to: the index of its virtual desktop. -1 on every page (onAllDesktops) or unknown. */
+  desktop?: number;
+  onAllDesktops?: boolean;
   /** An Android app's window (the phone's session: app id "android-<package>"). */
   android?: boolean;
   /** An Android app still on the phone's own screen: a stand-in - activating it moves the app into a window. */
@@ -1589,18 +1595,29 @@ export interface Bridge {
     minimize(id: string): Promise<boolean>;
     /** Asks it to close (the app may ask to save first); false: no such window. */
     close(id: string): Promise<boolean>;
+    /** Moves it to the virtual desktop at [index] - home's page of that number; false: no such window or page. */
+    move?(id: string, index: number): Promise<boolean>;
   };
   /**
    * KWin's virtual desktops (PowOS's desktop host only; the phone rejects these): one per home page, in page order, so
    * a window stays on the page it opened on and KWin itself moves windows when the page changes. "desktops.current"
-   * (index) when KWin switches (keyboard, gestures, a pager).
+   * (index) when KWin switches (keyboard, gestures, a pager), "desktops.changed" (VirtualDesktop[]) when one is
+   * added, removed or renamed by anyone - KWin's count is the user's, and home follows it.
+   *
+   * READING answers on any KWin session; CHANGING is the desktop's own mode (`powos-desktop-shell desktop on`), where
+   * the shell IS the desktop. Beside Plasma the desktops belong to the user: setCurrent rejects and ensure grows
+   * nothing, so home follows KWin instead of driving it.
    */
   desktops: {
     /** In KWin's order: index = home page index; current: KWin's current one. */
     list(): Promise<VirtualDesktop[]>;
     /** Makes desktop [index] KWin's current one (its slide effect moves the windows); false: no such desktop. */
     setCurrent(index: number): Promise<boolean>;
-    /** Creates or removes desktops at the end until there are [count]; a desktop holding a window is never removed. */
+    /**
+     * Grows the desktops to [count] and NEVER removes one: the pages a home has are not a licence to delete a desktop
+     * the user made, or one holding a window somebody parked there. Shrinking home is the page's own business; KWin
+     * keeping more desktops than home has pages means home adopts them as pages, so none is unreachable.
+     */
     ensure(count: number): Promise<VirtualDesktop[]>;
   };
   /**

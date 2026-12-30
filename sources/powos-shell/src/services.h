@@ -73,6 +73,8 @@ class Windows : public QObject {
     Q_OBJECT
 public:
     explicit Windows(QObject *parent = nullptr);
+    /** Which desktop a window is on, and where windows.move sends one (Desktops does this to itself). */
+    void setDesktops(Desktops *desktops);
     /** DesktopWindow[] (types.ts), in the model's order. */
     QJsonArray list() const;
     bool activate(const QString &id);
@@ -80,10 +82,10 @@ public:
     bool minimize(const QString &id);
     /** Asks the window to close (the app may ask to save first). */
     bool close(const QString &id);
+    /** Moves it to the virtual desktop at [index] - home's page of that number. False: no such window or desktop. */
+    bool move(const QString &id, int index);
     /** A window's icon when its theme has no name for it (served on powos://icon/_task/<id>). */
     QIcon icon(const QString &id) const;
-    /** KWin virtual desktop ids that hold a window (on-all-desktops windows hold none): desktops.ensure keeps these. */
-    QSet<QString> desktopsInUse() const;
 Q_SIGNALS:
     /** The list again, at most every 50 ms however busy the model is. */
     void changed(const QJsonArray &list);
@@ -91,9 +93,12 @@ Q_SIGNALS:
 private:
     QModelIndex find(const QString &id) const;
     static QString idOf(const QModelIndex &index);
+    /** One window as the page sees it ([pages]: each desktop id to its index, read once for the whole list). */
+    QJsonObject describe(const QModelIndex &index, const QHash<QString, int> &pages) const;
     TaskManager::TasksModel *m_model;
     QTimer m_coalesce;
     mutable QHash<QString, QIcon> m_icons;
+    Desktops *m_desktops = nullptr;
 };
 
 /**

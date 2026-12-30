@@ -616,3 +616,77 @@ Two traps in the drivers themselves:
   `captureBeyondViewport` failed (seen over an open edit-mode popover). It now reports the CDP error and retries
   the plain capture, which works - so a failed shot says why instead of printing a traceback over a perfectly
   capturable page.
+## Windows and virtual desktops: what the host answers now (2026-12-30)
+
+`windows.*` and `desktops.*` are the host's half of "home's pages ARE workspaces". This wave made them true on a PC;
+the dock, the switcher and the page adoption that CONSUME them are separate work (`shell/ui/`).
+
+### `desktops.*` had never read anything, on any box
+
+`Desktops::fetch()` and `current()` asked KWin over `property("desktops")`. `Desktops` is a `QObject`, so inside its
+own methods that name binds to **`QObject::property()`** - the member hides the file-local D-Bus helper, and Qt
+answers an invalid `QVariant` for a name it does not know. No bus traffic at all: `dbus-monitor` on the session bus
+shows not one `Properties.Get` while `desktops.list` is being dispatched. Every list was empty, every current was
+`""`, and `ensure(count)` therefore read "KWin has 0 desktops" and created `Page 1` at position 0 - once per shell
+start, pushing the user's own desktops to the end of the list. That is where this box's **25 virtual desktops, 23 of
+them named "Page 1"**, came from (`busctl --user get-property org.kde.KWin /VirtualDesktopManager
+org.kde.KWin.VirtualDesktopManager desktops`). The helper is now `kwinProperty()`; a free function a `QObject` method
+calls unqualified must never share a name with a `QObject` member.
+
+Two more things that look like that bug and are not:
+- KWin's **introspection lies about the type**: the XML says `a(iss)` and the wire carries `a(uss)` (checked with
+  `busctl` on this box and on a nested KWin). Read it as `uint`, as the struct has it. Reading `int` to match the
+  introspection gives an empty list back, which is the same symptom with a different cause.
+- An **offscreen** instance (`dev/offscreen.sh`) has no Wayland connection, so `TasksModel` is empty and
+  `windows.list` is `[]` there however well it works. A window list can only be seen against a real compositor.
+
+### The gate is now on WRITES, not on the whole area
+
+`POWOS_DESKTOP_MODE` rejected every `desktops.*` call. Reading KWin's desktops harms nobody and is how home shows
+which page a window is on and follows the user's own desktop switches, so `desktops.list` and the `desktops.current` /
+`desktops.changed` events answer on any KWin session. Changing them stays desktop mode's: `setCurrent` rejects with
+`unsupported: desktops.setCurrent (desktop mode off)` and `ensure` grows nothing, it just reports KWin's list - which
+keeps `followDesktops()` started (it treats a rejected `ensure` as "no desktops here" and gives up entirely). Desktop
+mode is `POWOS_DESKTOP_MODE=1` **or** `~/.config/powos/desktop-mode`, the file `powos-desktop-shell desktop on|off`
+already writes, read per call - so flipping the switch reaches a shell the session started with `0`.
+
+`ensure()` never removes a desktop now, at any count: a desktop the user made, or one holding a window, is not the
+page count's to delete. It also never creates from an empty read - KWin always has at least one desktop, so an empty
+list means KWin did not answer, and creating against that is the "Page 1" bug above.
+
+### `DesktopWindow` carries its screen and its page
+
+`windows.list` adds `screen` (the `QScreen` name, matched from `ScreenGeometry` - exact rect first, then the screen
+holding its centre, because a fractional scale leaves the two a pixel apart), `desktop` (the index of its virtual
+desktop = its home page, `-1` for on-all-desktops or unknown) and `onAllDesktops`. A surface knows its own screen from
+`index.html?screen=<name>`, so a panel filters its screen's windows with no new call. Windows that set `SkipTaskbar`
+are left out - that flag is the window asking not to be in a task bar. `windows.move(id, index)` sends a window to
+another page over `requestVirtualDesktops`. The desktop index map is read once per `list()`, not once per window.
+
+### Seeing any of this work
+
+An offscreen instance cannot (no Wayland, no windows). `dev/nested.sh`'s bench can, with two fixes it still needs:
+its X11 backend is dead - `kwin_wayland --x11-display` needs **DRI3 1.2+**, which Xvfb has never had, and it exits 1
+with an empty log - and `--virtual` wants a render node, so the container needs `--device /dev/dri`. What worked:
+
+```sh
+podman build --target bench -t localhost/powos-shell-bench:f45 sources/powos-shell/dev
+podman run -d --init --name bench --security-opt label=disable --device /dev/dri -v "$PWD":/src:ro \
+    localhost/powos-shell-bench:f45 sleep infinity
+# in it: dbus-daemon --session --fork --print-address=1 > /tmp/dbus.env, then
+#   kwin_wayland --virtual --width 1280 --height 800 --socket wayland-powos
+#   cmake -S /src/sources/powos-shell -B /build -G Ninja -DCMAKE_INSTALL_PREFIX=/usr -DPOWOS_SHELL_WEB=/src/shell
+#   QT_QPA_PLATFORM=wayland QTWEBENGINE_DISABLE_SANDBOX=1 POWOS_DESKTOP_MODE=1 powos-shell home
+```
+
+That is a real KWin with its own D-Bus and real windows (`konsole`, `kwrite`), so `ensure`, `setCurrent` and `move`
+can be run destructively without touching the user's session - which matters, because in desktop mode a `mode=desktop`
+page SWITCHES THE USER'S VIRTUAL DESKTOP the moment it loads (`followDesktops` sends `setCurrent` for home's page).
+`dev/offscreen.sh` now keeps a `POWOS_DESKTOP_MODE=0` from the environment for exactly that reason.
+
+Seen there, with this build: `desktops.list` → `[{index:0,name:"Desktop 1",current:true}]`; `ensure(4)` → 4 desktops
+(`Desktop 1`, `Page 2..4`), then `ensure(1)` → still those 4; `setCurrent(2)` → KWin's current is `Page 3`;
+`windows.list` → both windows with `screen:"Virtual-0"`, `desktop:0`; `move(konsole, 3)` → `konsole@3`, `move(…, 99)`
+→ false; `minimize` then `activate` on a window parked on page 3 brought KWin to `Page 4` with it; one coalesced
+`desktops.changed` per change, and `desktops.current` when the desktop was switched from outside. Not seen, only
+reasoned about: the two-screen case (`screen` was matched against one virtual output), and Android stand-in windows.

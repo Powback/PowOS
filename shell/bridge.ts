@@ -421,6 +421,7 @@ function native(host: NonNullable<Window["PowosHost"]>): Bridge {
       activate: (id) => call<boolean>("windows.activate", id), // host: panel (the Qt desktop host serves it; never the Android app)
       minimize: (id) => call<boolean>("windows.minimize", id), // host: panel (the Qt desktop host serves it; never the Android app)
       close: (id) => call<boolean>("windows.close", id), // host: panel (the Qt desktop host serves it; never the Android app)
+      move: (id, index) => call<boolean>("windows.move", id, index), // host: panel (the Qt desktop host serves it; never the Android app)
     },
     desktops: {
       list: () => call<VirtualDesktop[]>("desktops.list"), // host: panel (the Qt desktop host serves it; never the Android app)
@@ -1685,6 +1686,10 @@ function mockWindows(events: Events, icon: (name: string) => string): Bridge["wi
     icon: icon(appName),
     active,
     minimized,
+    // One screen, home's first page: enough for a panel's per-screen filter and a card's page number to be exercised.
+    screen: "mock-0",
+    desktop: 0,
+    onAllDesktops: false,
   });
   const list = [
     w("w1", "~/Projects/PowOS : bash - Konsole", "org.kde.konsole", "Konsole", true),
@@ -1719,6 +1724,14 @@ function mockWindows(events: Events, icon: (name: string) => string): Bridge["wi
       const i = list.findIndex((x) => x.id === id);
       if (i < 0) return false;
       list.splice(i, 1);
+      changed();
+      return true;
+    },
+    // The mock has one desktop, so a move anywhere else is the "no such page" answer the real host gives.
+    move: async (id, index) => {
+      const target = find(id);
+      if (!target || index !== 0) return false;
+      target.desktop = index;
       changed();
       return true;
     },

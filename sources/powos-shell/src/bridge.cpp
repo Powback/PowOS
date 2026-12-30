@@ -51,6 +51,7 @@ Bridge::Bridge(const Services &services, QObject *parent)
     connect(services.theme, &Theme::changed, this, [this](const QJsonValue &t) { emitEvent(QStringLiteral("theme.changed"), t); });
     connect(services.ai, &Ai::changed, this, [this](const QJsonObject &c) { emitEvent(QStringLiteral("ai.changed"), c); });
     connect(services.desktops, &Desktops::currentChanged, this, [this](int index) { emitEvent(QStringLiteral("desktops.current"), index); });
+    connect(services.desktops, &Desktops::changed, this, [this](const QJsonArray &list) { emitEvent(QStringLiteral("desktops.changed"), list); });
     connect(Notifications::instance(), &Notifications::changed, this, [this](const QJsonObject &l) { emitEvent(QStringLiteral("notifications.changed"), l); });
     connect(services.quick, &Quick::changed, this, [this](const QJsonObject &s) { emitEvent(QStringLiteral("qs.changed"), s); });
     connect(services.audio, &Audio::changed, this, [this] { emitEvent(QStringLiteral("audio.changed"), QJsonValue::Null); });
@@ -176,17 +177,24 @@ QJsonValue Bridge::dispatch(const QString &method, const QJsonArray &a)
         return m_services.windows->minimize(a.at(0).toString());
     if (method == QLatin1String("windows.close"))
         return m_services.windows->close(a.at(0).toString());
-    // Home pages are KWin virtual desktops only in desktop mode, where powos-shell IS the desktop. Beside Plasma
-    // (POWOS_DESKTOP_MODE != 1) the user's own KWin desktops are left alone: ensure() once filled Plasma with one
-    // "Page 1" desktop per home page (10-30, "why does the Plasma screen have so many virtual desktops?").
-    if (method.startsWith(QLatin1String("desktops.")) && qEnvironmentVariable("POWOS_DESKTOP_MODE") != QLatin1String("1"))
-        throw Unsupported("unsupported: " + method.toStdString());
+    if (method == QLatin1String("windows.move"))
+        return m_services.windows->move(a.at(0).toString(), a.at(1).toInt());
+    // Home pages are KWin's virtual desktops. READING them is nobody's business but ours and answers on any KWin
+    // session: the page shows which page a window is on, and follows KWin when the user switches desktops elsewhere.
+    // CHANGING them is desktop mode's alone (desktops.h desktopMode), because beside Plasma the desktops are the
+    // user's: ensure() once filled Plasma with a "Page 1" per home page (10-30, "why does the Plasma screen have so
+    // many virtual desktops?" - 23 of them were still there on 12-30), and a page change must not take a Plasma
+    // session to another desktop. So ensure() grows nothing here (it answers with KWin's list, unchanged) and
+    // setCurrent says no, which is the one call followDesktops (ui/desktop.tsx) already treats as "then I follow".
     if (method == QLatin1String("desktops.list"))
         return m_services.desktops->list();
-    if (method == QLatin1String("desktops.setCurrent"))
+    if (method == QLatin1String("desktops.setCurrent")) {
+        if (!desktopMode())
+            throw Unsupported("unsupported: " + method.toStdString() + " (desktop mode off)");
         return m_services.desktops->setCurrent(a.at(0).toInt());
+    }
     if (method == QLatin1String("desktops.ensure"))
-        return m_services.desktops->ensure(a.at(0).toInt());
+        return m_services.desktops->ensure(a.at(0).toInt(), desktopMode());
     if (method == QLatin1String("qs.state"))
         return m_services.quick->state();
     if (method == QLatin1String("qs.caps"))
