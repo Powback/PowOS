@@ -1492,3 +1492,80 @@ machine whose image carries `68323535` / the MPRIS work.
 (`ERR_NETWORK_ACCESS_DENIED`), and nothing publishes `powos units publish` on this box anyway, so it drew its own
 "No host has published yet" line. The phone's picker with Android's widget row, and the agent/store chips, which
 need a host that answers `agents.*` and `screens.*`.
+
+## Did anyone fork the phone? (the 2026-12-30 audit)
+
+The rule for the whole desktop effort was the user's: *"it should reuse the mobile stuff"*. Someone has to check,
+so this is that check, over every commit from `f2a73d26` to `ae2f416c`. The long form, with the per-item merges, is
+`~/.local/src/powos-desktop-work/FORKS.md`; what belongs here is the part that is about this shell.
+
+**Nobody forked a component.** Every `shell/ui/*.tsx` the wave added is a frame around phone components
+(`panel.tsx` takes `Dock` from `home.tsx` and `AppList` from `drawer.tsx`; `panelstatus.tsx` takes `SystemIcons`,
+`Tile`, `Slider`, `Card`, `MediaCard`; `deskpanels.tsx` takes the lock clock, `chargeLine`, `Segmented`, `Units`;
+`appwindow.tsx` takes `WindowBar`/`WindowGrip`) or a table of desktop-only data (`controldesk.ts`). Two commits
+deleted desk-copies that were already there. The failures are the two *next to* forking, and both are worth
+remembering because they will happen again.
+
+### The first failure: reuse that nothing mounts
+
+`ui/shade.tsx` exports `DeskShade` - the phone's `NotificationPanel` and its banner stack, laid out for a screen
+corner, not one card re-written - and its own doc names the mount: "ui/desktop.tsx: `<DeskShade />`, one line". That
+line is not in `ui/desktop.tsx`. Measured on the running desktop surface: `.notif-panel` → false, `.peeks` → false.
+So the desktop has no notification panel and no toast, and every line of that work is unreachable.
+
+The trap is structural, not careless: `ui/desktop.tsx` is the one file every desktop surface has to be mounted in,
+and it is the file that was being rewritten under everyone at the same time. **If your work needs a line in
+`desktop.tsx`, grep for that line on `origin/main` after you land, not before.** The same goes for the status strip:
+`ui/chrome.tsx`'s `.desk` branch is written for `index.html?mode=statusbar`, and powos-shell creates exactly two
+surfaces, `home.cpp` (`desktop`) and `panel.cpp` (`panel`). A page mode nothing serves is not a surface.
+
+### The second failure: a shared file edited for this host, reaching the phone
+
+`shell/` is one codebase. Three of these landed, all now fixed:
+
+- `shade.tsx` counted a *replaced* heads-up banner as stack overflow, so the phone - which shows one banner, as
+  SystemUI does - drew a "+1 more" line under every second notification. Only a stack overflows: `MAX_PEEKS > 1`.
+- `apps.tsx` gave `usePress` an ungated `onContextMenu`. The desktop needs it (a mouse has no 420 ms hold); the
+  phone's WebView *also* fires `contextmenu` for a long press, ~80 ms after the hold timer has already opened the
+  menu on the icon, which would move the open menu to the finger. Gated on `powos.host === "android"`, the test
+  `bridge.ts` already uses for `termViews` and `clipHistory`.
+- `apps.tsx` widened "an app the host can uninstall" from android to android+linux with no host test. On the phone
+  `ShellBridge.kt` resolves an android key and nothing else, so a Linux app's menu got an "uninstall" row that
+  silently did nothing. `installedHere()`: android anywhere, linux only on `powos.host === "powos"`.
+
+The pattern in all three: a *widening* reads as harmless because the desktop is what you are looking at. Ask what
+the phone's host answers for the case you just let through - `targets/android/.../ShellBridge.kt` is the list, and
+an unresolved key there is a silent no-op, never an error you would see.
+
+### Stylesheets: one link per sheet, not one per module
+
+Six modules in the wave each append their own `<link>` (`controldesk.ts`, `deskpanels.tsx`, `appwindow.tsx`,
+`aidesk.ts`, `panel.tsx`, and the deleted `searchdesk.ts`), copying the snippet from `desktop.tsx`. Only `aidesk.ts`
+checked for an existing link, so the desktop home loaded `ui/chrome.css` **twice** (measured: two entries in
+`document.querySelectorAll("link[rel=stylesheet]")`). The two loops now skip a href that is already linked; the
+proper merge, one `loadCss(href)` in `ui/hot.ts`, is listed in FORKS.md. If you add a stylesheet from a module,
+check first - another surface's module probably wants the same one.
+
+`shell/searchdesk.{ts,css}` is gone: 32 lines across two files to carry **one** CSS rule, written there because
+`ui/desktop.css` "has an owner this round". Its selector was already in `desktop.css:35` with other properties. The
+rule is now in that block. A file that exists because another file has an owner is a fork with a note on it - say so
+in a handoff instead, the way that file's header did, and whoever audits will land it.
+
+### Seen, versus reasoned about
+
+**Seen**, offscreen instance on port 9361 serving `~/pw/forkaudit` at 2560x1440 (`POWOS_DESKTOP_MODE=0`, so the
+user's virtual desktop was never switched): the shade not mounted; `chrome.css` linked twice before and once after;
+the searching launcher at `.launcher` 1040x228 around 1040x148 of results after the CSS merge
+(`~/.local/src/powos-desktop-work/shots/forkaudit/01-launcher-search-after-merge.png`); and
+`dev/desktop-launcher-check.js` green after the `apps.tsx` edits - right-click menu at the pointer with its `open`
+and `uninstall` rows, `.desktop` Actions, keyboard walk, mouse drag, `"failures": []`.
+
+**Reasoned about, not seen**: the three phone regressions above. There is no phone on this box. The Android WebView
+firing `contextmenu` on a long press is documented behaviour, not something measured here; the other two are read
+from `ShellBridge.kt` and from `MAX_PEEKS`. All three fixes are "the phone keeps exactly what it had before the
+wave", so the risk of the fix is lower than the risk of the finding - but someone with the phone should still look
+at the app menu and at a second notification.
+
+**Not resolved**: whether the desktop wants both a `mode=statusbar` strip and the taskbar's own status cluster. They
+were built in parallel by two agents and duplicate the clock's date format, the battery chip and the battery
+subscription (and `deskpanels.tsx` has a third subscription, `lock.tsx` a fourth). That is a decision, not a merge.

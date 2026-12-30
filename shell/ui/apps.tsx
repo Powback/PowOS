@@ -79,8 +79,12 @@ export function usePress(onTap: () => void, onLong: (el: HTMLElement, at?: DOMRe
     onPointerCancel: cancel,
     // The right button opens the menu where the pointer is (MENU_W: its left edge under the cursor, as every desktop
     // menu opens). No native menu competes with it - powos-shell sets Qt::NoContextMenu (src/view.cpp).
+    // Not on the phone: its WebView fires "contextmenu" for a LONG PRESS as well, ~80 ms after LONG_PRESS_MS has
+    // already opened the menu anchored on the icon, so this would reopen it at the finger instead. The phone keeps
+    // the hold it has always had (bridge.ts: the phone's host name, as termViews/clipHistory test it).
     onContextMenu: (e: MouseEvent) => {
       e.preventDefault();
+      if (powos.host === "android") return;
       cancel();
       onLong(e.currentTarget as HTMLElement, new DOMRect(e.clientX, e.clientY, MENU_W, 0));
     },
@@ -364,10 +368,15 @@ function grantItems(app: App): Item[] {
 const shortcutsOf = signal<Record<string, AppShortcut[]>>({});
 
 /** The host lists app shortcuts and [app] is one it answers for (an installed app, not a web app or a PowOS page). */
-const hasShortcuts = (app: App) => INSTALLED.includes(app.kind) && !!powos.apps.shortcuts;
+const hasShortcuts = (app: App) => installedHere(app) && !!powos.apps.shortcuts;
 
-/** The kinds a host installs and can say something about: its shortcuts, its windows, removing it. */
-const INSTALLED: App["kind"][] = ["android", "linux"];
+/**
+ * An app THIS host installs and can say something about: its shortcuts, its windows, removing it. An Android app is
+ * the phone's own; a Linux app is the desktop host's alone - the phone's ShellBridge resolves an android key and
+ * nothing else ("apps.uninstall" -> android(key) ?: nothing, "apps.shortcuts" -> ... ?: []), so on the phone a Linux
+ * app's menu would carry an "uninstall" row that does nothing and a flash of placeholder shortcut rows under it.
+ */
+const installedHere = (app: App) => app.kind === "android" || (app.kind === "linux" && powos.host === "powos");
 
 async function loadShortcuts(key: string) {
   const list = await powos.apps.shortcuts!(key).catch(() => [] as AppShortcut[]);
@@ -431,7 +440,7 @@ function ShortcutRows({ app }: { app: App }) {
  * has a window to be second to.
  */
 function openItems(app: App): Item[] {
-  if (powos.host !== "powos" || !INSTALLED.includes(app.kind)) return [];
+  if (powos.host !== "powos" || !installedHere(app)) return [];
   const open: Item = ["open", () => void launch(app.key)];
   if (!running.value[app.key] && !windowsOf(app.key).length) return [open];
   return [open, ["open new window", () => void powos.apps.launch(app.key).then(() => closeDrawer())]];
@@ -447,7 +456,7 @@ function menuItems(app: App): Item[] {
   const android = app.kind === "android";
   // Removing an app is the host's to allow: Android asks the package manager, powos-shell answers for a Flatpak the
   // user installed and marks everything else "system" (services.cpp flatpakApp), so the row is out where it would lie.
-  const removable = INSTALLED.includes(app.kind) && !app.system;
+  const removable = installedHere(app) && !app.system;
   return [
     ...openItems(app),
     ...windowItems(app.key),

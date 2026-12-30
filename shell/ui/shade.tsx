@@ -153,7 +153,9 @@ const MAX_PEEKS = deskShade ? 3 : 1;
 /** The same notification posted again moves to the top of the stack rather than showing twice. */
 function pushPeek(n: PhoneNotification) {
   const next = [...peeks.peek().filter((p) => p.key !== n.key), n];
-  dropped.value += Math.max(0, next.length - MAX_PEEKS);
+  // Only a STACK overflows: a host that shows one banner replaces it, the way SystemUI does, and the one it replaced
+  // is not counted on a "+1 more" line under it (the phone, MAX_PEEKS 1 - every second banner would have had one).
+  if (MAX_PEEKS > 1) dropped.value += Math.max(0, next.length - MAX_PEEKS);
   peeks.value = next.slice(-MAX_PEEKS);
 }
 

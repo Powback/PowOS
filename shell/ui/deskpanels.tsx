@@ -33,6 +33,9 @@ import { Units } from "./units.tsx";
 // Its own stylesheet, and the status bar's (chrome.tsx loads chrome.css on its own page; home never did, so
 // SystemIcons drew nothing here). Appended the way ui/desktop.tsx appends its own, hot-reloaded like the rest.
 for (const href of ["./ui/chrome.css", "./ui/deskpanels.css"]) {
+  // Another surface's module may have appended the same sheet already (ui/appwindow.tsx and ui/panel.tsx both want
+  // chrome.css): the desktop home loaded chrome.css TWICE, measured on the offscreen instance 2026-12-30.
+  if (document.querySelector(`link[href="${href}"]`)) continue;
   const css = document.createElement("link");
   css.rel = "stylesheet";
   css.href = href;

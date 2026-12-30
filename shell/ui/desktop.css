@@ -31,9 +31,16 @@ html[data-mode="desktop"] .launcher {
   right: max(0px, calc(50% - var(--desk-launcher) / 2));
   bottom: calc(-1 * (48px + var(--strip-height) + var(--edge)));
 }
-/* Searching is not browsing: the results come back to the pill's own column, right over the field they answer. */
+/*
+ * Searching is not browsing: the results come back to the pill's own column, right over the field they answer - and
+ * the column is as tall as what it found, from the pill up, the way the chat below already is. The frosted panel was
+ * the whole screen's height whatever was in it: `.launcher` 1040x1430 over `.launcher-search-results` 1040x315 for
+ * three results (offscreen instance, 2560x1440), which is the baseline's "95% empty panel".
+ */
 html[data-mode="desktop"] .launcher:has(.launcher-search-results) {
   --desk-launcher: var(--desk-column);
+  top: auto;
+  max-height: 100%;
 }
 /* ...and a result is a desktop tile, not one of 26 home columns shared across a phone column (shell.css --scols: at
    28 desktop columns every tile came out 64 px wide). */

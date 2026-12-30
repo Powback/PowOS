@@ -37,6 +37,9 @@ export const appFrames = new URLSearchParams(location.search).get("mode") === "d
 // phone's pages load neither: chrome.css is the bar the native hosts' own small windows wear, on this page too.
 if (appFrames) {
   for (const href of ["./ui/chrome.css", "./ui/appwindow.css"]) {
+    // ui/deskpanels.tsx wants chrome.css too and runs first on this surface: one link, not one per module that needs
+    // it (the desktop home had two, measured on the offscreen instance 2026-12-30).
+    if (document.querySelector(`link[href="${href}"]`)) continue;
     const css = document.createElement("link");
     css.rel = "stylesheet";
     css.href = href;

@@ -11,7 +11,6 @@ import { net } from "./apps/net.ts";
 import { asUrl, mathResult, personalProviders, sourcesRevision, webResult } from "./searchsources.ts";
 import { systemSettingsProvider } from "./searchsettings.ts";
 import { windowProvider } from "./searchwindows.ts";
-import "./searchdesk.ts";
 
 const collator = new Intl.Collator(undefined, { sensitivity: "base", numeric: true });
 
