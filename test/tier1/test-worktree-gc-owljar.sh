@@ -17,7 +17,7 @@ check() { if eval "$2"; then ok "$1"; else no "$1"; fi; }
 
 # Physical path (macOS /var -> /private/var): worktree.sh seeds owl.jar from the git-resolved main checkout, and the
 # legacy owl.jar.src hash below includes the absolute path, so both must spell it the same.
-T=$(cd "$(mktemp -d)" && pwd -P); trap 'kill $SLEEPER 2>/dev/null; rm -rf "$T"' EXIT; SLEEPER=
+T=$(cd "$(mktemp -d)" && pwd -P); trap 'kill $SLEEPER $FOREIGN 2>/dev/null; rm -rf "$T"' EXIT; SLEEPER='' FOREIGN=''
 export HOME=$T/home POWOS_WT_ROOT=$T/pw POWOS_RUN_ROOT=$T/pw POWOS_BUILD_INPUTS_CACHE=$T/cache
 mkdir -p "$HOME" "$T/pw"
 export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@t GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@t
@@ -86,6 +86,45 @@ check "worktree with a just-written gitignored file kept" '[ -e "$T/pw/rendered/
 if command -v lsof >/dev/null; then check "worktree a process runs in kept" '[ -e "$T/pw/cwd/.git" ]'
 else echo "  SKIP worktree a process runs in kept (no lsof here)"; fi
 check "base checkout never touched" '[ -e "$P/.git" ]'
+
+# f-wt-inuse (12-30): agents collided in ONE worktree. `new` already refuses a name that is taken, so nobody is
+# HANDED another agent's tree - but an agent INHERITS its parent's working directory, and five ended up editing
+# sources/powos-shell/src/bridge.cpp in the same tree, one landing sweeping a second's half-written lines into
+# b13d24e6. `inuse` answers "is somebody else in here", from running processes only, and land.sh warns with it.
+echo "worktree.sh inuse: somebody else working in this tree"
+if command -v lsof >/dev/null; then
+  wt new quiet >/dev/null 2>&1
+  out=$(wt inuse quiet 2>/dev/null); rc=$?
+  check "a tree nobody is in: exit 1, no output" "[ $rc = 1 ] && [ -z '$out' ]"
+  # A process OUTSIDE the caller's process tree. setsid --fork is required: a background subshell is ALREADY a
+  # process-group leader here, so a plain `setsid` does not fork, the sleeper stays a child of this test shell, and
+  # inuse rightly calls it ours. --fork reparents it to init, which is what another agent's shell looks like.
+  ( cd "$T/pw/quiet" && exec setsid --fork sleep 61 ) >/dev/null 2>&1 &
+  sleep 0.5
+  FOREIGN=$(pgrep -f '^sleep 61' | head -1)
+  out=$(wt inuse quiet 2>/dev/null); rc=$?
+  check "someone else's process: exit 0" "[ $rc = 0 ]"
+  # A case, not an eval'd check: $out is a process command line, and it must never reach eval.
+  case "$out" in *process*sleep*) ok "it says which process, and names the command" ;;
+                 *) no "it says which process, and names the command ($out)" ;; esac
+  # The caller's OWN shell sits in the tree it asks about (land.sh runs there): that must never answer yes.
+  kill "$FOREIGN" 2>/dev/null; FOREIGN=
+  sleep 0.5
+  ( cd "$T/pw/quiet" && "$REPO/tools/agents/worktree.sh" inuse >/dev/null 2>&1 ); rc=$?
+  check "asked from inside it, with only the caller there: exit 1" "[ $rc = 1 ]"
+  # The mtime signal is gc's alone: for inuse it is always the caller's own last edit, so it would answer yes forever.
+  echo change >> "$T/pw/quiet/README.md" 2>/dev/null || echo change > "$T/pw/quiet/inuse-probe"
+  wt inuse quiet >/dev/null 2>&1; rc=$?
+  check "a file just edited is not somebody else: exit 1" "[ $rc = 1 ]"
+else
+  echo "  SKIP worktree.sh inuse (no lsof here)"
+fi
+# find_wt must not abort the script under set -e when the name is unknown (it used to, killing inuse/ready/done
+# where they stood - `done` printed no "no worktree" line at all).
+wt inuse definitely-not-a-worktree >/dev/null 2>&1; rc=$?
+check "an unknown name is an error (exit 2), not a silent death" "[ $rc = 2 ]"
+wt "done" definitely-not-a-worktree >/dev/null 2>&1; rc=$?
+check "done on an unknown name still exits 1" "[ $rc = 1 ]"
 
 echo "pass=$pass fail=$fail"
 [ "$fail" = 0 ]

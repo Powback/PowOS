@@ -167,6 +167,17 @@ column names the file to Read; `.claude/skills/<skill>/SKILL.md` has a `## <old-
   (default `~/pw/<name>`), OUTSIDE `~/Projects` entirely - no ancestor `~/Projects/CLAUDE.md`, no `PowOS/CLAUDE.md`,
   no sibling worktrees' `.claude/skills` to scan from there (f130/f131, done - see below). `done`/`list` still find
   worktrees at the old `.claude/worktrees/<name>` location too, for ones made before the move.
+- **Check the tree is yours before you edit it (12-30):** an agent INHERITS its parent's working directory, so a
+  subagent can start life inside a worktree another agent is already editing — `new` refuses a taken NAME, which
+  never protected against this. On 12-30 five agents edited `sources/powos-shell/src/bridge.cpp` in one tree at
+  once, one landing swept a second agent's half-written `docs/DESKTOP-SHELL.md` lines into commit `b13d24e6`, and a
+  third could not compile because a fourth's edit was mid-way through. `tools/agents/worktree.sh inuse [name]` answers
+  it: exit 0 and a line naming the process and its command when somebody else is in there, exit 1 when the tree is
+  yours alone (your own process tree never counts). Run it before your first edit in a tree you did not create, and
+  make your own with `new` if it says yes. `land.sh` runs it before it commits and warns; it never blocks, because an
+  orphaned background job of your own — one whose launching shell has exited, so it carries no ancestry — looks the
+  same from outside. The 30-min "files were touched recently" signal stays `gc`'s alone: for `inuse` that is always
+  your own last edit, so it would answer yes forever.
 
 ## Testing
 - `tools/agents/tier1.sh [test…]` runs tier-1 in the right container; `tier1.sh` alone runs the whole suite, `tier1.sh test-land.sh` runs just one.

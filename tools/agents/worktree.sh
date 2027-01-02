@@ -10,6 +10,10 @@
 #                            task; created when missing - tools/agents/board-task-ensure). Without --task: NO board
 #                            task (12-09: the old default made one per agent job and ~32 stayed open after landing)
 #   worktree.sh ready [name] that self-check line again (this worktree when no name)
+#   worktree.sh inuse [name] whether SOMEONE ELSE is working in it right now (and why), exit 0 when they are, 1
+#                            when the tree is yours alone; your own process tree never counts. land.sh warns with
+#                            it before committing - two agents in one tree is how one's edits land in the other's
+#                            commit (12-30). An agent inherits its parent's directory, so check before you edit.
 #   worktree.sh done <name>  remove it; refuses while it has uncommitted or unpushed work; closes a legacy job-named
 #                            board task it still records (tools/agents/board-job-task-close); lists the phone checks
 #                            queued from it (they run in the verify checkout, so removing it is fine); looks under
@@ -70,13 +74,73 @@ dirty() { git -C "$1" status --porcelain | grep -vc '^?? shell/node_modules$' ||
 #   - a process whose cwd is inside it (lsof), or whose command line names a path in it (ps)
 #   - any file in it, or its HEAD/reflog, modified in the last 30 min (agents' edits, builds, commits, resets).
 #     Not its index: dirty()'s own `git status` (this gc, `list`) refreshes it, so it'd keep everything forever.
+# This process and its ancestors: the shell, its parent, the agent that ran it. live() must not count THEM as
+# "somebody else is in here" - `worktree.sh inuse` and land.sh both run with their cwd inside the very worktree
+# they are asking about, and without this every such call answers yes, about itself.
+# It stops BELOW the first ancestor that init owns (ppid 1). That one is the supervisor every agent on this box
+# hangs off: my chain ran bash -> agent -> agent-host -> supervisor(ppid 1), and another job's ran bash -> agent ->
+# agent-host -> THE SAME supervisor. Walking all the way to init therefore intersected every other agent's chain at
+# the supervisor (and at pid 1 itself), so `inuse` called the whole machine mine and never reported anybody. $$ is
+# always emitted, even when init owns it directly, so MINE is never empty - an empty MINE reports the caller.
+self_tree() {
+  local pid=$$ n=0 pp
+  while [ -n "$pid" ] && [ "$pid" != 0 ] && [ "$pid" != 1 ] && [ $n -lt 40 ]; do
+    pp=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')
+    { [ "$pp" != 1 ] || [ $n = 0 ]; } || break
+    echo "$pid"
+    pid=$pp
+    n=$((n + 1))
+  done
+}
+# pscmd <pid>: the first 60 chars of its command line, for the message. A bare pid tells the reader nothing; with
+# the command they can see at once whether it is another agent's editor or their own background build - which
+# matters because an ORPHAN cannot be attributed: a job whose launching shell has exited reparents to init and
+# keeps no ancestry, so it reads as somebody else's even when it was yours.
+pscmd() { ps -o args= -p "$1" 2>/dev/null | head -c 60 | tr -d '\n' || true; }
+# Is pid $1 part of MY run? True when anything up its parent chain is one of my own ancestors - which covers the
+# short-lived SIBLING shells an agent session spawns with their cwd in the same worktree. Checking the caller's
+# ancestors alone is not enough: those siblings are not ancestors, and every call then reported itself.
+mine_pid() {
+  local pid=$1 n=0
+  # Gone already: lsof and ps both race with short-lived shells, and a pid that no longer exists walks up to
+  # nothing - which looked exactly like "somebody else's process" and made every call report a phantom.
+  kill -0 "$pid" 2>/dev/null || return 0
+  while [ -n "$pid" ] && [ "$pid" != 0 ] && [ $n -lt 40 ]; do
+    case " $MINE " in *" $pid "*) return 0 ;; esac
+    pid=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')
+    n=$((n + 1))
+  done
+  return 1
+}
+# live_proc <dir> [others|any]: a RUNNING process working in it, or nothing. `others` (the default) skips the
+# caller's own process tree - that is `inuse`'s question. `any` counts every process, which is gc's question: a tree
+# must not be deleted while ANYBODY works in it, the caller included (f400). Filtering by owner there would have
+# undone that fix - the sleeper in test-worktree-gc-owljar.sh is a child of the test itself. The process half of live() on its own,
+# because "is someone else in here" and "may gc delete this" are different questions: gc also keeps a tree whose
+# files were touched recently (an agent thinking between edits), and for `inuse` that signal is always YOUR OWN
+# last edit, so it would answer yes forever.
+live_proc() {
+  local d p c mode=${2:-others}
+  d=$(cd "$1" && pwd -P) || d=$1   # lsof prints resolved paths (/private/var/..., symlinked roots)
+  MINE=$(self_tree | tr '\n' ' ')
+  p=
+  # Every cwd in it, not just the first: the first one is usually the caller's own shell.
+  for c in $(lsof -a -d cwd -Fpn 2>/dev/null | awk -v d="$d" '/^p/{pid=substr($0,2)} /^n/{n=substr($0,2); if (n==d || index(n, d"/")==1) print pid}'); do
+    [ "$mode" = others ] || { p=$c; break; }
+    mine_pid "$c" || { p=$c; break; }
+  done
+  [ -z "$p" ] || { echo "process $p ($(pscmd "$p")) has its cwd in it"; return; }
+  for c in $(ps -axo pid=,command= 2>/dev/null | grep -F -e "$d/" -e "$d " | grep -v -e 'worktree.sh' -e 'grep -F' | awk '{print $1}'); do
+    [ "$mode" = others ] || { p=$c; break; }
+    mine_pid "$c" || { p=$c; break; }
+  done
+  [ -z "$p" ] || { echo "process $p ($(pscmd "$p")) names it on its command line"; return; }
+}
 live() {
   local d gd p
-  d=$(cd "$1" && pwd -P) || d=$1   # lsof prints resolved paths (/private/var/..., symlinked roots)
-  p=$(lsof -a -d cwd -Fpn 2>/dev/null | awk -v d="$d" '/^p/{pid=substr($0,2)} /^n/{n=substr($0,2); if (!f && (n==d || index(n, d"/")==1)) {print pid; f=1}}')  # reads to the end: lsof under pipefail
-  [ -z "$p" ] || { echo "process $p has its cwd in it"; return; }
-  p=$(ps -axo pid=,command= 2>/dev/null | grep -F -e "$d/" -e "$d " | grep -v -e 'worktree.sh' -e 'grep -F' | head -1 | awk '{print $1}' || true)
-  [ -z "$p" ] || { echo "process $p names it on its command line"; return; }
+  d=$(cd "$1" && pwd -P) || d=$1
+  p=$(live_proc "$d" any)
+  [ -z "$p" ] || { echo "$p"; return; }
   gd=$(git -C "$d" rev-parse --absolute-git-dir 2>/dev/null) || gd=
   p=$({ [ -z "$gd" ] || find "$gd/HEAD" "$gd/logs/HEAD" -mmin -30 2>/dev/null
         find "$d" \( -name .git -o -name node_modules \) -prune -o -mmin -30 -print -quit 2>/dev/null; } | head -1)
@@ -99,7 +163,11 @@ rmlog() {
 }
 
 # find_wt <name>: echoes the existing worktree's path (new root first, then the legacy $WT location), or nothing.
-find_wt() { [ -e "$WTR/$1/.git" ] && { echo "$WTR/$1"; return; }; [ -e "$WT/$1/.git" ] && echo "$WT/$1"; }
+# It always SUCCEEDS: every caller reads it as "path or nothing" and checks the emptiness itself, but `set -e` kills
+# a `d=$(find_wt x)` whose last test failed, so an unknown name used to abort the script where it stood - `ready`
+# and `done` died silently instead of printing their own "no worktree" line, and `inuse` could not be given a plain
+# directory at all. Hence the closing `:`.
+find_wt() { [ -e "$WTR/$1/.git" ] && { echo "$WTR/$1"; return; }; [ -e "$WT/$1/.git" ] && echo "$WT/$1"; :; }
 
 # ready_line <dir>: one line saying whether a worktree has what the gate, tsc, jvm-offload and compile-check need.
 ready_line() {
@@ -214,6 +282,21 @@ new)
     echo "committed work auto-lands after 8 min — commit only working steps (tools/agents/land-watch runs land.sh --committed; land.sh it yourself first)"
     echo "find code fast: cd $d && tools/agents/where \"<what>\" (top files + line + why; --files <path> = its tests), never a wide grep"; } >&2
   echo "$d" ;;
+inuse)
+  # worktree.sh inuse [name|dir]: is SOMEONE ELSE working in this tree right now? Prints why (a process whose cwd
+  # is in it, one that names it, a file touched in the last 30 min) and exits 0; prints nothing and exits 1 when
+  # the tree is yours alone. The caller's own process tree never counts (self_tree).
+  #
+  # Why this exists: `new` refuses a name that is taken, so nobody gets handed another agent's worktree - but an
+  # agent INHERITS its parent's working directory, and on 12-30 that was a worktree already in use. Five agents
+  # edited sources/powos-shell/src/bridge.cpp in one tree at once, one landed a path a second was still editing and
+  # swept its half-finished lines into the commit, and a third could not compile because a fourth's in-flight edit
+  # was mid-way through. land.sh calls this before it commits; an agent can call it before it starts.
+  if [ -n "${2:-}" ]; then d=$(find_wt "$2"); [ -n "$d" ] || d=$2; else d=$(git rev-parse --show-toplevel); fi
+  [ -d "$d" ] || { echo "no such worktree: ${2:-$d}" >&2; exit 2; }
+  why=$(live_proc "$d")
+  [ -n "$why" ] || exit 1
+  echo "$why"; exit 0 ;;
 ready)
   # worktree.sh ready [name]: the self-check line `new` prints (this worktree when no name).
   if [ -n "${2:-}" ]; then d=$(find_wt "$2"); else d=$(git rev-parse --show-toplevel); fi

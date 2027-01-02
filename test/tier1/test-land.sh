@@ -267,6 +267,30 @@ grep -q "^new$" <<<"$final" \
   && ok "the fix is live on $LAND_BASE regardless of which agent's commit carried it" \
   || bad "the fix is live on $LAND_BASE regardless of which agent's commit carried it" "$final"
 
+# == 7b. warns (without blocking) when ANOTHER AGENT'S PROCESS is working in this very worktree (12-30): agents
+# inherit their parent's working directory, five ended up editing sources/powos-shell/src/bridge.cpp in one tree,
+# and one landing swept a second agent's half-written docs/DESKTOP-SHELL.md lines into commit b13d24e6. A pathspec
+# commit is only as private as the tree it reads from, so land.sh asks worktree.sh inuse before it commits.
+# setsid --fork, not plain setsid: a background subshell is already a process-group leader here, so setsid would
+# not fork and the sleeper would stay a child of this test - which inuse rightly calls ours, not somebody else's.
+if command -v lsof >/dev/null && [ -x "$ROOT/tools/agents/worktree.sh" ]; then
+  W7C="$TMP/w7-shared"; new_worktree "$W7C"
+  echo mine > "$W7C/mine.txt"
+  ( cd "$W7C" && exec setsid --fork sleep 63 ) >/dev/null 2>&1 &
+  sleep 0.5
+  INTRUDER=$(pgrep -f '^sleep 63' | head -1)
+  out=$(cd "$W7C" && "$LAND" "land with somebody else in the tree" -- mine.txt 2>&1); rc=$?
+  kill "$INTRUDER" 2>/dev/null
+  [ $rc -eq 0 ] && ok "lands anyway - the in-use check warns, it never blocks" \
+    || bad "lands anyway - the in-use check warns, it never blocks" "rc=$rc: $out"
+  grep -qi "has its cwd in it" <<<"$out" && ok "says another process is working in this worktree" \
+    || bad "says another process is working in this worktree" "$out"
+  grep -qi "check the paths below are yours" <<<"$out" && ok "tells you what to check before it commits" \
+    || bad "tells you what to check before it commits" "$out"
+else
+  echo "SKIP another agent in the same worktree (no lsof here)"
+fi
+
 # == 8. no warning for a commit that changed a DIFFERENT, non-overlapping part of the same file =======================
 WSETUP8="$TMP/w-setup8"; new_worktree "$WSETUP8"
 printf 'a1\na2\na3\na4\na5\na6\na7\na8\n' > "$WSETUP8/shared2.txt"

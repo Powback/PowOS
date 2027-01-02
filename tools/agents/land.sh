@@ -18,6 +18,8 @@
 # 4h measured by tools/agents/efficiency.py). It:
 #   1. checks every path is actually changed in THIS worktree (refuses an unchanged path or one outside the
 #      repo - never lands something that isn't yours by accident);
+#   1d. WARNS (never blocks) when another agent's process is working in this worktree right now
+#      (tools/agents/worktree.sh inuse) - a pathspec commit is only as private as the tree it reads from;
 #   2. commits those paths ONLY, by pathspec (never -a, never -A: other agents' uncommitted work can be in
 #      the same tree - docs/AGENT-HANDBOOK.md, Shared checkouts); then WARNS (never blocks) when origin already
 #      got a commit, since this worktree's merge-base, touching the same files AND overlapping line ranges as
@@ -271,6 +273,20 @@ if [ -f test/tier1/test-hack-registry.sh ]; then
     printf '%s\n' "$hk" >&2
     echo "land.sh: refused - HACK markers without registry rows: fill in the rows above in docs/REMOTE-POWOS.md §4 and add it to this landing" >&2
     exit 3
+  fi
+fi
+
+# 1d. Warn (never block) when SOMEBODY ELSE is working in this worktree right now. An agent inherits its parent's
+# working directory, so on 12-30 several agents ran in one tree at once: five edited sources/powos-shell/src/bridge.cpp
+# together, and one landing swept a second agent's half-finished docs/DESKTOP-SHELL.md lines into its own commit
+# (b13d24e6) - a pathspec commit is only as private as the tree it reads from. worktree.sh inuse answers from running
+# processes alone (the caller's own process tree never counts); an orphaned background job of your own can still show
+# up, which is why the line names the command and this never blocks.
+# $here, not a cwd-relative path: land.sh lands from the worktree, whose root is $top, but tools/ is where THIS
+# script lives - test-land.sh's fake repos have no tools/ at all and the check silently did nothing.
+if [ -x "$here/worktree.sh" ]; then
+  if iu=$("$here/worktree.sh" inuse "$top" 2>/dev/null); then
+    echo "land: $iu - check the paths below are yours before this commits (another agent in one tree is how 12-30's b13d24e6 swept a second agent's lines in)" >&2
   fi
 fi
 

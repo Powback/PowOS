@@ -248,13 +248,12 @@ test/tier1/test-variants.sh SC2034 8
 test/tier1/test-vm.sh SC2034 4
 test/tier1/test-welcome.sh SC2034 3
 test/tier1/test-windows.sh SC1090 22
-test/tier1/test-worktree-gc-owljar.sh SC2034 2
+test/tier1/test-worktree-gc-owljar.sh SC2034 1
 test/tier2/run.sh SC2034 4
 test/tier2/run.sh SC2054 1
 test/tier2/run.sh SC2120 1
 test/tier2/verify-live-usb.sh SC2034 1
 tools/agents/land.sh SC1007 4
-tools/agents/land.sh SC2034 1
 tools/agents/land.sh SC2164 1
 tools/agents/land.sh SC2254 3
 tools/agents/worktree-gc-test.sh SC2034 1
